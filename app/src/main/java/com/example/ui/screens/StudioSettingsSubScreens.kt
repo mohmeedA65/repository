@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,6 +70,7 @@ import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.sync.SheetSyncResult
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.semanticAmberColor
@@ -76,6 +79,11 @@ import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun SubScreenTopBar(
@@ -645,8 +653,10 @@ internal fun GoogleSheetsSubScreen(
     val amber = semanticAmberColor()
     val studioTheme = LocalStudioTheme.current
     val crimson = semanticCrimsonColor()
+    val context = LocalContext.current
     var googleSheetsUrl by rememberSaveable(profile.googleSheetsUrl) { mutableStateOf(profile.googleSheetsUrl) }
     var googleSheetsSecret by rememberSaveable(profile.googleSheetsSecret) { mutableStateOf(profile.googleSheetsSecret) }
+    var syncStatus by remember(profile.googleSheetsUrl) { mutableStateOf(GoogleSheetsSyncScheduler.loadStatus(context)) }
 
     LazyColumn(
         modifier = modifier
@@ -779,6 +789,99 @@ internal fun GoogleSheetsSubScreen(
                         Icon(Icons.Outlined.Sync, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("مزامنة الآن (جلب ورفع)", color = emerald, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "المزامنة التلقائية في الخلفية",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (syncStatus.enabled) {
+                                    "تُحدّث الحجوزات المعلقة والويدجت تلقائياً كل ${syncStatus.intervalHours} ساعات عند توفر الإنترنت ✓"
+                                } else {
+                                    "معطّلة — تتم المزامنة فقط عند فتح التطبيق أو الضغط على مزامنة الآن"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (syncStatus.enabled) emerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = syncStatus.enabled,
+                            onCheckedChange = { enabled ->
+                                GoogleSheetsSyncScheduler.setBackgroundSyncEnabled(context, enabled)
+                                val ownerId = profile.userId.ifBlank {
+                                    Firebase.auth.currentUser?.uid.orEmpty()
+                                }
+                                if (enabled && ownerId.isNotBlank() && googleSheetsUrl.isNotBlank()) {
+                                    GoogleSheetsSyncScheduler.schedulePeriodicSync(
+                                        context = context,
+                                        workspaceOwnerId = ownerId,
+                                        sheetsUrl = googleSheetsUrl.trim(),
+                                        sheetsSecret = googleSheetsSecret.trim()
+                                    )
+                                } else {
+                                    GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
+                                }
+                                syncStatus = GoogleSheetsSyncScheduler.loadStatus(context)
+                            },
+                            modifier = Modifier.testTag("periodic_sync_switch")
+                        )
+                    }
+
+                    if (syncStatus.lastSyncMillis > 0L) {
+                        val lastTimeText = remember(syncStatus.lastSyncMillis) {
+                            SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US)
+                                .format(Date(syncStatus.lastSyncMillis))
+                        }
+                        val statusColor = if (syncStatus.lastSyncSuccess) emerald else amber
+                        Surface(
+                            color = statusColor.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "آخر مزامنة خلفية: $lastTimeText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor
+                                )
+                                if (syncStatus.lastSummary.isNotBlank()) {
+                                    Text(
+                                        text = syncStatus.lastSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

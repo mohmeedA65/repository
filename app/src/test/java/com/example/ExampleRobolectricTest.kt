@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,5 +94,23 @@ class ExampleRobolectricTest {
     val urlWeb = ReceiptGenerator.buildGoogleMapsWebIntent("قاعة الماسة https://maps.app.goo.gl/abc123")!!
     assertNull(urlWeb.`package`)
     assertEquals("https://maps.app.goo.gl/abc123", urlWeb.data.toString())
+  }
+
+  @Test
+  fun `notification quick actions build dial and maps intents safely`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    assertNull(SessionReminderWorker.buildNotificationCallIntent(""))
+    assertNull(SessionReminderWorker.buildNotificationCallIntent("   "))
+    val callIntent = SessionReminderWorker.buildNotificationCallIntent("01012345678")!!
+    assertEquals(Intent.ACTION_DIAL, callIntent.action)
+    assertEquals("tel:01012345678", callIntent.data.toString())
+    assertTrue((callIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+
+    assertNull(SessionReminderWorker.buildNotificationMapsIntent(context, ""))
+    val mapsIntent = SessionReminderWorker.buildNotificationMapsIntent(context, "حديقه الميريلاند")!!
+    assertEquals(Intent.ACTION_VIEW, mapsIntent.action)
+    assertTrue(mapsIntent.data.toString().isNotBlank())
+    assertTrue((mapsIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
   }
 }

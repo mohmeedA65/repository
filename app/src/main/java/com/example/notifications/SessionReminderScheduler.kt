@@ -31,6 +31,7 @@ object SessionReminderScheduler {
 
     const val EXTRA_BOOKING_ID = "extra_booking_id"
     const val EXTRA_CLIENT_NAME = "extra_client_name"
+    const val EXTRA_CLIENT_PHONE = "extra_client_phone"
     const val EXTRA_PACKAGE_NAME = "extra_package_name"
     const val EXTRA_SESSION_TIME_TEXT = "extra_session_time_text"
     const val EXTRA_LOCATION = "extra_location"
@@ -67,6 +68,7 @@ object SessionReminderScheduler {
             ReceiptGenerator.formatNumberLatin(booking.remainingAmount()),
             booking.location.trim(),
             booking.clientName.trim(),
+            booking.primaryPhone(),
             booking.packageName.trim(),
             currency
         ).joinToString("|")
@@ -140,6 +142,7 @@ object SessionReminderScheduler {
         val inputData = Data.Builder()
             .putString(EXTRA_BOOKING_ID, booking.id)
             .putString(EXTRA_CLIENT_NAME, booking.clientName)
+            .putString(EXTRA_CLIENT_PHONE, booking.primaryPhone())
             .putString(EXTRA_PACKAGE_NAME, booking.packageName)
             .putString(EXTRA_SESSION_TIME_TEXT, sessionTimeText)
             .putString(EXTRA_LOCATION, booking.location)

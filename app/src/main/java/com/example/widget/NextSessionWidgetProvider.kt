@@ -1,0 +1,324 @@
+package com.example.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+import com.example.MainActivity
+import com.example.R
+import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
+import com.example.notifications.SessionReminderScheduler
+import com.example.notifications.SessionReminderWorker
+import com.example.receipt.ReceiptGenerator
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class NextSessionWidgetSnapshot(
+    val bookingId: String = "",
+    val studioName: String = "استوديو فاروق",
+    val clientName: String = "",
+    val packageName: String = "",
+    val sessionDateMillis: Long = 0L,
+    val hasExplicitTime: Boolean = true,
+    val location: String = "",
+    val clientPhone: String = "",
+    val remainingAmount: Double = 0.0,
+    val currency: String = "ج.م",
+    val todaySessionsCount: Int = 0,
+    val upcomingSessionsCount: Int = 0,
+    val lastSyncedAtMillis: Long = 0L
+) {
+    val hasActiveBooking: Boolean
+        get() = bookingId.isNotBlank() && clientName.isNotBlank() && sessionDateMillis > 0L
+}
+
+object NextSessionWidgetLogic {
+    private const val DAY_MILLIS = 86_400_000L
+
+    fun selectNextSessionSnapshot(
+        bookings: List<Booking>,
+        studioName: String,
+        currency: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        lastSyncedAtMillis: Long = 0L
+    ): NextSessionWidgetSnapshot {
+        val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }
+        val cleanCurrency = currency.trim().ifBlank { "ج.م" }
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val tomorrowStart = todayStart + DAY_MILLIS
+
+        val upcoming = bookings
+            .filter { b ->
+                b.statusEnum().isEditable &&
+                    b.sessionDateMillis >= todayStart
+            }
+            .sortedBy { it.sessionDateMillis }
+
+        val todayCount = upcoming.count { it.sessionDateMillis in todayStart until tomorrowStart }
+        val next = upcoming.firstOrNull() ?: return NextSessionWidgetSnapshot(
+            studioName = cleanStudio,
+            currency = cleanCurrency,
+            todaySessionsCount = 0,
+            upcomingSessionsCount = 0,
+            lastSyncedAtMillis = lastSyncedAtMillis
+        )
+
+        return NextSessionWidgetSnapshot(
+            bookingId = next.id,
+            studioName = cleanStudio,
+            clientName = next.clientName.trim(),
+            packageName = next.packageName.trim().ifBlank { next.occasionType.trim().ifBlank { "جلسة تصوير" } },
+            sessionDateMillis = next.sessionDateMillis,
+            hasExplicitTime = next.hasExplicitTime,
+            location = next.location.trim(),
+            clientPhone = next.primaryPhone(),
+            remainingAmount = next.remainingAmount(),
+            currency = cleanCurrency,
+            todaySessionsCount = todayCount,
+            upcomingSessionsCount = upcoming.size,
+            lastSyncedAtMillis = lastSyncedAtMillis
+        )
+    }
+
+    fun formatBadgeLabel(
+        snapshot: NextSessionWidgetSnapshot,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        if (!snapshot.hasActiveBooking) {
+            return snapshot.studioName.ifBlank { "استوديو فاروق" }
+        }
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val sessionDayStart = BookingAutoLifecycleLogic.startOfTodayMillis(snapshot.sessionDateMillis)
+        val countdown = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+            sessionMillis = snapshot.sessionDateMillis,
+            hasExplicitTime = snapshot.hasExplicitTime,
+            nowMillis = nowMillis
+        )
+        return if (sessionDayStart == todayStart) {
+            "السيشن القادم اليوم • $countdown"
+        } else {
+            "السيشن القادم • $countdown"
+        }
+    }
+
+    fun formatDateTimeLine(snapshot: NextSessionWidgetSnapshot): String {
+        if (!snapshot.hasActiveBooking) return ""
+        val dateText = ReceiptGenerator.formatSessionShortDate(snapshot.sessionDateMillis)
+        val timeText = if (snapshot.hasExplicitTime) {
+            SimpleDateFormat("hh:mm a", Locale.US)
+                .format(Date(snapshot.sessionDateMillis))
+                .replace("AM", "ص")
+                .replace("PM", "م")
+        } else {
+            ""
+        }
+        return listOf(snapshot.packageName, dateText, timeText)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+    }
+
+    fun formatRemainingLabel(snapshot: NextSessionWidgetSnapshot): String {
+        if (!snapshot.hasActiveBooking) return ""
+        return if (snapshot.remainingAmount <= 0.0) {
+            "مدفوع بالكامل ✓"
+        } else {
+            "المتبقي: ${ReceiptGenerator.formatMoney(snapshot.remainingAmount, snapshot.currency)}"
+        }
+    }
+}
+
+object NextSessionWidgetUpdater {
+    private const val PREFS_NAME = "farouk_next_session_widget_prefs"
+    private const val KEY_BOOKING_ID = "booking_id"
+    private const val KEY_STUDIO_NAME = "studio_name"
+    private const val KEY_CLIENT_NAME = "client_name"
+    private const val KEY_PACKAGE_NAME = "package_name"
+    private const val KEY_SESSION_MILLIS = "session_millis"
+    private const val KEY_HAS_EXPLICIT_TIME = "has_explicit_time"
+    private const val KEY_LOCATION = "location"
+    private const val KEY_CLIENT_PHONE = "client_phone"
+    private const val KEY_REMAINING_AMOUNT = "remaining_amount"
+    private const val KEY_CURRENCY = "currency"
+    private const val KEY_TODAY_COUNT = "today_count"
+    private const val KEY_UPCOMING_COUNT = "upcoming_count"
+    private const val KEY_LAST_SYNCED = "last_synced"
+
+    fun saveSnapshot(context: Context, snapshot: NextSessionWidgetSnapshot) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BOOKING_ID, snapshot.bookingId)
+            .putString(KEY_STUDIO_NAME, snapshot.studioName)
+            .putString(KEY_CLIENT_NAME, snapshot.clientName)
+            .putString(KEY_PACKAGE_NAME, snapshot.packageName)
+            .putLong(KEY_SESSION_MILLIS, snapshot.sessionDateMillis)
+            .putBoolean(KEY_HAS_EXPLICIT_TIME, snapshot.hasExplicitTime)
+            .putString(KEY_LOCATION, snapshot.location)
+            .putString(KEY_CLIENT_PHONE, snapshot.clientPhone)
+            .putLong(KEY_REMAINING_AMOUNT, java.lang.Double.doubleToRawLongBits(snapshot.remainingAmount))
+            .putString(KEY_CURRENCY, snapshot.currency)
+            .putInt(KEY_TODAY_COUNT, snapshot.todaySessionsCount)
+            .putInt(KEY_UPCOMING_COUNT, snapshot.upcomingSessionsCount)
+            .putLong(KEY_LAST_SYNCED, snapshot.lastSyncedAtMillis)
+            .apply()
+    }
+
+    fun loadSnapshot(context: Context): NextSessionWidgetSnapshot {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawRemBits = prefs.getLong(KEY_REMAINING_AMOUNT, java.lang.Double.doubleToRawLongBits(0.0))
+        return NextSessionWidgetSnapshot(
+            bookingId = prefs.getString(KEY_BOOKING_ID, "").orEmpty(),
+            studioName = prefs.getString(KEY_STUDIO_NAME, "استوديو فاروق").orEmpty().ifBlank { "استوديو فاروق" },
+            clientName = prefs.getString(KEY_CLIENT_NAME, "").orEmpty(),
+            packageName = prefs.getString(KEY_PACKAGE_NAME, "").orEmpty(),
+            sessionDateMillis = prefs.getLong(KEY_SESSION_MILLIS, 0L),
+            hasExplicitTime = prefs.getBoolean(KEY_HAS_EXPLICIT_TIME, true),
+            location = prefs.getString(KEY_LOCATION, "").orEmpty(),
+            clientPhone = prefs.getString(KEY_CLIENT_PHONE, "").orEmpty(),
+            remainingAmount = java.lang.Double.longBitsToDouble(rawRemBits),
+            currency = prefs.getString(KEY_CURRENCY, "ج.م").orEmpty().ifBlank { "ج.م" },
+            todaySessionsCount = prefs.getInt(KEY_TODAY_COUNT, 0),
+            upcomingSessionsCount = prefs.getInt(KEY_UPCOMING_COUNT, 0),
+            lastSyncedAtMillis = prefs.getLong(KEY_LAST_SYNCED, 0L)
+        )
+    }
+
+    fun updateFromBookings(
+        context: Context,
+        bookings: List<Booking>,
+        studioName: String,
+        currency: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        lastSyncedAtMillis: Long = loadSnapshot(context).lastSyncedAtMillis
+    ) {
+        val snapshot = NextSessionWidgetLogic.selectNextSessionSnapshot(
+            bookings = bookings,
+            studioName = studioName,
+            currency = currency,
+            nowMillis = nowMillis,
+            lastSyncedAtMillis = lastSyncedAtMillis
+        )
+        saveSnapshot(context, snapshot)
+        pushUpdates(context, nowMillis)
+    }
+
+    fun clearOnSignOut(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        pushUpdates(context)
+    }
+
+    fun pushUpdates(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val component = ComponentName(context, NextSessionWidgetProvider::class.java)
+        val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
+        if (widgetIds.isEmpty()) return
+
+        val snapshot = loadSnapshot(context)
+        for (widgetId in widgetIds) {
+            val views = buildRemoteViews(context, widgetId, snapshot, nowMillis)
+            appWidgetManager.updateAppWidget(widgetId, views)
+        }
+    }
+
+    internal fun buildRemoteViews(
+        context: Context,
+        appWidgetId: Int,
+        snapshot: NextSessionWidgetSnapshot,
+        nowMillis: Long = System.currentTimeMillis()
+    ): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_next_session)
+        views.setTextViewText(R.id.widget_badge, NextSessionWidgetLogic.formatBadgeLabel(snapshot, nowMillis))
+
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (snapshot.hasActiveBooking) {
+                putExtra(SessionReminderScheduler.EXTRA_BOOKING_ID, snapshot.bookingId)
+            }
+        }
+        val rootPendingIntent = PendingIntent.getActivity(
+            context,
+            (appWidgetId * 100) + 1,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.widget_root, rootPendingIntent)
+
+        if (snapshot.hasActiveBooking) {
+            views.setViewVisibility(R.id.widget_content_container, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_empty_container, View.GONE)
+
+            val countText = when {
+                snapshot.todaySessionsCount > 0 -> "اليوم: ${snapshot.todaySessionsCount}"
+                snapshot.upcomingSessionsCount > 0 -> "القادم: ${snapshot.upcomingSessionsCount}"
+                else -> ""
+            }
+            views.setTextViewText(R.id.widget_today_count, countText)
+            views.setViewVisibility(
+                R.id.widget_today_count,
+                if (countText.isNotBlank()) View.VISIBLE else View.GONE
+            )
+
+            views.setTextViewText(R.id.widget_client_name, snapshot.clientName)
+            views.setTextViewText(R.id.widget_subtitle, NextSessionWidgetLogic.formatDateTimeLine(snapshot))
+
+            if (snapshot.location.isNotBlank()) {
+                views.setTextViewText(R.id.widget_location, "📍 ${snapshot.location}")
+                views.setViewVisibility(R.id.widget_location, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_location, View.GONE)
+            }
+
+            views.setTextViewText(R.id.widget_remaining, NextSessionWidgetLogic.formatRemainingLabel(snapshot))
+
+            val callIntent = SessionReminderWorker.buildNotificationCallIntent(snapshot.clientPhone)
+            if (callIntent != null) {
+                val callPi = PendingIntent.getActivity(
+                    context,
+                    (appWidgetId * 100) + 2,
+                    callIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.widget_btn_call, callPi)
+                views.setViewVisibility(R.id.widget_btn_call, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_btn_call, View.GONE)
+            }
+
+            val mapsIntent = SessionReminderWorker.buildNotificationMapsIntent(context, snapshot.location)
+            if (mapsIntent != null) {
+                val mapsPi = PendingIntent.getActivity(
+                    context,
+                    (appWidgetId * 100) + 3,
+                    mapsIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.widget_btn_maps, mapsPi)
+                views.setViewVisibility(R.id.widget_btn_maps, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_btn_maps, View.GONE)
+            }
+        } else {
+            views.setViewVisibility(R.id.widget_content_container, View.GONE)
+            views.setViewVisibility(R.id.widget_empty_container, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_today_count, View.GONE)
+        }
+
+        return views
+    }
+}
+
+class NextSessionWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        NextSessionWidgetUpdater.pushUpdates(context)
+    }
+}

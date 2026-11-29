@@ -1883,6 +1883,133 @@ class StudioCoreUnitTest {
         val none = ReceiptGenerator.resolveWhatsAppApps(setOf("com.example.other"))
         assertTrue(none.isEmpty())
     }
+
+    @Test
+    fun `reminder work request carries split primary phone for quick notification action`() {
+        val now = 1_780_000_000_000L
+        val booking = Booking(
+            id = "b_notif_1",
+            clientName = "كريم عادل",
+            clientPhone = "01025332436 / 01157845331",
+            packageName = "Full Day",
+            location = "قاعة الماسة",
+            sessionDateMillis = now + 5L * 60L * 60L * 1000L,
+            hasExplicitTime = true,
+            totalAmount = 6000.0,
+            depositAmount = 2000.0,
+            reminderMinutesBefore = 60L,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val request = SessionReminderScheduler.buildReminderWorkRequest(booking, "ج.م", now)
+        assertNotNull(request)
+        assertEquals(
+            "01025332436",
+            request!!.workSpec.input.getString(SessionReminderScheduler.EXTRA_CLIENT_PHONE)
+        )
+        assertEquals(
+            "قاعة الماسة",
+            request.workSpec.input.getString(SessionReminderScheduler.EXTRA_LOCATION)
+        )
+    }
+
+    @Test
+    fun `next session widget logic selects earliest active booking counts today and formats labels`() {
+        val now = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 30, 10)
+        val todayAfternoon = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 30, 16)
+        val todayNight = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 30, 20)
+        val tomorrow = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 1, 15)
+        val yesterday = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 29, 14)
+
+        val snapshot = com.example.widget.NextSessionWidgetLogic.selectNextSessionSnapshot(
+            bookings = listOf(
+                Booking(
+                    id = "past",
+                    clientName = "أمس",
+                    sessionDateMillis = yesterday,
+                    status = BookingStatus.CONFIRMED.name
+                ),
+                Booking(
+                    id = "cancelled_early",
+                    clientName = "ملغي",
+                    sessionDateMillis = now + 30L * 60L * 1000L,
+                    status = BookingStatus.CANCELLED.name
+                ),
+                Booking(
+                    id = "next_today",
+                    clientName = "سارة محمد",
+                    clientPhone = "01113162053 / 01096783469",
+                    packageName = "سيشن خطوبة",
+                    location = "حديقه الميريلاند",
+                    sessionDateMillis = todayAfternoon,
+                    hasExplicitTime = true,
+                    totalAmount = 5000.0,
+                    depositAmount = 2000.0,
+                    status = BookingStatus.CONFIRMED.name
+                ),
+                Booking(
+                    id = "later_today",
+                    clientName = "يوسف علي",
+                    sessionDateMillis = todayNight,
+                    hasExplicitTime = true,
+                    status = BookingStatus.PENDING.name
+                ),
+                Booking(
+                    id = "tomorrow_session",
+                    clientName = "عمرو",
+                    sessionDateMillis = tomorrow,
+                    hasExplicitTime = false,
+                    status = BookingStatus.CONFIRMED.name
+                )
+            ),
+            studioName = "استوديو فاروق",
+            currency = "ج.م",
+            nowMillis = now
+        )
+
+        assertTrue(snapshot.hasActiveBooking)
+        assertEquals("next_today", snapshot.bookingId)
+        assertEquals("سارة محمد", snapshot.clientName)
+        assertEquals("01113162053", snapshot.clientPhone)
+        assertEquals(2, snapshot.todaySessionsCount)
+        assertEquals(3, snapshot.upcomingSessionsCount)
+        assertEquals(3000.0, snapshot.remainingAmount, 0.01)
+
+        val badge = com.example.widget.NextSessionWidgetLogic.formatBadgeLabel(snapshot, now)
+        assertTrue(badge.startsWith("السيشن القادم اليوم"))
+        val remainingText = com.example.widget.NextSessionWidgetLogic.formatRemainingLabel(snapshot)
+        assertTrue(remainingText.contains("3,000") && remainingText.contains("ج.م"))
+    }
+
+    @Test
+    fun `google sheets periodic sync scheduler validates inputs and configures connected constraint`() {
+        assertNull(
+            com.example.sync.GoogleSheetsSyncScheduler.buildPeriodicSyncRequest(
+                workspaceOwnerId = "",
+                sheetsUrl = "https://script.google.com/macros/s/AKfycbTest/exec",
+                sheetsSecret = ""
+            )
+        )
+        assertNull(
+            com.example.sync.GoogleSheetsSyncScheduler.buildPeriodicSyncRequest(
+                workspaceOwnerId = "owner_1",
+                sheetsUrl = "http://insecure.example.com",
+                sheetsSecret = ""
+            )
+        )
+
+        val request = com.example.sync.GoogleSheetsSyncScheduler.buildPeriodicSyncRequest(
+            workspaceOwnerId = "owner_1",
+            sheetsUrl = "https://script.google.com/macros/s/AKfycbTest/exec",
+            sheetsSecret = "sec_123",
+            intervalHours = 3L
+        )
+        assertNotNull(request)
+        val nonNull = request!!
+        assertEquals(androidx.work.NetworkType.CONNECTED, nonNull.workSpec.constraints.requiredNetworkType)
+        assertEquals("owner_1", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_WORKSPACE_OWNER_ID))
+        assertEquals("https://script.google.com/macros/s/AKfycbTest/exec", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_URL))
+        assertEquals("sec_123", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_SECRET))
+    }
 }
 
 

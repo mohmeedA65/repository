@@ -76,8 +76,10 @@ import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
+import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.BookingFilter
 import com.example.ui.StudioViewModel
+import com.example.widget.NextSessionWidgetUpdater
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookingDetailScreen
 import com.example.ui.screens.BookingEditorScreen
@@ -325,11 +327,29 @@ private fun AuthenticatedStudioShell(
         )
     }
 
-    // Keep local WorkManager reminders synchronized off the UI thread with debouncing
-    LaunchedEffect(allBookings, studioProfile.currency) {
+    // Keep local WorkManager reminders and Home Screen Widget synchronized off the UI thread
+    LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency) {
         delay(350L)
         withContext(Dispatchers.IO) {
             SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
+            NextSessionWidgetUpdater.updateFromBookings(
+                context = context,
+                bookings = allBookings,
+                studioName = studioProfile.studioName,
+                currency = studioProfile.currency
+            )
+        }
+    }
+
+    // Keep WorkManager periodic Google Sheets background sync scheduled when configured
+    LaunchedEffect(workspaceOwnerId, studioProfile.googleSheetsUrl, studioProfile.googleSheetsSecret) {
+        withContext(Dispatchers.IO) {
+            GoogleSheetsSyncScheduler.schedulePeriodicSync(
+                context = context,
+                workspaceOwnerId = workspaceOwnerId,
+                sheetsUrl = studioProfile.googleSheetsUrl,
+                sheetsSecret = studioProfile.googleSheetsSecret
+            )
         }
     }
 
@@ -791,6 +811,8 @@ private fun AuthenticatedStudioShell(
                                 },
                                 onSignOut = {
                                     SessionReminderScheduler.cancelAllScheduledReminders(context)
+                                    GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
+                                    NextSessionWidgetUpdater.clearOnSignOut(context)
                                     signOutGoogle(credentialManager, scope)
                                 },
                                 modifier = constrainedModifier
