@@ -74,7 +74,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,7 +81,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
-import com.example.data.BookingConflictDetector
 import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
 import com.example.data.DeliveryStage
@@ -105,10 +103,8 @@ import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
-import com.example.ui.theme.StudioAmber
 import java.util.Calendar
 import java.util.TimeZone
-import kotlin.math.roundToInt
 
 private val OCCASION_PRESETS = listOf("زفاف", "خطوبة", "كتب كتاب", "تخرج", "بورتريه", "منتجات")
 
@@ -199,12 +195,6 @@ fun BookingEditorScreen(
     var location by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.location ?: "") }
     var deliveryDate by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.deliveryDate ?: "") }
     var selectedPackageDeliveryDays by rememberSaveable(editorKey) { mutableIntStateOf(0) }
-    var selectedPackageDurationHours by rememberSaveable(editorKey) {
-        val matchedPkgDuration = existingBooking?.packageName?.trim()?.let { pkgName ->
-            packages.firstOrNull { it.name.equals(pkgName, ignoreCase = true) }?.durationHours
-        }
-        mutableStateOf(matchedPkgDuration?.takeIf { it > 0.0 } ?: 2.0)
-    }
     var lastPresetPrintCost by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastPresetNotes by rememberSaveable(editorKey) { mutableStateOf("") }
 
@@ -272,7 +262,6 @@ fun BookingEditorScreen(
     var showDeliveryDatePicker by rememberSaveable { mutableStateOf(false) }
     var showLivePreview by rememberSaveable { mutableStateOf(false) }
     var previewTheme by rememberSaveable(profile.receiptTheme) { mutableStateOf(profile.receiptThemeEnum()) }
-    var showConflictConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val combinedSessionMillis = remember(selectedDateMillis, selectedHour, selectedMinute) {
@@ -283,51 +272,6 @@ fun BookingEditorScreen(
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
-    }
-
-    val conflictWindowMillis = remember(selectedPackageDurationHours) {
-        (selectedPackageDurationHours.coerceAtLeast(1.0) * 3_600_000.0).toLong()
-    }
-    val conflicts = remember(combinedSessionMillis, hasExplicitTime, conflictWindowMillis, existingBookings, existingBooking?.id) {
-        BookingConflictDetector.findConflicts(
-            targetSessionMillis = combinedSessionMillis,
-            existingBookings = existingBookings,
-            excludeBookingId = existingBooking?.id.orEmpty(),
-            targetHasExplicitTime = hasExplicitTime,
-            conflictWindowMillis = conflictWindowMillis
-        )
-    }
-    val photographerConflicts = remember(combinedSessionMillis, photographerName, hasExplicitTime, conflictWindowMillis, existingBookings, existingBooking?.id) {
-        BookingConflictDetector.findPhotographerConflicts(
-            targetSessionMillis = combinedSessionMillis,
-            photographerName = photographerName,
-            existingBookings = existingBookings,
-            excludeBookingId = existingBooking?.id.orEmpty(),
-            targetHasExplicitTime = hasExplicitTime,
-            conflictWindowMillis = conflictWindowMillis
-        )
-    }
-    val suggestedFreeSlots = remember(
-        combinedSessionMillis,
-        conflicts,
-        photographerConflicts,
-        selectedPackageDurationHours,
-        photographerName,
-        existingBookings,
-        existingBooking?.id
-    ) {
-        if (conflicts.isEmpty() && photographerConflicts.isEmpty()) {
-            emptyList()
-        } else {
-            BookingConflictDetector.suggestAvailableSlotsOnDay(
-                dayMillis = combinedSessionMillis,
-                existingBookings = existingBookings,
-                excludeBookingId = existingBooking?.id.orEmpty(),
-                slotDurationHours = selectedPackageDurationHours.roundToInt().coerceIn(1, 8),
-                maxSuggestions = 4,
-                photographerName = photographerName
-            )
-        }
     }
 
     val parsedBase = StudioDigits.parseNumberOrZero(baseAmountText)
@@ -518,78 +462,6 @@ fun BookingEditorScreen(
             )
         }
 
-        // Double-Booking & Photographer Conflict Warning + Smart Free Slots
-        if (conflicts.isNotEmpty() || photographerConflicts.isNotEmpty()) {
-            val firstConflict = conflicts.firstOrNull()
-            val firstPhotoConflict = photographerConflicts.firstOrNull()
-            Surface(
-                modifier = Modifier.fillMaxWidth().testTag("booking_conflict_warning_banner"),
-                shape = RoundedCornerShape(16.dp),
-                color = crimson.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, crimson.copy(alpha = 0.55f))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Outlined.WarningAmber, contentDescription = "تعارض موعد", tint = crimson, modifier = Modifier.size(22.dp))
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = if (firstConflict != null) "تنبيه: يوجد تعارض في الموعد المختار" else "تنبيه: جدول المصور مشغول في هذا الموعد",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = crimson
-                            )
-                            if (firstConflict != null) {
-                                Text(
-                                    text = "يوجد حجز آخر للعميل \"${firstConflict.clientName}\" الساعة ${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)}.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = crimson
-                                )
-                            }
-                            if (firstPhotoConflict != null) {
-                                val whenText = if (firstPhotoConflict.hasExplicitTime) {
-                                    "الساعة ${ReceiptGenerator.formatSessionTime(firstPhotoConflict.sessionDateMillis)}"
-                                } else {
-                                    "في نفس اليوم"
-                                }
-                                Text(
-                                    text = "المصور ${photographerName.trim()} مرتبط بحجز أ/ \"${firstPhotoConflict.clientName}\" ($whenText).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = crimson
-                                )
-                            }
-                        }
-                    }
-                    if (suggestedFreeSlots.isNotEmpty()) {
-                        Text(
-                            text = "أوقات متاحة مقترحة في نفس اليوم (اضغط للتطبيق):",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(suggestedFreeSlots) { slotMillis ->
-                                val slotCal = Calendar.getInstance().apply { timeInMillis = slotMillis }
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        selectedHour = slotCal.get(Calendar.HOUR_OF_DAY)
-                                        selectedMinute = slotCal.get(Calendar.MINUTE)
-                                        hasExplicitTime = true
-                                    },
-                                    label = { Text(ReceiptGenerator.formatSessionTime(slotMillis)) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // SECTION 1: بيانات العميل
         SectionFormCard(title = "1. بيانات العميل") {
             OutlinedTextField(
@@ -733,7 +605,6 @@ fun BookingEditorScreen(
                                     lastPresetPrintCost = newPresetPrint
 
                                     selectedPackageDeliveryDays = pkg.deliveryDays
-                                    selectedPackageDurationHours = pkg.durationHours.takeIf { it > 0.0 } ?: 2.0
                                     if (pkg.deliveryDays > 0) {
                                         deliveryDate = ReceiptPricingCalculator.computeDeliveryDateIso(
                                             combinedSessionMillis,
@@ -1288,7 +1159,6 @@ fun BookingEditorScreen(
                     clientName.isBlank() -> validationError = "يرجى إدخال اسم العميل"
                     packageName.isBlank() -> validationError = "يرجى إدخال اسم الباقة أو تفاصيل العرض"
                     bookingToSave.totalAmount <= 0.0 -> validationError = "يرجى إدخال السعر الإجمالي (أكبر من صفر)"
-                    conflicts.isNotEmpty() || photographerConflicts.isNotEmpty() -> showConflictConfirmDialog = true
                     else -> {
                         validationError = null
                         onSave(bookingToSave, autoCreateFollowUp)
@@ -1326,42 +1196,6 @@ fun BookingEditorScreen(
         }
 
         Spacer(modifier = Modifier.height(36.dp))
-    }
-
-    if (showConflictConfirmDialog && (conflicts.isNotEmpty() || photographerConflicts.isNotEmpty())) {
-        val conflict = conflicts.firstOrNull()
-        val photoConflict = photographerConflicts.firstOrNull()
-        val dialogMessage = buildString {
-            if (conflict != null) {
-                append("يوجد حجز آخر في نفس التوقيت للعميل \"${conflict.clientName}\" الساعة ${ReceiptGenerator.formatSessionTime(conflict.sessionDateMillis)}. ")
-            }
-            if (photoConflict != null) {
-                val whenStr = if (photoConflict.hasExplicitTime) {
-                    "الساعة ${ReceiptGenerator.formatSessionTime(photoConflict.sessionDateMillis)}"
-                } else {
-                    "في نفس اليوم"
-                }
-                append("المصور ${photographerName.trim()} مرتبط بحجز أ/ \"${photoConflict.clientName}\" ($whenStr). ")
-            }
-            append("هل تريد الحفظ رغم التعارض أم تعديل الموعد؟")
-        }
-        AlertDialog(
-            onDismissRequest = { showConflictConfirmDialog = false },
-            title = { Text(if (conflict != null) "تعارض في موعد الحجز" else "تنبيه تعارض جدول المصور") },
-            text = { Text(dialogMessage) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showConflictConfirmDialog = false
-                        onSave(buildBookingForSave(), autoCreateFollowUp)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioAmber)
-                ) { Text("حفظ رغم التعارض", color = Color.White) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConflictConfirmDialog = false }) { Text("تعديل الموعد") }
-            }
-        )
     }
 
     if (showDatePicker) {

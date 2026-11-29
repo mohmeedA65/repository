@@ -370,21 +370,80 @@ object ClientCrmAggregator {
         return if (digits.length >= 8) digits.takeLast(10) else digits
     }
 
+    private fun bookingRichnessScore(b: Booking): Int {
+        var score = 0
+        if (b.location.isNotBlank()) score++
+        if (b.photographerName.isNotBlank()) score++
+        if (b.packageName.isNotBlank()) score++
+        if (b.notes.isNotBlank()) score++
+        if (b.deliveryDate.isNotBlank()) score++
+        if (b.depositAmount > 0.0) score++
+        if (b.totalAmount > 0.0) score++
+        return score
+    }
+
+    /**
+     * Collapses repeated rows for the same client (duplicate Sheet rows with same normalized receipt
+     * number or duplicate bookings on the exact same real calendar day in the same active/cancelled state)
+     * so repeated exports/rows do not inflate session counts or create false VIP entries.
+     */
+    private fun deduplicateClientBookings(clientBookings: List<Booking>): List<Booking> {
+        if (clientBookings.size <= 1) return clientBookings
+        val prioritized = clientBookings.sortedWith(
+            compareByDescending<Booking> { it.statusEnum() != BookingStatus.CANCELLED }
+                .thenByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+                .thenByDescending { bookingRichnessScore(it) }
+                .thenByDescending { StudioDigits.normalizeToLatin(it.receiptNumber).trim().toLongOrNull() ?: 0L }
+                .thenByDescending { it.sessionDateMillis }
+        )
+
+        val kept = ArrayList<Booking>(prioritized.size)
+        val seenReceiptKeys = HashSet<String>()
+        for (candidate in prioritized) {
+            val receiptKey = StudioDigits.normalizeToLatin(candidate.receiptNumber).trim().lowercase(Locale.US)
+            if (receiptKey.isNotBlank() && receiptKey in seenReceiptKeys) {
+                continue
+            }
+            val candidateCancelled = candidate.statusEnum() == BookingStatus.CANCELLED
+            val isSameRealDayDup = candidate.sessionDateMillis >= 86_400_000L &&
+                kept.any { existing ->
+                    existing.sessionDateMillis >= 86_400_000L &&
+                        (existing.statusEnum() == BookingStatus.CANCELLED) == candidateCancelled &&
+                        BookingAutoLifecycleLogic.isSameLocalDay(existing.sessionDateMillis, candidate.sessionDateMillis)
+                }
+            if (isSameRealDayDup) {
+                if (receiptKey.isNotBlank()) seenReceiptKeys.add(receiptKey)
+                continue
+            }
+            if (receiptKey.isNotBlank()) seenReceiptKeys.add(receiptKey)
+            kept.add(candidate)
+        }
+        return kept
+    }
+
     fun aggregateClients(bookings: List<Booking>): List<ClientProfileSummary> {
         val grouped = LinkedHashMap<String, MutableList<Booking>>()
+        val phoneKeyToGroup = HashMap<String, String>()
         for (b in bookings) {
-            val phoneKey = normalizePhoneKey(b.clientPhone)
+            val phoneKeys = b.resolvedPhones()
+                .map { normalizePhoneKey(it) }
+                .filter { it.length >= 8 }
+            val matchedPhoneGroup = phoneKeys.firstNotNullOfOrNull { phoneKeyToGroup[it] }
             val nameKey = StudioArabicSearch.normalize(b.clientName)
-            val key = when {
-                phoneKey.length >= 8 -> "p:$phoneKey"
+            val groupKey = when {
+                matchedPhoneGroup != null -> matchedPhoneGroup
+                phoneKeys.isNotEmpty() -> "p:${phoneKeys.first()}"
                 nameKey.isNotBlank() -> "n:$nameKey"
                 else -> continue
             }
-            grouped.getOrPut(key) { mutableListOf() }.add(b)
+            for (pk in phoneKeys) {
+                phoneKeyToGroup.putIfAbsent(pk, groupKey)
+            }
+            grouped.getOrPut(groupKey) { mutableListOf() }.add(b)
         }
 
         return grouped.map { (key, list) ->
-            val sorted = list.sortedByDescending { it.sessionDateMillis }
+            val sorted = deduplicateClientBookings(list).sortedByDescending { it.sessionDateMillis }
             val active = sorted.filter { it.statusEnum() != BookingStatus.CANCELLED }
             val latest = sorted.first()
             val allPhones = sorted.flatMap { it.resolvedPhones() }
@@ -1219,53 +1278,7 @@ object StudioIntelligenceEngine {
             it.statusEnum().isEditable && it.sessionDateMillis >= todayStart
         }
 
-        // 1. Studio & Photographer conflicts (O(n log n) via sorted adjacent scan + per-photographer grouping)
-        val timeConflictIds = mutableSetOf<String>()
-        val sortedTimed = futureActive
-            .filter { it.hasExplicitTime && it.sessionDateMillis > 0L }
-            .sortedBy { it.sessionDateMillis }
-        for (i in 0 until sortedTimed.size - 1) {
-            val a = sortedTimed[i]
-            val b = sortedTimed[i + 1]
-            if (b.sessionDateMillis - a.sessionDateMillis < BookingConflictDetector.DEFAULT_CONFLICT_WINDOW_MILLIS) {
-                timeConflictIds += a.id.ifBlank { a.receiptNumber }
-                timeConflictIds += b.id.ifBlank { b.receiptNumber }
-            }
-        }
-
-        val photoConflictNames = mutableSetOf<String>()
-        val byPhotographer = futureActive
-            .filter { it.photographerName.isNotBlank() }
-            .groupBy { StudioArabicSearch.normalize(it.photographerName) }
-        for ((_, group) in byPhotographer) {
-            if (group.size < 2) continue
-            for (b in group) {
-                if (BookingConflictDetector.findPhotographerConflicts(
-                        b.sessionDateMillis,
-                        b.photographerName,
-                        group,
-                        b.id,
-                        b.hasExplicitTime
-                    ).isNotEmpty()
-                ) {
-                    photoConflictNames += b.photographerName.trim()
-                }
-            }
-        }
-        if (timeConflictIds.isNotEmpty() || photoConflictNames.isNotEmpty()) {
-            val detail = buildString {
-                if (timeConflictIds.isNotEmpty()) append("يوجد تداخل في توقيت ${timeConflictIds.size} حجز قادم. ")
-                if (photoConflictNames.isNotEmpty()) append("تعارض جدول المصور: ${photoConflictNames.joinToString("، ")}.")
-            }.trim()
-            insights += SmartInsight(
-                id = "conflicts",
-                title = "تنبيه تعارض مواعيد أو مصورين",
-                detail = detail,
-                severity = InsightSeverity.CRITICAL
-            )
-        }
-
-        // 2. Past-due unpaid receivables
+        // 1. Past-due unpaid receivables
         val pastUnpaid = bookings.filter {
             it.statusEnum() != BookingStatus.CANCELLED &&
                 it.sessionDateMillis in 1L until todayStart &&
@@ -1329,7 +1342,7 @@ object StudioIntelligenceEngine {
             insights += SmartInsight(
                 id = "all_clear",
                 title = "الاستوديو يعمل بسلاسة ممتازة",
-                detail = "لا توجد تعارضات مواعيد أو مستحقات معلقة حالياً • صافي الربح التراكمي: ${ReceiptGenerator.formatMoney(net, currency)}.",
+                detail = "جميع المواعيد والمستحقات مستقرة حالياً • صافي الربح التراكمي: ${ReceiptGenerator.formatMoney(net, currency)}.",
                 severity = InsightSeverity.POSITIVE
             )
         }

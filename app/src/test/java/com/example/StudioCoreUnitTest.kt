@@ -1582,6 +1582,161 @@ class StudioCoreUnitTest {
         assertTrue(msg.contains("01157845331"))
         assertTrue(msg.contains("احمد فاروق"))
     }
+
+    @Test
+    fun `client crm aggregator deduplicates same-day repeated rows and prevents false VIP status`() {
+        val june26 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.JUNE, 26, 12)
+        val sep24 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.SEPTEMBER, 24, 12)
+        val oct24 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.OCTOBER, 24, 12)
+        val may10 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.MAY, 10, 12)
+        val nov20 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 20, 12)
+
+        val bookings = listOf(
+            // Duplicate #1048 / #1049 on exact same day -> must collapse to 1 booking (NOT VIP)
+            Booking(
+                id = "b_1048",
+                receiptNumber = "1048",
+                clientName = "احمد كرامة",
+                clientPhone = "01011857597",
+                sessionDateMillis = june26,
+                totalAmount = 8000.0,
+                depositAmount = 2000.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            Booking(
+                id = "b_1049",
+                receiptNumber = "1049",
+                clientName = "احمد كرامة",
+                clientPhone = "1011857597",
+                sessionDateMillis = june26,
+                totalAmount = 8000.0,
+                depositAmount = 2000.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            // Duplicate #1085 / #1086 edited location on same day -> must collapse to 1 booking (NOT VIP)
+            Booking(
+                id = "b_1085",
+                receiptNumber = "1085",
+                clientName = "محمد هشام",
+                clientPhone = "01013656427",
+                clientPhone2 = "01013656452",
+                location = "فيلا الوزير الوراق",
+                sessionDateMillis = sep24,
+                totalAmount = 12000.0,
+                depositAmount = 5000.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            Booking(
+                id = "b_1086",
+                receiptNumber = "1086",
+                clientName = "محمد هشام",
+                clientPhone = "01013656427",
+                location = "فيلا سعودي الوراق",
+                sessionDateMillis = sep24,
+                totalAmount = 12000.0,
+                depositAmount = 5000.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            // Same phone with swapped primary/secondary on same day -> must merge & collapse (NOT VIP)
+            Booking(
+                id = "b_1092",
+                receiptNumber = "1092",
+                clientName = "سيد احمد",
+                clientPhone = "01127893353",
+                clientPhone2 = "+201144787444",
+                sessionDateMillis = oct24,
+                totalAmount = 5000.0,
+                depositAmount = 1000.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            Booking(
+                id = "b_1093",
+                receiptNumber = "1093",
+                clientName = "سعيد احمد",
+                clientPhone = "+20 11 44787444",
+                clientPhone2 = "01127893353",
+                sessionDateMillis = oct24,
+                totalAmount = 5000.0,
+                depositAmount = 1000.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            // Genuine repeat VIP client across two different dates
+            Booking(
+                id = "b_real_1",
+                receiptNumber = "1201",
+                clientName = "كريم عادل",
+                clientPhone = "01099988877",
+                sessionDateMillis = may10,
+                totalAmount = 5000.0,
+                depositAmount = 2000.0,
+                status = BookingStatus.COMPLETED.name
+            ),
+            Booking(
+                id = "b_real_2",
+                receiptNumber = "1202",
+                clientName = "كريم عادل",
+                clientPhone = "01099988877",
+                sessionDateMillis = nov20,
+                totalAmount = 6000.0,
+                depositAmount = 1500.0,
+                status = BookingStatus.CONFIRMED.name
+            )
+        )
+
+        val clients = ClientCrmAggregator.aggregateClients(bookings)
+        assertEquals(4, clients.size)
+
+        val realVip = clients.first { it.name == "كريم عادل" }
+        assertTrue(realVip.isVip)
+        assertEquals(2, realVip.bookingCount)
+        assertEquals(11000.0, realVip.totalAmount, 0.001)
+
+        val nonVips = clients.filterNot { it.name == "كريم عادل" }
+        assertEquals(3, nonVips.size)
+        for (client in nonVips) {
+            assertFalse("Duplicate same-day booking must not mark ${client.name} as VIP", client.isVip)
+            assertEquals(1, client.bookingCount)
+            assertEquals(1, client.bookings.size)
+        }
+        assertEquals(8000.0, nonVips.first { it.name == "احمد كرامة" }.totalAmount, 0.001)
+        assertEquals(12000.0, nonVips.first { it.name == "محمد هشام" }.totalAmount, 0.001)
+        assertEquals(5000.0, nonVips.first { it.bookings.first().receiptNumber in setOf("1092", "1093") }.totalAmount, 0.001)
+    }
+
+    @Test
+    fun `smart intelligence engine does not emit conflict alert insights`() {
+        val now = BookingCalendarLogic.startOfDayMillis(2026, Calendar.AUGUST, 1, 9)
+        val sameHour = BookingCalendarLogic.startOfDayMillis(2026, Calendar.AUGUST, 5, 18)
+        val thirtyMinLater = sameHour + 30L * 60L * 1000L
+        val insights = StudioIntelligenceEngine.detectInsights(
+            bookings = listOf(
+                Booking(
+                    id = "c1",
+                    clientName = "عميل 1",
+                    photographerName = "فاروق",
+                    sessionDateMillis = sameHour,
+                    hasExplicitTime = true,
+                    totalAmount = 4000.0,
+                    depositAmount = 4000.0,
+                    status = BookingStatus.CONFIRMED.name
+                ),
+                Booking(
+                    id = "c2",
+                    clientName = "عميل 2",
+                    photographerName = "فاروق",
+                    sessionDateMillis = thirtyMinLater,
+                    hasExplicitTime = true,
+                    totalAmount = 5000.0,
+                    depositAmount = 5000.0,
+                    status = BookingStatus.CONFIRMED.name
+                )
+            ),
+            expenses = emptyList(),
+            currency = "ج.م",
+            nowMillis = now
+        )
+        assertTrue(insights.none { it.id == "conflicts" })
+    }
 }
 
 

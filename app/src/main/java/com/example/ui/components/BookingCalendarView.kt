@@ -35,7 +35,6 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Today
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -476,7 +475,6 @@ private fun MonthlyGridCard(
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
-    val crimson = semanticCrimsonColor()
     val studioTheme = LocalStudioTheme.current
 
     // Build flat list of nullable cells (leading blanks + days + trailing blanks to complete rows of 7)
@@ -530,7 +528,6 @@ private fun MonthlyGridCard(
                             val isWeekendCol = colIdx == 0 || colIdx == 6
                             val bgColor = when {
                                 isSelected -> studioTheme.accent
-                                cell.hasConflict -> crimson.copy(alpha = 0.14f)
                                 hasActive -> studioTheme.accent.copy(alpha = 0.14f)
                                 isWeekendCol -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 else -> Color.Transparent
@@ -538,7 +535,6 @@ private fun MonthlyGridCard(
                             val borderColor = when {
                                 isSelected -> studioTheme.accent
                                 cell.isToday -> studioTheme.accent
-                                cell.hasConflict -> crimson.copy(alpha = 0.55f)
                                 hasActive -> studioTheme.accent.copy(alpha = 0.38f)
                                 else -> Color.Transparent
                             }
@@ -605,14 +601,6 @@ private fun MonthlyGridCard(
                                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (cell.hasConflict) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isSelected) studioTheme.onAccent else crimson)
-                                                )
-                                            }
                                             if (cell.hasConfirmed) {
                                                 Box(
                                                     modifier = Modifier
@@ -656,7 +644,6 @@ private fun MonthlyGridCard(
                 LegendDot("مؤكد", emerald)
                 LegendDot("عربون", amber)
                 LegendDot("مكتمل", indigo)
-                LegendDot("تعارض", crimson)
             }
         }
     }
@@ -817,29 +804,6 @@ private fun SelectedDayDetailsCard(
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("حجز", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            if (dayCell.hasConflict) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = crimson.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, crimson.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = crimson, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = "تنبيه: يوجد تقارب أقل من ساعتين بين حجزين في هذا اليوم",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = crimson
-                        )
                     }
                 }
             }
