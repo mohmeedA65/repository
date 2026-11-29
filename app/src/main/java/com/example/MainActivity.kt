@@ -81,21 +81,25 @@ import com.example.ui.screens.BookingDetailScreen
 import com.example.ui.screens.BookingEditorScreen
 import com.example.ui.screens.BookingsClientsScreen
 import com.example.ui.screens.FollowUpQueueScreen
-import com.example.ui.screens.FollowUpSubTab
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.SettingsSection
 import com.example.ui.screens.StudioManagementScreen
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.FaroukStudioTheme
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.StudioThemePrefs
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 private enum class StudioTab(
     val label: String,
@@ -118,11 +122,23 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            FaroukStudioTheme {
+            var themeStyle by remember { mutableStateOf(StudioThemePrefs.loadStyle(this)) }
+            var themeMode by remember { mutableStateOf(StudioThemePrefs.loadMode(this)) }
+            FaroukStudioTheme(themeStyle = themeStyle, themeMode = themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     AppContent(
                         pendingNotificationBookingIdFlow = notificationBookingIdFlow.asStateFlow(),
-                        onConsumeNotificationBookingId = { notificationBookingIdFlow.value = null }
+                        onConsumeNotificationBookingId = { notificationBookingIdFlow.value = null },
+                        themeStyle = themeStyle,
+                        themeMode = themeMode,
+                        onThemeStyleChange = { updated ->
+                            themeStyle = updated
+                            StudioThemePrefs.saveStyle(this, updated)
+                        },
+                        onThemeModeChange = { updated ->
+                            themeMode = updated
+                            StudioThemePrefs.saveMode(this, updated)
+                        }
                     )
                 }
             }
@@ -146,7 +162,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppContent(
     pendingNotificationBookingIdFlow: StateFlow<String?> = MutableStateFlow(null),
-    onConsumeNotificationBookingId: () -> Unit = {}
+    onConsumeNotificationBookingId: () -> Unit = {},
+    themeStyle: AppThemeStyle = AppThemeStyle.OBSIDIAN_GOLD,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeStyleChange: (AppThemeStyle) -> Unit = {},
+    onThemeModeChange: (AppThemeMode) -> Unit = {}
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -168,7 +188,11 @@ fun AppContent(
                 currentUserId = uid,
                 userEmail = user.email,
                 pendingNotificationBookingIdFlow = pendingNotificationBookingIdFlow,
-                onConsumeNotificationBookingId = onConsumeNotificationBookingId
+                onConsumeNotificationBookingId = onConsumeNotificationBookingId,
+                themeStyle = themeStyle,
+                themeMode = themeMode,
+                onThemeStyleChange = onThemeStyleChange,
+                onThemeModeChange = onThemeModeChange
             )
         }
     }
@@ -179,7 +203,11 @@ private fun AuthenticatedStudioShell(
     currentUserId: String,
     userEmail: String?,
     pendingNotificationBookingIdFlow: StateFlow<String?>,
-    onConsumeNotificationBookingId: () -> Unit
+    onConsumeNotificationBookingId: () -> Unit,
+    themeStyle: AppThemeStyle,
+    themeMode: AppThemeMode,
+    onThemeStyleChange: (AppThemeStyle) -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -211,6 +239,7 @@ private fun AuthenticatedStudioShell(
     val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
+    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -232,6 +261,7 @@ private fun AuthenticatedStudioShell(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasNotifPermission = SessionReminderScheduler.hasNotificationPermission(context)
+        viewModel.onAppResumed()
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -257,24 +287,32 @@ private fun AuthenticatedStudioShell(
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
     val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
-    val kpis = remember(allBookings, allTasks, allExpenses) {
-        viewModel.computeKpis(allBookings, allTasks, allExpenses)
+    val kpis = remember(allBookings, allTasks, allExpenses, clockMillis) {
+        viewModel.computeKpis(allBookings, allTasks, allExpenses, clockMillis)
     }
 
-    // Keep local WorkManager reminders synchronized with live Firestore bookings
+    // Keep local WorkManager reminders synchronized off the UI thread with debouncing
     LaunchedEffect(allBookings, studioProfile.currency) {
-        SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
+        delay(350L)
+        withContext(Dispatchers.IO) {
+            SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
+        }
     }
 
     var currentTab by rememberSaveable { mutableStateOf(StudioTab.HOME) }
     var activeDetailBookingId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(bookingsState, activeDetailBookingId) {
+        val targetId = activeDetailBookingId
+        if (targetId != null && bookingsState is UiState.Success && allBookings.none { it.id == targetId }) {
+            activeDetailBookingId = null
+        }
+    }
     var isCreatingBooking by rememberSaveable { mutableStateOf(false) }
     var editingBookingId by rememberSaveable { mutableStateOf<String?>(null) }
     var freshReceiptSerial by rememberSaveable { mutableStateOf(viewModel.generateReceiptNumber()) }
     var prefillDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var prefillClientName by rememberSaveable { mutableStateOf("") }
     var prefillClientPhone by rememberSaveable { mutableStateOf("") }
-    var requestedFollowUpTab by rememberSaveable { mutableStateOf<FollowUpSubTab?>(null) }
     var requestedManagementSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var autoOpenAddExpense by rememberSaveable { mutableStateOf(false) }
 
@@ -342,12 +380,13 @@ private fun AuthenticatedStudioShell(
             containerColor = MaterialTheme.colorScheme.background,
             floatingActionButton = {
                 if (!isSubScreenOpen && currentTab == StudioTab.BOOKINGS) {
+                    val studioTheme = LocalStudioTheme.current
                     ExtendedFloatingActionButton(
                         onClick = openNewBookingEditor,
                         icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
                         text = { Text("حجز جديد") },
-                        containerColor = StudioGold,
-                        contentColor = StudioObsidian,
+                        containerColor = studioTheme.accent,
+                        contentColor = studioTheme.onAccent,
                         modifier = Modifier.testTag("fab_new_booking")
                     )
                 }
@@ -364,7 +403,7 @@ private fun AuthenticatedStudioShell(
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 icon = {
-                                    val followUpBadgeCount = kpis.overdueFollowUps + kpis.urgentDeliveriesCount
+                                    val followUpBadgeCount = kpis.overdueFollowUps
                                     if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
                                         BadgedBox(
                                             badge = {
@@ -413,7 +452,7 @@ private fun AuthenticatedStudioShell(
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 icon = {
-                                    val followUpBadgeCount = kpis.overdueFollowUps + kpis.urgentDeliveriesCount
+                                    val followUpBadgeCount = kpis.overdueFollowUps
                                     if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
                                         BadgedBox(
                                             badge = {
@@ -551,6 +590,8 @@ private fun AuthenticatedStudioShell(
                                 bookingsState = bookingsState,
                                 profile = studioProfile,
                                 kpis = kpis,
+                                allExpenses = allExpenses,
+                                clockMillis = clockMillis,
                                 hasNotificationPermission = hasNotifPermission,
                                 isRefreshingFromSheet = isRefreshingFromSheet,
                                 onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
@@ -567,9 +608,13 @@ private fun AuthenticatedStudioShell(
                                     autoOpenAddExpense = false
                                     currentTab = StudioTab.SETTINGS
                                 },
-                                onOpenDeliveriesTab = {
-                                    requestedFollowUpTab = FollowUpSubTab.DELIVERIES
+                                onOpenFollowUpsTab = {
                                     currentTab = StudioTab.FOLLOW_UPS
+                                },
+                                onOpenAppearance = {
+                                    requestedManagementSection = SettingsSection.APPEARANCE
+                                    autoOpenAddExpense = false
+                                    currentTab = StudioTab.SETTINGS
                                 },
                                 onQuickAddExpense = {
                                     requestedManagementSection = SettingsSection.ANALYTICS
@@ -586,6 +631,7 @@ private fun AuthenticatedStudioShell(
                                 profile = studioProfile,
                                 searchQuery = searchQuery,
                                 selectedFilter = selectedFilter,
+                                clockMillis = clockMillis,
                                 isRefreshing = isRefreshingFromSheet,
                                 onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
                                 onSearchQueryChange = viewModel::setSearchQuery,
@@ -605,6 +651,7 @@ private fun AuthenticatedStudioShell(
                                 bookings = allBookings,
                                 profile = studioProfile,
                                 selectedFilter = followUpFilter,
+                                clockMillis = clockMillis,
                                 onFilterSelect = viewModel::setFollowUpFilter,
                                 onToggleDone = { task, done ->
                                     viewModel.toggleFollowUpTaskDone(task, done)
@@ -618,11 +665,6 @@ private fun AuthenticatedStudioShell(
                                 onOpenBookingById = { bookingId ->
                                     activeDetailBookingId = bookingId
                                 },
-                                onUpdateDelivery = { booking, stage, link ->
-                                    viewModel.updateBookingDelivery(booking, stage, link)
-                                },
-                                requestedSubTab = requestedFollowUpTab,
-                                onConsumeRequestedSubTab = { requestedFollowUpTab = null },
                                 modifier = constrainedModifier
                             )
                         }
@@ -638,6 +680,10 @@ private fun AuthenticatedStudioShell(
                                 hasNotificationPermission = hasNotifPermission,
                                 isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
                                 sheetsTestResult = sheetsTestResult,
+                                themeStyle = themeStyle,
+                                themeMode = themeMode,
+                                onThemeStyleChange = onThemeStyleChange,
+                                onThemeModeChange = onThemeModeChange,
                                 requestedSection = requestedManagementSection,
                                 autoOpenAddExpense = autoOpenAddExpense,
                                 onConsumeNavigationRequest = {

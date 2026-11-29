@@ -435,7 +435,7 @@ class GoogleSheetsSyncClient(
 
             val eventDateRaw = strField(row, "eventDate")
             val sessionMillis = parseSessionMillis(eventDateRaw)
-            val hasExplicitTime = StudioDigits.normalizeToLatin(eventDateRaw).contains(":")
+            val hasExplicitTime = hasExplicitTimeInRawDate(eventDateRaw)
 
             val totalRaw = StudioDigits.parseNumberOrZero(row["totalAmount"])
             val deposit = StudioDigits.parseNumberOrZero(row["deposit"])
@@ -488,17 +488,33 @@ class GoogleSheetsSyncClient(
             )
         }
 
+        private val ISO_UTC_MIDNIGHT_REGEX =
+            Regex("""^\d{4}-\d{2}-\d{2}T00:00(?::00(?:\.\d{1,3})?)?Z$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Returns true only if [dateRaw] carries a meaningful non-placeholder time of day.
+         * ISO midnight strings emitted by Google Apps Script (`yyyy-MM-ddT00:00:00.000Z`)
+         * represent date-only sheet cells and intentionally return false.
+         */
+        fun hasExplicitTimeInRawDate(dateRaw: String): Boolean {
+            val clean = StudioDigits.normalizeToLatin(dateRaw).trim()
+            if (clean.isEmpty() || !clean.contains(":")) return false
+            if (ISO_UTC_MIDNIGHT_REGEX.matches(clean)) return false
+            return true
+        }
+
         private fun parseCalendarOrBookingStatus(
             calendarStatus: String,
             totalAmount: Double,
             deposit: Double,
-            sessionMillis: Long
+            sessionMillis: Long,
+            nowMillis: Long = System.currentTimeMillis()
         ): BookingStatus {
             val norm = calendarStatus.trim().lowercase(Locale.US)
             return when {
                 norm.contains("cancel") || norm.contains("ملغ") -> BookingStatus.CANCELLED
                 norm.contains("complet") || norm.contains("مكتمل") || norm.contains("تم التسليم") -> BookingStatus.COMPLETED
-                sessionMillis > 0L && sessionMillis < BookingAutoLifecycleLogic.startOfTodayMillis() -> BookingStatus.COMPLETED
+                sessionMillis > 0L && sessionMillis < BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis) -> BookingStatus.COMPLETED
                 norm.contains("progress") || norm.contains("جاري") -> BookingStatus.IN_PROGRESS
                 deposit > 0.0 -> BookingStatus.CONFIRMED
                 else -> BookingStatus.PENDING
@@ -532,17 +548,32 @@ class GoogleSheetsSyncClient(
                 "yyyy/MM/dd"
             )
             var parsedDate: Date? = null
+            var matchedPattern = ""
             for (pattern in dateFormats) {
                 val fmt = SimpleDateFormat(pattern, Locale.US).apply {
                     isLenient = false
                     if (pattern.endsWith("'Z'")) timeZone = TimeZone.getTimeZone("UTC")
                 }
                 parsedDate = runCatching { fmt.parse(cleanDate) }.getOrNull()
-                if (parsedDate != null) break
+                if (parsedDate != null) {
+                    matchedPattern = pattern
+                    break
+                }
             }
             if (parsedDate == null) return 0L
 
-            val cal = Calendar.getInstance().apply { time = parsedDate }
+            val isUtcMidnightPlaceholder = matchedPattern.endsWith("'Z'") && ISO_UTC_MIDNIGHT_REGEX.matches(cleanDate)
+            val cal = if (isUtcMidnightPlaceholder) {
+                // Preserve exact UTC calendar Y/M/D into local calendar at noon so timezone offsets never shift day
+                val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { time = parsedDate }
+                Calendar.getInstance().apply {
+                    set(utcCal.get(Calendar.YEAR), utcCal.get(Calendar.MONTH), utcCal.get(Calendar.DAY_OF_MONTH), 12, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+            } else {
+                Calendar.getInstance().apply { time = parsedDate }
+            }
+
             val cleanTime = StudioDigits.normalizeToLatin(timeRaw).trim()
             if (cleanTime.isNotEmpty()) {
                 val timeFormats = listOf("HH:mm", "H:mm", "hh:mm a", "h:mm a")
@@ -559,7 +590,7 @@ class GoogleSheetsSyncClient(
                         break
                     }
                 }
-            } else if (!cleanDate.contains(":")) {
+            } else if (!hasExplicitTimeInRawDate(cleanDate)) {
                 cal.set(Calendar.HOUR_OF_DAY, 12)
                 cal.set(Calendar.MINUTE, 0)
                 cal.set(Calendar.SECOND, 0)

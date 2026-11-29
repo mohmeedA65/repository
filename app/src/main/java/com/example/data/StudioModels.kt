@@ -66,6 +66,45 @@ object StudioDigits {
     }
 }
 
+/**
+ * Smart Arabic & Latin text normalization for forgiving search, CRM deduplication,
+ * and photographer name matching (unifies أ/إ/آ -> ا, ة -> ه, ى -> ي, strips tashkeel).
+ */
+object StudioArabicSearch {
+    private val DIACRITICS_REGEX = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    fun normalize(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val latinDigits = StudioDigits.normalizeToLatin(raw)
+        val noDiacritics = DIACRITICS_REGEX.replace(latinDigits, "")
+        val unified = buildString(noDiacritics.length) {
+            for (ch in noDiacritics) {
+                when (ch) {
+                    'أ', 'إ', 'آ', 'ٱ' -> append('ا')
+                    'ة' -> append('ه')
+                    'ى' -> append('ي')
+                    'ؤ' -> append('و')
+                    'ئ' -> append('ي')
+                    else -> append(ch)
+                }
+            }
+        }
+        return WHITESPACE_REGEX.replace(unified.trim(), " ").lowercase(Locale.getDefault())
+    }
+
+    fun containsQuery(haystack: String?, normalizedQuery: String): Boolean {
+        if (normalizedQuery.isEmpty()) return true
+        if (haystack.isNullOrBlank()) return false
+        return normalize(haystack).contains(normalizedQuery)
+    }
+
+    fun containsAny(normalizedQuery: String, vararg fields: String?): Boolean {
+        if (normalizedQuery.isEmpty()) return true
+        return fields.any { containsQuery(it, normalizedQuery) }
+    }
+}
+
 enum class ReceiptTheme(val arabicLabel: String) {
     CLASSIC("كلاسيكي (رسمي)"),
     EDITORIAL("تحريري (دافئ)");
@@ -100,7 +139,7 @@ object ReceiptExtrasCodec {
                     ReceiptExtra(label = trimmed, price = 0.0)
                 } else {
                     val label = trimmed.substring(0, colonIdx).trim()
-                    val price = trimmed.substring(colonIdx + 1).trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val price = StudioDigits.parseNumberOrZero(trimmed.substring(colonIdx + 1))
                     if (label.isBlank()) null else ReceiptExtra(label = label, price = price)
                 }
             }
@@ -591,21 +630,94 @@ data class StudioProfile(
 }
 
 object BookingConflictDetector {
-    private const val CONFLICT_WINDOW_MILLIS = 2L * 60L * 60L * 1000L // 2 hours slot overlap window
+    const val DEFAULT_CONFLICT_WINDOW_MILLIS = 2L * 60L * 60L * 1000L // 2 hours slot overlap window
 
     fun findConflicts(
         targetSessionMillis: Long,
         existingBookings: List<Booking>,
         excludeBookingId: String = "",
-        targetHasExplicitTime: Boolean = true
+        targetHasExplicitTime: Boolean = true,
+        conflictWindowMillis: Long = DEFAULT_CONFLICT_WINDOW_MILLIS
     ): List<Booking> {
         if (targetSessionMillis <= 0L || !targetHasExplicitTime) return emptyList()
+        val window = conflictWindowMillis.coerceAtLeast(30L * 60L * 1000L)
         return existingBookings.filter { other ->
             other.id != excludeBookingId &&
                 other.hasExplicitTime &&
                 other.statusEnum() != BookingStatus.CANCELLED &&
                 other.sessionDateMillis > 0L &&
-                abs(other.sessionDateMillis - targetSessionMillis) < CONFLICT_WINDOW_MILLIS
+                abs(other.sessionDateMillis - targetSessionMillis) < window
         }.sortedBy { it.sessionDateMillis }
+    }
+
+    /**
+     * Detects whether [photographerName] already has another active booking overlapping
+     * [targetSessionMillis] (within [conflictWindowMillis] if both have explicit times,
+     * or on the same local calendar day if either booking is date-only).
+     */
+    fun findPhotographerConflicts(
+        targetSessionMillis: Long,
+        photographerName: String,
+        existingBookings: List<Booking>,
+        excludeBookingId: String = "",
+        targetHasExplicitTime: Boolean = true,
+        conflictWindowMillis: Long = DEFAULT_CONFLICT_WINDOW_MILLIS
+    ): List<Booking> {
+        val normPhotographer = StudioArabicSearch.normalize(photographerName)
+        if (targetSessionMillis <= 0L || normPhotographer.isEmpty()) return emptyList()
+        val window = conflictWindowMillis.coerceAtLeast(30L * 60L * 1000L)
+        val targetCal = Calendar.getInstance().apply { timeInMillis = targetSessionMillis }
+        val targetYear = targetCal.get(Calendar.YEAR)
+        val targetDay = targetCal.get(Calendar.DAY_OF_YEAR)
+
+        return existingBookings.filter { other ->
+            if (other.id == excludeBookingId) return@filter false
+            if (other.statusEnum() == BookingStatus.CANCELLED || other.sessionDateMillis <= 0L) return@filter false
+            if (StudioArabicSearch.normalize(other.photographerName) != normPhotographer) return@filter false
+
+            if (targetHasExplicitTime && other.hasExplicitTime) {
+                abs(other.sessionDateMillis - targetSessionMillis) < window
+            } else {
+                val oCal = Calendar.getInstance().apply { timeInMillis = other.sessionDateMillis }
+                oCal.get(Calendar.YEAR) == targetYear && oCal.get(Calendar.DAY_OF_YEAR) == targetDay
+            }
+        }.sortedBy { it.sessionDateMillis }
+    }
+
+    /**
+     * Suggests free time slots on the same calendar day as [dayMillis] that have zero studio conflicts.
+     */
+    fun suggestAvailableSlotsOnDay(
+        dayMillis: Long,
+        existingBookings: List<Booking>,
+        excludeBookingId: String = "",
+        slotDurationHours: Int = 2,
+        preferredHours: List<Int> = listOf(10, 12, 14, 16, 18, 20, 22),
+        maxSuggestions: Int = 4
+    ): List<Long> {
+        if (dayMillis <= 0L || maxSuggestions <= 0) return emptyList()
+        val windowMillis = slotDurationHours.coerceIn(1, 12) * 60L * 60L * 1000L
+        val results = mutableListOf<Long>()
+        for (hour in preferredHours) {
+            val candidate = Calendar.getInstance().apply {
+                timeInMillis = dayMillis
+                set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val conflicts = findConflicts(
+                targetSessionMillis = candidate,
+                existingBookings = existingBookings,
+                excludeBookingId = excludeBookingId,
+                targetHasExplicitTime = true,
+                conflictWindowMillis = windowMillis
+            )
+            if (conflicts.isEmpty()) {
+                results.add(candidate)
+                if (results.size >= maxSuggestions) break
+            }
+        }
+        return results
     }
 }

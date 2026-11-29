@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Icon
@@ -48,7 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Booking
+import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
+import com.example.data.StudioArabicSearch
 import com.example.data.StudioExpense
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
@@ -59,12 +62,16 @@ import com.example.ui.StudioKpis
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.components.semanticIndigoColor
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.AppThemeStyle
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioGold
 
 enum class SettingsSection {
     HUB,
     CLIENTS,
     ANALYTICS,
+    APPEARANCE,
     PACKAGES,
     BRANDING,
     SHEETS,
@@ -82,6 +89,10 @@ fun StudioManagementScreen(
     hasNotificationPermission: Boolean,
     isSyncingSheets: Boolean,
     sheetsTestResult: SheetSyncResult?,
+    themeStyle: AppThemeStyle = AppThemeStyle.OBSIDIAN_GOLD,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeStyleChange: (AppThemeStyle) -> Unit = {},
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
     requestedSection: SettingsSection? = null,
     autoOpenAddExpense: Boolean = false,
     onConsumeNavigationRequest: () -> Unit = {},
@@ -121,15 +132,30 @@ fun StudioManagementScreen(
 
     val packages = (packagesState as? UiState.Success)?.data.orEmpty()
     val currency = profile.currency.ifBlank { "ج.م" }
-    val clientProfiles = remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
-    val vipClientsCount = remember(clientProfiles) { clientProfiles.count { it.isVip } }
+    val (clientsCount, vipClientsCount) = remember(bookings) {
+        val counts = HashMap<String, Int>()
+        for (b in bookings) {
+            val phoneKey = ClientCrmAggregator.normalizePhoneKey(b.clientPhone)
+            val nameKey = StudioArabicSearch.normalize(b.clientName)
+            val key = when {
+                phoneKey.length >= 8 -> "p:$phoneKey"
+                nameKey.isNotBlank() -> "n:$nameKey"
+                else -> continue
+            }
+            val inc = if (b.statusEnum() != BookingStatus.CANCELLED) 1 else 0
+            counts[key] = (counts[key] ?: 0) + inc
+        }
+        counts.size to counts.values.count { it > 1 }
+    }
 
     when (activeSection) {
         SettingsSection.HUB -> {
             SettingsHubList(
                 profile = profile,
+                themeStyle = themeStyle,
+                themeMode = themeMode,
                 packagesCount = packages.size,
-                clientsCount = clientProfiles.size,
+                clientsCount = clientsCount,
                 vipClientsCount = vipClientsCount,
                 expensesCount = expenses.size,
                 kpis = kpis,
@@ -137,6 +163,18 @@ fun StudioManagementScreen(
                 hasNotificationPermission = hasNotificationPermission,
                 userEmail = userEmail,
                 onSelectSection = { activeSection = it },
+                modifier = modifier
+            )
+        }
+
+        SettingsSection.APPEARANCE -> {
+            AppearanceThemeSubScreen(
+                profile = profile,
+                themeStyle = themeStyle,
+                themeMode = themeMode,
+                onThemeStyleChange = onThemeStyleChange,
+                onThemeModeChange = onThemeModeChange,
+                onBack = { activeSection = SettingsSection.HUB },
                 modifier = modifier
             )
         }
@@ -219,6 +257,8 @@ fun StudioManagementScreen(
 @Composable
 private fun SettingsHubList(
     profile: StudioProfile,
+    themeStyle: AppThemeStyle,
+    themeMode: AppThemeMode,
     packagesCount: Int,
     clientsCount: Int,
     vipClientsCount: Int,
@@ -233,6 +273,7 @@ private fun SettingsHubList(
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
+    val studioAccent = LocalStudioTheme.current.accent
 
     LazyColumn(
         modifier = modifier
@@ -251,9 +292,20 @@ private fun SettingsHubList(
                 Text(
                     text = profile.studioName.ifBlank { "استوديو فاروق" },
                     style = MaterialTheme.typography.bodySmall,
-                    color = StudioGold
+                    color = studioAccent
                 )
             }
+        }
+
+        item {
+            SettingsHubCard(
+                icon = Icons.Outlined.Palette,
+                iconTint = studioAccent,
+                title = "ثيم ومظهر التطبيق",
+                subtitle = "${themeStyle.arabicName} • وضع الإضاءة: ${themeMode.arabicLabel}",
+                tag = "settings_hub_appearance",
+                onClick = { onSelectSection(SettingsSection.APPEARANCE) }
+            )
         }
 
         item {

@@ -15,6 +15,7 @@ import com.example.data.FollowUpTask
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
+import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
 import com.example.data.StudioPackage
@@ -47,11 +48,12 @@ import java.util.Calendar
 import java.util.Collections
 
 enum class BookingFilter(val arabicLabel: String) {
-    ALL("الكل"),
+    CONFIRMED("المؤكدة"),
     UPCOMING("قادم"),
     BALANCE_DUE("عليه متبقي"),
     COMPLETED("مكتمل"),
-    CANCELLED("ملغي")
+    CANCELLED("ملغي"),
+    ALL("الكل")
 }
 
 enum class FollowUpFilter(val arabicLabel: String) {
@@ -69,10 +71,11 @@ object BookingListLogic {
         nowMillis: Long = System.currentTimeMillis(),
         monthFilter: Pair<Int, Int>? = null
     ): List<Booking> {
-        val normQuery = StudioDigits.normalizeToLatin(searchQuery).trim()
-        val cal = Calendar.getInstance()
+        val normQuery = StudioArabicSearch.normalize(searchQuery)
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val cal = if (monthFilter != null) Calendar.getInstance() else null
         val filtered = bookings.filter { booking ->
-            val matchesMonth = if (monthFilter == null) {
+            val matchesMonth = if (cal == null || monthFilter == null) {
                 true
             } else if (booking.sessionDateMillis <= 0L) {
                 false
@@ -81,20 +84,24 @@ object BookingListLogic {
                 cal.get(Calendar.YEAR) == monthFilter.first && cal.get(Calendar.MONTH) == monthFilter.second
             }
 
-            val matchesQuery = normQuery.isEmpty() ||
-                StudioDigits.normalizeToLatin(booking.clientName).contains(normQuery, ignoreCase = true) ||
-                StudioDigits.normalizeToLatin(booking.clientPhone).contains(normQuery, ignoreCase = true) ||
-                StudioDigits.normalizeToLatin(booking.clientPhone2).contains(normQuery, ignoreCase = true) ||
-                StudioDigits.normalizeToLatin(booking.receiptNumber).contains(normQuery, ignoreCase = true) ||
-                StudioDigits.normalizeToLatin(booking.packageName).contains(normQuery, ignoreCase = true) ||
-                StudioDigits.normalizeToLatin(booking.occasionType).contains(normQuery, ignoreCase = true) ||
-                StudioDigits.normalizeToLatin(booking.location).contains(normQuery, ignoreCase = true)
+            val matchesQuery = StudioArabicSearch.containsAny(
+                normQuery,
+                booking.clientName,
+                booking.clientPhone,
+                booking.clientPhone2,
+                booking.receiptNumber,
+                booking.packageName,
+                booking.occasionType,
+                booking.location,
+                booking.photographerName
+            )
 
             val status = booking.statusEnum()
             val matchesFilter = when (selectedFilter) {
                 BookingFilter.ALL -> true
+                BookingFilter.CONFIRMED -> status == BookingStatus.CONFIRMED
                 BookingFilter.UPCOMING -> status.isEditable &&
-                    booking.sessionDateMillis >= nowMillis - 3_600_000L
+                    booking.sessionDateMillis >= todayStart
                 BookingFilter.BALANCE_DUE -> status != BookingStatus.CANCELLED &&
                     booking.remainingAmount() > 0.0
                 BookingFilter.COMPLETED -> status == BookingStatus.COMPLETED
@@ -102,8 +109,8 @@ object BookingListLogic {
             }
             matchesMonth && matchesQuery && matchesFilter
         }
-        return if (selectedFilter == BookingFilter.UPCOMING) {
-            filtered.sortedBy { it.sessionDateMillis }
+        return if (selectedFilter == BookingFilter.UPCOMING || selectedFilter == BookingFilter.CONFIRMED) {
+            filtered.sortedBy { if (it.sessionDateMillis > 0L) it.sessionDateMillis else Long.MAX_VALUE }
         } else {
             filtered.sortedByDescending { it.sessionDateMillis }
         }
@@ -236,7 +243,7 @@ class StudioViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _selectedFilter = MutableStateFlow(BookingFilter.ALL)
+    private val _selectedFilter = MutableStateFlow(BookingFilter.CONFIRMED)
     val selectedFilter: StateFlow<BookingFilter> = _selectedFilter.asStateFlow()
 
     private val _followUpFilter = MutableStateFlow(FollowUpFilter.OPEN)
@@ -257,11 +264,17 @@ class StudioViewModel(
     private val _nextReceiptIdFromSheet = MutableStateFlow<Long?>(null)
     val nextReceiptIdFromSheet: StateFlow<Long?> = _nextReceiptIdFromSheet.asStateFlow()
 
+    private val _clockMillis = MutableStateFlow(System.currentTimeMillis())
+    val clockMillis: StateFlow<Long> = _clockMillis.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
     @Volatile
     private var lastSyncedSheetConfig: Pair<String, String>? = null
+
+    @Volatile
+    private var lastResumeFlushAtMillis: Long = 0L
 
     @Volatile
     private var skipAutoFetchForConfig: Pair<String, String>? = null
@@ -311,7 +324,11 @@ class StudioViewModel(
                 }
             }
 
-            combine(bookingsState, dayBoundaryFlow) { state, _ -> state }
+            combine(
+                bookingsState,
+                dayBoundaryFlow,
+                _clockMillis.map { BookingAutoLifecycleLogic.startOfTodayMillis(it) }.distinctUntilChanged()
+            ) { state, _, _ -> state }
                 .collect { state ->
                     val bookings = (state as? UiState.Success)?.data ?: return@collect
                     val excluded = buildSet {
@@ -320,6 +337,7 @@ class StudioViewModel(
                     }
                     val toComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
                         bookings = bookings,
+                        nowMillis = _clockMillis.value,
                         excludedBookingIds = excluded
                     )
                     if (toComplete.isEmpty()) return@collect
@@ -329,6 +347,11 @@ class StudioViewModel(
 
                     val result = repository.autoCompletePastBookings(ids)
                     result.onSuccess { updatedCount ->
+                        autoCloseLinkedFollowUps(
+                            bookingIds = ids,
+                            triggerStatus = BookingStatus.COMPLETED,
+                            balanceCleared = false
+                        )
                         appContext?.let { ctx ->
                             ids.forEach { bookingId ->
                                 SessionReminderScheduler.cancelReminder(ctx, bookingId)
@@ -350,6 +373,46 @@ class StudioViewModel(
         }
     }
 
+    fun onAppResumed() {
+        val now = System.currentTimeMillis()
+        _clockMillis.value = now
+        val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
+        if (sheetsUrl.isBlank()) return
+        val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+        val hasDirtyBookings = currentList.any {
+            (it.pendingSync || !it.syncedToSheet) && (it.totalAmount > 0.0 || it.depositAmount > 0.0)
+        }
+        val minInterval = if (hasDirtyBookings) 15_000L else 180_000L
+        if (now - lastResumeFlushAtMillis >= minInterval) {
+            lastResumeFlushAtMillis = now
+            refreshFromGoogleSheets(manualTrigger = false)
+        }
+    }
+
+    private suspend fun autoCloseLinkedFollowUps(
+        bookingIds: List<String>,
+        triggerStatus: BookingStatus? = null,
+        balanceCleared: Boolean = false
+    ) {
+        if (bookingIds.isEmpty()) return
+        val idSet = bookingIds.toSet()
+        val tasks = (followUpsState.value as? UiState.Success)?.data.orEmpty()
+        val toClose = tasks.filter { task ->
+            if (task.done || task.bookingId !in idSet || task.id.isBlank()) return@filter false
+            val stage = task.stageEnum()
+            when {
+                triggerStatus == BookingStatus.CANCELLED -> true
+                triggerStatus == BookingStatus.COMPLETED &&
+                    (stage == FollowUpStage.PRE_BOOKING || stage == FollowUpStage.BEFORE_EVENT) -> true
+                balanceCleared && stage == FollowUpStage.DEPOSIT_REMINDER -> true
+                else -> false
+            }
+        }.map { it.id }
+        if (toClose.isNotEmpty()) {
+            repository.markFollowUpTasksDone(toClose)
+        }
+    }
+
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
     }
@@ -364,23 +427,37 @@ class StudioViewModel(
 
     fun generateReceiptNumber(): String {
         val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-        val maxLocalNumeric = currentBookings
+        val existingSet = currentBookings
             .mapNotNull { StudioDigits.normalizeToLatin(it.receiptNumber).trim().toLongOrNull() }
-            .maxOrNull()
+            .toSet()
+        val deletedSet = studioProfile.value.deletedReceiptNumbers
+            .mapNotNull { StudioDigits.normalizeToLatin(it).trim().toLongOrNull() }
+            .toSet()
+        val maxLocalNumeric = existingSet.maxOrNull()
         val sheetNext = _nextReceiptIdFromSheet.value
-        return when {
+        val candidateStr = when {
             sheetNext != null -> maxOf(sheetNext, (maxLocalNumeric ?: 0L) + 1L).toString()
             maxLocalNumeric != null -> (maxLocalNumeric + 1L).toString()
             else -> repository.generateReceiptNumber()
         }
+        var candidateNum = StudioDigits.normalizeToLatin(candidateStr).trim().toLongOrNull()
+        if (candidateNum != null) {
+            while (candidateNum in deletedSet || candidateNum in existingSet) {
+                candidateNum++
+            }
+            return candidateNum.toString()
+        }
+        return candidateStr
     }
 
     fun computeKpis(
         bookings: List<Booking>,
         tasks: List<FollowUpTask>,
-        expenses: List<StudioExpense> = emptyList()
+        expenses: List<StudioExpense> = emptyList(),
+        nowMillis: Long = System.currentTimeMillis()
     ): StudioKpis {
-        val now = System.currentTimeMillis()
+        val now = nowMillis
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(now)
         val nowCal = Calendar.getInstance().apply { timeInMillis = now }
         val currentYear = nowCal.get(Calendar.YEAR)
         val currentMonth = nowCal.get(Calendar.MONTH)
@@ -394,7 +471,7 @@ class StudioViewModel(
         val totalExp = expenses.sumOf { it.amount.coerceAtLeast(0.0) }
         val realNet = totalNet - totalExp
         val upcoming = active.count {
-            it.statusEnum().isEditable && it.sessionDateMillis >= now - 3_600_000L
+            it.statusEnum().isEditable && it.sessionDateMillis >= todayStart
         }
         val monthlyCount = active.count { b ->
             if (b.sessionDateMillis <= 0L) return@count false
@@ -403,8 +480,6 @@ class StudioViewModel(
         }
         val openTasks = tasks.count { !it.done }
         val overdueTasks = tasks.count { it.isOverdue(now) }
-        val pendingDeliveries = ExpenseAndTeamAnalytics.findPendingDeliveries(bookings, now)
-        val urgentDeliveries = pendingDeliveries.count { it.isOverdue || it.isDueWithin3Days }
         val pendingSyncCount = bookings.count { it.pendingSync }
         return StudioKpis(
             totalRevenue = totalRev,
@@ -418,8 +493,8 @@ class StudioViewModel(
             totalActiveBookings = active.size,
             pendingFollowUps = openTasks,
             overdueFollowUps = overdueTasks,
-            pendingDeliveriesCount = pendingDeliveries.size,
-            urgentDeliveriesCount = urgentDeliveries,
+            pendingDeliveriesCount = 0,
+            urgentDeliveriesCount = 0,
             pendingSheetsSyncCount = pendingSyncCount
         )
     }
@@ -532,7 +607,9 @@ class StudioViewModel(
                 _isRefreshingFromSheet.value = true
                 try {
                     val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                    val toPush = currentList.filter { it.pendingSync || !it.syncedToSheet }
+                    val toPush = currentList.filter {
+                        (it.pendingSync || !it.syncedToSheet) && (it.totalAmount > 0.0 || it.depositAmount > 0.0)
+                    }
                     var pushedOk = 0
                     var pushError: String? = null
                     for (booking in toPush) {
@@ -719,6 +796,9 @@ class StudioViewModel(
                     val currentNext = _nextReceiptIdFromSheet.value ?: 0L
                     _nextReceiptIdFromSheet.value = maxOf(currentNext, usedId + 1L)
                 }
+                if (booking.receiptNumber.isNotBlank()) {
+                    repository.removeDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
+                }
                 val savedWithId = pendingBooking.copy(id = newId)
                 val syncRes = syncBookingToSheetIfConfigured(savedWithId)
                 val msg = when {
@@ -765,6 +845,11 @@ class StudioViewModel(
                         manuallyReopenedBookingIds.remove(pendingBooking.id)
                         autoCompleteProcessedIds.remove(pendingBooking.id)
                     }
+                    autoCloseLinkedFollowUps(
+                        bookingIds = listOf(pendingBooking.id),
+                        triggerStatus = pendingBooking.statusEnum().takeIf { !it.isEditable },
+                        balanceCleared = pendingBooking.remainingAmount() <= 0.0 && pendingBooking.totalAmount > 0.0
+                    )
                 }
                 val syncRes = syncBookingToSheetIfConfigured(pendingBooking)
                 val msg = when {
@@ -841,6 +926,13 @@ class StudioViewModel(
                     pendingSync = true,
                     syncedToSheet = false
                 )
+                if (booking.id.isNotBlank() && updated.remainingAmount() <= 0.0) {
+                    autoCloseLinkedFollowUps(
+                        bookingIds = listOf(booking.id),
+                        triggerStatus = null,
+                        balanceCleared = true
+                    )
+                }
                 syncBookingToSheetIfConfigured(updated, notifyError = false)
                 emitMessage("تم تسجيل الدفعة وتحديث الإيصال ✓")
             }.onFailure { err ->
@@ -952,10 +1044,18 @@ class StudioViewModel(
             }
         }
         viewModelScope.launch {
-            val result = repository.updateBookingStatus(booking.id, newStatus)
+            val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
+            val result = repository.updateBookingStatus(booking.id, newStatus, markPendingSync = hasSheets)
             result.onSuccess {
+                if (booking.id.isNotBlank() && !newStatus.isEditable) {
+                    autoCloseLinkedFollowUps(
+                        bookingIds = listOf(booking.id),
+                        triggerStatus = newStatus,
+                        balanceCleared = false
+                    )
+                }
                 syncBookingToSheetIfConfigured(
-                    booking.copy(status = newStatus.name, pendingSync = true, syncedToSheet = false),
+                    booking.copy(status = newStatus.name, pendingSync = hasSheets, syncedToSheet = !hasSheets),
                     notifyError = false
                 )
                 val canUndo = newStatus.isEditable || (previousStatus == BookingStatus.COMPLETED && newStatus == BookingStatus.IN_PROGRESS)
@@ -969,7 +1069,7 @@ class StudioViewModel(
                                     if (booking.id.isNotBlank() && !previousStatus.isEditable) {
                                         manuallyReopenedBookingIds.remove(booking.id)
                                     }
-                                    repository.updateBookingStatus(booking.id, previousStatus)
+                                    repository.updateBookingStatus(booking.id, previousStatus, markPendingSync = hasSheets)
                                     syncBookingToSheetIfConfigured(
                                         booking.copy(status = previousStatus.name),
                                         notifyError = false
@@ -1017,6 +1117,9 @@ class StudioViewModel(
                 .map { it.id }
             val result = repository.deleteBooking(booking.id, linkedTasks)
             result.onSuccess {
+                appContext?.let { ctx ->
+                    SessionReminderScheduler.cancelReminder(ctx, booking.id)
+                }
                 if (booking.receiptNumber.isNotBlank()) {
                     repository.recordDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
                 }

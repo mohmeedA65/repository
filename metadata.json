@@ -1,6 +1,1 @@
-{
-  "name": "استوديو فاروق",
-  "description": "تطبيق احترافي لإدارة حجوزات التصوير، إصدار ومشاركة إيصالات الحجز، متابعة العملاء والمدفوعات، وإرسال تنبيهات تلقائية عند اقتراب موعد السيشن.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
+{"name":"استوديو فاروق","description":"تطبيق احترافي لإدارة حجوزات التصوير، إصدار ومشاركة إيصالات الحجز، متابعة العملاء والمدفوعات، وإرسال تنبيهات تلقائية عند اقتراب موعد السيشن.","requestFramePermissions":[],"majorCapabilities":["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]}

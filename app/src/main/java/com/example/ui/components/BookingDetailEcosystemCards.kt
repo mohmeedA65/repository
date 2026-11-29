@@ -373,8 +373,9 @@ fun WhatsAppTemplatesSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val templates = remember(booking, profile) {
-        WhatsAppTemplates.buildForBooking(booking, profile)
+        WhatsAppTemplates.buildSmartOrderedForBooking(booking, profile)
     }
+    val recommendedId = templates.firstOrNull()?.id
     val emerald = semanticEmeraldColor()
 
     ModalBottomSheet(
@@ -407,10 +408,11 @@ fun WhatsAppTemplatesSheet(
             )
 
             templates.forEach { item ->
+                val isRecommended = item.id == recommendedId
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    color = if (isRecommended) emerald.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, if (isRecommended) emerald.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
@@ -423,12 +425,31 @@ fun WhatsAppTemplatesSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isRecommended) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = emerald.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "مقترح الآن ✨",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = emerald,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = item.subtitle,
                                 style = MaterialTheme.typography.bodySmall,

@@ -4,11 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,11 +23,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -38,7 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,15 +59,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
+import com.example.data.BookingConflictDetector
+import com.example.data.BookingStatus
 import com.example.data.CalendarDayCell
 import com.example.data.MonthCalendarData
 import com.example.data.MonthOverviewTile
+import com.example.data.StudioProfile
+import com.example.data.WhatsAppTemplates
 import com.example.data.YearCalendarSummary
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.LocalStudioTheme
 
 enum class CalendarZoomMode(val arabicLabel: String) {
     MONTHLY("شهري"),
@@ -69,6 +86,10 @@ fun BookingCalendarSection(
     displayedMonthZeroBased: Int,
     selectedDayOfMonth: Int,
     zoomMode: CalendarZoomMode,
+    clockMillis: Long = System.currentTimeMillis(),
+    profile: StudioProfile = StudioProfile(),
+    confirmedOnly: Boolean = false,
+    onToggleConfirmedOnly: (() -> Unit)? = null,
     onZoomModeChange: (CalendarZoomMode) -> Unit,
     onMonthChange: (year: Int, monthZeroBased: Int) -> Unit,
     onDaySelect: (dayOfMonth: Int) -> Unit,
@@ -77,28 +98,22 @@ fun BookingCalendarSection(
     onCreateBookingForDate: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val todayMillis = remember { System.currentTimeMillis() }
-    val monthData = remember(bookings, displayedYear, displayedMonthZeroBased) {
-        BookingCalendarLogic.buildMonthGrid(
-            year = displayedYear,
-            monthZeroBased = displayedMonthZeroBased,
-            bookings = bookings,
-            todayMillis = todayMillis
-        )
+    val calendarBookings = remember(bookings, confirmedOnly) {
+        if (confirmedOnly) bookings.filter { it.statusEnum() == BookingStatus.CONFIRMED } else bookings
     }
-    val yearSummary = remember(bookings, displayedYear) {
-        BookingCalendarLogic.buildYearlySummary(displayedYear, bookings)
-    }
+    val todayStart = remember(clockMillis) { BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Calendar Navigation & Zoom Toolbar
+        // Calendar Navigation, Zoom & Filter Toolbar
         CalendarToolbar(
             displayedYear = displayedYear,
             displayedMonthZeroBased = displayedMonthZeroBased,
             zoomMode = zoomMode,
+            confirmedOnly = confirmedOnly,
+            onToggleConfirmedOnly = onToggleConfirmedOnly,
             onZoomModeChange = onZoomModeChange,
             onPrev = {
                 if (zoomMode == CalendarZoomMode.MONTHLY) {
@@ -126,6 +141,15 @@ fun BookingCalendarSection(
         )
 
         if (zoomMode == CalendarZoomMode.MONTHLY) {
+            val monthData = remember(calendarBookings, displayedYear, displayedMonthZeroBased, todayStart) {
+                BookingCalendarLogic.buildMonthGrid(
+                    year = displayedYear,
+                    monthZeroBased = displayedMonthZeroBased,
+                    bookings = calendarBookings,
+                    todayMillis = todayStart
+                )
+            }
+
             // Month KPIs Strip
             MonthKpisStrip(
                 monthData = monthData,
@@ -139,15 +163,21 @@ fun BookingCalendarSection(
                 onDaySelect = onDaySelect
             )
 
-            // Selected Day Details Panel
+            // Professional Selected Day Details Timeline
             val selectedCell = monthData.days.getOrNull(selectedDayOfMonth - 1) ?: monthData.days.first()
             SelectedDayDetailsCard(
                 dayCell = selectedCell,
                 currency = currency,
+                profile = profile,
+                confirmedOnly = confirmedOnly,
                 onBookingClick = onBookingClick,
                 onCreateBookingForDate = onCreateBookingForDate
             )
         } else {
+            val yearSummary = remember(calendarBookings, displayedYear) {
+                BookingCalendarLogic.buildYearlySummary(displayedYear, calendarBookings)
+            }
+
             // Yearly Summary + 12-Month Grid
             YearlyOverviewSection(
                 summary = yearSummary,
@@ -167,11 +197,14 @@ private fun CalendarToolbar(
     displayedYear: Int,
     displayedMonthZeroBased: Int,
     zoomMode: CalendarZoomMode,
+    confirmedOnly: Boolean,
+    onToggleConfirmedOnly: (() -> Unit)?,
     onZoomModeChange: (CalendarZoomMode) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onJumpToToday: () -> Unit
 ) {
+    val studioTheme = LocalStudioTheme.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -239,7 +272,7 @@ private fun CalendarToolbar(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Monthly / Yearly toggle
@@ -259,7 +292,7 @@ private fun CalendarToolbar(
                                     .weight(1f)
                                     .heightIn(min = 38.dp)
                                     .clip(RoundedCornerShape(9.dp))
-                                    .background(if (selected) StudioGold else Color.Transparent)
+                                    .background(if (selected) studioTheme.accent else Color.Transparent)
                                     .clickable { onZoomModeChange(mode) }
                                     .testTag("calendar_zoom_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
@@ -268,19 +301,52 @@ private fun CalendarToolbar(
                                     text = mode.arabicLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) StudioObsidian else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                if (onToggleConfirmedOnly != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (confirmedOnly) studioTheme.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.dp,
+                            if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onToggleConfirmedOnly)
+                            .testTag("calendar_confirmed_only_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = "المؤكدة فقط",
+                                tint = if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "المؤكدة",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (confirmedOnly) FontWeight.Bold else FontWeight.Medium,
+                                color = if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = StudioGold.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.45f)),
+                    color = studioTheme.accent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(12.dp))
@@ -288,15 +354,15 @@ private fun CalendarToolbar(
                         .testTag("calendar_today_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Today,
                             contentDescription = "اليوم",
-                            tint = StudioGold,
-                            modifier = Modifier.size(16.dp)
+                            tint = studioTheme.accent,
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "اليوم",
@@ -319,6 +385,7 @@ private fun MonthKpisStrip(
     val kpis = monthData.kpis
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
+    val accent = LocalStudioTheme.current.accent
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -328,7 +395,7 @@ private fun MonthKpisStrip(
             label = "حجوزات الشهر",
             value = "${kpis.activeBookingsCount}",
             sublabel = "${kpis.uniqueBookedDays}/${kpis.totalDaysInMonth} يوم محجوز",
-            accent = StudioGold,
+            accent = accent,
             modifier = Modifier.weight(1f)
         )
         CalendarKpiTile(
@@ -402,6 +469,7 @@ private fun MonthlyGridCard(
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
     val crimson = semanticCrimsonColor()
+    val studioTheme = LocalStudioTheme.current
 
     // Build flat list of nullable cells (leading blanks + days + trailing blanks to complete rows of 7)
     val paddedCells: List<CalendarDayCell?> = remember(monthData) {
@@ -425,12 +493,13 @@ private fun MonthlyGridCard(
         ) {
             // Weekday headers (RTL Saturday -> Friday)
             Row(modifier = Modifier.fillMaxWidth()) {
-                BookingCalendarLogic.ARABIC_WEEKDAYS_SAT_FIRST.forEach { dayName ->
+                BookingCalendarLogic.ARABIC_WEEKDAYS_SAT_FIRST.forEachIndexed { idx, dayName ->
+                    val isWeekend = idx == 0 || idx == 6
                     Text(
                         text = dayName,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isWeekend) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
@@ -444,35 +513,37 @@ private fun MonthlyGridCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    week.forEach { cell ->
+                    week.forEachIndexed { colIdx, cell ->
                         if (cell == null) {
-                            Spacer(modifier = Modifier.weight(1f).height(48.dp))
+                            Spacer(modifier = Modifier.weight(1f).height(50.dp))
                         } else {
                             val isSelected = cell.dayOfMonth == selectedDayOfMonth
                             val hasActive = cell.activeBookingsCount > 0
+                            val isWeekendCol = colIdx == 0 || colIdx == 6
                             val bgColor = when {
-                                isSelected -> StudioGold
+                                isSelected -> studioTheme.accent
                                 cell.hasConflict -> crimson.copy(alpha = 0.14f)
-                                hasActive -> StudioGold.copy(alpha = 0.14f)
+                                hasActive -> studioTheme.accent.copy(alpha = 0.14f)
+                                isWeekendCol -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 else -> Color.Transparent
                             }
                             val borderColor = when {
-                                isSelected -> StudioGold
-                                cell.isToday -> StudioGold
+                                isSelected -> studioTheme.accent
+                                cell.isToday -> studioTheme.accent
                                 cell.hasConflict -> crimson.copy(alpha = 0.55f)
-                                hasActive -> StudioGold.copy(alpha = 0.35f)
+                                hasActive -> studioTheme.accent.copy(alpha = 0.38f)
                                 else -> Color.Transparent
                             }
                             val textColor = when {
-                                isSelected -> StudioObsidian
-                                cell.isToday -> StudioGold
+                                isSelected -> studioTheme.onAccent
+                                cell.isToday -> studioTheme.accent
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
 
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(50.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(bgColor)
                                     .then(
@@ -490,6 +561,25 @@ private fun MonthlyGridCard(
                                     .testTag("calendar_day_${cell.dayOfMonth}"),
                                 contentAlignment = Alignment.Center
                             ) {
+                                if (cell.activeBookingsCount > 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(3.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (isSelected) studioTheme.onAccent.copy(alpha = 0.18f) else studioTheme.accent.copy(alpha = 0.2f))
+                                            .padding(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = "${cell.activeBookingsCount}",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 8.sp,
+                                            lineHeight = 10.sp,
+                                            color = if (isSelected) studioTheme.onAccent else studioTheme.accent
+                                        )
+                                    }
+                                }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
@@ -512,7 +602,7 @@ private fun MonthlyGridCard(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (isSelected) StudioObsidian else crimson)
+                                                        .background(if (isSelected) studioTheme.onAccent else crimson)
                                                 )
                                             }
                                             if (cell.hasConfirmed) {
@@ -520,7 +610,7 @@ private fun MonthlyGridCard(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (isSelected) StudioObsidian else emerald)
+                                                        .background(if (isSelected) studioTheme.onAccent else emerald)
                                                 )
                                             }
                                             if (cell.hasPending) {
@@ -528,7 +618,7 @@ private fun MonthlyGridCard(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (isSelected) StudioObsidian else amber)
+                                                        .background(if (isSelected) studioTheme.onAccent else amber)
                                                 )
                                             }
                                             if (cell.hasCompleted) {
@@ -536,17 +626,7 @@ private fun MonthlyGridCard(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (isSelected) StudioObsidian else indigo)
-                                                )
-                                            }
-                                            if (cell.activeBookingsCount > 1) {
-                                                Text(
-                                                    text = "×${cell.activeBookingsCount}",
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 9.sp,
-                                                    lineHeight = 10.sp,
-                                                    color = if (isSelected) StudioObsidian else StudioGold
+                                                        .background(if (isSelected) studioTheme.onAccent else indigo)
                                                 )
                                             }
                                         }
@@ -593,59 +673,139 @@ private fun LegendDot(label: String, color: Color) {
 private fun SelectedDayDetailsCard(
     dayCell: CalendarDayCell,
     currency: String,
+    profile: StudioProfile,
+    confirmedOnly: Boolean,
     onBookingClick: (String) -> Unit,
     onCreateBookingForDate: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val crimson = semanticCrimsonColor()
+    val emerald = semanticEmeraldColor()
+    val studioTheme = LocalStudioTheme.current
     val formattedDate = remember(dayCell.startOfDayMillis) {
         ReceiptGenerator.formatSessionDate(dayCell.startOfDayMillis)
+    }
+    val visibleBookings = remember(dayCell.bookings, dayCell.activeBookingsCount) {
+        if (dayCell.activeBookingsCount > 0) {
+            dayCell.bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+        } else {
+            dayCell.bookings
+        }
+    }
+    val dayRevenue = remember(visibleBookings) {
+        visibleBookings.filter { it.statusEnum() != BookingStatus.CANCELLED }.sumOf { it.totalAmount }
     }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Editorial Day Agenda Header
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (dayCell.isToday) "اليوم · $formattedDate" else formattedDate,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (dayCell.bookings.isEmpty()) {
-                            "يوم متاح بالكامل — لا توجد جلسات مسجلة"
-                        } else {
-                            "${dayCell.activeBookingsCount} حجز نشط في هذا اليوم"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Button(
-                    onClick = { onCreateBookingForDate(dayCell.startOfDayMillis) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = StudioGold,
-                        contentColor = StudioObsidian
-                    ),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("calendar_add_booking_day_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("حجز في هذا اليوم", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    // Editorial Date Number Badge
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
+                            .border(1.dp, studioTheme.accent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "${dayCell.dayOfMonth}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 19.sp,
+                                lineHeight = 20.sp,
+                                color = studioTheme.accent
+                            )
+                            Text(
+                                text = BookingCalendarLogic.arabicMonthName(dayCell.monthZeroBased),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = if (dayCell.isToday) "جدول اليوم • $formattedDate" else formattedDate,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val statusLabel = when {
+                                visibleBookings.isEmpty() && confirmedOnly -> "لا توجد حجوزات مؤكدة"
+                                dayCell.activeBookingsCount == 0 -> "متاح بالكامل"
+                                dayCell.activeBookingsCount == 1 -> "جلسة واحدة"
+                                else -> "${dayCell.activeBookingsCount} جلسات"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (dayCell.activeBookingsCount > 0) {
+                                    studioTheme.accent.copy(alpha = 0.16f)
+                                } else {
+                                    emerald.copy(alpha = 0.14f)
+                                }
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dayCell.activeBookingsCount > 0) studioTheme.accent else emerald,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (dayRevenue > 0.0) {
+                                Text(
+                                    text = ReceiptGenerator.formatMoney(dayRevenue, currency),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = emerald
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { onCreateBookingForDate(dayCell.startOfDayMillis) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 42.dp).testTag("calendar_add_booking_day_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("حجز", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
@@ -672,10 +832,52 @@ private fun SelectedDayDetailsCard(
                 }
             }
 
-            if (dayCell.bookings.isEmpty()) {
+            if (dayCell.activeBookingsCount > 0) {
+                val freeSlots = remember(dayCell.startOfDayMillis, dayCell.bookings) {
+                    BookingConflictDetector.suggestAvailableSlotsOnDay(
+                        dayMillis = dayCell.startOfDayMillis,
+                        existingBookings = dayCell.bookings,
+                        maxSuggestions = 4
+                    )
+                }
+                if (freeSlots.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "أوقات متاحة للحجز في هذا اليوم (اضغط لاختيار الموعد):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            freeSlots.forEach { slotMillis ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = studioTheme.accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
+                                    modifier = Modifier.clickable { onCreateBookingForDate(slotMillis) }
+                                ) {
+                                    Text(
+                                        text = ReceiptGenerator.formatSessionTime(slotMillis),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = studioTheme.accent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (visibleBookings.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -686,23 +888,293 @@ private fun SelectedDayDetailsCard(
                         Icon(
                             imageVector = Icons.Outlined.EventAvailable,
                             contentDescription = null,
-                            tint = StudioGold,
+                            tint = studioTheme.accent,
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
-                            text = "لا توجد جلسات مجدولة لهذا اليوم. اضغط «حجز في هذا اليوم» لحجز الموعد مباشرة.",
+                            text = if (confirmedOnly) {
+                                "لا توجد حجوزات مؤكدة في هذا اليوم. يمكنك إلغاء فلتر المؤكدة أو إضافة حجز جديد."
+                            } else {
+                                "لا توجد جلسات مجدولة لهذا اليوم. اضغط «+ حجز» لحجز الموعد مباشرة."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             } else {
-                dayCell.bookings.forEach { booking ->
-                    BookingListCard(
-                        booking = booking,
-                        currency = currency,
-                        onClick = { onBookingClick(booking.id) },
-                        modifier = Modifier.testTag("calendar_day_booking_${booking.id}")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    visibleBookings.forEachIndexed { idx, booking ->
+                        CalendarAgendaBookingCard(
+                            booking = booking,
+                            currency = currency,
+                            isLastItem = idx == visibleBookings.lastIndex,
+                            onClick = { onBookingClick(booking.id) },
+                            onWhatsApp = {
+                                val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile)
+                                ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
+                            },
+                            onCall = { ReceiptGenerator.dialClient(context, booking.clientPhone) },
+                            modifier = Modifier.testTag("calendar_day_booking_${booking.id}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarAgendaBookingCard(
+    booking: Booking,
+    currency: String,
+    isLastItem: Boolean,
+    onClick: () -> Unit,
+    onWhatsApp: () -> Unit,
+    onCall: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val studioTheme = LocalStudioTheme.current
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val indigo = semanticIndigoColor()
+    val crimson = semanticCrimsonColor()
+    val status = booking.statusEnum()
+    val remaining = booking.remainingAmount()
+
+    val nodeColor = when (status) {
+        BookingStatus.CONFIRMED -> studioTheme.accent
+        BookingStatus.IN_PROGRESS -> indigo
+        BookingStatus.PENDING -> amber
+        BookingStatus.COMPLETED -> emerald
+        BookingStatus.CANCELLED -> crimson
+    }
+    val timeLabel = remember(booking.sessionDateMillis, booking.hasExplicitTime) {
+        if (booking.hasExplicitTime && booking.sessionDateMillis > 0L) {
+            ReceiptGenerator.formatSessionTime(booking.sessionDateMillis)
+                .replace("AM", "ص")
+                .replace("PM", "م")
+        } else {
+            "اليوم"
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Right RTL Timeline Column (Time label + Glowing node + Vertical connector)
+        Column(
+            modifier = Modifier
+                .width(52.dp)
+                .fillMaxHeight()
+                .padding(top = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = timeLabel,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                color = nodeColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(nodeColor)
+                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+            )
+            if (!isLastItem) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .weight(1f)
+                        .padding(top = 4.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                )
+            }
+        }
+
+        // Pro Agenda Card
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(13.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Header: Client Name + Serial + Status
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = booking.clientName.ifBlank { "عميل" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Text(
+                            text = "#${booking.receiptNumber}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = studioTheme.accent
+                        )
+                    }
+                    BookingStatusBadge(status = status)
+                }
+
+                // Package + Location + Photographer metadata
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = buildString {
+                            append(booking.packageName.ifBlank { booking.occasionType.ifBlank { "جلسة تصوير" } })
+                            if (booking.occasionType.isNotBlank() && !booking.packageName.contains(booking.occasionType)) {
+                                append(" • ${booking.occasionType}")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (booking.location.isNotBlank() || booking.photographerName.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (booking.location.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.LocationOn,
+                                        contentDescription = null,
+                                        tint = studioTheme.accent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = booking.location,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (booking.photographerName.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CameraAlt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = booking.photographerName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Financial Progress Strip
+                if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED) {
+                    LinearProgressIndicator(
+                        progress = { booking.paymentProgress() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = if (remaining <= 0.0) emerald else studioTheme.accent,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "المدفوع: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (remaining <= 0.0) {
+                                "مدفوع بالكامل ✓"
+                            } else {
+                                "المتبقي: ${ReceiptGenerator.formatMoney(remaining, currency)}"
+                            },
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = if (remaining <= 0.0) emerald else amber
+                        )
+                    }
+                }
+
+                // 1-Tap Agenda Actions Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QuickActionPill(
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        label = "واتساب",
+                        tint = emerald,
+                        onClick = onWhatsApp,
+                        tag = "calendar_whatsapp_${booking.id}"
+                    )
+                    if (booking.clientPhone.isNotBlank()) {
+                        QuickActionPill(
+                            icon = Icons.Filled.Call,
+                            label = "اتصال",
+                            tint = MaterialTheme.colorScheme.primary,
+                            onClick = onCall,
+                            tag = "calendar_call_${booking.id}"
+                        )
+                    }
+                    QuickActionPill(
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        label = "الإيصال",
+                        tint = studioTheme.accent,
+                        onClick = onClick,
+                        tag = "calendar_receipt_${booking.id}"
                     )
                 }
             }
@@ -719,6 +1191,7 @@ private fun YearlyOverviewSection(
 ) {
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
+    val studioTheme = LocalStudioTheme.current
     val rows = remember(summary.months) { summary.months.chunked(3) }
 
     Column(
@@ -729,11 +1202,14 @@ private fun YearlyOverviewSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            color = StudioObsidian,
-            border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.45f))
+            color = studioTheme.heroStart,
+            border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -745,7 +1221,7 @@ private fun YearlyOverviewSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = StudioGold, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                         Text(
                             text = "ملخص سنة ${summary.year}",
                             style = MaterialTheme.typography.titleMedium,
@@ -755,14 +1231,14 @@ private fun YearlyOverviewSection(
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = StudioGold.copy(alpha = 0.18f)
+                        color = studioTheme.accent.copy(alpha = 0.18f)
                     ) {
                         Text(
                             text = "${summary.totalUniqueBookedDays}/${summary.totalDaysInYear} يوم",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = StudioGold,
+                            color = studioTheme.accent,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -773,7 +1249,7 @@ private fun YearlyOverviewSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     YearHeroMetric("الحجوزات", "${summary.totalBookings}", Color.White, Modifier.weight(1f))
-                    YearHeroMetric("الإيرادات", BookingCalendarLogic.formatCompactAmount(summary.totalRevenue) + " $currency", StudioGold, Modifier.weight(1.2f))
+                    YearHeroMetric("الإيرادات", BookingCalendarLogic.formatCompactAmount(summary.totalRevenue) + " $currency", studioTheme.accent, Modifier.weight(1.2f))
                     YearHeroMetric("المتبقي", BookingCalendarLogic.formatCompactAmount(summary.totalRemaining) + " $currency", if (summary.totalRemaining > 0.0) amber else emerald, Modifier.weight(1.2f))
                 }
             }
@@ -830,6 +1306,7 @@ private fun YearlyMonthTileCard(
 ) {
     val amber = semanticAmberColor()
     val emerald = semanticEmeraldColor()
+    val accent = LocalStudioTheme.current.accent
     val occupancy = (tile.uniqueBookedDays.toFloat() / tile.totalDaysInMonth.coerceAtLeast(1)).coerceIn(0f, 1f)
 
     Surface(
@@ -846,7 +1323,7 @@ private fun YearlyMonthTileCard(
         },
         border = BorderStroke(
             width = if (isHighlighted) 1.5.dp else 1.dp,
-            color = if (isHighlighted) StudioGold else MaterialTheme.colorScheme.outline
+            color = if (isHighlighted) accent else MaterialTheme.colorScheme.outline
         )
     ) {
         Column(
@@ -878,7 +1355,7 @@ private fun YearlyMonthTileCard(
             Text(
                 text = if (tile.activeBookingsCount > 0) "${tile.activeBookingsCount} حجز" else "لا حجوزات",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (tile.activeBookingsCount > 0) StudioGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (tile.activeBookingsCount > 0) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (tile.activeBookingsCount > 0) FontWeight.Bold else FontWeight.Normal
             )
 
@@ -909,7 +1386,7 @@ private fun YearlyMonthTileCard(
 
             LinearProgressIndicator(
                 progress = { occupancy },
-                color = if (tile.activeBookingsCount > 0) StudioGold else MaterialTheme.colorScheme.outline,
+                color = if (tile.activeBookingsCount > 0) accent else MaterialTheme.colorScheme.outline,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()

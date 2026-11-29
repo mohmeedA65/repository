@@ -81,6 +81,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingConflictDetector
 import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
@@ -107,6 +108,7 @@ import com.example.ui.theme.StudioGold
 import com.example.ui.theme.StudioObsidian
 import java.util.Calendar
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 private val OCCASION_PRESETS = listOf("زفاف", "خطوبة", "كتب كتاب", "تخرج", "بورتريه", "منتجات")
 
@@ -145,8 +147,10 @@ fun BookingEditorScreen(
                 }
                 prefillDateMillis != null && prefillDateMillis > 0L -> {
                     timeInMillis = prefillDateMillis
-                    set(Calendar.HOUR_OF_DAY, 16)
-                    set(Calendar.MINUTE, 0)
+                    if (get(Calendar.HOUR_OF_DAY) == 0 && get(Calendar.MINUTE) == 0) {
+                        set(Calendar.HOUR_OF_DAY, 16)
+                        set(Calendar.MINUTE, 0)
+                    }
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
                 }
@@ -180,6 +184,9 @@ fun BookingEditorScreen(
     var location by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.location ?: "") }
     var deliveryDate by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.deliveryDate ?: "") }
     var selectedPackageDeliveryDays by rememberSaveable(editorKey) { mutableIntStateOf(0) }
+    var selectedPackageDurationHours by rememberSaveable(editorKey) { mutableStateOf(2.0) }
+    var lastPresetPrintCost by rememberSaveable(editorKey) { mutableStateOf("") }
+    var lastPresetNotes by rememberSaveable(editorKey) { mutableStateOf("") }
 
     var extrasRaw by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.extrasSummary ?: "")
@@ -227,6 +234,7 @@ fun BookingEditorScreen(
     var selectedDateMillis by rememberSaveable(editorKey) { mutableLongStateOf(defaultCal.timeInMillis) }
     var selectedHour by rememberSaveable(editorKey) { mutableIntStateOf(defaultCal.get(Calendar.HOUR_OF_DAY)) }
     var selectedMinute by rememberSaveable(editorKey) { mutableIntStateOf(defaultCal.get(Calendar.MINUTE)) }
+    var hasExplicitTime by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.hasExplicitTime ?: true) }
 
     var showAdvancedOptions by rememberSaveable(editorKey) {
         mutableStateOf(
@@ -258,13 +266,40 @@ fun BookingEditorScreen(
         }.timeInMillis
     }
 
-    val conflicts = remember(combinedSessionMillis, existingBookings, existingBooking?.id) {
+    val conflictWindowMillis = remember(selectedPackageDurationHours) {
+        (selectedPackageDurationHours.coerceAtLeast(1.0) * 3_600_000.0).toLong()
+    }
+    val conflicts = remember(combinedSessionMillis, hasExplicitTime, conflictWindowMillis, existingBookings, existingBooking?.id) {
         BookingConflictDetector.findConflicts(
             targetSessionMillis = combinedSessionMillis,
             existingBookings = existingBookings,
             excludeBookingId = existingBooking?.id.orEmpty(),
-            targetHasExplicitTime = true
+            targetHasExplicitTime = hasExplicitTime,
+            conflictWindowMillis = conflictWindowMillis
         )
+    }
+    val photographerConflicts = remember(combinedSessionMillis, photographerName, hasExplicitTime, conflictWindowMillis, existingBookings, existingBooking?.id) {
+        BookingConflictDetector.findPhotographerConflicts(
+            targetSessionMillis = combinedSessionMillis,
+            photographerName = photographerName,
+            existingBookings = existingBookings,
+            excludeBookingId = existingBooking?.id.orEmpty(),
+            targetHasExplicitTime = hasExplicitTime,
+            conflictWindowMillis = conflictWindowMillis
+        )
+    }
+    val suggestedFreeSlots = remember(combinedSessionMillis, conflicts, photographerConflicts, selectedPackageDurationHours, existingBookings, existingBooking?.id) {
+        if (conflicts.isEmpty() && photographerConflicts.isEmpty()) {
+            emptyList()
+        } else {
+            BookingConflictDetector.suggestAvailableSlotsOnDay(
+                dayMillis = combinedSessionMillis,
+                existingBookings = existingBookings,
+                excludeBookingId = existingBooking?.id.orEmpty(),
+                slotDurationHours = selectedPackageDurationHours.roundToInt().coerceIn(1, 8),
+                maxSuggestions = 4
+            )
+        }
     }
 
     val parsedBase = StudioDigits.parseNumberOrZero(baseAmountText)
@@ -320,7 +355,7 @@ fun BookingEditorScreen(
             occasionType = occasionType.trim(),
             packageName = packageName.trim(),
             sessionDateMillis = combinedSessionMillis,
-            hasExplicitTime = true,
+            hasExplicitTime = hasExplicitTime,
             deliveryDate = StudioDigits.normalizeToLatin(deliveryDate).trim(),
             location = location.trim(),
             totalAmount = finalFin.finalTotal,
@@ -426,33 +461,73 @@ fun BookingEditorScreen(
             )
         }
 
-        // Double-Booking Conflict Warning
-        if (conflicts.isNotEmpty()) {
-            val firstConflict = conflicts.first()
+        // Double-Booking & Photographer Conflict Warning + Smart Free Slots
+        if (conflicts.isNotEmpty() || photographerConflicts.isNotEmpty()) {
+            val firstConflict = conflicts.firstOrNull()
+            val firstPhotoConflict = photographerConflicts.firstOrNull()
             Surface(
                 modifier = Modifier.fillMaxWidth().testTag("booking_conflict_warning_banner"),
                 shape = RoundedCornerShape(16.dp),
                 color = crimson.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, crimson.copy(alpha = 0.55f))
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.WarningAmber, contentDescription = "تعارض موعد", tint = crimson, modifier = Modifier.size(22.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.WarningAmber, contentDescription = "تعارض موعد", tint = crimson, modifier = Modifier.size(22.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (firstConflict != null) "تنبيه: يوجد تعارض في الموعد المختار" else "تنبيه: جدول المصور مشغول في هذا الموعد",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = crimson
+                            )
+                            if (firstConflict != null) {
+                                Text(
+                                    text = "يوجد حجز آخر للعميل \"${firstConflict.clientName}\" الساعة ${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = crimson
+                                )
+                            }
+                            if (firstPhotoConflict != null) {
+                                val whenText = if (firstPhotoConflict.hasExplicitTime) {
+                                    "الساعة ${ReceiptGenerator.formatSessionTime(firstPhotoConflict.sessionDateMillis)}"
+                                } else {
+                                    "في نفس اليوم"
+                                }
+                                Text(
+                                    text = "المصور ${photographerName.trim()} مرتبط بحجز أ/ \"${firstPhotoConflict.clientName}\" ($whenText).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = crimson
+                                )
+                            }
+                        }
+                    }
+                    if (suggestedFreeSlots.isNotEmpty()) {
                         Text(
-                            text = "تنبيه: يوجد تعارض في الموعد المختار",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = crimson
+                            text = "أوقات متاحة مقترحة في نفس اليوم (اضغط للتطبيق):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "يوجد حجز آخر للعميل \"${firstConflict.clientName}\" الساعة ${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)}.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = crimson
-                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(suggestedFreeSlots) { slotMillis ->
+                                val slotCal = Calendar.getInstance().apply { timeInMillis = slotMillis }
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        selectedHour = slotCal.get(Calendar.HOUR_OF_DAY)
+                                        selectedMinute = slotCal.get(Calendar.MINUTE)
+                                        hasExplicitTime = true
+                                    },
+                                    label = { Text(ReceiptGenerator.formatSessionTime(slotMillis)) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -523,6 +598,25 @@ fun BookingEditorScreen(
                         }
                     }
                 }
+                val matchedExistingClient = remember(clientName, clientPhone, existingBookings) {
+                    ClientCrmAggregator.findMatchingClient(clientName, clientPhone, existingBookings)
+                }
+                if (matchedExistingClient != null && matchedExistingClient.bookingCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StudioGold.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "عميل عائد (${matchedExistingClient.bookingCount} حجوزات سابقة • إجمالي مدفوع ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioGold,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -550,19 +644,28 @@ fun BookingEditorScreen(
                                     if (pkg.price > 0.0) {
                                         baseAmountText = GoogleSheetsSyncClient.formatNumericString(pkg.price)
                                     }
-                                    if (pkg.defaultPrintCost > 0.0) {
-                                        printCostText = GoogleSheetsSyncClient.formatNumericString(pkg.defaultPrintCost)
+                                    val newPresetPrint = if (pkg.defaultPrintCost > 0.0) {
+                                        GoogleSheetsSyncClient.formatNumericString(pkg.defaultPrintCost)
+                                    } else {
+                                        ""
                                     }
+                                    if (printCostText.isBlank() || printCostText == lastPresetPrintCost) {
+                                        printCostText = newPresetPrint
+                                    }
+                                    lastPresetPrintCost = newPresetPrint
+
                                     selectedPackageDeliveryDays = pkg.deliveryDays
+                                    selectedPackageDurationHours = pkg.durationHours.takeIf { it > 0.0 } ?: 2.0
                                     if (pkg.deliveryDays > 0) {
                                         deliveryDate = ReceiptPricingCalculator.computeDeliveryDateIso(
                                             combinedSessionMillis,
                                             pkg.deliveryDays
                                         )
                                     }
-                                    if (notes.isBlank() && pkg.deliverables.isNotBlank()) {
+                                    if (notes.isBlank() || notes == lastPresetNotes) {
                                         notes = pkg.deliverables
                                     }
+                                    lastPresetNotes = pkg.deliverables
                                 }
                                 .testTag("preset_package_${pkg.id}")
                         ) {
@@ -618,7 +721,10 @@ fun BookingEditorScreen(
                 ) {
                     Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = ReceiptGenerator.formatSessionTime(combinedSessionMillis), maxLines = 1)
+                    Text(
+                        text = if (hasExplicitTime) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else "تحديد وقت",
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -631,6 +737,23 @@ fun BookingEditorScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("session_location_input")
             )
+            if (existingBookings.isNotEmpty()) {
+                val locationSuggestions = remember(existingBookings, location) {
+                    ExpenseAndTeamAnalytics.suggestLocations(existingBookings, location, limit = 5)
+                        .filterNot { it.equals(location.trim(), ignoreCase = true) }
+                }
+                if (locationSuggestions.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(locationSuggestions) { locSuggestion ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { location = locSuggestion },
+                                label = { Text(locSuggestion, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -980,6 +1103,23 @@ fun BookingEditorScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (existingBookings.isNotEmpty()) {
+                            val photoSuggestions = remember(existingBookings, photographerName) {
+                                ExpenseAndTeamAnalytics.suggestPhotographers(existingBookings, photographerName, limit = 5)
+                                    .filterNot { it.equals(photographerName.trim(), ignoreCase = true) }
+                            }
+                            if (photoSuggestions.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(photoSuggestions) { photo ->
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { photographerName = photo },
+                                            label = { Text(photo, maxLines = 1) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1080,7 +1220,7 @@ fun BookingEditorScreen(
                     clientName.isBlank() -> validationError = "يرجى إدخال اسم العميل"
                     packageName.isBlank() -> validationError = "يرجى إدخال اسم الباقة أو تفاصيل العرض"
                     bookingToSave.totalAmount <= 0.0 -> validationError = "يرجى إدخال السعر الإجمالي (أكبر من صفر)"
-                    conflicts.isNotEmpty() -> showConflictConfirmDialog = true
+                    conflicts.isNotEmpty() || photographerConflicts.isNotEmpty() -> showConflictConfirmDialog = true
                     else -> {
                         validationError = null
                         onSave(bookingToSave, autoCreateFollowUp)
@@ -1120,16 +1260,27 @@ fun BookingEditorScreen(
         Spacer(modifier = Modifier.height(36.dp))
     }
 
-    if (showConflictConfirmDialog && conflicts.isNotEmpty()) {
-        val conflict = conflicts.first()
+    if (showConflictConfirmDialog && (conflicts.isNotEmpty() || photographerConflicts.isNotEmpty())) {
+        val conflict = conflicts.firstOrNull()
+        val photoConflict = photographerConflicts.firstOrNull()
+        val dialogMessage = buildString {
+            if (conflict != null) {
+                append("يوجد حجز آخر في نفس التوقيت للعميل \"${conflict.clientName}\" الساعة ${ReceiptGenerator.formatSessionTime(conflict.sessionDateMillis)}. ")
+            }
+            if (photoConflict != null) {
+                val whenStr = if (photoConflict.hasExplicitTime) {
+                    "الساعة ${ReceiptGenerator.formatSessionTime(photoConflict.sessionDateMillis)}"
+                } else {
+                    "في نفس اليوم"
+                }
+                append("المصور ${photographerName.trim()} مرتبط بحجز أ/ \"${photoConflict.clientName}\" ($whenStr). ")
+            }
+            append("هل تريد الحفظ رغم التعارض أم تعديل الموعد؟")
+        }
         AlertDialog(
             onDismissRequest = { showConflictConfirmDialog = false },
-            title = { Text("تعارض في موعد الحجز") },
-            text = {
-                Text(
-                    "يوجد حجز آخر في نفس التوقيت للعميل \"${conflict.clientName}\" الساعة ${ReceiptGenerator.formatSessionTime(conflict.sessionDateMillis)}. هل تريد الحفظ رغم التعارض أم تعديل الموعد؟"
-                )
-            },
+            title = { Text(if (conflict != null) "تعارض في موعد الحجز" else "تنبيه تعارض جدول المصور") },
+            text = { Text(dialogMessage) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1168,10 +1319,17 @@ fun BookingEditorScreen(
                                 set(Calendar.MILLISECOND, 0)
                             }
                             selectedDateMillis = localCal.timeInMillis
+                            val existingDeliveryMillis = ExpenseAndTeamAnalytics.parseDeliveryDateMillis(deliveryDate)
+                            val sessionDayStart = BookingAutoLifecycleLogic.startOfTodayMillis(localCal.timeInMillis)
                             if (selectedPackageDeliveryDays > 0) {
                                 deliveryDate = ReceiptPricingCalculator.computeDeliveryDateIso(
                                     localCal.timeInMillis,
                                     selectedPackageDeliveryDays
+                                )
+                            } else if (existingDeliveryMillis != null && existingDeliveryMillis < sessionDayStart) {
+                                deliveryDate = ReceiptPricingCalculator.computeDeliveryDateIso(
+                                    localCal.timeInMillis,
+                                    7
                                 )
                             }
                         }
@@ -1198,6 +1356,7 @@ fun BookingEditorScreen(
                     onClick = {
                         selectedHour = timePickerState.hour
                         selectedMinute = timePickerState.minute
+                        hasExplicitTime = true
                         showTimePicker = false
                     }
                 ) { Text("تأكيد") }

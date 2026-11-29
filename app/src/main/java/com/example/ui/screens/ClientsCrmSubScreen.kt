@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
+import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
@@ -105,14 +106,17 @@ internal fun ClientsCrmSubScreen(
     }
 
     val filteredClients = remember(allClients, searchQuery) {
-        val clean = StudioDigits.normalizeToLatin(searchQuery).trim().lowercase()
-        if (clean.isEmpty()) {
+        val normQuery = StudioArabicSearch.normalize(searchQuery)
+        if (normQuery.isEmpty()) {
             allClients
         } else {
             allClients.filter { c ->
-                c.name.lowercase().contains(clean) ||
-                    StudioDigits.normalizeToLatin(c.phone).contains(clean) ||
-                    StudioDigits.normalizeToLatin(c.phone2).contains(clean)
+                StudioArabicSearch.containsAny(
+                    normQuery,
+                    c.name,
+                    StudioDigits.normalizeToLatin(c.phone),
+                    StudioDigits.normalizeToLatin(c.phone2)
+                )
             }
         }
     }

@@ -57,7 +57,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
+import com.example.data.BookingStatus
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.ui.BookingFilter
@@ -65,8 +67,7 @@ import com.example.ui.BookingListLogic
 import com.example.ui.components.BookingCalendarSection
 import com.example.ui.components.BookingListCard
 import com.example.ui.components.CalendarZoomMode
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 
 private enum class BookingsViewMode(val arabicLabel: String) {
@@ -81,6 +82,7 @@ fun BookingsClientsScreen(
     profile: StudioProfile,
     searchQuery: String,
     selectedFilter: BookingFilter,
+    clockMillis: Long = System.currentTimeMillis(),
     isRefreshing: Boolean = false,
     onRefreshFromSheet: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
@@ -91,7 +93,9 @@ fun BookingsClientsScreen(
     modifier: Modifier = Modifier
 ) {
     val currency = profile.currency.ifBlank { "ج.م" }
+    val studioTheme = LocalStudioTheme.current
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+    val confirmedCount = remember(bookings) { bookings.count { it.statusEnum() == BookingStatus.CONFIRMED } }
 
     val todayCal = remember { Calendar.getInstance() }
     var viewMode by rememberSaveable { mutableStateOf(BookingsViewMode.CALENDAR) }
@@ -100,13 +104,18 @@ fun BookingsClientsScreen(
     var displayedMonth by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.MONTH)) }
     var selectedDay by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.DAY_OF_MONTH)) }
     var filterListByCalendarMonth by rememberSaveable { mutableStateOf(false) }
+    var calendarConfirmedOnly by rememberSaveable { mutableStateOf(false) }
 
-    val filteredBookings = remember(bookings, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth) {
+    val todayStartMillis = remember(clockMillis) {
+        BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
+    }
+    val filteredBookings = remember(bookings, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth, todayStartMillis) {
         val monthPair = if (filterListByCalendarMonth) displayedYear to displayedMonth else null
         BookingListLogic.filterAndSort(
             bookings = bookings,
             searchQuery = searchQuery,
             selectedFilter = selectedFilter,
+            nowMillis = clockMillis,
             monthFilter = monthPair
         )
     }
@@ -136,7 +145,7 @@ fun BookingsClientsScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "${bookings.size} حجز مسجل",
+                                text = "$confirmedCount مؤكد من إجمالي ${bookings.size} حجز",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -150,7 +159,7 @@ fun BookingsClientsScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.CloudSync,
                                     contentDescription = "مزامنة Google Sheets",
-                                    tint = StudioGold
+                                    tint = studioTheme.accent
                                 )
                             }
                         }
@@ -174,7 +183,7 @@ fun BookingsClientsScreen(
                                         .weight(1f)
                                         .heightIn(min = 44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) StudioGold else Color.Transparent)
+                                        .background(if (selected) studioTheme.accent else Color.Transparent)
                                         .clickable { viewMode = mode }
                                         .testTag("bookings_mode_${mode.name.lowercase()}"),
                                     horizontalArrangement = Arrangement.Center,
@@ -187,7 +196,7 @@ fun BookingsClientsScreen(
                                             Icons.Outlined.FormatListBulleted
                                         },
                                         contentDescription = null,
-                                        tint = if (selected) StudioObsidian else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -195,7 +204,7 @@ fun BookingsClientsScreen(
                                         text = mode.arabicLabel,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) StudioObsidian else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -244,6 +253,10 @@ fun BookingsClientsScreen(
                                 displayedMonthZeroBased = displayedMonth,
                                 selectedDayOfMonth = selectedDay,
                                 zoomMode = zoomMode,
+                                clockMillis = clockMillis,
+                                profile = profile,
+                                confirmedOnly = calendarConfirmedOnly,
+                                onToggleConfirmedOnly = { calendarConfirmedOnly = !calendarConfirmedOnly },
                                 onZoomModeChange = { zoomMode = it },
                                 onMonthChange = { newYear, newMonth ->
                                     displayedYear = newYear
@@ -291,8 +304,8 @@ fun BookingsClientsScreen(
                                             onClick = { onFilterChange(filter) },
                                             label = { Text(filter.arabicLabel) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = StudioGold,
-                                                selectedLabelColor = StudioObsidian
+                                                selectedContainerColor = studioTheme.accent,
+                                                selectedLabelColor = studioTheme.onAccent
                                             ),
                                             modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
                                         )
@@ -307,7 +320,7 @@ fun BookingsClientsScreen(
                                                 )
                                             },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = StudioGold.copy(alpha = 0.22f),
+                                                selectedContainerColor = studioTheme.accent.copy(alpha = 0.22f),
                                                 selectedLabelColor = MaterialTheme.colorScheme.onSurface
                                             ),
                                             modifier = Modifier.testTag("filter_chip_calendar_month")
@@ -333,14 +346,26 @@ fun BookingsClientsScreen(
                                         Icon(
                                             imageVector = Icons.Outlined.ReceiptLong,
                                             contentDescription = null,
-                                            tint = StudioGold,
+                                            tint = studioTheme.accent,
                                             modifier = Modifier.size(44.dp)
                                         )
                                         Text(
-                                            text = if (bookings.isEmpty()) "لا توجد حجوزات مسجلة بعد" else "لا توجد نتائج مطابقة للبحث",
+                                            text = when {
+                                                bookings.isEmpty() -> "لا توجد حجوزات مسجلة بعد"
+                                                selectedFilter == BookingFilter.CONFIRMED && searchQuery.isBlank() -> "لا توجد حجوزات مؤكدة حالياً"
+                                                else -> "لا توجد نتائج مطابقة للبحث"
+                                            },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold
                                         )
+                                        if (selectedFilter == BookingFilter.CONFIRMED && bookings.isNotEmpty() && searchQuery.isBlank()) {
+                                            OutlinedButton(
+                                                onClick = { onFilterChange(BookingFilter.ALL) },
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text("عرض جميع الحجوزات (${bookings.size})")
+                                            }
+                                        }
                                         if (filterListByCalendarMonth) {
                                             OutlinedButton(
                                                 onClick = { filterListByCalendarMonth = false },
@@ -353,8 +378,8 @@ fun BookingsClientsScreen(
                                             onClick = onCreateBooking,
                                             shape = RoundedCornerShape(14.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = StudioGold,
-                                                contentColor = StudioObsidian
+                                                containerColor = studioTheme.accent,
+                                                contentColor = studioTheme.onAccent
                                             )
                                         ) {
                                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))

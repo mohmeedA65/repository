@@ -45,6 +45,7 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 data class ReceiptPalette(
     val bg: Int,
@@ -77,11 +78,11 @@ object ReceiptGenerator {
         termsCount: Int,
         hasAddress: Boolean = false
     ): Pair<Int, Int> {
-        val extrasExtraHeight = if (hasExtrasOrNotes) 135 else 0
-        val termsExtraHeight = (termsCount * 52).coerceAtLeast(140)
-        val addressExtraHeight = if (hasAddress) 54 else 0
-        val logicalHeight = (1400 + extrasExtraHeight + termsExtraHeight + addressExtraHeight)
-            .coerceIn(1520, 2180)
+        val extrasExtraHeight = if (hasExtrasOrNotes) 160 else 0
+        val termsExtraHeight = (termsCount * 68).coerceAtLeast(160)
+        val addressExtraHeight = if (hasAddress) 64 else 0
+        val logicalHeight = (1460 + extrasExtraHeight + termsExtraHeight + addressExtraHeight)
+            .coerceIn(1580, 2320)
         val hdScale = RECEIPT_EXPORT_WIDTH_PX / RECEIPT_LOGICAL_WIDTH
         val outputHeight = (logicalHeight * hdScale).toInt()
         return RECEIPT_EXPORT_WIDTH_PX to outputHeight
@@ -124,40 +125,60 @@ object ReceiptGenerator {
         )
     }
 
+    private val numberFormatTl = ThreadLocal.withInitial {
+        NumberFormat.getNumberInstance(Locale.US).apply {
+            minimumFractionDigits = 0
+            maximumFractionDigits = 2
+        }
+    }
+    private val arabicLocale = Locale.forLanguageTag("ar")
+    private val fullDateFmtTl = ThreadLocal.withInitial {
+        SimpleDateFormat("EEEE d MMMM yyyy", arabicLocale)
+    }
+    private val shortDateFmtTl = ThreadLocal.withInitial {
+        SimpleDateFormat("d MMM yyyy", arabicLocale)
+    }
+    private val isoDateFmtTl = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    }
+    private val issueDateFmtTl = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy/MM/dd", Locale.US)
+    }
+    private val timeFmtTl = ThreadLocal.withInitial {
+        SimpleDateFormat("hh:mm a", Locale.US)
+    }
+
     fun formatMoney(amount: Double, currency: String): String {
         return "${formatNumberLatin(amount)} $currency"
     }
 
     fun formatNumberLatin(amount: Double): String {
-        val formatter = NumberFormat.getNumberInstance(Locale.US).apply {
-            minimumFractionDigits = 0
-            maximumFractionDigits = 2
-        }
-        return formatter.format(amount)
+        val clean = if (abs(amount) < 0.005) 0.0 else amount
+        return numberFormatTl.get()!!.format(clean)
     }
 
     fun formatSessionDate(millis: Long): String {
         if (millis <= 0L) return "غير محدد"
-        return SimpleDateFormat("EEEE d MMMM yyyy", Locale.forLanguageTag("ar")).format(Date(millis))
+        return fullDateFmtTl.get()!!.format(Date(millis))
     }
 
     fun formatSessionShortDate(millis: Long): String {
         if (millis <= 0L) return "غير محدد"
-        return SimpleDateFormat("d MMM yyyy", Locale.forLanguageTag("ar")).format(Date(millis))
+        return shortDateFmtTl.get()!!.format(Date(millis))
     }
 
     fun formatSessionIsoDate(millis: Long): String {
         if (millis <= 0L) return ""
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+        return isoDateFmtTl.get()!!.format(Date(millis))
     }
 
     fun formatIssueDate(date: Date? = null): String {
-        return SimpleDateFormat("yyyy/MM/dd", Locale.US).format(date ?: Date())
+        return issueDateFmtTl.get()!!.format(date ?: Date())
     }
 
     fun formatSessionTime(millis: Long): String {
         if (millis <= 0L) return "--:--"
-        return SimpleDateFormat("hh:mm a", Locale.US).format(Date(millis))
+        return timeFmtTl.get()!!.format(Date(millis))
     }
 
     fun formatEventDateTime(booking: Booking): String {
@@ -280,6 +301,13 @@ object ReceiptGenerator {
         return if (hasLeadingPlus) "+$digits" else digits
     }
 
+    private fun applySafeActivityFlags(context: Context, intent: Intent): Intent {
+        if (context !is android.app.Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return intent
+    }
+
     fun openWhatsAppDirect(context: Context, phone: String, message: String) {
         val normalizedPhone = normalizeWhatsAppPhone(phone)
         val encoded = URLEncoder.encode(message, "UTF-8")
@@ -288,22 +316,23 @@ object ReceiptGenerator {
         } else {
             "https://wa.me/?text=$encoded"
         }
-        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val waIntent = applySafeActivityFlags(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         val shareFallback = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, message)
         }
+        val chooser = applySafeActivityFlags(context, Intent.createChooser(shareFallback, "مشاركة عبر واتساب"))
         try {
             context.startActivity(waIntent)
         } catch (_: Exception) {
-            context.startActivity(Intent.createChooser(shareFallback, "مشاركة عبر واتساب"))
+            runCatching { context.startActivity(chooser) }
         }
     }
 
     fun dialClient(context: Context, phone: String) {
         val normalized = normalizeDialPhone(phone)
         if (normalized.isBlank()) return
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$normalized"))
+        val intent = applySafeActivityFlags(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$normalized")))
         runCatching { context.startActivity(intent) }
     }
 
@@ -350,7 +379,9 @@ object ReceiptGenerator {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             withContext(Dispatchers.Main) {
-                context.startActivity(Intent.createChooser(shareIntent, "مشاركة إيصال الحجز"))
+                context.startActivity(
+                    applySafeActivityFlags(context, Intent.createChooser(shareIntent, "مشاركة إيصال الحجز"))
+                )
             }
             true
         }.getOrDefault(false)
@@ -375,14 +406,17 @@ object ReceiptGenerator {
             }
             withContext(Dispatchers.Main) {
                 if (installedWa != null) {
-                    val waIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "image/png"
-                        setPackage(installedWa)
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_TEXT, message)
-                        clipData = ClipData.newRawUri("إيصال حجز", uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
+                    val waIntent = applySafeActivityFlags(
+                        context,
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            setPackage(installedWa)
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_TEXT, message)
+                            clipData = ClipData.newRawUri("إيصال حجز", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    )
                     context.startActivity(waIntent)
                 } else {
                     openWhatsApp(context, booking, profile)
@@ -393,7 +427,7 @@ object ReceiptGenerator {
             withContext(Dispatchers.Main) {
                 openWhatsApp(context, booking, profile)
             }
-            false
+            true
         }
     }
 
@@ -664,16 +698,25 @@ object ReceiptGenerator {
             }
         }
 
-        // Studio phones on Left side in RTL
+        // Studio phones on Left side in RTL (auto-fit width to prevent overlapping center brand)
+        val phone1 = profile.studioPhone.trim()
+        val phone2 = profile.studioPhone2.trim()
+        val hasPhones = phone1.isNotBlank() || phone2.isNotBlank()
         val phonePaint = TextPaint(CRISP_TEXT_FLAGS).apply {
             color = p.text
             textSize = 24f
             typeface = monoBold
             textAlign = Paint.Align.LEFT
         }
-        val phone1 = profile.studioPhone.trim()
-        val phone2 = profile.studioPhone2.trim()
-        val hasPhones = phone1.isNotBlank() || phone2.isNotBlank()
+        val maxPhoneW = 205f
+        val longestPhone = maxOf(
+            if (phone1.isNotBlank()) phonePaint.measureText(phone1) else 0f,
+            if (phone2.isNotBlank()) phonePaint.measureText(phone2) else 0f
+        )
+        if (longestPhone > maxPhoneW) {
+            val scale = (maxPhoneW / longestPhone).coerceAtLeast(0.7f)
+            phonePaint.textSize = (phonePaint.textSize * scale).coerceAtLeast(16f)
+        }
         if (phone1.isNotBlank()) {
             canvas.drawText(phone1, innerLeft, headerTop + 48f, phonePaint)
         }
@@ -682,7 +725,7 @@ object ReceiptGenerator {
         }
 
         // Center Studio Brand + Solid Camera Icon (dynamically sized to prevent overlap)
-        val phoneReserve = if (hasPhones) 210f else 16f
+        val phoneReserve = if (hasPhones) 215f else 16f
         val qrReserve = if (hasQr) (qrSize + 24f) else 16f
         val symmetricReserve = if (hasQr) maxOf(phoneReserve, qrReserve) else phoneReserve
         val centerAreaLeft = innerLeft + phoneReserve
@@ -735,6 +778,9 @@ object ReceiptGenerator {
             textSize = 23f
             typeface = tajawal
             textAlign = Paint.Align.CENTER
+        }
+        while (subPaint.measureText(subtitleText) > (centerAreaWidth - 12f) && subPaint.textSize > 15f) {
+            subPaint.textSize -= 1f
         }
         canvas.drawText(subtitleText, centerX, headerTop + 98f, subPaint)
 
@@ -1009,7 +1055,7 @@ object ReceiptGenerator {
                 boxWidth = contentWidth - 52f,
                 paint = bulletPaint,
                 alignment = Layout.Alignment.ALIGN_NORMAL,
-                maxLines = 2
+                maxLines = 3
             )
             ny += h + 14f
         }

@@ -31,7 +31,9 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,7 +51,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,15 +61,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
+import com.example.data.InsightSeverity
+import com.example.data.SmartPriorityItem
+import com.example.data.StudioExpense
+import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
+import com.example.data.StudioPulseSummary
 import com.example.data.UiState
+import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.StudioKpis
 import com.example.ui.components.BookingStatusBadge
@@ -74,13 +86,11 @@ import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.components.semanticIndigoColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.StudioAmber
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioDarkEmerald
 import com.example.ui.theme.StudioGold
 import com.example.ui.theme.StudioObsidian
-import kotlinx.coroutines.delay
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -91,6 +101,8 @@ fun HomeDashboardScreen(
     profile: StudioProfile,
     kpis: StudioKpis,
     hasNotificationPermission: Boolean,
+    allExpenses: List<StudioExpense> = emptyList(),
+    clockMillis: Long = System.currentTimeMillis(),
     isRefreshingFromSheet: Boolean = false,
     onRefreshFromSheets: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -98,33 +110,37 @@ fun HomeDashboardScreen(
     onOpenBooking: (Booking) -> Unit,
     onOpenAllBookings: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenDeliveriesTab: () -> Unit = {},
+    onOpenFollowUpsTab: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     onQuickAddExpense: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val currency = profile.currency.ifBlank { "ج.م" }
+    val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
     val indigo = semanticIndigoColor()
 
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
-            nowMillis = System.currentTimeMillis()
-        }
-    }
+    val nowMillis = clockMillis
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
-    val upcomingBookings = remember(allBookings, nowMillis) {
+    val todayStartMillis = remember(nowMillis) {
+        BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+    }
+    val upcomingBookings = remember(allBookings, todayStartMillis) {
         allBookings
             .filter {
                 it.statusEnum().isEditable &&
-                    it.sessionDateMillis >= nowMillis - 3_600_000L
+                    it.sessionDateMillis >= todayStartMillis
             }
             .sortedBy { it.sessionDateMillis }
     }
+    val studioPulse = remember(allBookings, allExpenses, currency, todayStartMillis) {
+        StudioIntelligenceEngine.computePulse(allBookings, allExpenses, currency, nowMillis)
+    }
+    var showSmartInsightsDetails by rememberSaveable { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshingFromSheet,
@@ -156,24 +172,43 @@ fun HomeDashboardScreen(
                             fontFamily = PlayfairDisplayFontFamily,
                             fontSize = 11.sp,
                             letterSpacing = 1.8.sp,
-                            color = StudioGold
+                            color = studioTheme.accent
                         )
                     }
-                    if (isRefreshingFromSheet) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isRefreshingFromSheet) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = StudioGold
+                                color = studioTheme.accent
                             )
                             Text(
                                 text = "تحديث...",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = studioTheme.accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenAppearance)
+                                .testTag("home_theme_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = "تغيير ثيم التطبيق",
+                                    tint = studioTheme.accent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -225,53 +260,6 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Smart Delivery Alert Strip (shown only when deliveries are due within 3 days or overdue)
-            if (kpis.urgentDeliveriesCount > 0) {
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onOpenDeliveriesTab() }
-                            .testTag("home_urgent_deliveries_banner"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = crimson.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, crimson.copy(alpha = 0.48f))
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
-                                contentDescription = "تنبيه تسليم",
-                                tint = crimson,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "لديك ${kpis.urgentDeliveriesCount} جلسة يقترب أو تأخر موعد تسليمها",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = crimson
-                                )
-                                Text(
-                                    text = "اضغط لمتابعة مرحلة المونتاج والتسليم الآن",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "عرض التسليمات",
-                                tint = crimson
-                            )
-                        }
-                    }
-                }
-            }
-
             // 3 Compact KPI Tiles in one balanced row
             item {
                 Row(
@@ -283,7 +271,7 @@ fun HomeDashboardScreen(
                         value = "${kpis.monthlyBookingsCount}",
                         subtitle = "${kpis.upcomingCount} قادم",
                         icon = Icons.Outlined.EventAvailable,
-                        accentColor = StudioGold,
+                        accentColor = studioTheme.accent,
                         onClick = onOpenAllBookings,
                         modifier = Modifier.weight(1f)
                     )
@@ -297,12 +285,12 @@ fun HomeDashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                     CompactKpiTile(
-                        title = "تسليمات",
-                        value = "${kpis.pendingDeliveriesCount}",
-                        subtitle = if (kpis.urgentDeliveriesCount > 0) "${kpis.urgentDeliveriesCount} عاجل" else "قيد العمل",
-                        icon = Icons.Outlined.AutoFixHigh,
-                        accentColor = if (kpis.urgentDeliveriesCount > 0) crimson else indigo,
-                        onClick = onOpenDeliveriesTab,
+                        title = "المتابعة",
+                        value = "${kpis.pendingFollowUps}",
+                        subtitle = if (kpis.overdueFollowUps > 0) "${kpis.overdueFollowUps} متأخرة" else "مفتوحة ✓",
+                        icon = Icons.Outlined.TaskAlt,
+                        accentColor = if (kpis.overdueFollowUps > 0) crimson else indigo,
+                        onClick = onOpenFollowUpsTab,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -318,8 +306,8 @@ fun HomeDashboardScreen(
                         onClick = onCreateNewBooking,
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioGold,
-                            contentColor = StudioObsidian
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
                         ),
                         modifier = Modifier
                             .weight(1.45f)
@@ -338,7 +326,7 @@ fun HomeDashboardScreen(
                     OutlinedButton(
                         onClick = onQuickAddExpense,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp)
@@ -347,7 +335,7 @@ fun HomeDashboardScreen(
                         Icon(
                             Icons.Outlined.AccountBalanceWallet,
                             contentDescription = null,
-                            tint = StudioGold,
+                            tint = studioTheme.accent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -392,6 +380,21 @@ fun HomeDashboardScreen(
                 }
 
                 is UiState.Empty, is UiState.Success -> {
+                    if (allBookings.isNotEmpty()) {
+                        item {
+                            SmartStudioPulseCard(
+                                pulse = studioPulse,
+                                expanded = showSmartInsightsDetails,
+                                onToggleExpand = { showSmartInsightsDetails = !showSmartInsightsDetails },
+                                onOpenPriorityBooking = { booking -> onOpenBooking(booking) },
+                                onQuickWhatsApp = { booking ->
+                                    val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
+                                    ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
+                                }
+                            )
+                        }
+                    }
+
                     val nextSession = upcomingBookings.firstOrNull()
 
                     if (nextSession != null) {
@@ -518,14 +521,160 @@ private fun CompactKpiTile(
 }
 
 @Composable
+private fun SmartStudioPulseCard(
+    pulse: StudioPulseSummary,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onOpenPriorityBooking: (Booking) -> Unit,
+    onQuickWhatsApp: (Booking) -> Unit
+) {
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val crimson = semanticCrimsonColor()
+    val topSeverity = pulse.insights.firstOrNull()?.severity
+    val accent = when (topSeverity) {
+        InsightSeverity.CRITICAL -> crimson
+        InsightSeverity.WARNING -> amber
+        InsightSeverity.OPPORTUNITY -> StudioGold
+        else -> emerald
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggleExpand)
+            .testTag("smart_studio_pulse_card")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "المساعد الذكي للاستوديو",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "جاهزية ${pulse.readinessPercent}%",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = pulse.dailyGoalText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (expanded && pulse.insights.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pulse.insights.forEach { insight ->
+                        val iColor = when (insight.severity) {
+                            InsightSeverity.CRITICAL -> crimson
+                            InsightSeverity.WARNING -> amber
+                            InsightSeverity.OPPORTUNITY -> StudioGold
+                            InsightSeverity.POSITIVE -> emerald
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = iColor.copy(alpha = 0.08f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                Text(
+                                    text = insight.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = iColor
+                                )
+                                Text(
+                                    text = insight.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val studioTheme = LocalStudioTheme.current
+            val topPriority: SmartPriorityItem? = pulse.topPriority
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (expanded) "إخفاء التفاصيل ▲" else "عرض ${pulse.insights.size} تنبيهات ذكية ▼",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = studioTheme.accent,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (topPriority != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { onQuickWhatsApp(topPriority.booking) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.6f))
+                        ) {
+                            Text("واتساب ذكي", style = MaterialTheme.typography.labelSmall, color = emerald, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { onOpenPriorityBooking(topPriority.booking) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent)
+                        ) {
+                            Text(topPriority.suggestedActionLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun NextSessionSpotlightCard(
     nextSession: Booking,
     currency: String,
     nowMillis: Long,
     onOpenSession: (Booking) -> Unit
 ) {
-    val countdownLabel = remember(nextSession.sessionDateMillis, nowMillis) {
-        formatCountdownArabic(nextSession.sessionDateMillis, nowMillis)
+    val studioTheme = LocalStudioTheme.current
+    val countdownLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, nowMillis) {
+        BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+            sessionMillis = nextSession.sessionDateMillis,
+            hasExplicitTime = nextSession.hasExplicitTime,
+            nowMillis = nowMillis
+        )
     }
     val dateLabel = if (nextSession.hasExplicitTime) {
         "${ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)} • ${formatArabicCompactTime(nextSession.sessionDateMillis)}"
@@ -539,13 +688,13 @@ private fun NextSessionSpotlightCard(
             .clickable { onOpenSession(nextSession) }
             .testTag("next_session_spotlight_card"),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = StudioObsidian),
+        colors = CardDefaults.cardColors(containerColor = studioTheme.heroStart),
         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(colors = listOf(StudioObsidian, StudioCharcoal)))
+                .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
                 .padding(18.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -825,15 +974,9 @@ fun formatCountdownArabic(
     sessionMillis: Long,
     nowMillis: Long = System.currentTimeMillis()
 ): String {
-    val diff = sessionMillis - nowMillis
-    if (diff <= 0L) return "اليوم الآن"
-    val hours = TimeUnit.MILLISECONDS.toHours(diff)
-    val days = TimeUnit.MILLISECONDS.toDays(diff)
-    return when {
-        hours < 1L -> "أقل من ساعة"
-        hours < 24L -> "بعد $hours س"
-        days == 1L -> "غداً"
-        days == 2L -> "بعد يومين"
-        else -> "بعد $days أيام"
-    }
+    return BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+        sessionMillis = sessionMillis,
+        hasExplicitTime = true,
+        nowMillis = nowMillis
+    )
 }

@@ -170,6 +170,16 @@ object BookingCalendarLogic {
         var monthRemaining = 0.0
         var monthNetProfit = 0.0
 
+        val dayStartCal = Calendar.getInstance().apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, safeMonth)
+            set(Calendar.HOUR_OF_DAY, 16)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
         val cells = (1..totalDays).map { day ->
             val dayBookings = (dayMap[day] ?: emptyList()).sortedBy { it.sessionDateMillis }
             val activeDayBookings = dayBookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
@@ -192,11 +202,12 @@ object BookingCalendarLogic {
             val hasPending = activeDayBookings.any { it.statusEnum() == BookingStatus.PENDING }
             val hasCompleted = activeDayBookings.any { it.statusEnum() == BookingStatus.COMPLETED }
 
+            dayStartCal.set(Calendar.DAY_OF_MONTH, day)
             CalendarDayCell(
                 year = year,
                 monthZeroBased = safeMonth,
                 dayOfMonth = day,
-                startOfDayMillis = startOfDayMillis(year, safeMonth, day, hour = 16),
+                startOfDayMillis = dayStartCal.timeInMillis,
                 bookings = dayBookings,
                 activeBookingsCount = activeDayBookings.size,
                 hasConfirmed = hasConfirmed,
@@ -355,7 +366,7 @@ object ClientCrmAggregator {
         val grouped = LinkedHashMap<String, MutableList<Booking>>()
         for (b in bookings) {
             val phoneKey = normalizePhoneKey(b.clientPhone)
-            val nameKey = b.clientName.trim().lowercase(Locale.getDefault())
+            val nameKey = StudioArabicSearch.normalize(b.clientName)
             val key = when {
                 phoneKey.length >= 8 -> "p:$phoneKey"
                 nameKey.isNotBlank() -> "n:$nameKey"
@@ -394,13 +405,31 @@ object ClientCrmAggregator {
     }
 
     fun suggestClients(query: String, bookings: List<Booking>, limit: Int = 4): List<ClientProfileSummary> {
-        val clean = query.trim()
-        if (clean.length < 2) return emptyList()
-        val norm = StudioDigits.normalizeToLatin(clean).lowercase(Locale.getDefault())
+        val norm = StudioArabicSearch.normalize(query)
+        if (norm.length < 2) return emptyList()
         return aggregateClients(bookings).filter { client ->
-            client.name.lowercase(Locale.getDefault()).contains(norm) ||
-                StudioDigits.normalizeToLatin(client.phone).contains(norm)
+            StudioArabicSearch.containsAny(
+                norm,
+                client.name,
+                StudioDigits.normalizeToLatin(client.phone),
+                StudioDigits.normalizeToLatin(client.phone2)
+            )
         }.take(limit)
+    }
+
+    fun findMatchingClient(name: String, phone: String, bookings: List<Booking>): ClientProfileSummary? {
+        val phoneKey = normalizePhoneKey(phone)
+        val normName = StudioArabicSearch.normalize(name)
+        if (phoneKey.length < 8 && normName.length < 3) return null
+        val clients = aggregateClients(bookings)
+        if (phoneKey.length >= 8) {
+            clients.firstOrNull { normalizePhoneKey(it.phone) == phoneKey || normalizePhoneKey(it.phone2) == phoneKey }
+                ?.let { return it }
+        }
+        if (normName.length >= 3) {
+            return clients.firstOrNull { StudioArabicSearch.normalize(it.name) == normName }
+        }
+        return null
     }
 }
 
@@ -513,13 +542,20 @@ object ExpenseAndTeamAnalytics {
 
     fun aggregatePhotographerPayouts(bookings: List<Booking>): List<PhotographerPayoutSummary> {
         val grouped = LinkedHashMap<String, MutableList<Booking>>()
+        val displayNames = LinkedHashMap<String, String>()
         for (b in bookings) {
             if (b.statusEnum() == BookingStatus.CANCELLED) continue
-            val name = b.photographerName.trim()
-            if (name.isBlank() || b.photographerFee <= 0.0) continue
-            grouped.getOrPut(name) { mutableListOf() }.add(b)
+            val rawName = b.photographerName.trim().replace(Regex("\\s+"), " ")
+            val normKey = StudioArabicSearch.normalize(rawName)
+            if (normKey.isBlank() || b.photographerFee <= 0.0) continue
+            grouped.getOrPut(normKey) { mutableListOf() }.add(b)
+            val existingDisplay = displayNames[normKey]
+            if (existingDisplay == null || (rawName.any { it == 'أ' || it == 'إ' || it == 'ة' } && !existingDisplay.any { it == 'أ' || it == 'إ' || it == 'ة' })) {
+                displayNames[normKey] = rawName
+            }
         }
-        return grouped.map { (name, list) ->
+        return grouped.map { (normKey, list) ->
+            val name = displayNames[normKey] ?: list.first().photographerName.trim()
             var total = 0.0
             var paid = 0.0
             var unpaid = 0.0
@@ -546,6 +582,34 @@ object ExpenseAndTeamAnalytics {
             compareByDescending<PhotographerPayoutSummary> { it.unpaidFees }
                 .thenByDescending { it.totalFees }
         )
+    }
+
+    fun suggestPhotographers(bookings: List<Booking>, query: String = "", limit: Int = 6): List<String> {
+        val normQuery = StudioArabicSearch.normalize(query)
+        val counts = LinkedHashMap<String, Pair<String, Int>>()
+        for (b in bookings) {
+            val clean = b.photographerName.trim().replace(Regex("\\s+"), " ")
+            val key = StudioArabicSearch.normalize(clean)
+            if (key.isEmpty()) continue
+            if (normQuery.isNotEmpty() && !key.contains(normQuery)) continue
+            val prev = counts[key]
+            counts[key] = (prev?.first ?: clean) to ((prev?.second ?: 0) + 1)
+        }
+        return counts.values.sortedByDescending { it.second }.map { it.first }.take(limit)
+    }
+
+    fun suggestLocations(bookings: List<Booking>, query: String = "", limit: Int = 6): List<String> {
+        val normQuery = StudioArabicSearch.normalize(query)
+        val counts = LinkedHashMap<String, Pair<String, Int>>()
+        for (b in bookings) {
+            val clean = b.location.trim().replace(Regex("\\s+"), " ")
+            val key = StudioArabicSearch.normalize(clean)
+            if (key.isEmpty()) continue
+            if (normQuery.isNotEmpty() && !key.contains(normQuery)) continue
+            val prev = counts[key]
+            counts[key] = (prev?.first ?: clean) to ((prev?.second ?: 0) + 1)
+        }
+        return counts.values.sortedByDescending { it.second }.map { it.first }.take(limit)
     }
 
     fun parseDeliveryDateMillis(raw: String): Long? {
@@ -590,8 +654,13 @@ object ExpenseAndTeamAnalytics {
 
             if (!sessionAlreadyStartedOrDone) return@mapNotNull null
 
+            val fourteenDaysMs = 14L * 24L * 60L * 60L * 1000L
             val dueMillis = parseDeliveryDateMillis(booking.deliveryDate)
-            val isOverdue = dueMillis != null && dueMillis < nowMillis
+            val isOverdue = if (dueMillis != null) {
+                dueMillis < nowMillis
+            } else {
+                booking.sessionDateMillis > 0L && (nowMillis - booking.sessionDateMillis) > fourteenDaysMs
+            }
             val isDueSoon = dueMillis != null && dueMillis in nowMillis..(nowMillis + threeDaysMs)
 
             DeliveryQueueItem(
@@ -636,7 +705,7 @@ object WhatsAppTemplates {
             "\nسأرسل لك رابط الصور حالاً 📸"
         }
 
-        return listOf(
+        val items = mutableListOf(
             WhatsAppTemplateItem(
                 id = "confirm_receipt",
                 title = "تأكيد الحجز وتفاصيل الإيصال",
@@ -702,6 +771,55 @@ object WhatsAppTemplates {
                 }
             )
         )
+        if (booking.depositAmount <= 0.0 && booking.totalAmount > 0.0) {
+            items.add(
+                1,
+                WhatsAppTemplateItem(
+                    id = "deposit_reminder",
+                    title = "طلب عربون لتثبيت الموعد",
+                    subtitle = "لم يتم تحصيل عربون بعد — تثبيت الموعد نهائياً",
+                    message = buildString {
+                        appendLine("أهلاً أ/ ${booking.clientName} ✨")
+                        appendLine("معك $studio بخصوص حجز #${booking.receiptNumber} بتاريخ $dateTimeStr 📸")
+                        appendLine("لتأكيد وتثبيت الموعد نهائياً في جدول التصوير، برجاء تحويل العربون وإرسال صورة الإيصال.")
+                        append("قيمة الباقة الإجمالية: $totalStr — يسعدنا خدمتك دائماً 🤍")
+                    }
+                )
+            )
+        }
+        return items
+    }
+
+    fun recommendTemplateId(booking: Booking, nowMillis: Long = System.currentTimeMillis()): String {
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val stage = booking.deliveryStageEnum()
+        return when {
+            stage == DeliveryStage.DELIVERED -> "post_delivery_thanks"
+            stage == DeliveryStage.READY || booking.galleryLink.isNotBlank() -> "gallery_ready"
+            booking.remainingAmount() > 0.0 && booking.sessionDateMillis in 1L until todayStart -> "remaining_balance"
+            booking.depositAmount <= 0.0 && booking.totalAmount > 0.0 && booking.statusEnum() == BookingStatus.PENDING -> "deposit_reminder"
+            booking.sessionDateMillis in todayStart..(todayStart + 48L * 60L * 60L * 1000L) -> "reminder_24h"
+            else -> "confirm_receipt"
+        }
+    }
+
+    fun buildSmartOrderedForBooking(
+        booking: Booking,
+        profile: StudioProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<WhatsAppTemplateItem> {
+        val all = buildForBooking(booking, profile)
+        val recId = recommendTemplateId(booking, nowMillis)
+        val rec = all.firstOrNull { it.id == recId } ?: return all
+        return listOf(rec) + all.filter { it.id != recId }
+    }
+
+    fun pickSmartWhatsAppMessage(
+        booking: Booking,
+        profile: StudioProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): WhatsAppTemplateItem {
+        return buildSmartOrderedForBooking(booking, profile, nowMillis).first()
     }
 }
 
@@ -896,6 +1014,327 @@ object BookingAutoLifecycleLogic {
                 booking.sessionDateMillis < todayStart &&
                 booking.statusEnum().isEditable
         }
+    }
+
+    fun isSameLocalDay(firstMillis: Long, secondMillis: Long): Boolean {
+        if (firstMillis <= 0L || secondMillis <= 0L) return false
+        return startOfTodayMillis(firstMillis) == startOfTodayMillis(secondMillis)
+    }
+
+    fun formatArabicDaysCount(days: Int): String = when {
+        days <= 0 -> "اليوم"
+        days == 1 -> "يوم واحد"
+        days == 2 -> "يومان"
+        days in 3..10 -> "$days أيام"
+        else -> "$days يوم"
+    }
+
+    fun formatSmartCountdownArabic(
+        sessionMillis: Long,
+        hasExplicitTime: Boolean = true,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        if (sessionMillis <= 0L) return "غير محدد"
+        val todayStart = startOfTodayMillis(nowMillis)
+        val sessionDayStart = startOfTodayMillis(sessionMillis)
+        val dayDiff = ((sessionDayStart - todayStart) / 86_400_000L).toInt()
+        return when {
+            dayDiff < 0 -> "انتهى الموعد"
+            dayDiff == 0 -> {
+                if (!hasExplicitTime) {
+                    "اليوم (بدون وقت)"
+                } else {
+                    val diffMins = ((sessionMillis - nowMillis) / 60_000L).toInt()
+                    when {
+                        diffMins <= 0 -> "اليوم (في موعده)"
+                        diffMins < 60 -> "بعد $diffMins دقيقة"
+                        else -> "اليوم • ${ReceiptGenerator.formatSessionTime(sessionMillis)}"
+                    }
+                }
+            }
+            dayDiff == 1 -> if (hasExplicitTime) "غداً • ${ReceiptGenerator.formatSessionTime(sessionMillis)}" else "غداً"
+            else -> "بعد ${formatArabicDaysCount(dayDiff)}"
+        }
+    }
+}
+
+// =============================================================================
+// 7. STUDIO INTELLIGENCE ENGINE (Priority Scoring, Smart Insights & Pulse)
+// =============================================================================
+
+enum class SmartCtaType { WHATSAPP, COLLECT_PAYMENT, DELIVERY, CONFIRM_DEPOSIT }
+
+enum class InsightSeverity { CRITICAL, WARNING, OPPORTUNITY, POSITIVE }
+
+data class SmartPriorityItem(
+    val booking: Booking,
+    val urgencyScore: Int,
+    val reasonLabel: String,
+    val suggestedActionLabel: String,
+    val ctaType: SmartCtaType
+)
+
+data class SmartInsight(
+    val id: String,
+    val title: String,
+    val detail: String,
+    val severity: InsightSeverity
+)
+
+data class StudioPulseSummary(
+    val todayCount: Int,
+    val upcoming7DaysCount: Int,
+    val unconfirmedCount: Int,
+    val overdueDeliveryCount: Int,
+    val unpaidBalanceCount: Int,
+    val totalOverdueReceivables: Double,
+    val readinessPercent: Int,
+    val dailyGoalText: String,
+    val topPriority: SmartPriorityItem?,
+    val insights: List<SmartInsight>
+)
+
+object StudioIntelligenceEngine {
+
+    private const val DAY_MS = 24L * 60L * 60L * 1000L
+
+    fun prioritizeFollowUps(
+        bookings: List<Booking>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<SmartPriorityItem> {
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val twoDaysEnd = todayStart + 2L * DAY_MS
+        val sevenDaysEnd = todayStart + 7L * DAY_MS
+
+        return bookings.mapNotNull { b ->
+            val status = b.statusEnum()
+            if (status == BookingStatus.CANCELLED) return@mapNotNull null
+
+            val remaining = b.remainingAmount()
+            val isApproaching48h = status.isEditable && b.sessionDateMillis in todayStart..twoDaysEnd
+            val isUnconfirmedSoon = status == BookingStatus.PENDING &&
+                b.depositAmount <= 0.0 &&
+                b.totalAmount > 0.0 &&
+                b.sessionDateMillis in todayStart..sevenDaysEnd
+            val isPastDueBalance = remaining > 0.0 && b.sessionDateMillis in 1L until todayStart
+
+            val reasons = mutableListOf<String>()
+            var score = 0
+            var ctaType = SmartCtaType.WHATSAPP
+            var ctaLabel = "رسالة ذكية"
+
+            if (isApproaching48h) {
+                score += if (BookingAutoLifecycleLogic.isSameLocalDay(b.sessionDateMillis, nowMillis)) 90 else 80
+                reasons += if (BookingAutoLifecycleLogic.isSameLocalDay(b.sessionDateMillis, nowMillis)) "سيشن اليوم" else "سيشن غداً/قريباً"
+            }
+            if (isUnconfirmedSoon) {
+                score += 75
+                reasons += "بدون عربون"
+                if (ctaType == SmartCtaType.WHATSAPP) {
+                    ctaType = SmartCtaType.CONFIRM_DEPOSIT
+                    ctaLabel = "تحصيل عربون"
+                }
+            }
+            if (isPastDueBalance) {
+                score += 70 + (remaining / 1000.0).toInt().coerceAtMost(20)
+                reasons += "متبقي تحصيل بعد السيشن"
+                if (!isApproaching48h) {
+                    ctaType = SmartCtaType.COLLECT_PAYMENT
+                    ctaLabel = "تسجيل دفعة"
+                }
+            } else if (remaining > 0.0 && status != BookingStatus.COMPLETED && b.sessionDateMillis in todayStart..twoDaysEnd) {
+                score += 25
+                reasons += "تحصيل عند التصوير"
+            }
+
+            if (score <= 0) return@mapNotNull null
+
+            SmartPriorityItem(
+                booking = b,
+                urgencyScore = score,
+                reasonLabel = reasons.joinToString(" • "),
+                suggestedActionLabel = ctaLabel,
+                ctaType = ctaType
+            )
+        }.sortedWith(
+            compareByDescending<SmartPriorityItem> { it.urgencyScore }
+                .thenBy { if (it.booking.sessionDateMillis > 0L) it.booking.sessionDateMillis else Long.MAX_VALUE }
+        )
+    }
+
+    fun detectInsights(
+        bookings: List<Booking>,
+        expenses: List<StudioExpense>,
+        currency: String = "ج.م",
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<SmartInsight> {
+        val insights = mutableListOf<SmartInsight>()
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val futureActive = bookings.filter {
+            it.statusEnum().isEditable && it.sessionDateMillis >= todayStart
+        }
+
+        // 1. Studio & Photographer conflicts (O(n log n) via sorted adjacent scan + per-photographer grouping)
+        val timeConflictIds = mutableSetOf<String>()
+        val sortedTimed = futureActive
+            .filter { it.hasExplicitTime && it.sessionDateMillis > 0L }
+            .sortedBy { it.sessionDateMillis }
+        for (i in 0 until sortedTimed.size - 1) {
+            val a = sortedTimed[i]
+            val b = sortedTimed[i + 1]
+            if (b.sessionDateMillis - a.sessionDateMillis < BookingConflictDetector.DEFAULT_CONFLICT_WINDOW_MILLIS) {
+                timeConflictIds += a.id.ifBlank { a.receiptNumber }
+                timeConflictIds += b.id.ifBlank { b.receiptNumber }
+            }
+        }
+
+        val photoConflictNames = mutableSetOf<String>()
+        val byPhotographer = futureActive
+            .filter { it.photographerName.isNotBlank() }
+            .groupBy { StudioArabicSearch.normalize(it.photographerName) }
+        for ((_, group) in byPhotographer) {
+            if (group.size < 2) continue
+            for (b in group) {
+                if (BookingConflictDetector.findPhotographerConflicts(
+                        b.sessionDateMillis,
+                        b.photographerName,
+                        group,
+                        b.id,
+                        b.hasExplicitTime
+                    ).isNotEmpty()
+                ) {
+                    photoConflictNames += b.photographerName.trim()
+                }
+            }
+        }
+        if (timeConflictIds.isNotEmpty() || photoConflictNames.isNotEmpty()) {
+            val detail = buildString {
+                if (timeConflictIds.isNotEmpty()) append("يوجد تداخل في توقيت ${timeConflictIds.size} حجز قادم. ")
+                if (photoConflictNames.isNotEmpty()) append("تعارض جدول المصور: ${photoConflictNames.joinToString("، ")}.")
+            }.trim()
+            insights += SmartInsight(
+                id = "conflicts",
+                title = "تنبيه تعارض مواعيد أو مصورين",
+                detail = detail,
+                severity = InsightSeverity.CRITICAL
+            )
+        }
+
+        // 2. Past-due unpaid receivables
+        val pastUnpaid = bookings.filter {
+            it.statusEnum() != BookingStatus.CANCELLED &&
+                it.sessionDateMillis in 1L until todayStart &&
+                it.remainingAmount() > 0.0
+        }
+        if (pastUnpaid.isNotEmpty()) {
+            val sumDue = pastUnpaid.sumOf { it.remainingAmount() }
+            insights += SmartInsight(
+                id = "past_receivables",
+                title = "مستحقات منتهية بانتظار التحصيل",
+                detail = "${pastUnpaid.size} حجوزات انتهى موعدها وبها متبقي ${ReceiptGenerator.formatMoney(sumDue, currency)}.",
+                severity = InsightSeverity.WARNING
+            )
+        }
+
+        // 3. Unconfirmed approaching bookings
+        val sevenDaysEnd = todayStart + 7L * DAY_MS
+        val unconfirmedSoon = futureActive.filter {
+            it.statusEnum() == BookingStatus.PENDING &&
+                it.depositAmount <= 0.0 &&
+                it.totalAmount > 0.0 &&
+                it.sessionDateMillis <= sevenDaysEnd
+        }
+        if (unconfirmedSoon.isNotEmpty()) {
+            insights += SmartInsight(
+                id = "unconfirmed_deposit",
+                title = "${unconfirmedSoon.size} حجوزات خلال أسبوع بدون عربون",
+                detail = "أرسل طلب عربون عبر واتساب لتأكيد الجدية وتجنب الإلغاء المفاجئ.",
+                severity = InsightSeverity.WARNING
+            )
+        }
+
+        // 4. Unpaid photographer payouts
+        val payouts = ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(bookings)
+        val unpaidTotal = payouts.sumOf { it.unpaidFees }
+        if (unpaidTotal > 0.0) {
+            val countPhotogs = payouts.count { it.unpaidFees > 0.0 }
+            insights += SmartInsight(
+                id = "photographer_payouts",
+                title = "مستحقات مصورين غير مسددة",
+                detail = "${ReceiptGenerator.formatMoney(unpaidTotal, currency)} مستحقة لـ $countPhotogs مصور — يمكن تسويتها من التقارير.",
+                severity = InsightSeverity.OPPORTUNITY
+            )
+        }
+
+        // 5. Positive / VIP health if no critical blockers
+        val clients = ClientCrmAggregator.aggregateClients(bookings)
+        val vipCount = clients.count { it.isVip }
+        if (vipCount > 0 && insights.none { it.severity == InsightSeverity.CRITICAL }) {
+            insights += SmartInsight(
+                id = "vip_retention",
+                title = "نمو ولاء العملاء ($vipCount عملاء VIP)",
+                detail = "لديك عملاء متكررون! إرسال تهنئة أو عرض خصم للولاء يرفع حجوزات الشهر القادم.",
+                severity = InsightSeverity.POSITIVE
+            )
+        }
+
+        // Fallback if totally clear
+        if (insights.isEmpty() && bookings.isNotEmpty()) {
+            val net = ExpenseAndTeamAnalytics.computeFinancialReport(bookings, expenses, null, null).realNetProfit
+            insights += SmartInsight(
+                id = "all_clear",
+                title = "الاستوديو يعمل بسلاسة ممتازة",
+                detail = "لا توجد تعارضات مواعيد أو مستحقات معلقة حالياً • صافي الربح التراكمي: ${ReceiptGenerator.formatMoney(net, currency)}.",
+                severity = InsightSeverity.POSITIVE
+            )
+        }
+
+        return insights.take(4)
+    }
+
+    fun computePulse(
+        bookings: List<Booking>,
+        expenses: List<StudioExpense>,
+        currency: String = "ج.م",
+        nowMillis: Long = System.currentTimeMillis()
+    ): StudioPulseSummary {
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val tomorrowStart = todayStart + DAY_MS
+        val sevenDaysEnd = todayStart + 7L * DAY_MS
+
+        val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+        val todayCount = active.count { it.statusEnum().isEditable && it.sessionDateMillis in todayStart until tomorrowStart }
+        val upcoming7 = active.count { it.statusEnum().isEditable && it.sessionDateMillis in todayStart..sevenDaysEnd }
+        val unconfirmed = active.count { it.statusEnum() == BookingStatus.PENDING && it.depositAmount <= 0.0 && it.sessionDateMillis >= todayStart }
+        val pastUnpaid = active.filter { it.sessionDateMillis in 1L until todayStart && it.remainingAmount() > 0.0 }
+        val totalOverdueReceivables = pastUnpaid.sumOf { it.remainingAmount() }
+
+        val priorities = prioritizeFollowUps(bookings, nowMillis)
+        val insights = detectInsights(bookings, expenses, currency, nowMillis)
+
+        // Readiness: start at 100%, penalize operational friction proportionally
+        val deductions = (unconfirmed * 8 + pastUnpaid.size * 7).coerceAtMost(70)
+        val readinessPercent = if (active.isEmpty()) 100 else (100 - deductions).coerceIn(25, 100)
+
+        val dailyGoalText = when {
+            todayCount > 0 -> "لديك $todayCount سيشن اليوم — راجع اللوكيشن والأرصدة قبل الانطلاق"
+            priorities.isNotEmpty() -> "أولوية الآن: ${priorities.first().reasonLabel} مع أ/ ${priorities.first().booking.clientName}"
+            upcoming7 > 0 -> "لديك $upcoming7 حجوزات خلال 7 أيام والجدول مستقر"
+            else -> "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى"
+        }
+
+        return StudioPulseSummary(
+            todayCount = todayCount,
+            upcoming7DaysCount = upcoming7,
+            unconfirmedCount = unconfirmed,
+            overdueDeliveryCount = 0,
+            unpaidBalanceCount = pastUnpaid.size,
+            totalOverdueReceivables = totalOverdueReceivables,
+            readinessPercent = readinessPercent,
+            dailyGoalText = dailyGoalText,
+            topPriority = priorities.firstOrNull(),
+            insights = insights
+        )
     }
 }
 

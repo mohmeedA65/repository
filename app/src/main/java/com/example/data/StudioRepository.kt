@@ -407,33 +407,74 @@ class StudioRepository(
                         existingPackageName = existing.packageName
                     ).ifBlank { existing.packageName }.take(120)
 
+                    val sheetTerminalStatus = sheetRow.statusEnum().let {
+                        if (it == BookingStatus.CANCELLED || it == BookingStatus.COMPLETED) it else null
+                    }
+                    val statusChanged = sheetTerminalStatus != null && sheetTerminalStatus != existing.statusEnum()
+                    val depositChanged = abs(sheetRow.depositAmount - existing.depositAmount) > 0.01
+
                     val hasDiff = cleanClientName != existing.clientName ||
                         sheetRow.clientPhone.trim() != existing.clientPhone ||
                         sheetRow.occasionType.trim() != existing.occasionType ||
                         cleanPackageName != existing.packageName ||
                         sheetRow.location.trim() != existing.location ||
                         abs(sheetRow.totalAmount - existing.totalAmount) > 0.01 ||
-                        abs(sheetRow.depositAmount - existing.depositAmount) > 0.01 ||
+                        depositChanged ||
                         sheetRow.photographerName.trim() != existing.photographerName ||
                         abs(sheetRow.printCost - existing.printCost) > 0.01 ||
-                        !sameDay
+                        !sameDay ||
+                        statusChanged
 
                     if (hasDiff) {
                         val docRef = colRef.document(existing.id)
+                        val updates = mutableMapOf<String, Any>(
+                            "clientName" to cleanClientName,
+                            "clientPhone" to sheetRow.clientPhone.trim().take(30),
+                            "occasionType" to sheetRow.occasionType.trim().take(80),
+                            "packageName" to cleanPackageName,
+                            "sessionDateMillis" to resolvedSessionMillis.coerceAtLeast(0L),
+                            "hasExplicitTime" to resolvedHasExplicitTime,
+                            "location" to sheetRow.location.trim().take(200),
+                            "totalAmount" to sheetRow.totalAmount.coerceIn(0.0, 100_000_000.0),
+                            "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
+                            "photographerName" to sheetRow.photographerName.trim().take(100),
+                            "printCost" to sheetRow.printCost.coerceIn(0.0, 100_000_000.0),
+                            "pendingSync" to false,
+                            "syncedToSheet" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (depositChanged) {
+                            updates["paymentHistory"] = PaymentHistoryCodec.reconcileForDepositChange(
+                                existingHistoryRaw = existing.paymentHistory,
+                                previousDeposit = existing.depositAmount,
+                                newDeposit = sheetRow.depositAmount,
+                                paymentMethod = existing.paymentMethod,
+                                totalAmount = sheetRow.totalAmount.coerceAtLeast(existing.totalAmount)
+                            ).trim().take(4000)
+                        }
+                        if (statusChanged && sheetTerminalStatus != null) {
+                            updates["status"] = sheetTerminalStatus.name
+                        }
+                        batch.update(docRef, updates)
+                        opsInBatch++
+                        updatedCount++
+                        flushIfNeeded()
+                    }
+                } else if (!existing.pendingSync && existing.statusEnum() == BookingStatus.COMPLETED && existing.id.isNotBlank()) {
+                    if (abs(sheetRow.depositAmount - existing.depositAmount) > 0.01) {
+                        val docRef = colRef.document(existing.id)
+                        val updatedHistory = PaymentHistoryCodec.reconcileForDepositChange(
+                            existingHistoryRaw = existing.paymentHistory,
+                            previousDeposit = existing.depositAmount,
+                            newDeposit = sheetRow.depositAmount,
+                            paymentMethod = existing.paymentMethod,
+                            totalAmount = existing.totalAmount
+                        ).trim().take(4000)
                         batch.update(
                             docRef,
                             mapOf(
-                                "clientName" to cleanClientName,
-                                "clientPhone" to sheetRow.clientPhone.trim().take(30),
-                                "occasionType" to sheetRow.occasionType.trim().take(80),
-                                "packageName" to cleanPackageName,
-                                "sessionDateMillis" to resolvedSessionMillis.coerceAtLeast(0L),
-                                "hasExplicitTime" to resolvedHasExplicitTime,
-                                "location" to sheetRow.location.trim().take(200),
-                                "totalAmount" to sheetRow.totalAmount.coerceIn(0.0, 100_000_000.0),
                                 "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
-                                "photographerName" to sheetRow.photographerName.trim().take(100),
-                                "printCost" to sheetRow.printCost.coerceIn(0.0, 100_000_000.0),
+                                "paymentHistory" to updatedHistory,
                                 "pendingSync" to false,
                                 "syncedToSheet" to true,
                                 "updatedAt" to FieldValue.serverTimestamp()
@@ -735,7 +776,8 @@ class StudioRepository(
 
     suspend fun updateBookingStatus(
         bookingId: String,
-        status: BookingStatus
+        status: BookingStatus,
+        markPendingSync: Boolean = true
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
@@ -744,14 +786,17 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "status" to status.name,
-                    "pendingSync" to true,
-                    "syncedToSheet" to false,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "status" to status.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (markPendingSync) {
+                payload["pendingSync"] = true
+                payload["syncedToSheet"] = false
+            } else {
+                payload["pendingSync"] = false
+            }
+            docRef.update(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -886,6 +931,42 @@ class StudioRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markFollowUpTasksDone(taskIds: List<String>): Result<Unit> {
+        val cleanIds = taskIds.distinct().filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/followups"
+        return try {
+            val uid = requireUserId()
+            val colRef = db.collection("users").document(uid).collection("followups")
+            var batch = db.batch()
+            var ops = 0
+            for (taskId in cleanIds) {
+                val docRef = colRef.document(taskId)
+                docPath = docRef.path
+                batch.update(
+                    docRef,
+                    mapOf(
+                        "done" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                ops++
+                if (ops >= 400) {
+                    batch.commit().await()
+                    batch = db.batch()
+                    ops = 0
+                }
+            }
+            if (ops > 0) batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1061,6 +1142,20 @@ class StudioRepository(
             .distinct()
             .takeLast(500)
         return saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = merged))
+    }
+
+    suspend fun removeDeletedReceiptNumber(
+        currentProfile: StudioProfile,
+        receiptNumber: String
+    ): Result<Unit> {
+        val norm = normalizeReceiptKey(receiptNumber)
+        if (norm.isBlank()) return Result.success(Unit)
+        val filtered = currentProfile.deletedReceiptNumbers
+            .map { normalizeReceiptKey(it) }
+            .filter { it.isNotBlank() && it != norm }
+            .distinct()
+        if (filtered.size == currentProfile.deletedReceiptNumbers.size) return Result.success(Unit)
+        return saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = filtered))
     }
 
     suspend fun addStarterPackages(): Result<Unit> {

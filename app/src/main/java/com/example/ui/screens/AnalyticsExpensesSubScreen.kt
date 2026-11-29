@@ -76,9 +76,11 @@ import com.example.data.BookingCalendarLogic
 import com.example.data.BookingStatus
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.ExpenseCategory
+import com.example.data.InsightSeverity
 import com.example.data.StudioCsvExporter
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
+import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.components.semanticAmberColor
@@ -405,6 +407,81 @@ internal fun AnalyticsExpensesSubScreen(
                         accent = crimson,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // Smart Business Insights & Month-over-Month Trend Card
+        if (bookings.isNotEmpty()) {
+            item {
+                val insights = remember(bookings, expenses, currency) {
+                    StudioIntelligenceEngine.detectInsights(bookings, expenses, currency)
+                }
+                val currentMonthRev = monthlyBars.lastOrNull()?.second ?: 0.0
+                val prevMonthRev = monthlyBars.dropLast(1).lastOrNull()?.second ?: 0.0
+                val growthText = when {
+                    prevMonthRev > 0.0 -> {
+                        val deltaPct = (((currentMonthRev - prevMonthRev) / prevMonthRev) * 100.0).toInt()
+                        if (deltaPct >= 0) "نمو +$deltaPct% مقارنة بالشهر الماضي" else "تغير $deltaPct% مقارنة بالشهر الماضي"
+                    }
+                    currentMonthRev > 0.0 -> "إيرادات الشهر الحالي: ${ReceiptGenerator.formatMoney(currentMonthRev, currency)}"
+                    else -> "تحليل ذكي للأداء المالي والتشغيلي"
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "تحليلات ذكية للاستوديو",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = growthText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (currentMonthRev >= prevMonthRev) emerald else amber
+                            )
+                        }
+                        insights.take(3).forEach { insight ->
+                            val iColor = when (insight.severity) {
+                                InsightSeverity.CRITICAL -> crimson
+                                InsightSeverity.WARNING -> amber
+                                InsightSeverity.OPPORTUNITY -> StudioGold
+                                InsightSeverity.POSITIVE -> emerald
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = iColor.copy(alpha = 0.09f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                    Text(
+                                        text = insight.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = iColor
+                                    )
+                                    Text(
+                                        text = insight.detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

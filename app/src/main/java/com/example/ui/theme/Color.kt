@@ -2,7 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Editorial Warm Linen & Obsidian Gold Studio Palette
+// 1. Editorial Warm Linen & Obsidian Gold Studio Palette (Default)
 val StudioIvoryBackground = Color(0xFFF6F5F1)
 val StudioPaperSurface = Color(0xFFFFFFFF)
 val StudioWarmSurfaceVariant = Color(0xFFECE9E1)
@@ -38,7 +38,7 @@ val StudioDarkCrimsonContainer = Color(0xFF451618)
 val StudioDarkIndigo = Color(0xFFA5B4FC)
 val StudioDarkIndigoContainer = Color(0xFF23254D)
 
-// Dark Mode Studio Palette
+// Dark Mode Studio Palette (Obsidian Gold)
 val StudioDarkBackground = Color(0xFF111113)
 val StudioDarkSurface = Color(0xFF1A1A1E)
 val StudioDarkSurfaceVariant = Color(0xFF25252B)
@@ -47,3 +47,75 @@ val StudioDarkOnSurface = Color(0xFFF4F3EE)
 val StudioDarkMuted = Color(0xFFA1A1AA)
 val StudioDarkGoldContainer = Color(0xFF3B2E14)
 val StudioDarkOnGoldContainer = Color(0xFFF3DDA9)
+
+// 2. Royal Sapphire Palette
+val SapphireLightBg = Color(0xFFF3F6FC)
+val SapphireLightSurfaceVariant = Color(0xFFE4ECF7)
+val SapphireLightBorder = Color(0xFFD0DDF0)
+val SapphireAccentLight = Color(0xFF2563EB)
+val SapphireAccentContainerLight = Color(0xFFDBEAFE)
+val SapphireOnAccentContainerLight = Color(0xFF172554)
+
+val SapphireDarkBg = Color(0xFF0B1220)
+val SapphireDarkSurface = Color(0xFF131D31)
+val SapphireDarkSurfaceVariant = Color(0xFF1C2942)
+val SapphireDarkBorder = Color(0xFF283856)
+val SapphireAccentDark = Color(0xFF60A5FA)
+val SapphireAccentContainerDark = Color(0xFF1E3A5F)
+val SapphireOnAccentContainerDark = Color(0xFFDBEAFE)
+val SapphireHeroStart = Color(0xFF0F1B33)
+val SapphireHeroEnd = Color(0xFF1C2E4F)
+
+// 3. Emerald Velvet Palette
+val VelvetLightBg = Color(0xFFF2F9F6)
+val VelvetLightSurfaceVariant = Color(0xFFE2EFE9)
+val VelvetLightBorder = Color(0xFFCDE2D8)
+val VelvetAccentLight = Color(0xFF0F766E)
+val VelvetAccentContainerLight = Color(0xFFCCFBF1)
+val VelvetOnAccentContainerLight = Color(0xFF0B3B36)
+
+val VelvetDarkBg = Color(0xFF0A1612)
+val VelvetDarkSurface = Color(0xFF12231D)
+val VelvetDarkSurfaceVariant = Color(0xFF1B322A)
+val VelvetDarkBorder = Color(0xFF27453A)
+val VelvetAccentDark = Color(0xFF34D399)
+val VelvetAccentContainerDark = Color(0xFF124034)
+val VelvetOnAccentContainerDark = Color(0xFFD1FAE5)
+val VelvetHeroStart = Color(0xFF0D241C)
+val VelvetHeroEnd = Color(0xFF173A2E)
+
+// 4. Rose Champagne Palette
+val RoseLightBg = Color(0xFFFCF5F7)
+val RoseLightSurfaceVariant = Color(0xFFF4E6EA)
+val RoseLightBorder = Color(0xFFE9D3DA)
+val RoseAccentLight = Color(0xFFBE5B72)
+val RoseAccentContainerLight = Color(0xFFFCE7ED)
+val RoseOnAccentContainerLight = Color(0xFF4C1625)
+
+val RoseDarkBg = Color(0xFF170E12)
+val RoseDarkSurface = Color(0xFF24161C)
+val RoseDarkSurfaceVariant = Color(0xFF322028)
+val RoseDarkBorder = Color(0xFF472E39)
+val RoseAccentDark = Color(0xFFF29CB0)
+val RoseAccentContainerDark = Color(0xFF4D2332)
+val RoseOnAccentContainerDark = Color(0xFFFDE8EE)
+val RoseHeroStart = Color(0xFF2A141D)
+val RoseHeroEnd = Color(0xFF42202E)
+
+// 5. Amethyst Luxe Palette
+val AmethystLightBg = Color(0xFFF6F4FC)
+val AmethystLightSurfaceVariant = Color(0xFFEBE6F7)
+val AmethystLightBorder = Color(0xFFD9D0EE)
+val AmethystAccentLight = Color(0xFF7C3AED)
+val AmethystAccentContainerLight = Color(0xFFEDE9FE)
+val AmethystOnAccentContainerLight = Color(0xFF2E1065)
+
+val AmethystDarkBg = Color(0xFF110D1B)
+val AmethystDarkSurface = Color(0xFF1B152B)
+val AmethystDarkSurfaceVariant = Color(0xFF271F3D)
+val AmethystDarkBorder = Color(0xFF372C54)
+val AmethystAccentDark = Color(0xFFA78BFA)
+val AmethystAccentContainerDark = Color(0xFF33235C)
+val AmethystOnAccentContainerDark = Color(0xFFEDE9FE)
+val AmethystHeroStart = Color(0xFF1C1333)
+val AmethystHeroEnd = Color(0xFF2E2152)

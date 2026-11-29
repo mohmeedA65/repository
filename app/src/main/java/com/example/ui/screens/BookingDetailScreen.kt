@@ -84,7 +84,6 @@ import com.example.data.StudioDigits
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
-import com.example.ui.components.DeliveryWorkflowCard
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.PaymentHistoryCard
 import com.example.ui.components.WhatsAppTemplatesSheet
@@ -245,17 +244,15 @@ fun BookingDetailScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (booking.clientPhone.isNotBlank()) {
-                OutlinedButton(
-                    onClick = { showWhatsAppTemplates = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, emerald),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("detail_wa_templates_button")
-                ) {
-                    Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("قوالب واتساب", color = emerald, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            OutlinedButton(
+                onClick = { showWhatsAppTemplates = true },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, emerald),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("detail_wa_templates_button")
+            ) {
+                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("قوالب واتساب", color = emerald, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = {
@@ -379,19 +376,6 @@ fun BookingDetailScreen(
 
         // Payment History Card
         PaymentHistoryCard(booking = booking, currency = currency)
-
-        // Post-Production Editing & Delivery Workflow Stepper Card
-        if (status != BookingStatus.CANCELLED) {
-            DeliveryWorkflowCard(
-                booking = booking,
-                onUpdateDelivery = { stage, link -> onUpdateDelivery(booking, stage, link) },
-                onSendGalleryWhatsApp = { link ->
-                    val studio = profile.studioName.ifBlank { "استوديو فاروق" }
-                    val msg = "أهلاً أ/ ${booking.clientName} 🎉📸\nصورك من $studio أصبحت جاهزة للتحميل بأعلى جودة:\n$link\nنتمنى أن تنال إعجابك 🤍"
-                    ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, msg)
-                }
-            )
-        }
 
         // Session Reminder Card (for active bookings)
         if (isEditable) {
@@ -671,21 +655,42 @@ fun BookingDetailScreen(
     }
 
     if (showPaymentDialog) {
-        var amountInput by rememberSaveable(booking.id, booking.depositAmount) {
+        var amountInput by rememberSaveable(booking.id, booking.depositAmount, showPaymentDialog) {
             mutableStateOf(GoogleSheetsSyncClient.formatNumericString(booking.remainingAmount()))
         }
-        var selectedMethod by rememberSaveable(booking.id) {
+        var selectedMethod by rememberSaveable(booking.id, showPaymentDialog) {
             mutableStateOf(booking.paymentMethodEnum())
         }
+        val remainingNow = booking.remainingAmount()
+        val parsedAmount = StudioDigits.parseNumberOrZero(amountInput)
+        val isOverpayment = parsedAmount > remainingNow + 0.01 && remainingNow >= 0.0
         AlertDialog(
             onDismissRequest = { showPaymentDialog = false },
             title = { Text("تسجيل دفعة جديدة") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "المبلغ المتبقي حالياً: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}",
+                        text = "المبلغ المتبقي حالياً: ${ReceiptGenerator.formatMoney(remainingNow, currency)}",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    if (remainingNow > 0.0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = kotlin.math.abs(parsedAmount - remainingNow / 2.0) < 0.01,
+                                onClick = {
+                                    amountInput = GoogleSheetsSyncClient.formatNumericString(remainingNow / 2.0)
+                                },
+                                label = { Text("50% (${ReceiptGenerator.formatNumberLatin(remainingNow / 2.0)})") }
+                            )
+                            FilterChip(
+                                selected = kotlin.math.abs(parsedAmount - remainingNow) < 0.01,
+                                onClick = {
+                                    amountInput = GoogleSheetsSyncClient.formatNumericString(remainingNow)
+                                },
+                                label = { Text("سداد كامل المتبقي") }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = amountInput,
                         onValueChange = { amountInput = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
@@ -694,6 +699,14 @@ fun BookingDetailScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("payment_dialog_amount_input")
                     )
+                    if (isOverpayment) {
+                        Text(
+                            text = "تنبيه: المبلغ المدخل أكبر من المتبقي المستحق على العميل.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = amber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Text("طريقة الدفع:", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(PaymentMethod.entries) { method ->
@@ -711,7 +724,6 @@ fun BookingDetailScreen(
                 }
             },
             confirmButton = {
-                val parsedAmount = StudioDigits.parseNumberOrZero(amountInput)
                 Button(
                     onClick = {
                         if (parsedAmount > 0.0) {
@@ -742,8 +754,8 @@ fun BookingDetailScreen(
     }
 
     if (showAddTaskDialog) {
-        var taskNote by rememberSaveable { mutableStateOf("") }
-        var taskStage by rememberSaveable {
+        var taskNote by rememberSaveable(booking.id, showAddTaskDialog) { mutableStateOf("") }
+        var taskStage by rememberSaveable(booking.id, showAddTaskDialog) {
             mutableStateOf(
                 when {
                     status == BookingStatus.COMPLETED -> FollowUpStage.POST_DELIVERY
@@ -752,8 +764,8 @@ fun BookingDetailScreen(
                 }
             )
         }
-        var taskPriority by rememberSaveable { mutableStateOf(FollowUpPriority.HIGH) }
-        var taskDueMillis by rememberSaveable {
+        var taskPriority by rememberSaveable(booking.id, showAddTaskDialog) { mutableStateOf(FollowUpPriority.HIGH) }
+        var taskDueMillis by rememberSaveable(booking.id, showAddTaskDialog) {
             mutableLongStateOf(System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
         }
         var showTaskDatePicker by rememberSaveable { mutableStateOf(false) }

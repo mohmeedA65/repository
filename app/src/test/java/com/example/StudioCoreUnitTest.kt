@@ -16,11 +16,14 @@ import com.example.data.PaymentStatus
 import com.example.data.ReceiptExtra
 import com.example.data.ReceiptExtrasCodec
 import com.example.data.ReceiptPricingCalculator
+import com.example.data.StudioArabicSearch
 import com.example.data.StudioCsvExporter
 import com.example.data.StudioExpense
+import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
+import com.example.data.WhatsAppTemplates
 import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -1146,6 +1149,173 @@ class StudioCoreUnitTest {
         assertTrue(BookingListLogic.filterAndSort(listOf(pastWithBalance), "", BookingFilter.UPCOMING, now).isEmpty())
         assertEquals(1, BookingListLogic.filterAndSort(listOf(pastWithBalance), "", BookingFilter.COMPLETED, now).size)
         assertEquals(1, BookingListLogic.filterAndSort(listOf(pastWithBalance), "", BookingFilter.BALANCE_DUE, now).size)
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Smart Intelligence Engine, Conflict Resolution & Arabic Search Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `arabic normalization unifies hamza ta-marbuta and digits across crm and payouts`() {
+        val norm = StudioArabicSearch.normalize("أَحْمَد إِبْرَاهِيم مصطفى")
+        assertEquals("احمد ابراهيم مصطفي", norm)
+        assertTrue(StudioArabicSearch.containsAny(StudioArabicSearch.normalize("ساره"), "سارة محمود"))
+
+        val b1 = Booking(id = "1", clientName = "سارة محمد", clientPhone = "01011223344", photographerName = "أحمد عادل", photographerFee = 500.0)
+        val b2 = Booking(id = "2", clientName = "ساره محمد", clientPhone = "201011223344", photographerName = "احمد عادل", photographerFee = 300.0)
+        val clients = ClientCrmAggregator.aggregateClients(listOf(b1, b2))
+        assertEquals(1, clients.size)
+        assertTrue(clients.first().isVip)
+
+        val payouts = ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(listOf(b1, b2))
+        assertEquals(1, payouts.size)
+        assertEquals(800.0, payouts.first().totalFees, 0.001)
+    }
+
+    @Test
+    fun `upcoming filter retains same-day noon booking late at night`() {
+        val todayCal = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 15, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val lateNightSameDay = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 15, 22, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val todayNoonBooking = Booking(
+            id = "b_today",
+            clientName = "حجز اليوم",
+            sessionDateMillis = todayCal.timeInMillis,
+            hasExplicitTime = false,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val filtered = BookingListLogic.filterAndSort(
+            bookings = listOf(todayNoonBooking),
+            searchQuery = "",
+            selectedFilter = BookingFilter.UPCOMING,
+            nowMillis = lateNightSameDay
+        )
+        assertEquals(1, filtered.size)
+    }
+
+    @Test
+    fun `sheet iso midnight parses as date-only noon without false time`() {
+        assertFalse(GoogleSheetsSyncClient.hasExplicitTimeInRawDate("2026-11-28T00:00:00.000Z"))
+        assertTrue(GoogleSheetsSyncClient.hasExplicitTimeInRawDate("2026-11-28T16:30:00.000Z"))
+
+        val parsedMillis = GoogleSheetsSyncClient.parseSessionMillis("2026-11-28T00:00:00.000Z")
+        val cal = Calendar.getInstance().apply { timeInMillis = parsedMillis }
+        assertEquals(2026, cal.get(Calendar.YEAR))
+        assertEquals(Calendar.NOVEMBER, cal.get(Calendar.MONTH))
+        assertEquals(28, cal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(12, cal.get(Calendar.HOUR_OF_DAY))
+    }
+
+    @Test
+    fun `conflict detector handles photographer conflicts and suggests free slots`() {
+        val dayCal = Calendar.getInstance().apply {
+            set(2026, Calendar.JUNE, 10, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val existing = Booking(
+            id = "e1",
+            clientName = "كريم",
+            photographerName = "محمود حسن",
+            sessionDateMillis = dayCal.timeInMillis,
+            hasExplicitTime = true,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val photoConflicts = BookingConflictDetector.findPhotographerConflicts(
+            targetSessionMillis = dayCal.timeInMillis + 3_600_000L,
+            photographerName = "محمود حسن",
+            existingBookings = listOf(existing)
+        )
+        assertEquals(1, photoConflicts.size)
+
+        val freeSlots = BookingConflictDetector.suggestAvailableSlotsOnDay(
+            dayMillis = dayCal.timeInMillis,
+            existingBookings = listOf(existing),
+            slotDurationHours = 2
+        )
+        assertTrue(freeSlots.isNotEmpty())
+        assertTrue(freeSlots.none { kotlin.math.abs(it - dayCal.timeInMillis) < 2L * 3_600_000L })
+    }
+
+    @Test
+    fun `smart whatsapp ordering and arabic plurals work accurately`() {
+        assertEquals("يومان", BookingAutoLifecycleLogic.formatArabicDaysCount(2))
+        assertEquals("5 أيام", BookingAutoLifecycleLogic.formatArabicDaysCount(5))
+        assertEquals("15 يوم", BookingAutoLifecycleLogic.formatArabicDaysCount(15))
+
+        val readyBooking = Booking(
+            id = "r1",
+            clientName = "ندى",
+            deliveryStage = DeliveryStage.READY.name,
+            galleryLink = "https://example.com/gallery"
+        )
+        val ordered = WhatsAppTemplates.buildSmartOrderedForBooking(readyBooking, StudioProfile())
+        assertEquals("gallery_ready", ordered.first().id)
+    }
+
+    @Test
+    fun `intelligence engine scores priorities and detects 14-day undated overdue delivery`() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 25, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val oldSession = now - 20L * 24L * 60L * 60L * 1000L
+        val overdueBooking = Booking(
+            id = "o1",
+            receiptNumber = "1020",
+            clientName = "طارق",
+            sessionDateMillis = oldSession,
+            deliveryDate = "",
+            deliveryStage = DeliveryStage.EDITING.name,
+            status = BookingStatus.COMPLETED.name,
+            totalAmount = 5000.0,
+            depositAmount = 3000.0
+        )
+        val pendingDeliveries = ExpenseAndTeamAnalytics.findPendingDeliveries(listOf(overdueBooking), now)
+        assertEquals(1, pendingDeliveries.size)
+        assertTrue(pendingDeliveries.first().isOverdue)
+
+        val pulse = StudioIntelligenceEngine.computePulse(listOf(overdueBooking), emptyList(), "ج.م", now)
+        assertEquals(0, pulse.overdueDeliveryCount)
+        assertTrue(pulse.totalOverdueReceivables == 2000.0)
+        assertNotNull(pulse.topPriority)
+        assertTrue(pulse.insights.none { it.id == "overdue_deliveries" })
+        assertTrue(pulse.insights.isNotEmpty())
+        assertEquals("0", ReceiptGenerator.formatNumberLatin(-0.0001))
+    }
+
+    @Test
+    fun `confirmed filter excludes pending completed and cancelled bookings`() {
+        val now = System.currentTimeMillis()
+        val bookings = listOf(
+            Booking(id = "c1", clientName = "مؤكد 1", sessionDateMillis = now + 100_000L, status = BookingStatus.CONFIRMED.name),
+            Booking(id = "p1", clientName = "انتظار", sessionDateMillis = now + 50_000L, status = BookingStatus.PENDING.name),
+            Booking(id = "d1", clientName = "مكتمل", sessionDateMillis = now - 100_000L, status = BookingStatus.COMPLETED.name),
+            Booking(id = "x1", clientName = "ملغي", sessionDateMillis = now + 200_000L, status = BookingStatus.CANCELLED.name),
+            Booking(id = "c2", clientName = "مؤكد 2", sessionDateMillis = now + 300_000L, status = BookingStatus.CONFIRMED.name)
+        )
+        val confirmedOnly = BookingListLogic.filterAndSort(bookings, "", BookingFilter.CONFIRMED, now)
+        assertEquals(listOf("c1", "c2"), confirmedOnly.map { it.id })
+    }
+
+    @Test
+    fun `calendar grid and thread-local formatters remain consistent under repeated calls`() {
+        val sampleTime = Calendar.getInstance().apply {
+            set(2026, Calendar.JULY, 18, 16, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val b = Booking(id = "cal1", clientName = "يوسف", sessionDateMillis = sampleTime, status = BookingStatus.CONFIRMED.name)
+        val grid = BookingCalendarLogic.buildMonthGrid(2026, Calendar.JULY, listOf(b), sampleTime)
+        assertEquals(31, grid.days.size)
+        assertEquals(1, grid.days[17].activeBookingsCount)
+        assertTrue(grid.days[17].isToday)
+        assertEquals("12,500", ReceiptGenerator.formatNumberLatin(12500.0))
+        assertEquals("12,500", ReceiptGenerator.formatNumberLatin(12500.0))
     }
 }
 

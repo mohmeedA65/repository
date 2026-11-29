@@ -28,12 +28,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.outlined.AccessTime
-import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TaskAlt
@@ -85,19 +83,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
-import com.example.data.DeliveryQueueItem
-import com.example.data.DeliveryStage
-import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
+import com.example.data.SmartPriorityItem
 import com.example.data.StudioDigits
+import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
 import com.example.data.UiState
+import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.FollowUpFilter
-import com.example.ui.components.DeliveryStageBadge
 import com.example.ui.components.QuickActionPill
 import com.example.ui.components.followUpPriorityColors
 import com.example.ui.components.followUpStageColors
@@ -105,18 +103,17 @@ import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioGold
 import com.example.ui.theme.StudioObsidian
-import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 enum class FollowUpSubTab(val label: String) {
     AUTO_PRIORITY("الأولوية"),
-    DELIVERIES("التسليم والمونتاج"),
     MY_TASKS("مهامي")
 }
 
@@ -131,7 +128,7 @@ fun FollowUpQueueScreen(
     onSaveTask: (FollowUpTask) -> Unit,
     onDeleteTask: (FollowUpTask) -> Unit,
     onOpenBookingById: (String) -> Unit,
-    onUpdateDelivery: (Booking, DeliveryStage, String) -> Unit = { _, _, _ -> },
+    clockMillis: Long = System.currentTimeMillis(),
     requestedSubTab: FollowUpSubTab? = null,
     onConsumeRequestedSubTab: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -139,6 +136,7 @@ fun FollowUpQueueScreen(
     val context = LocalContext.current
     val currency = profile.currency.ifBlank { "ج.م" }
     val crimson = semanticCrimsonColor()
+    val studioTheme = LocalStudioTheme.current
 
     var activeSubTab by rememberSaveable { mutableStateOf(FollowUpSubTab.AUTO_PRIORITY) }
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -151,43 +149,23 @@ fun FollowUpQueueScreen(
         }
     }
 
-    // 1-minute ticker keeps overdue/upcoming calculations accurate without recomposing every frame
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
-            nowMillis = System.currentTimeMillis()
-        }
-    }
+    val nowMillis = clockMillis
 
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
     val editingTask = remember(allTasks, editingTaskId) {
         editingTaskId?.let { id -> allTasks.firstOrNull { it.id == id } }
     }
     val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
-    val overdueCount = remember(allTasks, nowMillis) { allTasks.count { it.isOverdue(nowMillis) } }
-    val pendingDeliveries = remember(bookings, nowMillis) {
-        ExpenseAndTeamAnalytics.findPendingDeliveries(bookings, nowMillis)
+    val todayStartMillis = remember(nowMillis) {
+        BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
     }
+    val overdueCount = remember(allTasks, nowMillis) { allTasks.count { it.isOverdue(nowMillis) } }
 
-    val prioritizedBookings = remember(bookings, nowMillis) {
-        bookings
-            .filter { b ->
-                val active = b.statusEnum() != BookingStatus.CANCELLED
-                val isSoon = b.statusEnum().isEditable &&
-                    b.sessionDateMillis in (nowMillis - 3_600_000L)..(nowMillis + sevenDaysMs)
-                val hasBalance = b.remainingAmount() > 0.0
-                active && (isSoon || hasBalance)
-            }
-            .sortedWith(
-                compareByDescending<Booking> {
-                    it.statusEnum().isEditable && it.sessionDateMillis in (nowMillis - 3_600_000L)..(nowMillis + sevenDaysMs)
-                }
-                    .thenBy {
-                        if (it.sessionDateMillis >= nowMillis - 3_600_000L) it.sessionDateMillis else Long.MAX_VALUE
-                    }
-                    .thenByDescending { it.remainingAmount() }
-            )
+    val smartPriorityItems = remember(bookings, todayStartMillis) {
+        StudioIntelligenceEngine.prioritizeFollowUps(bookings, nowMillis)
+    }
+    val prioritizedBookings = remember(smartPriorityItems) {
+        smartPriorityItems.map { it.booking }
     }
 
     val filteredTasks = remember(allTasks, selectedFilter, nowMillis) {
@@ -248,16 +226,15 @@ fun FollowUpQueueScreen(
             }
         }
 
-        // 3 Clean Sub-Tabs: Priority, Editing & Deliveries, My Tasks
+        // 2 Clean Sub-Tabs: Priority & My Tasks
         TabRow(
             selectedTabIndex = activeSubTab.ordinal,
             containerColor = MaterialTheme.colorScheme.background,
-            contentColor = StudioGold
+            contentColor = studioTheme.accent
         ) {
             FollowUpSubTab.entries.forEach { tab ->
                 val count = when (tab) {
                     FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
-                    FollowUpSubTab.DELIVERIES -> pendingDeliveries.size
                     FollowUpSubTab.MY_TASKS -> allTasks.count { !it.done }
                 }
                 Tab(
@@ -316,57 +293,23 @@ fun FollowUpQueueScreen(
                                 }
                             }
                         } else {
-                            items(prioritizedBookings, key = { "prio_${it.id}" }) { booking ->
+                            items(smartPriorityItems, key = { "prio_${it.booking.id}" }) { smartItem ->
+                                val booking = smartItem.booking
                                 val isSoon = booking.statusEnum().isEditable &&
-                                    booking.sessionDateMillis in (nowMillis - 3_600_000L)..(nowMillis + sevenDaysMs)
+                                    booking.sessionDateMillis in todayStartMillis..(nowMillis + sevenDaysMs)
                                 PriorityBookingFollowUpCard(
                                     booking = booking,
                                     currency = currency,
                                     isUpcomingSoon = isSoon,
                                     nowMillis = nowMillis,
-                                    onWhatsApp = { ReceiptGenerator.openWhatsApp(context, booking, profile) },
+                                    smartReasonLabel = smartItem.reasonLabel,
+                                    smartWhatsAppLabel = smartItem.suggestedActionLabel,
+                                    onWhatsApp = {
+                                        val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
+                                        ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
+                                    },
                                     onCall = { ReceiptGenerator.dialClient(context, booking.clientPhone) },
                                     onOpenReceipt = { onOpenBookingById(booking.id) }
-                                )
-                            }
-                        }
-                    }
-
-                    FollowUpSubTab.DELIVERIES -> {
-                        if (pendingDeliveries.isEmpty()) {
-                            item {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = StudioGold, modifier = Modifier.size(36.dp))
-                                        Text(
-                                            text = "كل الجلسات مسلّمة ولا توجد أعمال معلّقة ✓",
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Text(
-                                            text = "ستظهر هنا الجلسات الجارية في المونتاج أو الطباعة أو الجاهزة للتسليم مع تنبيه بمواعيد الاستحقاق.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            items(pendingDeliveries, key = { "deliv_${it.booking.id}" }) { item ->
-                                DeliveryQueueCard(
-                                    item = item,
-                                    onAdvanceStage = { nextStage ->
-                                        onUpdateDelivery(item.booking, nextStage, item.booking.galleryLink)
-                                    },
-                                    onOpenBooking = { onOpenBookingById(item.booking.id) }
                                 )
                             }
                         }
@@ -487,154 +430,13 @@ fun FollowUpQueueScreen(
 }
 
 @Composable
-private fun DeliveryQueueCard(
-    item: DeliveryQueueItem,
-    onAdvanceStage: (DeliveryStage) -> Unit,
-    onOpenBooking: () -> Unit
-) {
-    val booking = item.booking
-    val stage = booking.deliveryStageEnum()
-    val nextStage = stage.nextStage()
-    val crimson = semanticCrimsonColor()
-    val amber = semanticAmberColor()
-
-    val borderColor = when {
-        item.isOverdue -> crimson.copy(alpha = 0.7f)
-        item.isDueWithin3Days -> amber.copy(alpha = 0.65f)
-        else -> MaterialTheme.colorScheme.outline
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("delivery_queue_card_${booking.id}"),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (item.isOverdue) 1.5.dp else 1.dp, borderColor)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DeliveryStageBadge(stage = stage)
-                    if (item.isOverdue) {
-                        Surface(color = crimson.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = crimson, modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = "متأخر التسليم",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = crimson
-                                )
-                            }
-                        }
-                    } else if (item.isDueWithin3Days) {
-                        Surface(color = amber.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
-                            Text(
-                                text = "استحقاق قريب",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = amber,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "#${booking.receiptNumber}",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = booking.clientName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = buildString {
-                        append(booking.packageName)
-                        if (booking.deliveryDate.isNotBlank()) {
-                            append(" • موعد التسليم: ${booking.deliveryDate}")
-                        } else if (booking.sessionDateMillis > 0L) {
-                            append(" • التصوير: ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (item.isOverdue) crimson else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (nextStage != null) {
-                    Button(
-                        onClick = { onAdvanceStage(nextStage) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioGold,
-                            contentColor = StudioObsidian
-                        ),
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(42.dp)
-                            .testTag("delivery_advance_${booking.id}")
-                    ) {
-                        Icon(Icons.Outlined.FastForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "المرحلة التالية: ${nextStage.arabicLabel}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                OutlinedButton(
-                    onClick = onOpenBooking,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(0.75f)
-                        .height(42.dp)
-                        .testTag("delivery_open_booking_${booking.id}")
-                ) {
-                    Text("فتح الحجز", maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun PriorityBookingFollowUpCard(
     booking: Booking,
     currency: String,
     isUpcomingSoon: Boolean,
     nowMillis: Long,
+    smartReasonLabel: String = "",
+    smartWhatsAppLabel: String = "واتساب",
     onWhatsApp: () -> Unit,
     onCall: () -> Unit,
     onOpenReceipt: () -> Unit
@@ -679,7 +481,11 @@ private fun PriorityBookingFollowUpCard(
                             ) {
                                 Icon(Icons.Outlined.Schedule, contentDescription = null, tint = StudioGold, modifier = Modifier.size(13.dp))
                                 Text(
-                                    text = formatCountdownArabic(booking.sessionDateMillis, nowMillis),
+                                    text = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+                                        sessionMillis = booking.sessionDateMillis,
+                                        hasExplicitTime = booking.hasExplicitTime,
+                                        nowMillis = nowMillis
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = StudioGold
@@ -738,6 +544,16 @@ private fun PriorityBookingFollowUpCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (smartReasonLabel.isNotBlank()) {
+                    Text(
+                        text = smartReasonLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioGold,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Row(
@@ -746,7 +562,7 @@ private fun PriorityBookingFollowUpCard(
             ) {
                 QuickActionPill(
                     icon = Icons.Outlined.ChatBubbleOutline,
-                    label = "واتساب",
+                    label = smartWhatsAppLabel.ifBlank { "واتساب ذكي" },
                     tint = emerald,
                     onClick = onWhatsApp,
                     tag = "prio_whatsapp_${booking.id}"
@@ -1217,12 +1033,11 @@ internal fun localMillisToUtcMidnight(localMillis: Long): Long {
 
 private fun formatOverdueLabel(dueMillis: Long, nowMillis: Long): String {
     val diffHours = TimeUnit.MILLISECONDS.toHours((nowMillis - dueMillis).coerceAtLeast(0L))
-    val diffDays = TimeUnit.MILLISECONDS.toDays((nowMillis - dueMillis).coerceAtLeast(0L))
+    val diffDays = TimeUnit.MILLISECONDS.toDays((nowMillis - dueMillis).coerceAtLeast(0L)).toInt()
     return when {
         diffHours < 1L -> "متأخرة الآن"
         diffHours < 24L -> "متأخرة $diffHours س"
-        diffDays == 1L -> "متأخرة يوم"
-        else -> "متأخرة $diffDays أيام"
+        else -> "متأخرة ${BookingAutoLifecycleLogic.formatArabicDaysCount(diffDays)}"
     }
 }
 
