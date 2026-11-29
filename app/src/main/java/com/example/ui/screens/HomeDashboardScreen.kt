@@ -689,6 +689,7 @@ private fun NextSessionSpotlightCard(
     nowMillis: Long,
     onOpenSession: (Booking) -> Unit
 ) {
+    val context = LocalContext.current
     val studioTheme = LocalStudioTheme.current
     val countdownLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, nowMillis) {
         BookingAutoLifecycleLogic.formatSmartCountdownArabic(
@@ -787,13 +788,18 @@ private fun NextSessionSpotlightCard(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, nextSession.location) }
+                                .padding(vertical = 2.dp, horizontal = 4.dp)
+                                .testTag("spotlight_open_maps_button")
                         ) {
-                            Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.LocationOn, contentDescription = "فتح الموقع على خرائط جوجل", tint = studioTheme.heroAccent, modifier = Modifier.size(15.dp))
                             Text(
                                 text = nextSession.location,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.88f),
+                                color = Color.White.copy(alpha = 0.92f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

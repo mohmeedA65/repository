@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -281,6 +282,31 @@ fun BookingDetailScreen(
                 Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("تقويم الهاتف", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        if (booking.location.isNotBlank()) {
+            OutlinedButton(
+                onClick = {
+                    val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
+                    if (!ok) onShareFeedback("تعذر فتح الموقع على خرائط جوجل")
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, indigo),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detail_open_maps_button")
+            ) {
+                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "خرائط جوجل: ${booking.location.trim()}",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 

@@ -938,6 +938,7 @@ private fun CalendarAgendaBookingCard(
     onCall: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
@@ -1073,20 +1074,26 @@ private fun CalendarAgendaBookingCard(
                         ) {
                             if (booking.location.isNotBlank()) {
                                 Row(
-                                    modifier = Modifier.weight(1f, fill = false),
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, booking.location) }
+                                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                                        .testTag("calendar_maps_${booking.id}"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.LocationOn,
-                                        contentDescription = null,
+                                        contentDescription = "فتح الموقع على خرائط جوجل",
                                         tint = studioTheme.accent,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = booking.location,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = studioTheme.accent,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -202,6 +203,7 @@ fun BookingListCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val accent = LocalStudioTheme.current.accent
@@ -308,20 +310,26 @@ fun BookingListCard(
                 }
                 if (booking.location.isNotBlank()) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, booking.location) }
+                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                            .testTag("booking_maps_${booking.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.LocationOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = "فتح الموقع على خرائط جوجل",
+                            tint = accent,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = booking.location,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

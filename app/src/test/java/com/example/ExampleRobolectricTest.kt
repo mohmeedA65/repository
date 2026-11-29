@@ -48,4 +48,39 @@ class ExampleRobolectricTest {
     assertTrue(waIntent.hasExtra(Intent.EXTRA_STREAM))
     assertEquals(sampleUri, waIntent.clipData?.getItemAt(0)?.uri)
   }
+
+  @Test
+  fun `google maps intent builders handle Arabic venues, coordinates, URLs, and blanks`() {
+    assertNull(ReceiptGenerator.buildGoogleMapsAppIntent(""))
+    assertNull(ReceiptGenerator.buildGoogleMapsAppIntent("   "))
+    assertNull(ReceiptGenerator.buildGoogleMapsWebIntent(""))
+    assertNull(ReceiptGenerator.buildGoogleMapsWebIntent("   "))
+
+    val venueApp = ReceiptGenerator.buildGoogleMapsAppIntent("حديقه الميريلاند")!!
+    assertEquals(Intent.ACTION_VIEW, venueApp.action)
+    assertEquals("com.google.android.apps.maps", venueApp.`package`)
+    assertEquals("geo", venueApp.data?.scheme)
+    assertTrue(venueApp.data.toString().contains("q="))
+
+    val venueWeb = ReceiptGenerator.buildGoogleMapsWebIntent("حديقه الميريلاند")!!
+    assertEquals(Intent.ACTION_VIEW, venueWeb.action)
+    assertNull(venueWeb.`package`)
+    assertTrue(venueWeb.data.toString().startsWith("https://www.google.com/maps/search/?api=1&query="))
+
+    val coordsApp = ReceiptGenerator.buildGoogleMapsAppIntent("30.0444, 31.2357")!!
+    assertEquals("com.google.android.apps.maps", coordsApp.`package`)
+    assertEquals("geo:30.0444,31.2357?q=30.0444,31.2357", coordsApp.data.toString())
+
+    val coordsWeb = ReceiptGenerator.buildGoogleMapsWebIntent("30.0444, 31.2357")!!
+    assertNull(coordsWeb.`package`)
+    assertTrue(coordsWeb.data.toString().contains("30.0444"))
+
+    val urlApp = ReceiptGenerator.buildGoogleMapsAppIntent("قاعة الماسة https://maps.app.goo.gl/abc123")!!
+    assertEquals("com.google.android.apps.maps", urlApp.`package`)
+    assertEquals("https://maps.app.goo.gl/abc123", urlApp.data.toString())
+
+    val urlWeb = ReceiptGenerator.buildGoogleMapsWebIntent("قاعة الماسة https://maps.app.goo.gl/abc123")!!
+    assertNull(urlWeb.`package`)
+    assertEquals("https://maps.app.goo.gl/abc123", urlWeb.data.toString())
+  }
 }

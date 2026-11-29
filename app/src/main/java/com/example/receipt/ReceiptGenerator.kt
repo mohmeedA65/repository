@@ -80,6 +80,10 @@ object ReceiptGenerator {
     private const val CRISP_TEXT_FLAGS =
         Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
 
+    private const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
+    private val LOCATION_HTTP_URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val LOCATION_LAT_LNG_REGEX = Regex("""^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$""")
+
     private val LEGACY_RECEIPT_TERMS =
         "العربون لتأكيد حجز الموعد وغير قابل للاسترداد عند الإلغاء قبل السيشن بأقل من 48 ساعة.\n" +
             "يتم سداد باقي المبلغ بالكامل يوم التصوير قبل استلام العمل.\n" +
@@ -381,6 +385,86 @@ object ReceiptGenerator {
         if (normalized.isBlank()) return
         val intent = applySafeActivityFlags(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$normalized")))
         runCatching { context.startActivity(intent) }
+    }
+
+    internal fun buildGoogleMapsAppIntent(location: String): Intent? {
+        val trimmed = location.trim()
+        if (trimmed.isEmpty()) return null
+        val urlMatch = LOCATION_HTTP_URL_REGEX.find(trimmed)?.value?.trimEnd('.', ',', ')', ']', '،')
+        if (urlMatch != null) {
+            return Intent(Intent.ACTION_VIEW, Uri.parse(urlMatch)).apply {
+                setPackage(GOOGLE_MAPS_PACKAGE)
+            }
+        }
+        if (trimmed.startsWith("geo:", ignoreCase = true)) {
+            return Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                setPackage(GOOGLE_MAPS_PACKAGE)
+            }
+        }
+        val latLngMatch = LOCATION_LAT_LNG_REGEX.matchEntire(trimmed)
+        if (latLngMatch != null) {
+            val lat = latLngMatch.groupValues[1].toDoubleOrNull()
+            val lng = latLngMatch.groupValues[2].toDoubleOrNull()
+            if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                val coords = "${latLngMatch.groupValues[1]},${latLngMatch.groupValues[2]}"
+                return Intent(Intent.ACTION_VIEW, Uri.parse("geo:$coords?q=$coords")).apply {
+                    setPackage(GOOGLE_MAPS_PACKAGE)
+                }
+            }
+        }
+        return Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(trimmed)}")).apply {
+            setPackage(GOOGLE_MAPS_PACKAGE)
+        }
+    }
+
+    internal fun buildGoogleMapsWebIntent(location: String): Intent? {
+        val trimmed = location.trim()
+        if (trimmed.isEmpty()) return null
+        val urlMatch = LOCATION_HTTP_URL_REGEX.find(trimmed)?.value?.trimEnd('.', ',', ')', ']', '،')
+        if (urlMatch != null) {
+            return Intent(Intent.ACTION_VIEW, Uri.parse(urlMatch))
+        }
+        val query = when {
+            trimmed.startsWith("geo:", ignoreCase = true) -> {
+                val qIdx = trimmed.indexOf("q=", ignoreCase = true)
+                if (qIdx >= 0) {
+                    Uri.decode(trimmed.substring(qIdx + 2)).substringBefore("&").ifBlank { trimmed }
+                } else {
+                    trimmed.substring(4).substringBefore("?").ifBlank { trimmed }
+                }
+            }
+            else -> {
+                val latLngMatch = LOCATION_LAT_LNG_REGEX.matchEntire(trimmed)
+                if (latLngMatch != null) {
+                    val lat = latLngMatch.groupValues[1].toDoubleOrNull()
+                    val lng = latLngMatch.groupValues[2].toDoubleOrNull()
+                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                        "${latLngMatch.groupValues[1]},${latLngMatch.groupValues[2]}"
+                    } else {
+                        trimmed
+                    }
+                } else {
+                    trimmed
+                }
+            }
+        }
+        val webUrl = "https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode(query, "UTF-8")}"
+        return Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
+    }
+
+    fun openLocationInGoogleMaps(context: Context, location: String): Boolean {
+        val appIntent = buildGoogleMapsAppIntent(location) ?: return false
+        val launchedApp = runCatching {
+            context.startActivity(applySafeActivityFlags(context, appIntent))
+            true
+        }.getOrDefault(false)
+        if (launchedApp) return true
+
+        val webIntent = buildGoogleMapsWebIntent(location) ?: return false
+        return runCatching {
+            context.startActivity(applySafeActivityFlags(context, webIntent))
+            true
+        }.getOrDefault(false)
     }
 
     private suspend fun exportReceiptPngToCacheAsync(
