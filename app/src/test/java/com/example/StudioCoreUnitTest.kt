@@ -1737,6 +1737,55 @@ class StudioCoreUnitTest {
         )
         assertTrue(insights.none { it.id == "conflicts" })
     }
+
+    @Test
+    fun `official Mohamed Farouk receipt template resolves exact defaults aspect ratio dates and terms`() {
+        val defaultProfile = StudioProfile()
+        assertEquals("01113162053", defaultProfile.studioPhone)
+        assertEquals("01096783469", defaultProfile.studioPhone2)
+        assertEquals("Photography", defaultProfile.studioEnglishName)
+        assertEquals("https://www.facebook.com/profile.php?id=100071674834703", defaultProfile.qrUrl)
+        assertEquals("", defaultProfile.googleSheetsUrl)
+
+        val legacyProfile = StudioProfile(
+            studioName = "استوديو فاروق",
+            studioEnglishName = "Mohamed Farouk Studio",
+            studioPhone = "",
+            studioPhone2 = "",
+            qrUrl = "",
+            receiptTerms = ""
+        )
+        assertEquals("Mohamed Farouk" to "Photography", ReceiptGenerator.resolveReceiptBrand(legacyProfile))
+        assertEquals("01113162053" to "01096783469", ReceiptGenerator.resolveStudioPhones(legacyProfile))
+        assertEquals(
+            "https://www.facebook.com/profile.php?id=100071674834703",
+            ReceiptGenerator.resolveReceiptQrUrl(legacyProfile)
+        )
+
+        val bullets = ReceiptGenerator.parseTermsBullets(defaultProfile.receiptTerms)
+        assertEquals(
+            listOf(
+                "لا يتم تأكيد الحجز إلا بدفع العربون.",
+                "العربون غير قابل للاسترجاع نهائيًا.",
+                "يُدفع المبلغ المتبقي بالكامل بعد انتهاء التصوير مباشرة.",
+                "أي تأخير سيتم احتساب 500 ج غرامة تأخير للساعة الواحده."
+            ),
+            bullets
+        )
+
+        val (w, h) = ReceiptGenerator.computeExportDimensions(hasExtrasOrNotes = false, termsCount = bullets.size)
+        val actualRatio = h.toDouble() / w.toDouble()
+        val expectedTemplateRatio = 1024.0 / 774.0
+        assertEquals(expectedTemplateRatio, actualRatio, 0.005)
+
+        val nov29 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 29, 12)
+        val issueFormatted = ReceiptGenerator.formatIssueDate(java.util.Date(nov29))
+        assertEquals("29/11/2026", issueFormatted)
+        val eventFormatted = ReceiptGenerator.formatEventDateTime(
+            Booking(sessionDateMillis = nov29, hasExplicitTime = false)
+        )
+        assertEquals("29/11/2026", eventFormatted)
+    }
 }
 
 

@@ -14,6 +14,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 const val DEFAULT_GOOGLE_SHEETS_URL = ""
+const val DEFAULT_STUDIO_BRAND_TITLE = "Mohamed Farouk"
+const val DEFAULT_STUDIO_BRAND_SUBTITLE = "Photography"
+const val DEFAULT_STUDIO_PHONE_1 = "01113162053"
+const val DEFAULT_STUDIO_PHONE_2 = "01096783469"
+const val DEFAULT_STUDIO_QR_URL = "https://www.facebook.com/profile.php?id=100071674834703"
+const val DEFAULT_RECEIPT_TERMS =
+    "لا يتم تأكيد الحجز إلا بدفع العربون.\n" +
+        "العربون غير قابل للاسترجاع نهائيًا.\n" +
+        "يُدفع المبلغ المتبقي بالكامل بعد انتهاء التصوير مباشرة.\n" +
+        "أي تأخير سيتم احتساب 500 ج غرامة تأخير للساعة الواحده."
 
 @Stable
 sealed interface UiState<out T> {
@@ -717,17 +727,17 @@ data class StudioProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val studioName: String = "استوديو فاروق",
-    val studioEnglishName: String = "Mohamed Farouk Studio",
-    val studioPhone: String = "",
-    val studioPhone2: String = "",
+    val studioEnglishName: String = DEFAULT_STUDIO_BRAND_SUBTITLE,
+    val studioPhone: String = DEFAULT_STUDIO_PHONE_1,
+    val studioPhone2: String = DEFAULT_STUDIO_PHONE_2,
     val studioAddress: String = "",
-    val qrUrl: String = "",
+    val qrUrl: String = DEFAULT_STUDIO_QR_URL,
     val googleSheetsUrl: String = DEFAULT_GOOGLE_SHEETS_URL,
     val googleSheetsSecret: String = "",
     val deletedReceiptNumbers: List<String> = emptyList(),
     val receiptTheme: String = ReceiptTheme.CLASSIC.name,
     val currency: String = "ج.م",
-    val receiptTerms: String = "العربون لتأكيد حجز الموعد وغير قابل للاسترداد عند الإلغاء قبل السيشن بأقل من 48 ساعة.\nيتم سداد باقي المبلغ بالكامل يوم التصوير قبل استلام العمل.\nيتم تسليم الصور المعدلة خلال المدة المتفق عليها في الإيصال.",
+    val receiptTerms: String = DEFAULT_RECEIPT_TERMS,
     val defaultReminderMinutes: Long = 1440L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

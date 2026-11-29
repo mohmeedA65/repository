@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
-import com.example.data.BookingStatus
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.ReceiptTheme
 import com.example.data.StudioPhoneUtils
@@ -78,20 +77,20 @@ private data class ComposeReceiptColors(
 private fun receiptColorsFor(theme: ReceiptTheme): ComposeReceiptColors = when (theme) {
     ReceiptTheme.CLASSIC -> ComposeReceiptColors(
         bg = Color(0xFFFFFFFF),
-        border = Color(0xFF18181B),
-        text = Color(0xFF111111),
+        border = Color(0xFFD4D4D8),
+        text = Color(0xFF000000),
         muted = Color(0xFF52525B),
-        divider = Color(0xFF111111),
-        sectionLine = Color(0xFFE4E4E7),
-        titleBg = Color(0xFF09090B),
+        divider = Color(0xFF000000),
+        sectionLine = Color(0xFFE5E5EA),
+        titleBg = Color(0xFF000000),
         titleText = Color(0xFFFFFFFF),
-        fieldBorder = Color(0xFFA1A1AA),
-        highlightBg = Color(0xFFF0F0F2),
-        notesBg = Color(0xFFFAFAFA),
-        notesBorder = Color(0xFFE4E4E7),
-        accent = Color(0xFF09090B),
+        fieldBorder = Color(0xFF8E8E93),
+        highlightBg = Color(0xFFEFEFEF),
+        notesBg = Color(0xFFF8F8FA),
+        notesBorder = Color(0xFFEAEAEF),
+        accent = Color(0xFF000000),
         qrBg = Color(0xFFFFFFFF),
-        qrFg = Color(0xFF09090B)
+        qrFg = Color(0xFF000000)
     )
     ReceiptTheme.EDITORIAL -> ComposeReceiptColors(
         bg = Color(0xFFFCFAF5),
@@ -135,8 +134,17 @@ fun EditorialReceiptCard(
     val issueDate = remember(booking.createdAt) {
         ReceiptGenerator.formatIssueDate(booking.createdAt?.toDate())
     }
-    val qrMatrix = remember(profile.qrUrl) {
-        ReceiptGenerator.generateQrMatrix(profile.qrUrl)
+    val effectiveQrUrl = remember(profile.qrUrl) {
+        ReceiptGenerator.resolveReceiptQrUrl(profile)
+    }
+    val qrMatrix = remember(effectiveQrUrl) {
+        ReceiptGenerator.generateQrMatrix(effectiveQrUrl)
+    }
+    val (brandTitle, brandSubtitle) = remember(profile.studioName, profile.studioEnglishName) {
+        ReceiptGenerator.resolveReceiptBrand(profile)
+    }
+    val (p1, p2) = remember(profile.studioPhone, profile.studioPhone2) {
+        ReceiptGenerator.resolveStudioPhones(profile)
     }
     val eventCombined = remember(booking.sessionDateMillis, booking.hasExplicitTime) {
         ReceiptGenerator.formatEventDateTime(booking)
@@ -144,32 +152,26 @@ fun EditorialReceiptCard(
     val (clientPhone1, clientPhone2) = remember(booking.clientPhone, booking.clientPhone2) {
         StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
     }
-    val receiptStatusLabel = when {
-        booking.statusEnum() == BookingStatus.CANCELLED -> "ملغي"
-        fin.remaining <= 0.0 && fin.finalTotal > 0.0 -> "مدفوع بالكامل ✓"
-        fin.depositAmount > 0.0 -> "مؤكد (عربون)"
-        else -> "بانتظار العربون"
-    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Exact ReceiptPaper.tsx paper frame
+        // Exact official Mohamed Farouk Photography paper sheet
         Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("editorial_receipt_card"),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(2.dp),
             colors = CardDefaults.cardColors(containerColor = s.bg),
-            border = BorderStroke(1.5.dp, s.border),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            border = BorderStroke(1.dp, s.border),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // ==================== ZONE 1: HEADER ====================
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -178,14 +180,14 @@ fun EditorialReceiptCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Start (Right in RTL): Real Scannable QR Code (hidden if qrUrl is blank)
+                        // Start (Right in RTL): Real Scannable QR Code
                         if (qrMatrix != null) {
                             Box(
                                 modifier = Modifier
                                     .background(s.qrBg)
                                     .padding(2.dp)
                             ) {
-                                Canvas(modifier = Modifier.size(62.dp)) {
+                                Canvas(modifier = Modifier.size(56.dp)) {
                                     val rows = qrMatrix.size
                                     val cols = qrMatrix.firstOrNull()?.size ?: rows
                                     val cellW = size.width / cols
@@ -205,58 +207,60 @@ fun EditorialReceiptCard(
                             }
                         }
 
-                        // Center: Studio Name + Solid Filled Camera Icon + Subtitle
+                        // Center: Studio Brand Title + Solid Camera Icon (to the right) + Subtitle
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = profile.studioName.ifBlank { "استوديو فاروق" },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = s.text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.PhotoCamera,
-                                    contentDescription = "شعار الاستوديو",
-                                    tint = s.accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = brandTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = s.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.PhotoCamera,
+                                        contentDescription = "شعار الاستوديو",
+                                        tint = s.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             Text(
-                                text = profile.studioEnglishName.ifBlank { "Mohamed Farouk Studio" },
+                                text = brandSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = s.muted,
+                                letterSpacing = 0.6.sp,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // End (Left in RTL): Stacked compact studio phones
-                        val p1 = profile.studioPhone.trim()
-                        val p2 = profile.studioPhone2.trim()
+                        // End (Left in RTL): Stacked wide-tracked monospace studio phones
                         if (p1.isNotBlank() || p2.isNotBlank()) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Column(
-                                    horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    horizontalAlignment = Alignment.Start,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     if (p1.isNotBlank()) {
                                         Text(
                                             text = p1,
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
+                                            fontSize = 9.5.sp,
+                                            letterSpacing = 0.7.sp,
                                             color = s.text,
                                             maxLines = 1
                                         )
@@ -266,7 +270,8 @@ fun EditorialReceiptCard(
                                             text = p2,
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
+                                            fontSize = 9.5.sp,
+                                            letterSpacing = 0.7.sp,
                                             color = s.text,
                                             maxLines = 1
                                         )
@@ -275,7 +280,7 @@ fun EditorialReceiptCard(
                             }
                         }
                     }
-                    HorizontalDivider(thickness = 2.dp, color = s.divider)
+                    HorizontalDivider(thickness = 1.5.dp, color = s.divider)
                 }
 
                 // ==================== ZONE 2: STACKED META ROW ====================
@@ -285,13 +290,13 @@ fun EditorialReceiptCard(
                     verticalAlignment = Alignment.Top
                 ) {
                     StackedMetaCell(
-                        label = "رقم الإيصال",
+                        label = "رقم الإيصال:",
                         value = booking.receiptNumber.ifBlank { "---" },
                         s = s,
                         alignEnd = false
                     )
                     StackedMetaCell(
-                        label = "تاريخ الإصدار",
+                        label = "تاريخ التحرير:",
                         value = issueDate,
                         s = s,
                         alignEnd = true
@@ -305,75 +310,69 @@ fun EditorialReceiptCard(
                 ) {
                     Surface(
                         color = s.titleBg,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = "إيصال حجز",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = s.titleText,
-                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                         )
                     }
                 }
 
-                // ==================== ZONE 4: CLIENT NAME + 2-COLUMN DETAILS + FULL-WIDTH OFFER & LOCATION ====================
-                ReceiptDottedRow("اسم العميل", booking.clientName, s, maxLines = 2)
-
+                // ==================== ZONE 4: 2-COLUMN DETAILS GRID (Exact Template Fields) ====================
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Right Column (RTL)
+                    // Right Column (RTL): 4 rows
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ReceiptDottedRow("رقم الهاتف 1", clientPhone1, s, isLtrMono = true)
-                        ReceiptDottedRow("رقم الهاتف 2", clientPhone2, s, isLtrMono = true)
-                        ReceiptDottedRow("المصور", booking.photographerName.trim(), s, maxLines = 2)
-                        ReceiptDottedRow("طريقة الدفع", booking.paymentMethodEnum().arabicLabel, s)
-                        if (booking.deliveryDate.isNotBlank()) {
-                            ReceiptDottedRow("تاريخ التسليم", booking.deliveryDate, s, isLtrMono = true)
-                        } else {
-                            ReceiptDottedRow("حالة الحجز", receiptStatusLabel, s)
-                        }
+                        ReceiptDottedRow("اسم العميل:", booking.clientName, s, maxLines = 1)
+                        ReceiptDottedRow("الهاتف (1):", clientPhone1, s, isLtrMono = true)
+                        ReceiptDottedRow("الهاتف (2):", clientPhone2, s, isLtrMono = true)
+                        ReceiptDottedRow("العرض:", booking.packageName, s, maxLines = 3)
                     }
 
-                    // Left Column (RTL)
+                    // Left Column (RTL): 5 rows
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ReceiptDottedRow("نوع المناسبة", booking.occasionType.ifBlank { "جلسة تصوير" }, s)
-                        ReceiptDottedRow("تاريخ المناسبة", eventCombined, s, isLtrMono = true)
+                        ReceiptDottedRow("المناسبة:", booking.occasionType.ifBlank { "جلسة تصوير" }, s)
+                        ReceiptDottedRow("تاريخ المناسبة:", eventCombined, s, isLtrMono = true)
                         ReceiptDottedRow(
-                            "إجمالي المبلغ",
+                            "المبلغ الكلي:",
                             "${ReceiptGenerator.formatNumberLatin(fin.finalTotal)} $currency",
                             s,
                             isLtrMono = true
                         )
                         ReceiptDottedRow(
-                            "العربون",
+                            "العربون:",
                             "${ReceiptGenerator.formatNumberLatin(fin.depositAmount)} $currency",
                             s,
                             isLtrMono = true
                         )
 
-                        // Highlighted Remaining Balance Row
+                        // Highlighted Remaining Balance Row (Row 5)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "المتبقي",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "المبلغ المتبقي:",
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = s.text,
-                                modifier = Modifier.width(66.dp),
-                                maxLines = 1
+                                modifier = Modifier.width(74.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Column(
                                 modifier = Modifier
@@ -385,24 +384,23 @@ fun EditorialReceiptCard(
                                         text = "${ReceiptGenerator.formatNumberLatin(fin.remaining)} $currency",
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
+                                        fontSize = 12.sp,
                                         color = s.text,
                                         textAlign = TextAlign.End,
                                         maxLines = 1,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            .padding(horizontal = 6.dp, vertical = 5.dp)
                                     )
                                 }
-                                HorizontalDivider(thickness = 2.dp, color = s.divider)
+                                HorizontalDivider(thickness = 1.5.dp, color = s.divider)
                             }
                         }
                     }
                 }
 
-                // ==================== ZONE 5: FULL-WIDTH OFFER & LOCATION ROWS ====================
-                ReceiptDottedRow("تفاصيل العرض", booking.packageName, s, maxLines = 4)
-                ReceiptDottedRow("مكان التصوير", booking.location, s, maxLines = 3)
+                // ==================== ZONE 5: FULL-WIDTH LOCATION ROW ====================
+                ReceiptDottedRow("مكان التصوير:", booking.location, s, maxLines = 3)
 
                 // Optional Extras & Client Notes Strip
                 if (extras.isNotEmpty() || booking.notes.isNotBlank()) {
@@ -443,7 +441,7 @@ fun EditorialReceiptCard(
                 // ==================== ZONE 6: BORDERED IMPORTANT NOTES FOOTER BOX ====================
                 Surface(
                     color = s.notesBg,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, s.notesBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -454,7 +452,7 @@ fun EditorialReceiptCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "ملاحظات هامة",
+                            text = "ملحوظات هامة:",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = s.text
@@ -588,7 +586,7 @@ private fun StackedMetaCell(
 ) {
     Column(
         horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
-        modifier = Modifier.width(106.dp)
+        modifier = Modifier.width(88.dp)
     ) {
         Text(
             text = label,
@@ -601,8 +599,8 @@ private fun StackedMetaCell(
             Text(
                 text = value,
                 fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
                 color = s.text,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -625,14 +623,14 @@ private fun ReceiptDottedRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = if (maxLines > 1) Alignment.Top else Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = s.text,
-            modifier = Modifier.width(66.dp),
+            modifier = Modifier.width(74.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -643,7 +641,7 @@ private fun ReceiptDottedRow(
                         text = value.ifBlank { " " },
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         color = s.text,
                         textAlign = TextAlign.End,
                         maxLines = maxLines,
@@ -681,8 +679,8 @@ private fun DottedFieldUnderline(color: Color) {
             color = color,
             start = Offset(0f, size.height / 2f),
             end = Offset(size.width, size.height / 2f),
-            strokeWidth = 2.5f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 6f), 0f)
+            strokeWidth = 2f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 5f), 0f)
         )
     }
 }
