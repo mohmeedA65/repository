@@ -404,7 +404,7 @@ object ReceiptGenerator {
                     }
                 val safeSerial = StudioDigits.normalizeToLatin(booking.receiptNumber)
                     .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                val file = File(receiptsDir, "receipt_${safeSerial.ifBlank { "booking" }}.png")
+                val file = File(receiptsDir, "receipt_${safeSerial.ifBlank { "booking" }}_${System.currentTimeMillis()}.png")
                 FileOutputStream(file).use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                     out.flush()
@@ -420,6 +420,19 @@ object ReceiptGenerator {
         }
     }
 
+    internal fun buildImageOnlyReceiptShareIntent(
+        uri: Uri,
+        targetPackage: String? = null
+    ): Intent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        if (!targetPackage.isNullOrBlank()) {
+            setPackage(targetPackage)
+        }
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri("إيصال حجز", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     suspend fun shareReceiptImageAsync(
         context: Context,
         booking: Booking,
@@ -427,13 +440,7 @@ object ReceiptGenerator {
     ): Boolean {
         return runCatching {
             val uri = exportReceiptPngToCacheAsync(context, booking, profile)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, buildWhatsAppConfirmationMessage(booking, profile))
-                clipData = ClipData.newRawUri("إيصال حجز", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val shareIntent = buildImageOnlyReceiptShareIntent(uri)
             withContext(Dispatchers.Main) {
                 context.startActivity(
                     applySafeActivityFlags(context, Intent.createChooser(shareIntent, "مشاركة إيصال الحجز"))
@@ -444,15 +451,14 @@ object ReceiptGenerator {
     }
 
     /**
-     * 1-tap Share Receipt lossless HD PNG directly to WhatsApp (or WhatsApp Business), falling back to
-     * wa.me text confirmation or system chooser if WhatsApp is not installed.
+     * 1-tap Share Receipt lossless HD PNG image directly to WhatsApp (or WhatsApp Business)
+     * with no accompanying text, falling back to the system image-only chooser if WhatsApp is not installed.
      */
     suspend fun shareReceiptToWhatsAppAsync(
         context: Context,
         booking: Booking,
         profile: StudioProfile
     ): Boolean {
-        val message = buildWhatsAppConfirmationMessage(booking, profile)
         return runCatching {
             val uri = exportReceiptPngToCacheAsync(context, booking, profile)
             val pm = context.packageManager
@@ -464,27 +470,18 @@ object ReceiptGenerator {
                 if (installedWa != null) {
                     val waIntent = applySafeActivityFlags(
                         context,
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "image/png"
-                            setPackage(installedWa)
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_TEXT, message)
-                            clipData = ClipData.newRawUri("إيصال حجز", uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
+                        buildImageOnlyReceiptShareIntent(uri, targetPackage = installedWa)
                     )
                     context.startActivity(waIntent)
                 } else {
-                    openWhatsApp(context, booking, profile)
+                    val fallbackIntent = buildImageOnlyReceiptShareIntent(uri)
+                    context.startActivity(
+                        applySafeActivityFlags(context, Intent.createChooser(fallbackIntent, "مشاركة إيصال الحجز"))
+                    )
                 }
             }
             true
-        }.getOrElse {
-            withContext(Dispatchers.Main) {
-                openWhatsApp(context, booking, profile)
-            }
-            true
-        }
+        }.getOrDefault(false)
     }
 
     /**

@@ -1,8 +1,14 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.receipt.ReceiptGenerator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,5 +23,29 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("استوديو فاروق", appName)
+  }
+
+  @Test
+  fun `receipt share intent attaches only HD png image with no text`() {
+    val sampleUri = Uri.parse("content://com.aistudio.faroukstudio.kqmzvx.fileprovider/receipts/receipt_1161.png")
+
+    val genericIntent = ReceiptGenerator.buildImageOnlyReceiptShareIntent(sampleUri)
+    assertEquals(Intent.ACTION_SEND, genericIntent.action)
+    assertEquals("image/png", genericIntent.type)
+    assertNull(genericIntent.`package`)
+    assertFalse(genericIntent.hasExtra(Intent.EXTRA_TEXT))
+    assertNull(genericIntent.getStringExtra(Intent.EXTRA_TEXT))
+    assertFalse(genericIntent.hasExtra(Intent.EXTRA_SUBJECT))
+    assertTrue(genericIntent.hasExtra(Intent.EXTRA_STREAM))
+    assertEquals(sampleUri, genericIntent.clipData?.getItemAt(0)?.uri)
+    assertTrue((genericIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+
+    val waIntent = ReceiptGenerator.buildImageOnlyReceiptShareIntent(sampleUri, "com.whatsapp")
+    assertEquals(Intent.ACTION_SEND, waIntent.action)
+    assertEquals("image/png", waIntent.type)
+    assertEquals("com.whatsapp", waIntent.`package`)
+    assertFalse(waIntent.hasExtra(Intent.EXTRA_TEXT))
+    assertTrue(waIntent.hasExtra(Intent.EXTRA_STREAM))
+    assertEquals(sampleUri, waIntent.clipData?.getItemAt(0)?.uri)
   }
 }
