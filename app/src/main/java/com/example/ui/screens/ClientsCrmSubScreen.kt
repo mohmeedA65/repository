@@ -67,7 +67,7 @@ import com.example.ui.theme.StudioObsidian
 
 @Composable
 internal fun ClientsCrmSubScreen(
-    bookings: List<Booking>,
+    allClients: List<ClientProfileSummary>,
     profile: StudioProfile,
     onBookingClick: (String) -> Unit,
     onCreateBookingForClient: (clientName: String, clientPhone: String) -> Unit,
@@ -82,7 +82,6 @@ internal fun ClientsCrmSubScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedClientKey by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val allClients = remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
     val selectedClient = remember(allClients, selectedClientKey) {
         selectedClientKey?.let { key -> allClients.firstOrNull { it.key == key } }
     }
@@ -216,7 +215,11 @@ internal fun ClientsCrmSubScreen(
                 }
             }
         } else {
-            items(filteredClients, key = { it.key }) { client ->
+            items(
+                items = filteredClients,
+                key = { it.key },
+                contentType = { "client_card" }
+            ) { client ->
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -456,7 +459,11 @@ private fun ClientDetailView(
             )
         }
 
-        items(client.bookings, key = { it.id.ifBlank { it.receiptNumber } }) { booking ->
+        items(
+            items = client.bookings,
+            key = { it.id.ifBlank { it.receiptNumber } },
+            contentType = { "client_booking_card" }
+        ) { booking ->
             BookingListCard(
                 booking = booking,
                 currency = currency,

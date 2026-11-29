@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -20,6 +21,7 @@ import kotlin.math.roundToInt
 // 1. BOOKING CALENDAR LOGIC (Monthly RTL Sat->Fri + Yearly 12-Month Overview)
 // =============================================================================
 
+@Immutable
 data class CalendarDayCell(
     val year: Int,
     val monthZeroBased: Int,
@@ -34,6 +36,7 @@ data class CalendarDayCell(
     val isToday: Boolean
 )
 
+@Immutable
 data class MonthKpis(
     val activeBookingsCount: Int,
     val uniqueBookedDays: Int,
@@ -44,6 +47,7 @@ data class MonthKpis(
     val netProfit: Double
 )
 
+@Immutable
 data class MonthCalendarData(
     val year: Int,
     val monthZeroBased: Int,
@@ -52,6 +56,7 @@ data class MonthCalendarData(
     val kpis: MonthKpis
 )
 
+@Immutable
 data class MonthOverviewTile(
     val year: Int,
     val monthZeroBased: Int,
@@ -65,6 +70,7 @@ data class MonthOverviewTile(
     val hasRemaining: Boolean
 )
 
+@Immutable
 data class YearCalendarSummary(
     val year: Int,
     val months: List<MonthOverviewTile>,
@@ -341,6 +347,7 @@ object BookingCalendarLogic {
 // 2. CLIENTS CRM AGGREGATOR (Zero-Extra-Collection Smart Directory)
 // =============================================================================
 
+@Immutable
 data class ClientProfileSummary(
     val key: String,
     val name: String,
@@ -437,6 +444,7 @@ object ClientCrmAggregator {
 // 3. EXPENSES, REAL NET PROFIT, PHOTOGRAPHER PAYOUTS & DELIVERY QUEUE
 // =============================================================================
 
+@Immutable
 data class StudioFinancialReport(
     val bookingsCount: Int,
     val revenue: Double,
@@ -450,6 +458,7 @@ data class StudioFinancialReport(
     val expenseByCategory: Map<ExpenseCategory, Double>
 )
 
+@Immutable
 data class PhotographerPayoutSummary(
     val photographerName: String,
     val bookingCount: Int,
@@ -459,6 +468,7 @@ data class PhotographerPayoutSummary(
     val unpaidBookingIds: List<String>
 )
 
+@Immutable
 data class DeliveryQueueItem(
     val booking: Booking,
     val stage: DeliveryStage,
@@ -682,6 +692,7 @@ object ExpenseAndTeamAnalytics {
 // 4. QUICK WHATSAPP TEMPLATES
 // =============================================================================
 
+@Immutable
 data class WhatsAppTemplateItem(
     val id: String,
     val title: String,

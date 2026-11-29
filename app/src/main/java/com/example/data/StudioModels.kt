@@ -1,6 +1,8 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -13,10 +15,13 @@ import kotlin.math.roundToInt
 
 const val DEFAULT_GOOGLE_SHEETS_URL = ""
 
+@Stable
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
+    @Immutable
     data class Success<T>(val data: T) : UiState<T>
     data object Empty : UiState<Nothing>
+    @Immutable
     data class Error(val message: String) : UiState<Nothing>
 }
 
@@ -122,6 +127,7 @@ enum class PaymentStatus(val arabicLabel: String) {
     OVERPAID("مدفوع بزيادة")
 }
 
+@Immutable
 data class ReceiptExtra(
     val label: String,
     val price: Double
@@ -161,6 +167,7 @@ object ReceiptExtrasCodec {
         extras.sumOf { it.price.coerceAtLeast(0.0) }
 }
 
+@Immutable
 data class ReceiptFinancials(
     val baseAmount: Double,
     val extrasTotal: Double,
@@ -358,6 +365,7 @@ enum class ExpenseCategory(val arabicLabel: String) {
     }
 }
 
+@Immutable
 data class PaymentRecord(
     val amount: Double,
     val method: String = PaymentMethod.CASH.name,
@@ -503,6 +511,7 @@ object PaymentHistoryCodec {
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Booking(
     @DocumentId val id: String = "",
@@ -552,6 +561,7 @@ data class Booking(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class StudioExpense(
     @DocumentId val id: String = "",
@@ -568,6 +578,7 @@ data class StudioExpense(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class FollowUpTask(
     @DocumentId val id: String = "",
@@ -590,6 +601,7 @@ data class FollowUpTask(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class StudioPackage(
     @DocumentId val id: String = "",
@@ -606,6 +618,7 @@ data class StudioPackage(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class StudioProfile(
     @DocumentId val id: String = "",
