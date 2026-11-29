@@ -1,0 +1,320 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidNumber(val) {
+      return val is int || val is float;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+
+    function isValidBooking(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'receiptNumber', 'clientName', 'clientPhone', 'packageName',
+          'sessionDateMillis', 'location', 'totalAmount', 'depositAmount',
+          'paymentMethod', 'status', 'reminderMinutesBefore', 'notes',
+          'followUpNote', 'followUpDone', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'receiptNumber', 'clientName', 'clientPhone', 'clientPhone2',
+          'occasionType', 'packageName', 'sessionDateMillis', 'hasExplicitTime',
+          'deliveryDate', 'location', 'totalAmount', 'depositAmount', 'extrasSummary',
+          'extrasTotal', 'photographerName', 'printCost', 'photographerFee',
+          'paymentMethod', 'status', 'reminderMinutesBefore', 'notes', 'followUpNote',
+          'followUpDone', 'pendingSync', 'syncedToSheet',
+          'deliveryStage', 'galleryLink', 'paymentHistory', 'photographerPaid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 40 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        data.clientPhone is string && data.clientPhone.size() <= 30 &&
+        (!('clientPhone2' in data) || (data.clientPhone2 is string && data.clientPhone2.size() <= 30)) &&
+        (!('occasionType' in data) || (data.occasionType is string && data.occasionType.size() <= 80)) &&
+        data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 120 &&
+        data.sessionDateMillis is int && data.sessionDateMillis >= 0 &&
+        (!('hasExplicitTime' in data) || data.hasExplicitTime is bool) &&
+        (!('deliveryDate' in data) || (data.deliveryDate is string && data.deliveryDate.size() <= 40)) &&
+        data.location is string && data.location.size() <= 200 &&
+        isValidNumber(data.totalAmount) && data.totalAmount >= 0 && data.totalAmount <= 100000000 &&
+        isValidNumber(data.depositAmount) && data.depositAmount >= 0 && data.depositAmount <= 100000000 &&
+        (!('extrasSummary' in data) || (data.extrasSummary is string && data.extrasSummary.size() <= 1000)) &&
+        (!('extrasTotal' in data) || (isValidNumber(data.extrasTotal) && data.extrasTotal >= 0 && data.extrasTotal <= 100000000)) &&
+        (!('photographerName' in data) || (data.photographerName is string && data.photographerName.size() <= 100)) &&
+        (!('printCost' in data) || (isValidNumber(data.printCost) && data.printCost >= 0 && data.printCost <= 100000000)) &&
+        (!('photographerFee' in data) || (isValidNumber(data.photographerFee) && data.photographerFee >= 0 && data.photographerFee <= 100000000)) &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 30 &&
+        data.paymentMethod in ['CASH', 'INSTAPAY', 'VODAFONE_CASH', 'BANK_TRANSFER', 'CARD'] &&
+        data.status is string && data.status.size() <= 20 &&
+        data.status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 43200 &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        data.followUpNote is string && data.followUpNote.size() <= 500 &&
+        data.followUpDone is bool &&
+        (!('pendingSync' in data) || data.pendingSync is bool) &&
+        (!('syncedToSheet' in data) || data.syncedToSheet is bool) &&
+        (!('deliveryStage' in data) || (data.deliveryStage is string && data.deliveryStage in ['NOT_STARTED', 'EDITING', 'PRINTING', 'READY', 'DELIVERED'])) &&
+        (!('galleryLink' in data) || (data.galleryLink is string && data.galleryLink.size() <= 500)) &&
+        (!('paymentHistory' in data) || (data.paymentHistory is string && data.paymentHistory.size() <= 4000)) &&
+        (!('photographerPaid' in data) || data.photographerPaid is bool) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStudioExpense(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'title', 'category', 'amount', 'dateMillis', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'title', 'category', 'amount', 'dateMillis', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category is string && data.category.size() <= 30 &&
+        data.category in ['RENT', 'EQUIPMENT', 'ADS', 'PRINTING', 'TRANSPORT', 'OTHER'] &&
+        isValidNumber(data.amount) && data.amount >= 0 && data.amount <= 100000000 &&
+        data.dateMillis is int && data.dateMillis >= 0 &&
+        data.note is string && data.note.size() <= 1000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFollowUpTask(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'bookingId', 'clientName', 'clientPhone', 'dueDateMillis',
+          'stage', 'priority', 'done', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'bookingId', 'clientName', 'clientPhone', 'dueDateMillis',
+          'stage', 'priority', 'done', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.bookingId is string && data.bookingId.size() <= 128 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        data.clientPhone is string && data.clientPhone.size() <= 30 &&
+        data.dueDateMillis is int && data.dueDateMillis >= 0 &&
+        data.stage is string && data.stage.size() <= 30 &&
+        data.stage in ['PRE_BOOKING', 'DEPOSIT_REMINDER', 'BEFORE_EVENT', 'POST_DELIVERY'] &&
+        data.priority is string && data.priority.size() <= 16 &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH'] &&
+        data.done is bool &&
+        data.note is string && data.note.size() <= 500 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStudioPackage(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'name', 'category', 'price', 'durationHours',
+          'deliverables', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'name', 'category', 'price', 'defaultPrintCost',
+          'deliveryDays', 'durationHours', 'deliverables', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.category is string && data.category.size() <= 60 &&
+        isValidNumber(data.price) && data.price >= 0 && data.price <= 100000000 &&
+        (!('defaultPrintCost' in data) || (isValidNumber(data.defaultPrintCost) && data.defaultPrintCost >= 0 && data.defaultPrintCost <= 100000000)) &&
+        (!('deliveryDays' in data) || (data.deliveryDays is int && data.deliveryDays >= 0 && data.deliveryDays <= 365)) &&
+        isValidNumber(data.durationHours) && data.durationHours >= 0 && data.durationHours <= 720 &&
+        data.deliverables is string && data.deliverables.size() <= 500 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStudioProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'studioName', 'studioEnglishName', 'studioPhone', 'studioAddress',
+          'currency', 'receiptTerms', 'defaultReminderMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'studioName', 'studioEnglishName', 'studioPhone', 'studioPhone2',
+          'studioAddress', 'qrUrl', 'googleSheetsUrl', 'googleSheetsSecret',
+          'deletedReceiptNumbers', 'receiptTheme', 'currency', 'receiptTerms',
+          'defaultReminderMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100 &&
+        data.studioEnglishName is string && data.studioEnglishName.size() <= 100 &&
+        data.studioPhone is string && data.studioPhone.size() <= 30 &&
+        (!('studioPhone2' in data) || (data.studioPhone2 is string && data.studioPhone2.size() <= 30)) &&
+        data.studioAddress is string && data.studioAddress.size() <= 200 &&
+        (!('qrUrl' in data) || (data.qrUrl is string && data.qrUrl.size() <= 300)) &&
+        (!('googleSheetsUrl' in data) || (data.googleSheetsUrl is string && data.googleSheetsUrl.size() <= 500)) &&
+        (!('googleSheetsSecret' in data) || (data.googleSheetsSecret is string && data.googleSheetsSecret.size() <= 200)) &&
+        (!('deletedReceiptNumbers' in data) || (data.deletedReceiptNumbers is list && data.deletedReceiptNumbers.size() <= 500)) &&
+        (!('receiptTheme' in data) || (data.receiptTheme is string && data.receiptTheme in ['CLASSIC', 'EDITORIAL'])) &&
+        data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 15 &&
+        data.receiptTerms is string && data.receiptTerms.size() <= 1000 &&
+        data.defaultReminderMinutes is int && data.defaultReminderMinutes >= 0 && data.defaultReminderMinutes <= 43200 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- USER-SCOPED COLLECTIONS ---
+
+    match /users/{userId}/bookings/{bookingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(bookingId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(bookingId) &&
+                       isValidBooking(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(bookingId) &&
+                       isValidBooking(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                          // Action 1: Active booking editing, payment, delivery workflow, reminder, sync, or status transition
+                          (existing().status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'receiptNumber', 'clientName', 'clientPhone', 'clientPhone2',
+                             'occasionType', 'packageName', 'sessionDateMillis', 'hasExplicitTime',
+                             'deliveryDate', 'location', 'totalAmount', 'depositAmount',
+                             'extrasSummary', 'extrasTotal', 'photographerName', 'printCost',
+                             'photographerFee', 'paymentMethod', 'status', 'reminderMinutesBefore',
+                             'notes', 'followUpNote', 'followUpDone', 'pendingSync',
+                             'syncedToSheet', 'deliveryStage', 'galleryLink', 'paymentHistory',
+                             'photographerPaid', 'updatedAt'
+                           ])) ||
+                          // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up & sync state on completed bookings
+                          (existing().status == 'COMPLETED' &&
+                           incoming().status == 'COMPLETED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'depositAmount', 'paymentMethod', 'paymentHistory',
+                             'deliveryStage', 'galleryLink', 'photographerPaid',
+                             'followUpNote', 'followUpDone',
+                             'pendingSync', 'syncedToSheet', 'updatedAt'
+                           ])) ||
+                          // Action 3: Reopening a completed booking back to IN_PROGRESS
+                          (existing().status == 'COMPLETED' &&
+                           incoming().status == 'IN_PROGRESS' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'pendingSync', 'syncedToSheet', 'updatedAt'
+                           ])) ||
+                          // Action 4: Sync status bookkeeping only on cancelled bookings
+                          (existing().status == 'CANCELLED' &&
+                           incoming().status == 'CANCELLED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'pendingSync', 'syncedToSheet', 'updatedAt'
+                           ]))
+                        );
+
+      allow delete: if isOwner(userId) && isValidId(bookingId);
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(expenseId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       isValidStudioExpense(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       isValidStudioExpense(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'category', 'amount', 'dateMillis', 'note', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+
+    match /users/{userId}/followups/{taskId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(taskId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidFollowUpTask(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidFollowUpTask(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'bookingId', 'clientName', 'clientPhone', 'dueDateMillis',
+                         'stage', 'priority', 'done', 'note', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    match /users/{userId}/packages/{packageId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(packageId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(packageId) &&
+                       isValidStudioPackage(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(packageId) &&
+                       isValidStudioPackage(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'category', 'price', 'defaultPrintCost', 'deliveryDays',
+                         'durationHours', 'deliverables', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(packageId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(settingId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       isValidStudioProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       isValidStudioProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'studioName', 'studioEnglishName', 'studioPhone', 'studioPhone2',
+                         'studioAddress', 'qrUrl', 'googleSheetsUrl', 'googleSheetsSecret',
+                         'deletedReceiptNumbers', 'receiptTheme', 'currency', 'receiptTerms',
+                         'defaultReminderMinutes', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+  }
+}

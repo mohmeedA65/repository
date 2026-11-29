@@ -1,0 +1,382 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.Booking
+import com.example.data.BookingCalendarLogic
+import com.example.data.StudioProfile
+import com.example.data.UiState
+import com.example.ui.BookingFilter
+import com.example.ui.BookingListLogic
+import com.example.ui.components.BookingCalendarSection
+import com.example.ui.components.BookingListCard
+import com.example.ui.components.CalendarZoomMode
+import com.example.ui.theme.StudioGold
+import com.example.ui.theme.StudioObsidian
+import java.util.Calendar
+
+private enum class BookingsViewMode(val arabicLabel: String) {
+    CALENDAR("التقويم"),
+    LIST("القائمة والبحث")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BookingsClientsScreen(
+    bookingsState: UiState<List<Booking>>,
+    profile: StudioProfile,
+    searchQuery: String,
+    selectedFilter: BookingFilter,
+    isRefreshing: Boolean = false,
+    onRefreshFromSheet: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit,
+    onFilterChange: (BookingFilter) -> Unit,
+    onBookingClick: (String) -> Unit,
+    onCreateBooking: () -> Unit,
+    onCreateBookingForDate: (Long) -> Unit = { onCreateBooking() },
+    modifier: Modifier = Modifier
+) {
+    val currency = profile.currency.ifBlank { "ج.م" }
+    val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+
+    val todayCal = remember { Calendar.getInstance() }
+    var viewMode by rememberSaveable { mutableStateOf(BookingsViewMode.CALENDAR) }
+    var zoomMode by rememberSaveable { mutableStateOf(CalendarZoomMode.MONTHLY) }
+    var displayedYear by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.YEAR)) }
+    var displayedMonth by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.MONTH)) }
+    var selectedDay by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.DAY_OF_MONTH)) }
+    var filterListByCalendarMonth by rememberSaveable { mutableStateOf(false) }
+
+    val filteredBookings = remember(bookings, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth) {
+        val monthPair = if (filterListByCalendarMonth) displayedYear to displayedMonth else null
+        BookingListLogic.filterAndSort(
+            bookings = bookings,
+            searchQuery = searchQuery,
+            selectedFilter = selectedFilter,
+            monthFilter = monthPair
+        )
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefreshFromSheet,
+        modifier = modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header + Top Segmented Mode Toggle (Calendar vs List & Search)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "الحجوزات والتقويم",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "${bookings.size} حجز مسجل",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (profile.googleSheetsUrl.isNotBlank()) {
+                            IconButton(
+                                onClick = onRefreshFromSheet,
+                                enabled = !isRefreshing,
+                                modifier = Modifier.size(48.dp).testTag("bookings_refresh_sheets_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudSync,
+                                    contentDescription = "مزامنة Google Sheets",
+                                    tint = StudioGold
+                                )
+                            }
+                        }
+                    }
+
+                    // Clean 2-Option Segmented Toggle: التقويم | القائمة والبحث
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            BookingsViewMode.entries.forEach { mode ->
+                                val selected = viewMode == mode
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) StudioGold else Color.Transparent)
+                                        .clickable { viewMode = mode }
+                                        .testTag("bookings_mode_${mode.name.lowercase()}"),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (mode == BookingsViewMode.CALENDAR) {
+                                            Icons.Outlined.CalendarMonth
+                                        } else {
+                                            Icons.Outlined.FormatListBulleted
+                                        },
+                                        contentDescription = null,
+                                        tint = if (selected) StudioObsidian else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = mode.arabicLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) StudioObsidian else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Loading / Error States
+            when (bookingsState) {
+                is UiState.Loading -> {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = StudioGold)
+                        }
+                    }
+                }
+
+                is UiState.Error -> {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Text(
+                                text = bookingsState.message,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    if (viewMode == BookingsViewMode.CALENDAR) {
+                        item {
+                            BookingCalendarSection(
+                                bookings = bookings,
+                                currency = currency,
+                                displayedYear = displayedYear,
+                                displayedMonthZeroBased = displayedMonth,
+                                selectedDayOfMonth = selectedDay,
+                                zoomMode = zoomMode,
+                                onZoomModeChange = { zoomMode = it },
+                                onMonthChange = { newYear, newMonth ->
+                                    displayedYear = newYear
+                                    displayedMonth = newMonth
+                                    val maxDays = BookingCalendarLogic.daysInMonth(newYear, newMonth)
+                                    if (selectedDay > maxDays) selectedDay = maxDays
+                                },
+                                onDaySelect = { day -> selectedDay = day },
+                                onJumpToToday = {
+                                    val now = Calendar.getInstance()
+                                    displayedYear = now.get(Calendar.YEAR)
+                                    displayedMonth = now.get(Calendar.MONTH)
+                                    selectedDay = now.get(Calendar.DAY_OF_MONTH)
+                                    zoomMode = CalendarZoomMode.MONTHLY
+                                },
+                                onBookingClick = onBookingClick,
+                                onCreateBookingForDate = onCreateBookingForDate
+                            )
+                        }
+                    } else {
+                        // Search & Filter Controls
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchQueryChange,
+                                    placeholder = { Text("ابحث بالاسم، الهاتف، رقم الإيصال، أو المكان...") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                                Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("bookings_search_input")
+                                )
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(BookingFilter.entries) { filter ->
+                                        FilterChip(
+                                            selected = selectedFilter == filter,
+                                            onClick = { onFilterChange(filter) },
+                                            label = { Text(filter.arabicLabel) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = StudioGold,
+                                                selectedLabelColor = StudioObsidian
+                                            ),
+                                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                                        )
+                                    }
+                                    item {
+                                        FilterChip(
+                                            selected = filterListByCalendarMonth,
+                                            onClick = { filterListByCalendarMonth = !filterListByCalendarMonth },
+                                            label = {
+                                                Text(
+                                                    "${BookingCalendarLogic.arabicMonthName(displayedMonth)} $displayedYear"
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = StudioGold.copy(alpha = 0.22f),
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier.testTag("filter_chip_calendar_month")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filteredBookings.isEmpty()) {
+                            item {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ReceiptLong,
+                                            contentDescription = null,
+                                            tint = StudioGold,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                        Text(
+                                            text = if (bookings.isEmpty()) "لا توجد حجوزات مسجلة بعد" else "لا توجد نتائج مطابقة للبحث",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (filterListByCalendarMonth) {
+                                            OutlinedButton(
+                                                onClick = { filterListByCalendarMonth = false },
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text("عرض جميع الشهور")
+                                            }
+                                        }
+                                        Button(
+                                            onClick = onCreateBooking,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = StudioGold,
+                                                contentColor = StudioObsidian
+                                            )
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("إنشاء حجز جديد", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(filteredBookings, key = { it.id.ifBlank { it.receiptNumber } }) { booking ->
+                                BookingListCard(
+                                    booking = booking,
+                                    currency = currency,
+                                    onClick = { onBookingClick(booking.id) },
+                                    modifier = Modifier.testTag("booking_list_item_${booking.id}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">استوديو فاروق</string>
+    <string name="studio_english_subtitle">MOHAMED FAROUK STUDIO</string>
+    <string name="auth_title">إدارة الحجوزات وإيصالات التصوير</string>
+    <string name="auth_subtitle">نظام متكامل لحجوزات الجلسات، إصدار الإيصالات الاحترافية، متابعة العملاء، والتنبيه التلقائي قبل موعد السيشن.</string>
+    <string name="auth_google_button">تسجيل الدخول بحساب Google</string>
+    <string name="auth_sync_note">تُحفظ جميع حجوزاتك وعملائك وإيصالاتك سحابياً بأمان تام</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_bookings">الحجوزات</string>
+    <string name="nav_new_receipt">إيصال جديد</string>
+    <string name="nav_studio">الاستوديو</string>
+    <string name="action_new_booking">حجز جديد</string>
+    <string name="action_share_receipt_image">مشاركة الإيصال كصورة</string>
+    <string name="action_share_whatsapp">إرسال تأكيد واتساب</string>
+    <string name="action_call_client">اتصال بالعميل</string>
+    <string name="action_sign_out">تسجيل الخروج</string>
+    <string name="notification_channel_name">تنبيهات مواعيد السيشن</string>
+    <string name="notification_channel_desc">إشعارات تذكير قبل اقتراب موعد جلسات التصوير</string>
+</resources>

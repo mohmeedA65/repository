@@ -1,0 +1,926 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.Booking
+import com.example.data.BookingStatus
+import com.example.data.ReceiptTheme
+import com.example.data.StudioDigits
+import com.example.data.StudioPackage
+import com.example.data.StudioProfile
+import com.example.receipt.ReceiptGenerator
+import com.example.sync.GoogleSheetsSyncClient
+import com.example.sync.SheetSyncResult
+import com.example.ui.components.EditorialReceiptCard
+import com.example.ui.components.semanticAmberColor
+import com.example.ui.components.semanticCrimsonColor
+import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.StudioCrimson
+import com.example.ui.theme.StudioGold
+import com.example.ui.theme.StudioObsidian
+
+@Composable
+internal fun SubScreenTopBar(
+    title: String,
+    onBack: () -> Unit,
+    action: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("settings_subscreen_back_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        action?.invoke()
+    }
+}
+
+@Composable
+internal fun PackagesSubScreen(
+    packages: List<StudioPackage>,
+    currency: String,
+    onSavePackage: (StudioPackage) -> Unit,
+    onDeletePackage: (String) -> Unit,
+    onAddStarterPackages: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val crimson = semanticCrimsonColor()
+    var editingPackageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPackageDialog by rememberSaveable { mutableStateOf(false) }
+    var deletingPackageId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val editingPackage = remember(packages, editingPackageId) {
+        editingPackageId?.let { id -> packages.firstOrNull { it.id == id } }
+    }
+    val packageToDelete = remember(packages, deletingPackageId) {
+        deletingPackageId?.let { id -> packages.firstOrNull { it.id == id } }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SubScreenTopBar(
+                title = "باقات التصوير",
+                onBack = onBack,
+                action = {
+                    Button(
+                        onClick = {
+                            editingPackageId = null
+                            showPackageDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioGold,
+                            contentColor = StudioObsidian
+                        ),
+                        modifier = Modifier.testTag("add_package_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("باقة جديدة", fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
+        if (packages.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "أضف باقاتك الخاصة لتسريع كتابة إيصالات الحجز وحساب تكلفة الطباعة والتسليم تلقائياً.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = onAddStarterPackages,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("add_starter_packages_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إضافة 4 باقات تصوير افتراضية")
+                        }
+                    }
+                }
+            }
+        } else {
+            items(packages, key = { it.id }) { pkg ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = pkg.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(ReceiptGenerator.formatMoney(pkg.price, currency))
+                                    if (pkg.defaultPrintCost > 0.0) {
+                                        append(" • طباعة ${ReceiptGenerator.formatNumberLatin(pkg.defaultPrintCost)}")
+                                    }
+                                    if (pkg.deliveryDays > 0) {
+                                        append(" • تسليم ${pkg.deliveryDays} يوم")
+                                    }
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = StudioGold
+                            )
+                            if (pkg.deliverables.isNotBlank()) {
+                                Text(
+                                    text = pkg.deliverables,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row {
+                            IconButton(
+                                onClick = {
+                                    editingPackageId = pkg.id
+                                    showPackageDialog = true
+                                },
+                                modifier = Modifier.testTag("edit_package_${pkg.id}")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = "تعديل الباقة")
+                            }
+                            IconButton(
+                                onClick = { deletingPackageId = pkg.id },
+                                modifier = Modifier.testTag("delete_package_${pkg.id}")
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الباقة", tint = crimson)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPackageDialog) {
+        PackageEditorDialog(
+            initial = editingPackage,
+            currency = currency,
+            onDismiss = {
+                showPackageDialog = false
+                editingPackageId = null
+            },
+            onConfirm = { pkg ->
+                showPackageDialog = false
+                editingPackageId = null
+                onSavePackage(pkg)
+            }
+        )
+    }
+
+    packageToDelete?.let { pkg ->
+        AlertDialog(
+            onDismissRequest = { deletingPackageId = null },
+            title = { Text("حذف الباقة") },
+            text = { Text("هل تريد حذف باقة \"${pkg.name}\" نهائياً؟ لن تتأثر الحجوزات السابقة المسجلة بها.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePackage(pkg.id)
+                        deletingPackageId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
+                ) { Text("حذف", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPackageId = null }) { Text("إلغاء") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PackageEditorDialog(
+    initial: StudioPackage?,
+    currency: String,
+    onDismiss: () -> Unit,
+    onConfirm: (StudioPackage) -> Unit
+) {
+    var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var category by rememberSaveable(initial?.id) { mutableStateOf(initial?.category ?: "") }
+    var priceText by rememberSaveable(initial?.id) {
+        mutableStateOf(
+            initial?.price?.takeIf { it > 0.0 }?.let { GoogleSheetsSyncClient.formatNumericString(it) } ?: ""
+        )
+    }
+    var printCostText by rememberSaveable(initial?.id) {
+        mutableStateOf(
+            initial?.defaultPrintCost?.takeIf { it > 0.0 }?.let { GoogleSheetsSyncClient.formatNumericString(it) } ?: ""
+        )
+    }
+    var deliveryDaysText by rememberSaveable(initial?.id) { mutableStateOf((initial?.deliveryDays ?: 14).toString()) }
+    var hoursText by rememberSaveable(initial?.id) {
+        mutableStateOf(
+            initial?.durationHours?.takeIf { it > 0.0 }?.let { GoogleSheetsSyncClient.formatNumericString(it) } ?: "2"
+        )
+    }
+    var deliverables by rememberSaveable(initial?.id) { mutableStateOf(initial?.deliverables ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "إضافة باقة تصوير جديدة" else "تعديل الباقة") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(100) },
+                    label = { Text("اسم الباقة *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("pkg_dialog_name_input")
+                )
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it.take(60) },
+                    label = { Text("نوع المناسبة (زفاف، خطوبة، تخرج...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                        label = { Text("السعر ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("pkg_dialog_price_input")
+                    )
+                    OutlinedTextField(
+                        value = printCostText,
+                        onValueChange = { printCostText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                        label = { Text("تكلفة الطباعة") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = deliveryDaysText,
+                        onValueChange = { deliveryDaysText = StudioDigits.normalizeToLatin(it).filter { c -> c.isDigit() }.take(3) },
+                        label = { Text("أيام التسليم") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { hoursText = StudioDigits.sanitizeDecimalInput(it, maxLength = 5) },
+                        label = { Text("الساعات") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = deliverables,
+                    onValueChange = { deliverables = it.take(500) },
+                    label = { Text("المشمولات (عدد الصور، الألبوم...)") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        onConfirm(
+                            StudioPackage(
+                                id = initial?.id ?: "",
+                                userId = initial?.userId ?: "",
+                                name = name.trim(),
+                                category = category.trim(),
+                                price = StudioDigits.parseNumberOrZero(priceText),
+                                defaultPrintCost = StudioDigits.parseNumberOrZero(printCostText),
+                                deliveryDays = deliveryDaysText.toIntOrNull() ?: 14,
+                                durationHours = StudioDigits.parseNumberOrZero(hoursText).coerceAtLeast(0.5),
+                                deliverables = deliverables.trim()
+                            )
+                        )
+                    }
+                },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("pkg_dialog_save_button")
+            ) { Text("حفظ الباقة") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@Composable
+internal fun BrandingReceiptSubScreen(
+    profile: StudioProfile,
+    onSaveProfile: (StudioProfile) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var studioName by rememberSaveable(profile.studioName) { mutableStateOf(profile.studioName) }
+    var studioEnglishName by rememberSaveable(profile.studioEnglishName) { mutableStateOf(profile.studioEnglishName) }
+    var studioPhone by rememberSaveable(profile.studioPhone) { mutableStateOf(profile.studioPhone) }
+    var studioPhone2 by rememberSaveable(profile.studioPhone2) { mutableStateOf(profile.studioPhone2) }
+    var studioAddress by rememberSaveable(profile.studioAddress) { mutableStateOf(profile.studioAddress) }
+    var qrUrl by rememberSaveable(profile.qrUrl) { mutableStateOf(profile.qrUrl) }
+    var receiptTheme by rememberSaveable(profile.receiptTheme) { mutableStateOf(profile.receiptThemeEnum()) }
+    var studioCurrency by rememberSaveable(profile.currency) { mutableStateOf(profile.currency) }
+    var receiptTerms by rememberSaveable(profile.receiptTerms) { mutableStateOf(profile.receiptTerms) }
+
+    val previewProfile = profile.copy(
+        studioName = studioName,
+        studioEnglishName = studioEnglishName,
+        studioPhone = studioPhone,
+        studioPhone2 = studioPhone2,
+        studioAddress = studioAddress,
+        qrUrl = qrUrl,
+        receiptTheme = receiptTheme.name,
+        currency = studioCurrency,
+        receiptTerms = receiptTerms
+    )
+    val samplePreviewBooking = remember {
+        Booking(
+            receiptNumber = "1001",
+            clientName = "عميل تجريبي",
+            clientPhone = "01000000000",
+            occasionType = "زفاف",
+            packageName = "باقة الزفاف الملكية",
+            sessionDateMillis = System.currentTimeMillis() + 86_400_000L * 5,
+            location = "قصر البارون",
+            totalAmount = 6000.0,
+            depositAmount = 2000.0,
+            status = BookingStatus.CONFIRMED.name
+        )
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item { SubScreenTopBar(title = "هوية الاستوديو والإيصال", onBack = onBack) }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "تصميم ورقة الإيصال",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ReceiptTheme.entries.forEach { opt ->
+                            FilterChip(
+                                selected = receiptTheme == opt,
+                                onClick = { receiptTheme = opt },
+                                label = { Text(opt.arabicLabel) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = StudioGold,
+                                    selectedLabelColor = StudioObsidian
+                                ),
+                                modifier = Modifier.testTag("settings_theme_${opt.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = studioName,
+                        onValueChange = { studioName = it.take(100) },
+                        label = { Text("اسم الاستوديو (بالعربية)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("studio_name_input")
+                    )
+                    OutlinedTextField(
+                        value = studioEnglishName,
+                        onValueChange = { studioEnglishName = it.take(100) },
+                        label = { Text("الاسم الإنجليزي / الوصف أسفل العنوان") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = studioPhone,
+                            onValueChange = { studioPhone = StudioDigits.normalizeToLatin(it).take(30) },
+                            label = { Text("هاتف 1") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = studioPhone2,
+                            onValueChange = { studioPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
+                            label = { Text("هاتف 2") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = studioAddress,
+                            onValueChange = { studioAddress = it.take(200) },
+                            label = { Text("عنوان الاستوديو") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(2f)
+                        )
+                        OutlinedTextField(
+                            value = studioCurrency,
+                            onValueChange = { studioCurrency = it.take(15) },
+                            label = { Text("العملة") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = qrUrl,
+                        onValueChange = { qrUrl = it.take(300) },
+                        label = { Text("رابط QR Code الحقيقي (صفحة فيسبوك / موقع)") },
+                        supportingText = { Text("اتركه فارغاً لإخفاء رمز QR من الإيصال.") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = receiptTerms,
+                        onValueChange = { receiptTerms = it.take(1000) },
+                        label = { Text("ملاحظات هامة وشروط الحجز (كل سطر نقطة)") },
+                        minLines = 3,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onSaveProfile(previewProfile) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioGold,
+                            contentColor = StudioObsidian
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_studio_profile_button")
+                    ) {
+                        Text("حفظ إعدادات الاستوديو", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "معاينة حية لورقة الإيصال",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        item {
+            EditorialReceiptCard(
+                booking = samplePreviewBooking,
+                profile = previewProfile,
+                onShareImage = {},
+                onShareWhatsApp = {},
+                showShareActions = false,
+                overrideTheme = receiptTheme
+            )
+        }
+        item { Spacer(modifier = Modifier.height(32.dp)) }
+    }
+}
+
+@Composable
+internal fun GoogleSheetsSubScreen(
+    profile: StudioProfile,
+    pendingSyncCount: Int,
+    isSyncingSheets: Boolean,
+    sheetsTestResult: SheetSyncResult?,
+    onSaveAndTest: (String, String) -> Unit,
+    onSyncNow: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val crimson = semanticCrimsonColor()
+    var googleSheetsUrl by rememberSaveable(profile.googleSheetsUrl) { mutableStateOf(profile.googleSheetsUrl) }
+    var googleSheetsSecret by rememberSaveable(profile.googleSheetsSecret) { mutableStateOf(profile.googleSheetsSecret) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item { SubScreenTopBar(title = "مزامنة Google Sheets", onBack = onBack) }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = StudioGold)
+                            Text("رابط تطبيق Google Apps Script", style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (pendingSyncCount > 0) {
+                            Surface(
+                                color = amber.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = "$pendingSyncCount بانتظار الرفع",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = amber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "أدخل رابط Web App المنشور من Google Apps Script لجلب حجوزاتك المسجلة ومزامنة أي حجز أو تعديل جديد تلقائياً بدون تكرار صفوف.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = googleSheetsUrl,
+                        onValueChange = { googleSheetsUrl = it.take(500) },
+                        label = { Text("رابط Web App (https://script.google.com/.../exec)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("google_sheets_url_input")
+                    )
+
+                    OutlinedTextField(
+                        value = googleSheetsSecret,
+                        onValueChange = { googleSheetsSecret = it.take(200) },
+                        label = { Text("رمز الحماية السري (اختياري — Token)") },
+                        supportingText = { Text("يُرسل تلقائياً في الترويسة والرابط إذا كان السكربت يتحقق منه.") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("google_sheets_secret_input")
+                    )
+
+                    if (sheetsTestResult != null) {
+                        val bannerAccent = if (sheetsTestResult.success) emerald else crimson
+                        Surface(
+                            color = bannerAccent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = sheetsTestResult.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = bannerAccent,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    // Exactly 2 clear actions: Save & Test + Sync Now
+                    Button(
+                        onClick = { onSaveAndTest(googleSheetsUrl.trim(), googleSheetsSecret.trim()) },
+                        enabled = !isSyncingSheets,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioGold,
+                            contentColor = StudioObsidian
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("test_google_sheets_button")
+                    ) {
+                        if (isSyncingSheets) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = StudioObsidian
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text("حفظ واختبار الاتصال", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = onSyncNow,
+                        enabled = !isSyncingSheets && googleSheetsUrl.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, emerald),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("sync_sheets_now_button")
+                    ) {
+                        Icon(Icons.Outlined.Sync, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("مزامنة الآن (جلب ورفع)", color = emerald, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NotificationsAccountSubScreen(
+    userEmail: String?,
+    hasNotificationPermission: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onSendTestNotification: () -> Unit,
+    onSignOut: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val crimson = semanticCrimsonColor()
+    var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item { SubScreenTopBar(title = "الإشعارات والحساب", onBack = onBack) }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = StudioGold)
+                        Text("تذكيرات مواعيد السيشن", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = if (hasNotificationPermission) {
+                            "التنبيهات المحلية مفعّلة ✓. يتم إرسال تذكير واحد دقيق قبل موعد كل سيشن نشط حسب التوقيت المختار."
+                        } else {
+                            "يرجى منح إذن الإشعارات ليصلك تنبيه تلقائي قبل اقتراب موعد كل سيشن."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!hasNotificationPermission) {
+                            Button(
+                                onClick = onRequestNotificationPermission,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("settings_enable_notif_button")
+                            ) {
+                                Text("منح الإذن")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onSendTestNotification,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("send_test_notification_button")
+                        ) {
+                            Text("تجربة إشعار الآن")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "حساب المزامنة السحابية",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = userEmail ?: "متصل بحساب Google",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showSignOutConfirm = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, crimson),
+                        modifier = Modifier.testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "تسجيل الخروج",
+                            tint = crimson,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("خروج", color = crimson)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("تأكيد تسجيل الخروج") },
+            text = { Text("هل أنت متأكد من تسجيل الخروج من حساب الاستوديو؟ ستبقى جميع بياناتك محفوظة بأمان في السحابة.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutConfirm = false
+                        onSignOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
+                ) { Text("تسجيل الخروج", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) { Text("تراجع") }
+            }
+        )
+    }
+}

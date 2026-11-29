@@ -1,0 +1,1155 @@
+package com.example
+
+import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
+import com.example.data.BookingCalendarLogic
+import com.example.data.BookingConflictDetector
+import com.example.data.BookingStatus
+import com.example.data.ClientCrmAggregator
+import com.example.data.DeliveryStage
+import com.example.data.ExpenseAndTeamAnalytics
+import com.example.data.ExpenseCategory
+import com.example.data.PaymentHistoryCodec
+import com.example.data.PaymentMethod
+import com.example.data.PaymentRecord
+import com.example.data.PaymentStatus
+import com.example.data.ReceiptExtra
+import com.example.data.ReceiptExtrasCodec
+import com.example.data.ReceiptPricingCalculator
+import com.example.data.StudioCsvExporter
+import com.example.data.StudioExpense
+import com.example.data.StudioPackage
+import com.example.data.StudioProfile
+import com.example.data.StudioRepository
+import com.example.notifications.SessionReminderScheduler
+import com.example.receipt.ReceiptGenerator
+import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.BookingFilter
+import com.example.ui.BookingListLogic
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.charset.StandardCharsets
+import java.util.Calendar
+
+class StudioCoreUnitTest {
+
+    // -------------------------------------------------------------------------
+    // 1. Remaining Balance Math & Net Profit Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `remaining balance calculates correctly for standard deposit`() {
+        val fin = ReceiptPricingCalculator.calculate(
+            baseAmount = 5000.0,
+            extras = emptyList(),
+            depositAmount = 1500.0,
+            printCost = 800.0,
+            photographerFee = 700.0
+        )
+
+        assertEquals(5000.0, fin.finalTotal, 0.001)
+        assertEquals(1500.0, fin.depositAmount, 0.001)
+        assertEquals(3500.0, fin.remaining, 0.001)
+        assertEquals(3500.0, fin.netProfit, 0.001)
+        assertEquals(70, fin.profitMarginPercent)
+        assertEquals(PaymentStatus.DEPOSIT_PAID, fin.paymentStatus)
+    }
+
+    @Test
+    fun `remaining balance never goes negative and marks OVERPAID when deposit exceeds total`() {
+        val fin = ReceiptPricingCalculator.calculate(
+            baseAmount = 3000.0,
+            extras = emptyList(),
+            depositAmount = 3500.0
+        )
+
+        assertEquals(0.0, fin.remaining, 0.001)
+        assertEquals(PaymentStatus.OVERPAID, fin.paymentStatus)
+
+        val booking = Booking(totalAmount = 3000.0, depositAmount = 3500.0)
+        assertEquals(0.0, booking.remainingAmount(), 0.001)
+        assertEquals(1.0f, booking.paymentProgress(), 0.001f)
+    }
+
+    @Test
+    fun `payment status distinguishes UNPAID and FULLY_PAID and sanitizes negatives`() {
+        val unpaid = ReceiptPricingCalculator.calculate(
+            baseAmount = 4000.0,
+            extras = emptyList(),
+            depositAmount = -250.0,
+            printCost = -100.0,
+            photographerFee = -50.0
+        )
+        assertEquals(0.0, unpaid.depositAmount, 0.001)
+        assertEquals(4000.0, unpaid.remaining, 0.001)
+        assertEquals(0.0, unpaid.printCost, 0.001)
+        assertEquals(0.0, unpaid.photographerFee, 0.001)
+        assertEquals(PaymentStatus.UNPAID, unpaid.paymentStatus)
+
+        val fullyPaid = ReceiptPricingCalculator.calculate(
+            baseAmount = 4000.0,
+            extras = emptyList(),
+            depositAmount = 4000.0
+        )
+        assertEquals(0.0, fullyPaid.remaining, 0.001)
+        assertEquals(PaymentStatus.FULLY_PAID, fullyPaid.paymentStatus)
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Package Pricing, Extras Codec & Delivery Date Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `package pricing combines base package price and Arabic extras accurately`() {
+        val pkg = StudioPackage(
+            id = "pkg_wedding_gold",
+            name = "باقة الزفاف الذهبية",
+            category = "زفاف",
+            price = 8500.0,
+            defaultPrintCost = 1400.0,
+            deliveryDays = 21
+        )
+        val extras = listOf(
+            ReceiptExtra("ميني ألبوم إضافي", 650.0),
+            ReceiptExtra("فيديو ريلز انستجرام", 850.0)
+        )
+
+        val serialized = ReceiptExtrasCodec.serialize(extras)
+        val parsed = ReceiptExtrasCodec.parse(serialized)
+        assertEquals(2, parsed.size)
+        assertEquals("ميني ألبوم إضافي", parsed[0].label)
+        assertEquals(650.0, parsed[0].price, 0.001)
+        assertEquals(1500.0, ReceiptExtrasCodec.sumPrice(parsed), 0.001)
+
+        val fin = ReceiptPricingCalculator.calculate(
+            baseAmount = pkg.price,
+            extras = parsed,
+            depositAmount = 4000.0,
+            printCost = pkg.defaultPrintCost,
+            photographerFee = 1600.0
+        )
+        assertEquals(8500.0, fin.baseAmount, 0.001)
+        assertEquals(1500.0, fin.extrasTotal, 0.001)
+        assertEquals(10000.0, fin.finalTotal, 0.001)
+        assertEquals(6000.0, fin.remaining, 0.001)
+        assertEquals(7000.0, fin.netProfit, 0.001)
+        assertEquals(70, fin.profitMarginPercent)
+    }
+
+    @Test
+    fun `computeDeliveryDateIso adds package deliveryDays to session date`() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 1, 16, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val deliveryIso = ReceiptPricingCalculator.computeDeliveryDateIso(cal.timeInMillis, 14)
+        assertEquals("2026-05-15", deliveryIso)
+        assertEquals("", ReceiptPricingCalculator.computeDeliveryDateIso(cal.timeInMillis, 0))
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Booking Conflict Detection Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `conflict detector flags overlapping bookings within 2 hours and ignores cancelled or self`() {
+        val baseTime = 1_780_000_000_000L
+        val oneHour = 60L * 60L * 1000L
+
+        val confirmedSameSlot = Booking(
+            id = "b_conflict_1",
+            clientName = "أحمد محمود",
+            sessionDateMillis = baseTime + (45L * 60L * 1000L), // +45 min -> conflict
+            status = BookingStatus.CONFIRMED.name
+        )
+        val selfBooking = Booking(
+            id = "b_self",
+            clientName = "الحجز الحالي",
+            sessionDateMillis = baseTime,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val cancelledSameSlot = Booking(
+            id = "b_cancelled",
+            clientName = "عميل ملغي",
+            sessionDateMillis = baseTime + (15L * 60L * 1000L),
+            status = BookingStatus.CANCELLED.name
+        )
+        val nonOverlappingSlot = Booking(
+            id = "b_far",
+            clientName = "سارة علي",
+            sessionDateMillis = baseTime + (2L * oneHour), // exactly 2 hours -> allowed
+            status = BookingStatus.CONFIRMED.name
+        )
+
+        val conflicts = BookingConflictDetector.findConflicts(
+            targetSessionMillis = baseTime,
+            existingBookings = listOf(confirmedSameSlot, selfBooking, cancelledSameSlot, nonOverlappingSlot),
+            excludeBookingId = "b_self"
+        )
+
+        assertEquals(1, conflicts.size)
+        assertEquals("b_conflict_1", conflicts.first().id)
+    }
+
+    @Test
+    fun `conflict detector ignores date-only sheet imports without explicit time`() {
+        val baseTime = 1_780_000_000_000L
+        val dateOnlySheetRow = Booking(
+            id = "sheet_1001",
+            clientName = "عميل شيت بدون وقت",
+            sessionDateMillis = baseTime,
+            hasExplicitTime = false,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val explicitBooking = Booking(
+            id = "b_explicit",
+            clientName = "عميل بوقت محدد",
+            sessionDateMillis = baseTime,
+            hasExplicitTime = true,
+            status = BookingStatus.CONFIRMED.name
+        )
+
+        val conflictsAgainstDateOnly = BookingConflictDetector.findConflicts(
+            targetSessionMillis = baseTime,
+            existingBookings = listOf(dateOnlySheetRow),
+            targetHasExplicitTime = true
+        )
+        assertTrue(conflictsAgainstDateOnly.isEmpty())
+
+        val conflictsWhenTargetDateOnly = BookingConflictDetector.findConflicts(
+            targetSessionMillis = baseTime,
+            existingBookings = listOf(explicitBooking),
+            targetHasExplicitTime = false
+        )
+        assertTrue(conflictsWhenTargetDateOnly.isEmpty())
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Google Sheets Live Apps Script POST Contract & URL Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `google sheets post payload emits exact 13 contract keys with DD MM YYYY date and UTF-8 Arabic`() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 28, 18, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val booking = Booking(
+            id = "bk_9001",
+            receiptNumber = "١٠٠٥",
+            clientName = "محمد فاروق عبد الله",
+            clientPhone = "٠١٠١٢٣٤٥٦٧٨",
+            occasionType = "زفاف",
+            packageName = "باقة الزفاف الملكية",
+            sessionDateMillis = cal.timeInMillis,
+            location = "قاعة اللؤلؤة - كورنيش النيل",
+            totalAmount = 5000.0,
+            depositAmount = 1000.0,
+            photographerName = "كريم طارق",
+            printCost = 500.0,
+            photographerFee = 0.0,
+            status = BookingStatus.CONFIRMED.name
+        )
+
+        val fields = GoogleSheetsSyncClient.buildBookingFieldsMap(
+            booking = booking,
+            nowMillis = cal.timeInMillis
+        )
+
+        // Exact 13-key contract verification (no renamed or invented keys)
+        assertEquals(
+            listOf(
+                "receiptId",
+                "clientName",
+                "phone",
+                "occasion",
+                "eventDate",
+                "location",
+                "totalAmount",
+                "deposit",
+                "remaining",
+                "photographer",
+                "printCost",
+                "netProfit",
+                "offer"
+            ),
+            fields.keys.toList()
+        )
+        assertEquals(13, fields.size)
+        assertEquals("1005", fields["receiptId"])
+        assertEquals("محمد فاروق عبد الله", fields["clientName"])
+        assertEquals("01012345678", fields["phone"])
+        assertEquals("زفاف", fields["occasion"])
+        assertEquals("28/11/2026", fields["eventDate"])
+        assertEquals("قاعة اللؤلؤة - كورنيش النيل", fields["location"])
+        assertEquals("5000", fields["totalAmount"])
+        assertEquals("1000", fields["deposit"])
+        assertEquals("4000", fields["remaining"])
+        assertEquals("كريم طارق", fields["photographer"])
+        assertEquals("500", fields["printCost"])
+        assertEquals("4500", fields["netProfit"])
+        assertEquals("باقة الزفاف الملكية", fields["offer"])
+
+        // Verify UTF-8 serialized JSON preserves Arabic text verbatim and contains no extra keys
+        val json = GoogleSheetsSyncClient.buildBookingPayloadJson(
+            booking = booking,
+            nowMillis = cal.timeInMillis
+        )
+        val roundTripped = String(json.toByteArray(StandardCharsets.UTF_8), StandardCharsets.UTF_8)
+
+        assertTrue(roundTripped.startsWith("{") && roundTripped.endsWith("}"))
+        assertTrue(roundTripped.contains("\"receiptId\":\"1005\""))
+        assertTrue(roundTripped.contains("\"clientName\":\"محمد فاروق عبد الله\""))
+        assertTrue(roundTripped.contains("\"eventDate\":\"28/11/2026\""))
+        assertTrue(roundTripped.contains("\"totalAmount\":\"5000\""))
+        assertTrue(roundTripped.contains("\"deposit\":\"1000\""))
+        assertTrue(roundTripped.contains("\"remaining\":\"4000\""))
+        assertTrue(roundTripped.contains("\"netProfit\":\"4500\""))
+        assertFalse(roundTripped.contains("\"action\":"))
+        assertFalse(roundTripped.contains("\"upsertKey\":"))
+    }
+
+    @Test
+    fun `apps script url helpers enforce empty default and support optional secret token without changing 13-key JSON`() {
+        assertEquals("", com.example.data.DEFAULT_GOOGLE_SHEETS_URL)
+        assertEquals("", StudioProfile().googleSheetsUrl)
+
+        val sampleUrl = "https://script.google.com/macros/s/AKfycbSampleTest123/exec"
+        assertTrue(GoogleSheetsSyncClient.isValidAppsScriptUrl(sampleUrl))
+        assertEquals("$sampleUrl?action=all", GoogleSheetsSyncClient.buildFetchAllUrl(sampleUrl))
+        assertEquals(sampleUrl, GoogleSheetsSyncClient.buildPostBaseUrl("$sampleUrl?action=all"))
+        assertEquals(
+            "$sampleUrl?action=all&token=sec_99",
+            GoogleSheetsSyncClient.buildFetchAllUrl(sampleUrl, "sec_99")
+        )
+        assertEquals(
+            "$sampleUrl?token=sec_99",
+            GoogleSheetsSyncClient.buildPostBaseUrl(sampleUrl, "sec_99")
+        )
+        assertFalse(GoogleSheetsSyncClient.isValidAppsScriptUrl(""))
+        assertFalse(GoogleSheetsSyncClient.isValidAppsScriptUrl("http://script.google.com/macros/s/abc/exec"))
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. WorkManager Notification Scheduling Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `computeReminderDelayMillis returns null when reminder window already passed to prevent 15s repeat loop`() {
+        val now = 1_780_000_000_000L
+        val hourMs = 60L * 60L * 1000L
+
+        assertNull(SessionReminderScheduler.computeReminderDelayMillis(now + 24 * hourMs, 0L, now))
+        assertNull(SessionReminderScheduler.computeReminderDelayMillis(now - hourMs, 60L, now))
+
+        // Session in 10 hours with 3 hours lead time -> delay = 7 hours
+        val normalDelay = SessionReminderScheduler.computeReminderDelayMillis(
+            sessionDateMillis = now + 10 * hourMs,
+            reminderMinutesBefore = 180L,
+            nowMillis = now
+        )
+        assertNotNull(normalDelay)
+        assertEquals(7 * hourMs, normalDelay!!)
+
+        // Session in 1 hour with 24 hours lead time -> window already passed, must return null (no 15s loop)
+        val passedWindowDelay = SessionReminderScheduler.computeReminderDelayMillis(
+            sessionDateMillis = now + hourMs,
+            reminderMinutesBefore = 1440L,
+            nowMillis = now
+        )
+        assertNull(passedWindowDelay)
+    }
+
+    @Test
+    fun `buildReminderWorkRequest builds valid WorkManager request with Arabic data and tags`() {
+        val now = 1_780_000_000_000L
+        val hourMs = 60L * 60L * 1000L
+        val futureBooking = Booking(
+            id = "bk_work_test_1",
+            clientName = "ياسمين حسن",
+            packageName = "باقة خطوبة VIP",
+            sessionDateMillis = now + (48L * hourMs),
+            location = "حديقة الأزهر",
+            totalAmount = 6000.0,
+            depositAmount = 2000.0,
+            status = BookingStatus.CONFIRMED.name,
+            reminderMinutesBefore = 1440L // 24 hours before -> delay = 24 hours
+        )
+
+        val request = SessionReminderScheduler.buildReminderWorkRequest(
+            booking = futureBooking,
+            currency = "ج.م",
+            nowMillis = now
+        )
+        assertNotNull(request)
+        val nonNullRequest = request!!
+        val expectedTag = SessionReminderScheduler.uniqueWorkName(futureBooking.id)
+        assertTrue(nonNullRequest.tags.contains(expectedTag))
+        assertEquals(24L * hourMs, nonNullRequest.workSpec.initialDelay)
+        assertEquals("bk_work_test_1", nonNullRequest.workSpec.input.getString(SessionReminderScheduler.EXTRA_BOOKING_ID))
+        assertEquals("ياسمين حسن", nonNullRequest.workSpec.input.getString(SessionReminderScheduler.EXTRA_CLIENT_NAME))
+        assertEquals("باقة خطوبة VIP", nonNullRequest.workSpec.input.getString(SessionReminderScheduler.EXTRA_PACKAGE_NAME))
+        assertEquals("حديقة الأزهر", nonNullRequest.workSpec.input.getString(SessionReminderScheduler.EXTRA_LOCATION))
+        assertEquals("4,000 ج.م", nonNullRequest.workSpec.input.getString(SessionReminderScheduler.EXTRA_REMAINING_TEXT))
+
+        // Fully paid booking shows Arabic "مدفوع بالكامل"
+        val paidRequest = SessionReminderScheduler.buildReminderWorkRequest(
+            booking = futureBooking.copy(depositAmount = 6000.0),
+            currency = "ج.م",
+            nowMillis = now
+        )
+        assertNotNull(paidRequest)
+        assertEquals("مدفوع بالكامل", paidRequest!!.workSpec.input.getString(SessionReminderScheduler.EXTRA_REMAINING_TEXT))
+    }
+
+    @Test
+    fun `shouldScheduleReminder skips cancelled, completed, past, or disabled bookings`() {
+        val now = 1_780_000_000_000L
+        val futureTime = now + (36L * 60L * 60L * 1000L)
+
+        val active = Booking(id = "b1", sessionDateMillis = futureTime, status = BookingStatus.CONFIRMED.name, reminderMinutesBefore = 180L)
+        val cancelled = active.copy(id = "b2", status = BookingStatus.CANCELLED.name)
+        val completed = active.copy(id = "b3", status = BookingStatus.COMPLETED.name)
+        val past = active.copy(id = "b4", sessionDateMillis = now - 60_000L)
+        val disabled = active.copy(id = "b5", reminderMinutesBefore = 0L)
+
+        assertTrue(SessionReminderScheduler.shouldScheduleReminder(active, now))
+        assertFalse(SessionReminderScheduler.shouldScheduleReminder(cancelled, now))
+        assertFalse(SessionReminderScheduler.shouldScheduleReminder(completed, now))
+        assertFalse(SessionReminderScheduler.shouldScheduleReminder(past, now))
+        assertFalse(SessionReminderScheduler.shouldScheduleReminder(disabled, now))
+        assertNull(SessionReminderScheduler.buildReminderWorkRequest(cancelled, "ج.م", now))
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Ultra-Sharp HD Receipt Export Specs Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `hd receipt export enforces at least 1600px width and 3x density`() {
+        val (baseW, baseH) = com.example.receipt.ReceiptGenerator.computeExportDimensions(
+            hasExtrasOrNotes = false,
+            termsCount = 3
+        )
+        val (expandedW, expandedH) = com.example.receipt.ReceiptGenerator.computeExportDimensions(
+            hasExtrasOrNotes = true,
+            termsCount = 5
+        )
+
+        assertTrue("Export width must be >= 1600px", baseW >= 1600)
+        assertEquals(1800, baseW)
+        assertEquals(1800, expandedW)
+        assertTrue("Expanded receipt height should grow for extras & terms", expandedH > baseH)
+        assertEquals(480, com.example.receipt.ReceiptGenerator.RECEIPT_EXPORT_DENSITY_DPI)
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Live Apps Script GET (?action=all) Parser, POST Response & Arabic Digits Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `parseBookingsFromSheetResponse parses exact action=all JSON with nextReceiptId and DD MM YYYY dates`() {
+        val liveGetJson = """
+            {
+              "nextReceiptId": 1005,
+              "bookings": [
+                {
+                  "receiptId": "1001",
+                  "clientName": "عمر خالد",
+                  "phone": "٠١٠١٢٣٤٥٦٧٨",
+                  "occasion": "خطوبة",
+                  "eventDate": "28/11/2026",
+                  "location": "قصر عابدين",
+                  "totalAmount": "5000",
+                  "deposit": "1000",
+                  "remaining": "4000",
+                  "photographer": "محمد فاروق",
+                  "printCost": "500",
+                  "netProfit": "4500",
+                  "calendarStatus": "Added",
+                  "offer": "باقة الخطوبة الفاخرة"
+                },
+                {
+                  "receiptId": "١٠٠٢",
+                  "clientName": "منى علي",
+                  "phone": "01200011223",
+                  "occasion": "تخرج",
+                  "eventDate": "٠٥/١٢/٢٠٢٦",
+                  "location": "جامعة القاهرة",
+                  "totalAmount": "٣٥٠٠",
+                  "deposit": "١٠٠٠",
+                  "remaining": "٢٥٠٠",
+                  "photographer": "",
+                  "printCost": "0",
+                  "netProfit": "3500",
+                  "calendarStatus": "",
+                  "offer": ""
+                },
+                {
+                  "receiptId": "",
+                  "clientName": ""
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = GoogleSheetsSyncClient.parseBookingsFromSheetResponse(liveGetJson, userId = "u_1")
+        assertTrue(result.success)
+        assertEquals(1005L, result.nextReceiptId)
+        assertEquals(2, result.rowCount)
+
+        val first = result.bookings[0]
+        assertEquals("1001", first.receiptNumber)
+        assertEquals("عمر خالد", first.clientName)
+        assertEquals("01012345678", first.clientPhone)
+        assertEquals("خطوبة", first.occasionType)
+        assertEquals("باقة الخطوبة الفاخرة", first.packageName)
+        assertEquals("قصر عابدين", first.location)
+        assertEquals("محمد فاروق", first.photographerName)
+        assertEquals(5000.0, first.totalAmount, 0.001)
+        assertEquals(1000.0, first.depositAmount, 0.001)
+        assertEquals(4000.0, first.remainingAmount(), 0.001)
+        assertEquals(500.0, first.printCost, 0.001)
+        assertEquals(4500.0, first.financials().netProfit, 0.001)
+        assertEquals("28/11/2026", GoogleSheetsSyncClient.formatEventDateDdMmYyyy(first.sessionDateMillis))
+        assertTrue(first.syncedToSheet)
+        assertFalse(first.pendingSync)
+
+        val second = result.bookings[1]
+        assertEquals("1002", second.receiptNumber)
+        assertEquals("تخرج", second.packageName) // falls back to occasion when offer is empty
+        assertEquals(3500.0, second.totalAmount, 0.001)
+        assertEquals(1000.0, second.depositAmount, 0.001)
+        assertEquals("05/12/2026", GoogleSheetsSyncClient.formatEventDateDdMmYyyy(second.sessionDateMillis))
+    }
+
+    @Test
+    fun `parsePostResponse marks trimmed Success as synced and preserves exact Error text`() {
+        val okRes = GoogleSheetsSyncClient.parsePostResponse("  Success\n", 200)
+        assertTrue(okRes.success)
+
+        val errRes = GoogleSheetsSyncClient.parsePostResponse("Error: Missing clientName or totalAmount", 200)
+        assertFalse(errRes.success)
+        assertEquals("Error: Missing clientName or totalAmount", errRes.message)
+
+        val loginWall = GoogleSheetsSyncClient.parsePostResponse(
+            "<html><a href='https://accounts.google.com/ServiceLogin'>Login</a></html>",
+            200
+        )
+        assertFalse(loginWall.success)
+        assertTrue(loginWall.message.contains("Anyone"))
+
+        val unexpected = GoogleSheetsSyncClient.parsePostResponse("Unknown text", 200)
+        assertFalse(unexpected.success)
+        assertEquals("Unknown text", unexpected.message)
+    }
+
+    @Test
+    fun `studio digits normalizes Arabic-Indic numerals and sanitizes decimal inputs`() {
+        assertEquals("01012345678", com.example.data.StudioDigits.normalizeToLatin("٠١٠١٢٣٤٥٦٧٨"))
+        assertEquals("4500.5", com.example.data.StudioDigits.sanitizeDecimalInput("٤٥٠٠٫٥abc"))
+        assertEquals(4500.5, com.example.data.StudioDigits.parseNumberOrZero("٤,٥٠٠.٥ ج.م"), 0.001)
+        assertEquals(0.0, com.example.data.StudioDigits.parseNumberOrZero(""), 0.001)
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Real ZXing QR Matrix, BookingListLogic & Sheet Import Helpers Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `zxing qr generator produces valid square module matrix and returns null for blank input`() {
+        assertNull(ReceiptGenerator.generateQrMatrix(""))
+        assertNull(ReceiptGenerator.generateQrMatrix("   "))
+
+        val matrix = ReceiptGenerator.generateQrMatrix("https://faroukstudio.example.com")
+        assertNotNull(matrix)
+        val nonNull = matrix!!
+        assertTrue("QR version 1+ must be at least 21x21", nonNull.size >= 21)
+        assertEquals(nonNull.size, nonNull[0].size)
+        val hasBlack = nonNull.any { row -> row.any { it } }
+        val hasWhite = nonNull.any { row -> row.any { !it } }
+        assertTrue(hasBlack && hasWhite)
+    }
+
+    @Test
+    fun `booking list logic sorts upcoming ascending, others descending, filters balance due, and normalizes Arabic digits`() {
+        val now = 1_780_000_000_000L
+        val dayMs = 86_400_000L
+
+        val upcomingFar = Booking(
+            id = "b_far",
+            receiptNumber = "1010",
+            clientName = "خالد سمير",
+            clientPhone = "01099887766",
+            sessionDateMillis = now + 5 * dayMs,
+            totalAmount = 5000.0,
+            depositAmount = 1000.0,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val upcomingNear = Booking(
+            id = "b_near",
+            receiptNumber = "1001",
+            clientName = "ندى محمود",
+            clientPhone = "01122334455",
+            sessionDateMillis = now + dayMs,
+            totalAmount = 4000.0,
+            depositAmount = 4000.0,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val completedDue = Booking(
+            id = "b_comp_due",
+            receiptNumber = "1002",
+            clientName = "طارق علي",
+            clientPhone = "01233445566",
+            sessionDateMillis = now - 2 * dayMs,
+            totalAmount = 3000.0,
+            depositAmount = 2000.0,
+            status = BookingStatus.COMPLETED.name
+        )
+        val cancelledDue = Booking(
+            id = "b_cancel",
+            receiptNumber = "1003",
+            clientName = "عميل ملغي",
+            clientPhone = "01500000000",
+            sessionDateMillis = now - dayMs,
+            totalAmount = 2000.0,
+            depositAmount = 0.0,
+            status = BookingStatus.CANCELLED.name
+        )
+
+        val all = listOf(upcomingFar, upcomingNear, completedDue, cancelledDue)
+
+        // UPCOMING -> ascending (nearest first)
+        val upcoming = BookingListLogic.filterAndSort(all, "", BookingFilter.UPCOMING, now)
+        assertEquals(listOf("b_near", "b_far"), upcoming.map { it.id })
+
+        // ALL -> descending (newest first)
+        val allSorted = BookingListLogic.filterAndSort(all, "", BookingFilter.ALL, now)
+        assertEquals(listOf("b_far", "b_near", "b_cancel", "b_comp_due"), allSorted.map { it.id })
+
+        // BALANCE_DUE -> non-cancelled with remaining > 0, descending
+        val balanceDue = BookingListLogic.filterAndSort(all, "", BookingFilter.BALANCE_DUE, now)
+        assertEquals(listOf("b_far", "b_comp_due"), balanceDue.map { it.id })
+
+        // Arabic-Indic search query matches Latin receiptNumber and phone
+        val searchReceipt = BookingListLogic.filterAndSort(all, "١٠٠١", BookingFilter.ALL, now)
+        assertEquals(listOf("b_near"), searchReceipt.map { it.id })
+
+        val searchPhone = BookingListLogic.filterAndSort(all, "٠١٢٣٣٤٤", BookingFilter.ALL, now)
+        assertEquals(listOf("b_comp_due"), searchPhone.map { it.id })
+    }
+
+    @Test
+    fun `sheet import helpers produce deterministic firestore-safe IDs and filter tombstones and duplicates`() {
+        val id1 = StudioRepository.deterministicSheetDocId("١٠٠١")
+        val id2 = StudioRepository.deterministicSheetDocId("1001")
+        assertEquals(id1, id2)
+        assertTrue(Regex("^[a-zA-Z0-9_-]+$").matches(id1))
+
+        val rows = listOf(
+            Booking(receiptNumber = "1001", clientName = "أول صف"),
+            Booking(receiptNumber = "١٠٠١", clientName = "تكرار رقم الإيصال"),
+            Booking(receiptNumber = "1002", clientName = "محذوف سابقاً"),
+            Booking(receiptNumber = "1003", clientName = "حجز صالح"),
+            Booking(receiptNumber = "   ", clientName = "بدون رقم إيصال")
+        )
+        val importable = StudioRepository.filterImportableSheetRows(
+            sheetBookings = rows,
+            deletedReceiptNumbers = listOf("١٠٠٢")
+        )
+        assertEquals(listOf("1001", "1003"), importable.map { it.receiptNumber })
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. Full Studio Ecosystem Tests (Calendar, Expenses, CRM, Delivery, CSV)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `booking calendar logic computes monthly Sat-first grid, unique booked days, leap years, and ignores cancelled`() {
+        // 2028 is a leap year -> February has 29 days, 366 days in year
+        assertTrue(BookingCalendarLogic.isLeapYear(2028))
+        assertFalse(BookingCalendarLogic.isLeapYear(2026))
+        assertEquals(29, BookingCalendarLogic.daysInMonth(2028, Calendar.FEBRUARY))
+        assertEquals(28, BookingCalendarLogic.daysInMonth(2026, Calendar.FEBRUARY))
+
+        // Saturday-first index mapping: Sat=0, Sun=1, ..., Fri=6
+        assertEquals(0, BookingCalendarLogic.saturdayFirstIndex(Calendar.SATURDAY))
+        assertEquals(1, BookingCalendarLogic.saturdayFirstIndex(Calendar.SUNDAY))
+        assertEquals(6, BookingCalendarLogic.saturdayFirstIndex(Calendar.FRIDAY))
+
+        val day10Morning = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 10, 11)
+        val day10Evening = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 10, 18)
+        val day20 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 20, 16)
+
+        val bookings = listOf(
+            Booking(
+                id = "b1",
+                sessionDateMillis = day10Morning,
+                totalAmount = 5000.0,
+                depositAmount = 2000.0,
+                printCost = 500.0,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            Booking(
+                id = "b2",
+                sessionDateMillis = day10Evening,
+                totalAmount = 3000.0,
+                depositAmount = 3000.0,
+                status = BookingStatus.COMPLETED.name
+            ),
+            Booking(
+                id = "b3_cancelled",
+                sessionDateMillis = day20,
+                totalAmount = 9000.0,
+                depositAmount = 0.0,
+                status = BookingStatus.CANCELLED.name
+            )
+        )
+
+        val monthData = BookingCalendarLogic.buildMonthGrid(
+            year = 2026,
+            monthZeroBased = Calendar.NOVEMBER,
+            bookings = bookings,
+            todayMillis = day10Morning
+        )
+        assertEquals(30, monthData.days.size)
+        // Nov 1, 2026 is Sunday -> Sat-first leading blanks = 1
+        assertEquals(1, monthData.leadingBlanks)
+        assertEquals(2, monthData.kpis.activeBookingsCount)
+        assertEquals(1, monthData.kpis.uniqueBookedDays) // Both active bookings on Nov 10
+        assertEquals(8000.0, monthData.kpis.revenue, 0.001)
+        assertEquals(5000.0, monthData.kpis.collected, 0.001)
+        assertEquals(3000.0, monthData.kpis.remaining, 0.001)
+
+        val yearly = BookingCalendarLogic.buildYearlySummary(2026, bookings)
+        assertEquals(12, yearly.months.size)
+        assertEquals(365, yearly.totalDaysInYear)
+        assertEquals(2, yearly.totalBookings)
+        assertEquals(1, yearly.totalUniqueBookedDays)
+        assertEquals(8000.0, yearly.totalRevenue, 0.001)
+        assertEquals(2, yearly.months[Calendar.NOVEMBER].activeBookingsCount)
+
+        assertEquals("12.5k", BookingCalendarLogic.formatCompactAmount(12500.0))
+        assertEquals("1M", BookingCalendarLogic.formatCompactAmount(1_000_000.0))
+    }
+
+    @Test
+    fun `expense and team analytics calculates real net profit, photographer payouts, and overdue deliveries`() {
+        val nov10 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 10, 15)
+        val nov25 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 25, 12)
+
+        val bookings = listOf(
+            Booking(
+                id = "b1",
+                clientName = "أحمد علي",
+                sessionDateMillis = nov10,
+                deliveryDate = "2026-11-20", // Overdue relative to Nov 25
+                totalAmount = 10000.0,
+                depositAmount = 6000.0,
+                printCost = 1000.0,
+                photographerName = "كريم طارق",
+                photographerFee = 1500.0,
+                photographerPaid = false,
+                status = BookingStatus.COMPLETED.name,
+                deliveryStage = DeliveryStage.EDITING.name
+            ),
+            Booking(
+                id = "b2",
+                clientName = "سارة حسن",
+                sessionDateMillis = nov10,
+                deliveryDate = "2026-11-27", // Due within 3 days of Nov 25
+                totalAmount = 5000.0,
+                depositAmount = 5000.0,
+                printCost = 500.0,
+                photographerName = "كريم طارق",
+                photographerFee = 1000.0,
+                photographerPaid = true,
+                status = BookingStatus.IN_PROGRESS.name,
+                deliveryStage = DeliveryStage.PRINTING.name
+            ),
+            Booking(
+                id = "b3_delivered",
+                clientName = "يوسف محمود",
+                sessionDateMillis = nov10,
+                deliveryDate = "2026-11-18",
+                totalAmount = 4000.0,
+                depositAmount = 4000.0,
+                status = BookingStatus.COMPLETED.name,
+                deliveryStage = DeliveryStage.DELIVERED.name
+            )
+        )
+        val expenses = listOf(
+            StudioExpense(id = "e1", title = "إيجار", category = ExpenseCategory.RENT.name, amount = 2000.0, dateMillis = nov10),
+            StudioExpense(id = "e2", title = "إعلان", category = ExpenseCategory.ADS.name, amount = 500.0, dateMillis = nov10)
+        )
+
+        val report = ExpenseAndTeamAnalytics.computeFinancialReport(bookings, expenses, 2026, Calendar.NOVEMBER)
+        assertEquals(3, report.bookingsCount)
+        assertEquals(19000.0, report.revenue, 0.001)
+        assertEquals(1500.0, report.printCosts, 0.001)
+        assertEquals(2500.0, report.photographerFees, 0.001)
+        assertEquals(2500.0, report.operatingExpenses, 0.001)
+        // Real net profit = 19000 - 1500 - 2500 - 2500 = 12500
+        assertEquals(12500.0, report.realNetProfit, 0.001)
+
+        val payouts = ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(bookings)
+        assertEquals(1, payouts.size)
+        assertEquals("كريم طارق", payouts[0].photographerName)
+        assertEquals(2500.0, payouts[0].totalFees, 0.001)
+        assertEquals(1000.0, payouts[0].paidFees, 0.001)
+        assertEquals(1500.0, payouts[0].unpaidFees, 0.001)
+        assertEquals(listOf("b1"), payouts[0].unpaidBookingIds)
+
+        val pendingDeliveries = ExpenseAndTeamAnalytics.findPendingDeliveries(bookings, nov25)
+        assertEquals(2, pendingDeliveries.size)
+        assertEquals("b1", pendingDeliveries[0].booking.id)
+        assertTrue(pendingDeliveries[0].isOverdue)
+        assertEquals("b2", pendingDeliveries[1].booking.id)
+        assertTrue(pendingDeliveries[1].isDueWithin3Days)
+    }
+
+    @Test
+    fun `client crm aggregator deduplicates normalized Arabic and Latin phones and flags VIP clients`() {
+        val bookings = listOf(
+            Booking(id = "b1", clientName = "أحمد محمد", clientPhone = "٠١٠١٢٣٤٥٦٧٨", totalAmount = 5000.0, depositAmount = 2000.0, sessionDateMillis = 1000L),
+            Booking(id = "b2", clientName = "أحمد محمد", clientPhone = "+201012345678", totalAmount = 4000.0, depositAmount = 4000.0, sessionDateMillis = 2000L),
+            Booking(id = "b3", clientName = "منى سعيد", clientPhone = "01299887766", totalAmount = 3000.0, depositAmount = 1000.0, sessionDateMillis = 3000L)
+        )
+
+        val clients = ClientCrmAggregator.aggregateClients(bookings)
+        assertEquals(2, clients.size)
+        // VIP client sorted first even if last session was earlier
+        val vip = clients[0]
+        assertTrue(vip.isVip)
+        assertEquals(2, vip.bookingCount)
+        assertEquals(9000.0, vip.totalAmount, 0.001)
+        assertEquals(3000.0, vip.totalRemaining, 0.001)
+
+        val suggestions = ClientCrmAggregator.suggestClients("٠١٠١٢٣", bookings)
+        assertEquals(1, suggestions.size)
+        assertEquals("أحمد محمد", suggestions[0].name)
+    }
+
+    @Test
+    fun `payment history codec round-trips and appends payment installments cleanly`() {
+        val initial = PaymentHistoryCodec.append(
+            "",
+            PaymentRecord(amount = 1500.0, method = PaymentMethod.INSTAPAY.name, dateMillis = 1000L, note = "عربون الحجز")
+        )
+        val second = PaymentHistoryCodec.append(
+            initial,
+            PaymentRecord(amount = 2500.0, method = PaymentMethod.CASH.name, dateMillis = 2000L, note = "دفعة ثانية")
+        )
+
+        val parsed = PaymentHistoryCodec.parse(second)
+        assertEquals(2, parsed.size)
+        assertEquals(1500.0, parsed[0].amount, 0.001)
+        assertEquals(PaymentMethod.INSTAPAY, parsed[0].methodEnum())
+        assertEquals(2500.0, parsed[1].amount, 0.001)
+        assertEquals("دفعة ثانية", parsed[1].note)
+    }
+
+    @Test
+    fun `csv exporter prepends UTF-8 BOM and escapes Arabic values and commas`() {
+        val booking = Booking(
+            receiptNumber = "1050",
+            clientName = "خالد, محمود",
+            packageName = "باقة \"الزفاف\"",
+            totalAmount = 6000.0,
+            depositAmount = 2000.0
+        )
+        val expense = StudioExpense(
+            title = "معدات إضاءة",
+            category = ExpenseCategory.EQUIPMENT.name,
+            amount = 1000.0
+        )
+        val csv = StudioCsvExporter.buildCsvContent(
+            bookings = listOf(booking),
+            expenses = listOf(expense),
+            currency = "ج.م",
+            periodLabel = "نوفمبر 2026",
+            studioName = "استوديو النخبة"
+        )
+        assertTrue("CSV must start with UTF-8 BOM for Arabic Excel support", csv.startsWith("\uFEFF"))
+        assertTrue(csv.contains("تقرير استوديو النخبة المالي"))
+        assertTrue(csv.contains("\"خالد, محمود\""))
+        assertTrue(csv.contains("\"باقة \"\"الزفاف\"\"\""))
+        assertTrue(csv.contains("صافي الربح الحقيقي,5000"))
+    }
+
+    @Test
+    fun `csv exporter guards against Excel formula injection and preserves clean numeric formatting`() {
+        val booking = Booking(
+            receiptNumber = "1051",
+            clientName = "=CMD|' /C calc'!A0",
+            clientPhone = "+201012345678",
+            occasionType = "-زفاف",
+            packageName = "@باقة",
+            totalAmount = 1000.0,
+            depositAmount = 250.5,
+            printCost = 1500.0
+        )
+        val expense = StudioExpense(
+            title = "+إيجار إضافي",
+            category = ExpenseCategory.RENT.name,
+            amount = 500.0,
+            note = "=SUM(A1:A5)"
+        )
+
+        val csv = StudioCsvExporter.buildCsvContent(
+            bookings = listOf(booking),
+            expenses = listOf(expense),
+            currency = "ج.م",
+            periodLabel = "ديسمبر 2026"
+        )
+        assertTrue(csv.contains("'=CMD|' /C calc'!A0"))
+        assertTrue(csv.contains("'+201012345678"))
+        assertTrue(csv.contains("'-زفاف"))
+        assertTrue(csv.contains("'@باقة"))
+        assertTrue(csv.contains("'+إيجار إضافي"))
+        assertTrue(csv.contains("'=SUM(A1:A5)"))
+        // Decimal kept cleanly without trailing zeros, negative net profit preserved as real number
+        assertTrue(csv.contains(",250.5,"))
+        assertTrue(csv.contains("صافي الربح الحقيقي,-1000"))
+    }
+
+    @Test
+    fun `receipt generator normalizes Arabic-Indic phone digits for WhatsApp and dialer`() {
+        assertEquals("201012345678", ReceiptGenerator.normalizeWhatsAppPhone("٠١٠١٢٣٤٥٦٧٨"))
+        assertEquals("201012345678", ReceiptGenerator.normalizeWhatsAppPhone("+٢٠ ١٠١٢٣٤٥٦٧٨"))
+        assertEquals("201012345678", ReceiptGenerator.normalizeWhatsAppPhone("٠٠٢٠١٠١٢٣٤٥٦٧٨"))
+        assertEquals("01012345678", ReceiptGenerator.normalizeDialPhone("٠١٠-١٢٣٤-٥٦٧٨"))
+        assertEquals("+201012345678", ReceiptGenerator.normalizeDialPhone("+٢٠ ١٠١٢٣٤٥٦٧٨"))
+        assertEquals("", ReceiptGenerator.normalizeDialPhone("   "))
+    }
+
+    @Test
+    fun `client crm aggregator counts only active bookings in bookingCount to match VIP status`() {
+        val bookings = listOf(
+            Booking(
+                id = "b_active_1",
+                clientName = "رامي نبيل",
+                clientPhone = "01055554444",
+                totalAmount = 4000.0,
+                depositAmount = 1000.0,
+                status = BookingStatus.CONFIRMED.name,
+                sessionDateMillis = 1000L
+            ),
+            Booking(
+                id = "b_cancelled_1",
+                clientName = "رامي نبيل",
+                clientPhone = "٠١٠٥٥٥٥٤٤٤٤",
+                totalAmount = 6000.0,
+                depositAmount = 0.0,
+                status = BookingStatus.CANCELLED.name,
+                sessionDateMillis = 2000L
+            )
+        )
+
+        val clients = ClientCrmAggregator.aggregateClients(bookings)
+        assertEquals(1, clients.size)
+        val client = clients[0]
+        assertEquals(1, client.bookingCount)
+        assertEquals(2, client.totalBookingsCount)
+        assertFalse("Client with 1 active + 1 cancelled booking must not be VIP", client.isVip)
+        assertEquals(4000.0, client.totalAmount, 0.001)
+    }
+
+    @Test
+    fun `payment history reconciliation keeps history sum aligned when deposit is edited`() {
+        // 1. Single initial payment updated from 1000 -> 1500
+        val singleRaw = PaymentHistoryCodec.serialize(
+            listOf(PaymentRecord(amount = 1000.0, method = PaymentMethod.CASH.name, dateMillis = 1000L, note = "عربون الحجز"))
+        )
+        val updatedSingle = PaymentHistoryCodec.reconcileForDepositChange(
+            existingHistoryRaw = singleRaw,
+            previousDeposit = 1000.0,
+            newDeposit = 1500.0,
+            paymentMethod = PaymentMethod.INSTAPAY.name,
+            totalAmount = 5000.0,
+            nowMillis = 2000L
+        )
+        val parsedSingle = PaymentHistoryCodec.parse(updatedSingle)
+        assertEquals(1, parsedSingle.size)
+        assertEquals(1500.0, parsedSingle[0].amount, 0.001)
+
+        // 2. Multiple payments (1000 + 500 = 1500) increased to 2200 -> appends 700 adjustment
+        val multiRaw = PaymentHistoryCodec.append(
+            singleRaw,
+            PaymentRecord(amount = 500.0, method = PaymentMethod.VODAFONE_CASH.name, dateMillis = 1500L, note = "دفعة ثانية")
+        )
+        val increased = PaymentHistoryCodec.reconcileForDepositChange(
+            existingHistoryRaw = multiRaw,
+            previousDeposit = 1500.0,
+            newDeposit = 2200.0,
+            paymentMethod = PaymentMethod.CASH.name,
+            totalAmount = 5000.0,
+            nowMillis = 3000L
+        )
+        val parsedIncreased = PaymentHistoryCodec.parse(increased)
+        assertEquals(3, parsedIncreased.size)
+        assertEquals(2200.0, parsedIncreased.sumOf { it.amount }, 0.001)
+        assertEquals(700.0, parsedIncreased.last().amount, 0.001)
+
+        // 3. Multiple payments (1000 + 500 = 1500) reduced to 1200 -> trims latest payment so sum == 1200
+        val decreased = PaymentHistoryCodec.reconcileForDepositChange(
+            existingHistoryRaw = multiRaw,
+            previousDeposit = 1500.0,
+            newDeposit = 1200.0,
+            paymentMethod = PaymentMethod.CASH.name,
+            totalAmount = 5000.0,
+            nowMillis = 4000L
+        )
+        val parsedDecreased = PaymentHistoryCodec.parse(decreased)
+        assertEquals(2, parsedDecreased.size)
+        assertEquals(1200.0, parsedDecreased.sumOf { it.amount }, 0.001)
+
+        // 4. Reset deposit to 0 -> clears history
+        val cleared = PaymentHistoryCodec.reconcileForDepositChange(
+            existingHistoryRaw = multiRaw,
+            previousDeposit = 1500.0,
+            newDeposit = 0.0,
+            paymentMethod = PaymentMethod.CASH.name
+        )
+        assertEquals("", cleared)
+    }
+
+    @Test
+    fun `extractPackageNameFromOffer strips appended extras summary to prevent duplicate concatenation on re-import`() {
+        assertEquals(
+            "باقة الزفاف الملكية",
+            GoogleSheetsSyncClient.extractPackageNameFromOffer("باقة الزفاف الملكية | ألبوم إضافي:500")
+        )
+        assertEquals(
+            "باقة خطوبة VIP",
+            GoogleSheetsSyncClient.extractPackageNameFromOffer("باقة خطوبة VIP", existingPackageName = "قديمة")
+        )
+        assertEquals(
+            "باقة موجودة",
+            GoogleSheetsSyncClient.extractPackageNameFromOffer("", existingPackageName = "باقة موجودة")
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Smart Auto-Complete Past Bookings Lifecycle Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `auto lifecycle logic selects past active bookings and preserves today, excluded, completed, and cancelled`() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 27, 19, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(now)
+        val todayMorningPassedHour = todayStart + (9L * 60L * 60L * 1000L) // 09:00 today (earlier than 19:30, still today!)
+        val yesterdayLateNight = todayStart - 60_000L // 23:59 yesterday
+        val twoDaysAgo = todayStart - (36L * 60L * 60L * 1000L)
+
+        val pastConfirmed = Booking(id = "past_conf", sessionDateMillis = yesterdayLateNight, status = BookingStatus.CONFIRMED.name)
+        val pastPending = Booking(id = "past_pend", sessionDateMillis = twoDaysAgo, status = BookingStatus.PENDING.name)
+        val pastInProgress = Booking(id = "past_prog", sessionDateMillis = twoDaysAgo, status = BookingStatus.IN_PROGRESS.name)
+        val pastReopenedExcluded = Booking(id = "past_reopened", sessionDateMillis = twoDaysAgo, status = BookingStatus.IN_PROGRESS.name)
+        val pastCompleted = Booking(id = "past_comp", sessionDateMillis = twoDaysAgo, status = BookingStatus.COMPLETED.name)
+        val pastCancelled = Booking(id = "past_cancel", sessionDateMillis = twoDaysAgo, status = BookingStatus.CANCELLED.name)
+        val todayEarlierHour = Booking(id = "today_morning", sessionDateMillis = todayMorningPassedHour, status = BookingStatus.CONFIRMED.name)
+        val undated = Booking(id = "undated", sessionDateMillis = 0L, status = BookingStatus.CONFIRMED.name)
+        val blankId = Booking(id = "", sessionDateMillis = twoDaysAgo, status = BookingStatus.CONFIRMED.name)
+
+        val candidates = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
+            bookings = listOf(
+                pastConfirmed,
+                pastPending,
+                pastInProgress,
+                pastReopenedExcluded,
+                pastCompleted,
+                pastCancelled,
+                todayEarlierHour,
+                undated,
+                blankId
+            ),
+            nowMillis = now,
+            excludedBookingIds = setOf("past_reopened")
+        )
+
+        assertEquals(
+            setOf("past_conf", "past_pend", "past_prog"),
+            candidates.map { it.id }.toSet()
+        )
+    }
+
+    @Test
+    fun `google sheets import marks yesterday booking with remaining balance as COMPLETED while keeping balance collectible`() {
+        val yesterdayCal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterdayDdMmYyyy = GoogleSheetsSyncClient.formatEventDateDdMmYyyy(yesterdayCal.timeInMillis)
+
+        val sheetJson = """
+            {
+              "nextReceiptId": 2005,
+              "bookings": [
+                {
+                  "receiptId": "2001",
+                  "clientName": "حسام الدين",
+                  "phone": "01011223344",
+                  "occasion": "زفاف",
+                  "eventDate": "$yesterdayDdMmYyyy",
+                  "location": "قاعة الماسة",
+                  "totalAmount": "8000",
+                  "deposit": "3000",
+                  "remaining": "5000",
+                  "photographer": "محمد فاروق",
+                  "printCost": "800",
+                  "netProfit": "7200",
+                  "calendarStatus": "Added",
+                  "offer": "باقة الزفاف الذهبية"
+                },
+                {
+                  "receiptId": "2002",
+                  "clientName": "عميل ملغي أمس",
+                  "phone": "01099887766",
+                  "occasion": "خطوبة",
+                  "eventDate": "$yesterdayDdMmYyyy",
+                  "location": "نادي الجزيرة",
+                  "totalAmount": "4000",
+                  "deposit": "0",
+                  "remaining": "4000",
+                  "photographer": "",
+                  "printCost": "0",
+                  "netProfit": "4000",
+                  "calendarStatus": "ملغي",
+                  "offer": "باقة خطوبة"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = GoogleSheetsSyncClient.parseBookingsFromSheetResponse(sheetJson, userId = "u_test")
+        assertTrue(parsed.success)
+        assertEquals(2, parsed.bookings.size)
+
+        val pastWithBalance = parsed.bookings[0]
+        assertEquals(BookingStatus.COMPLETED, pastWithBalance.statusEnum())
+        assertEquals(5000.0, pastWithBalance.remainingAmount(), 0.001)
+
+        // Cancelled row from yesterday must remain CANCELLED
+        val cancelledYesterday = parsed.bookings[1]
+        assertEquals(BookingStatus.CANCELLED, cancelledYesterday.statusEnum())
+
+        // Verify filter consistency for auto-completed booking with remaining balance
+        val now = System.currentTimeMillis()
+        assertTrue(BookingListLogic.filterAndSort(listOf(pastWithBalance), "", BookingFilter.UPCOMING, now).isEmpty())
+        assertEquals(1, BookingListLogic.filterAndSort(listOf(pastWithBalance), "", BookingFilter.COMPLETED, now).size)
+        assertEquals(1, BookingListLogic.filterAndSort(listOf(pastWithBalance), "", BookingFilter.BALANCE_DUE, now).size)
+    }
+}
+
+
+
+
+

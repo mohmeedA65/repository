@@ -1,0 +1,1111 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.sync.GoogleSheetsSyncClient
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.random.Random
+
+data class SheetImportSummary(
+    val importedCount: Int = 0,
+    val updatedCount: Int = 0
+)
+
+class StudioRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    companion object {
+        fun normalizeReceiptKey(receiptNumber: String): String =
+            StudioDigits.normalizeToLatin(receiptNumber).trim().lowercase(Locale.US)
+
+        fun deterministicSheetDocId(receiptNumber: String): String {
+            val norm = normalizeReceiptKey(receiptNumber)
+            val safe = norm.replace(Regex("[^a-zA-Z0-9_-]"), "_").trim('_').take(80)
+            val hash = (norm.hashCode() and 0x7FFFFFFF).toString(36)
+            return if (safe.isNotEmpty()) "sheet_${safe}_$hash" else "sheet_$hash"
+        }
+
+        fun filterImportableSheetRows(
+            sheetBookings: List<Booking>,
+            deletedReceiptNumbers: Collection<String>
+        ): List<Booking> {
+            val deletedSet = deletedReceiptNumbers.map { normalizeReceiptKey(it) }.filter { it.isNotBlank() }.toSet()
+            val seen = HashSet<String>()
+            return sheetBookings.filter { row ->
+                val key = normalizeReceiptKey(row.receiptNumber)
+                key.isNotBlank() && key !in deletedSet && seen.add(key)
+            }
+        }
+    }
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+    }
+
+    fun observeBookings(userId: String): Flow<List<Booking>> = callbackFlow {
+        val uid = requireUserId()
+        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        val path = "users/$uid/bookings"
+        val registration = db.collection("users").document(uid).collection("bookings")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.toObjects(
+                    Booking::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.sortedBy { it.sessionDateMillis }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    fun observeFollowUpTasks(userId: String): Flow<List<FollowUpTask>> = callbackFlow {
+        val uid = requireUserId()
+        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        val path = "users/$uid/followups"
+        val registration = db.collection("users").document(uid).collection("followups")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.toObjects(
+                    FollowUpTask::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.sortedWith(
+                    compareBy<FollowUpTask> { it.done }
+                        .thenBy { it.dueDateMillis }
+                ).orEmpty()
+                trySend(list)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    fun observePackages(userId: String): Flow<List<StudioPackage>> = callbackFlow {
+        val uid = requireUserId()
+        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        val path = "users/$uid/packages"
+        val registration = db.collection("users").document(uid).collection("packages")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.toObjects(
+                    StudioPackage::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.sortedBy { it.price }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    fun observeExpenses(userId: String): Flow<List<StudioExpense>> = callbackFlow {
+        val uid = requireUserId()
+        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        val path = "users/$uid/expenses"
+        val registration = db.collection("users").document(uid).collection("expenses")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.toObjects(
+                    StudioExpense::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.sortedByDescending { it.dateMillis }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    fun observeStudioProfile(userId: String): Flow<StudioProfile> = callbackFlow {
+        val uid = requireUserId()
+        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        val path = "users/$uid/settings/studio"
+        val registration = db.collection("users").document(uid)
+            .collection("settings").document("studio")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.GET, path)
+                    }
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val profile = if (snapshot != null && snapshot.exists()) {
+                    snapshot.toObject(
+                        StudioProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: StudioProfile(userId = uid)
+                } else {
+                    StudioProfile(userId = uid)
+                }
+                trySend(profile)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    fun generateReceiptNumber(): String {
+        val yearShort = Calendar.getInstance().get(Calendar.YEAR) % 100
+        val suffix = Random.nextInt(1000, 9999)
+        return "FS-$yearShort$suffix"
+    }
+
+    suspend fun createBooking(booking: Booking): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
+        return try {
+            val uid = requireUserId()
+            val cleanClientName = booking.clientName.trim().take(100)
+            val cleanPackageName = booking.packageName.trim().take(120)
+            require(cleanClientName.isNotEmpty()) { "يرجى إدخال اسم العميل" }
+            require(cleanPackageName.isNotEmpty()) { "يرجى إدخال نوع السيشن أو الباقة" }
+
+            val receiptNo = booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40)
+            val total = booking.totalAmount.coerceIn(0.0, 100_000_000.0)
+            val deposit = booking.depositAmount.coerceIn(0.0, 100_000_000.0)
+            val extrasTotal = booking.extrasTotal.coerceIn(0.0, 100_000_000.0)
+            val printCost = booking.printCost.coerceIn(0.0, 100_000_000.0)
+            val photographerFee = booking.photographerFee.coerceIn(0.0, 100_000_000.0)
+            val reminder = booking.reminderMinutesBefore.coerceIn(0L, 43_200L)
+            val paymentMethod = PaymentMethod.fromRaw(booking.paymentMethod).name
+            val status = BookingStatus.fromRaw(booking.status).name
+
+            val docRef = db.collection("users").document(uid).collection("bookings").document()
+            docPath = docRef.path
+
+            val payload = mapOf(
+                "userId" to uid,
+                "receiptNumber" to receiptNo,
+                "clientName" to cleanClientName,
+                "clientPhone" to booking.clientPhone.trim().take(30),
+                "clientPhone2" to booking.clientPhone2.trim().take(30),
+                "occasionType" to booking.occasionType.trim().take(80),
+                "packageName" to cleanPackageName,
+                "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
+                "hasExplicitTime" to booking.hasExplicitTime,
+                "deliveryDate" to booking.deliveryDate.trim().take(40),
+                "location" to booking.location.trim().take(200),
+                "totalAmount" to total,
+                "depositAmount" to deposit,
+                "extrasSummary" to booking.extrasSummary.trim().take(1000),
+                "extrasTotal" to extrasTotal,
+                "photographerName" to booking.photographerName.trim().take(100),
+                "printCost" to printCost,
+                "photographerFee" to photographerFee,
+                "paymentMethod" to paymentMethod,
+                "status" to status,
+                "reminderMinutesBefore" to reminder,
+                "notes" to booking.notes.trim().take(1000),
+                "followUpNote" to booking.followUpNote.trim().take(500),
+                "followUpDone" to booking.followUpDone,
+                "pendingSync" to booking.pendingSync,
+                "syncedToSheet" to booking.syncedToSheet,
+                "deliveryStage" to DeliveryStage.fromRaw(booking.deliveryStage).name,
+                "galleryLink" to booking.galleryLink.trim().take(500),
+                "paymentHistory" to booking.paymentHistory.trim().take(4000),
+                "photographerPaid" to booking.photographerPaid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBooking(booking: Booking): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
+        return try {
+            val uid = requireUserId()
+            require(booking.id.isNotBlank()) { "معرف الحجز غير صالح" }
+            val cleanClientName = booking.clientName.trim().take(100)
+            val cleanPackageName = booking.packageName.trim().take(120)
+            require(cleanClientName.isNotEmpty()) { "يرجى إدخال اسم العميل" }
+            require(cleanPackageName.isNotEmpty()) { "يرجى إدخال نوع السيشن أو الباقة" }
+
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(booking.id)
+            docPath = docRef.path
+
+            val updates = mapOf(
+                "receiptNumber" to booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40),
+                "clientName" to cleanClientName,
+                "clientPhone" to booking.clientPhone.trim().take(30),
+                "clientPhone2" to booking.clientPhone2.trim().take(30),
+                "occasionType" to booking.occasionType.trim().take(80),
+                "packageName" to cleanPackageName,
+                "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
+                "hasExplicitTime" to booking.hasExplicitTime,
+                "deliveryDate" to booking.deliveryDate.trim().take(40),
+                "location" to booking.location.trim().take(200),
+                "totalAmount" to booking.totalAmount.coerceIn(0.0, 100_000_000.0),
+                "depositAmount" to booking.depositAmount.coerceIn(0.0, 100_000_000.0),
+                "extrasSummary" to booking.extrasSummary.trim().take(1000),
+                "extrasTotal" to booking.extrasTotal.coerceIn(0.0, 100_000_000.0),
+                "photographerName" to booking.photographerName.trim().take(100),
+                "printCost" to booking.printCost.coerceIn(0.0, 100_000_000.0),
+                "photographerFee" to booking.photographerFee.coerceIn(0.0, 100_000_000.0),
+                "paymentMethod" to PaymentMethod.fromRaw(booking.paymentMethod).name,
+                "status" to BookingStatus.fromRaw(booking.status).name,
+                "reminderMinutesBefore" to booking.reminderMinutesBefore.coerceIn(0L, 43_200L),
+                "notes" to booking.notes.trim().take(1000),
+                "followUpNote" to booking.followUpNote.trim().take(500),
+                "followUpDone" to booking.followUpDone,
+                "pendingSync" to booking.pendingSync,
+                "syncedToSheet" to booking.syncedToSheet,
+                "deliveryStage" to DeliveryStage.fromRaw(booking.deliveryStage).name,
+                "galleryLink" to booking.galleryLink.trim().take(500),
+                "paymentHistory" to booking.paymentHistory.trim().take(4000),
+                "photographerPaid" to booking.photographerPaid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Imports & updates rows pulled from Google Sheets into Firestore using deterministic
+     * document IDs (for new Sheet rows) and WriteBatch, skipping deleted receipts and
+     * never overwriting unsynced local edits (`pendingSync == true`).
+     */
+    suspend fun importSheetBookings(
+        sheetBookings: List<Booking>,
+        existingBookings: List<Booking>,
+        deletedReceiptNumbers: Collection<String> = emptyList()
+    ): Result<SheetImportSummary> {
+        if (sheetBookings.isEmpty()) return Result.success(SheetImportSummary())
+        return try {
+            val uid = requireUserId()
+            val colRef = db.collection("users").document(uid).collection("bookings")
+            val existingByReceipt = existingBookings
+                .filter { it.receiptNumber.isNotBlank() }
+                .associateBy { normalizeReceiptKey(it.receiptNumber) }
+
+            val importable = filterImportableSheetRows(sheetBookings, deletedReceiptNumbers)
+            var importedCount = 0
+            var updatedCount = 0
+
+            var batch = db.batch()
+            var opsInBatch = 0
+
+            suspend fun flushIfNeeded(force: Boolean = false) {
+                if (opsInBatch >= 400 || (force && opsInBatch > 0)) {
+                    batch.commit().await()
+                    batch = db.batch()
+                    opsInBatch = 0
+                }
+            }
+
+            for (sheetRow in importable) {
+                val key = normalizeReceiptKey(sheetRow.receiptNumber)
+                val existing = existingByReceipt[key]
+
+                if (existing == null) {
+                    val docId = deterministicSheetDocId(sheetRow.receiptNumber)
+                    val docRef = colRef.document(docId)
+                    val cleanClientName = sheetRow.clientName.trim().ifBlank { "عميل #${sheetRow.receiptNumber}" }.take(100)
+                    val cleanPackageName = GoogleSheetsSyncClient.extractPackageNameFromOffer(sheetRow.packageName)
+                        .ifBlank { "جلسة تصوير" }
+                        .take(120)
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "receiptNumber" to sheetRow.receiptNumber.trim().take(40),
+                        "clientName" to cleanClientName,
+                        "clientPhone" to sheetRow.clientPhone.trim().take(30),
+                        "clientPhone2" to sheetRow.clientPhone2.trim().take(30),
+                        "occasionType" to sheetRow.occasionType.trim().take(80),
+                        "packageName" to cleanPackageName,
+                        "sessionDateMillis" to sheetRow.sessionDateMillis.coerceAtLeast(0L),
+                        "hasExplicitTime" to sheetRow.hasExplicitTime,
+                        "deliveryDate" to sheetRow.deliveryDate.trim().take(40),
+                        "location" to sheetRow.location.trim().take(200),
+                        "totalAmount" to sheetRow.totalAmount.coerceIn(0.0, 100_000_000.0),
+                        "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
+                        "extrasSummary" to sheetRow.extrasSummary.trim().take(1000),
+                        "extrasTotal" to sheetRow.extrasTotal.coerceIn(0.0, 100_000_000.0),
+                        "photographerName" to sheetRow.photographerName.trim().take(100),
+                        "printCost" to sheetRow.printCost.coerceIn(0.0, 100_000_000.0),
+                        "photographerFee" to sheetRow.photographerFee.coerceIn(0.0, 100_000_000.0),
+                        "paymentMethod" to PaymentMethod.fromRaw(sheetRow.paymentMethod).name,
+                        "status" to BookingStatus.fromRaw(sheetRow.status).name,
+                        "reminderMinutesBefore" to sheetRow.reminderMinutesBefore.coerceIn(0L, 43_200L),
+                        "notes" to sheetRow.notes.trim().take(1000),
+                        "followUpNote" to sheetRow.followUpNote.trim().take(500),
+                        "followUpDone" to sheetRow.followUpDone,
+                        "pendingSync" to false,
+                        "syncedToSheet" to true,
+                        "deliveryStage" to DeliveryStage.fromRaw(sheetRow.deliveryStage).name,
+                        "galleryLink" to sheetRow.galleryLink.trim().take(500),
+                        "paymentHistory" to sheetRow.paymentHistory.trim().take(4000),
+                        "photographerPaid" to sheetRow.photographerPaid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    batch.set(docRef, payload)
+                    opsInBatch++
+                    importedCount++
+                    flushIfNeeded()
+                } else if (!existing.pendingSync && existing.statusEnum().isEditable && existing.id.isNotBlank()) {
+                    val sameDay = isSameCalendarDay(existing.sessionDateMillis, sheetRow.sessionDateMillis)
+                    val resolvedSessionMillis = if (sameDay && existing.hasExplicitTime && !sheetRow.hasExplicitTime) {
+                        existing.sessionDateMillis
+                    } else if (sheetRow.sessionDateMillis > 0L) {
+                        sheetRow.sessionDateMillis
+                    } else {
+                        existing.sessionDateMillis
+                    }
+                    val resolvedHasExplicitTime = if (sameDay && existing.hasExplicitTime) true else sheetRow.hasExplicitTime
+                    val cleanClientName = sheetRow.clientName.trim().ifBlank { existing.clientName }.take(100)
+                    val cleanPackageName = GoogleSheetsSyncClient.extractPackageNameFromOffer(
+                        offer = sheetRow.packageName,
+                        existingPackageName = existing.packageName
+                    ).ifBlank { existing.packageName }.take(120)
+
+                    val hasDiff = cleanClientName != existing.clientName ||
+                        sheetRow.clientPhone.trim() != existing.clientPhone ||
+                        sheetRow.occasionType.trim() != existing.occasionType ||
+                        cleanPackageName != existing.packageName ||
+                        sheetRow.location.trim() != existing.location ||
+                        abs(sheetRow.totalAmount - existing.totalAmount) > 0.01 ||
+                        abs(sheetRow.depositAmount - existing.depositAmount) > 0.01 ||
+                        sheetRow.photographerName.trim() != existing.photographerName ||
+                        abs(sheetRow.printCost - existing.printCost) > 0.01 ||
+                        !sameDay
+
+                    if (hasDiff) {
+                        val docRef = colRef.document(existing.id)
+                        batch.update(
+                            docRef,
+                            mapOf(
+                                "clientName" to cleanClientName,
+                                "clientPhone" to sheetRow.clientPhone.trim().take(30),
+                                "occasionType" to sheetRow.occasionType.trim().take(80),
+                                "packageName" to cleanPackageName,
+                                "sessionDateMillis" to resolvedSessionMillis.coerceAtLeast(0L),
+                                "hasExplicitTime" to resolvedHasExplicitTime,
+                                "location" to sheetRow.location.trim().take(200),
+                                "totalAmount" to sheetRow.totalAmount.coerceIn(0.0, 100_000_000.0),
+                                "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
+                                "photographerName" to sheetRow.photographerName.trim().take(100),
+                                "printCost" to sheetRow.printCost.coerceIn(0.0, 100_000_000.0),
+                                "pendingSync" to false,
+                                "syncedToSheet" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        opsInBatch++
+                        updatedCount++
+                        flushIfNeeded()
+                    }
+                }
+            }
+            flushIfNeeded(force = true)
+            Result.success(SheetImportSummary(importedCount = importedCount, updatedCount = updatedCount))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun isSameCalendarDay(millisA: Long, millisB: Long): Boolean {
+        if (millisA <= 0L || millisB <= 0L) return millisA == millisB
+        val calA = Calendar.getInstance().apply { timeInMillis = millisA }
+        val calB = Calendar.getInstance().apply { timeInMillis = millisB }
+        return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
+            calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
+    }
+
+    suspend fun updateBookingSyncState(
+        bookingId: String,
+        pendingSync: Boolean,
+        syncedToSheet: Boolean
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "pendingSync" to pendingSync,
+                    "syncedToSheet" to syncedToSheet,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordPayment(
+        bookingId: String,
+        newDepositAmount: Double,
+        newStatus: BookingStatus,
+        paymentMethod: PaymentMethod? = null,
+        paymentHistory: String? = null,
+        isCompletedBooking: Boolean = false
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            val payload = mutableMapOf<String, Any>(
+                "depositAmount" to newDepositAmount.coerceIn(0.0, 100_000_000.0),
+                "pendingSync" to true,
+                "syncedToSheet" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!isCompletedBooking) {
+                payload["status"] = newStatus.name
+            }
+            if (paymentMethod != null) {
+                payload["paymentMethod"] = paymentMethod.name
+            }
+            if (paymentHistory != null) {
+                payload["paymentHistory"] = paymentHistory.trim().take(4000)
+            }
+            docRef.update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookingDelivery(
+        bookingId: String,
+        stage: DeliveryStage,
+        galleryLink: String
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "deliveryStage" to stage.name,
+                    "galleryLink" to galleryLink.trim().take(500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markPhotographerPaid(
+        bookingIds: List<String>,
+        paid: Boolean = true
+    ): Result<Unit> {
+        val cleanIds = bookingIds.distinct().filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
+        return try {
+            val uid = requireUserId()
+            val colRef = db.collection("users").document(uid).collection("bookings")
+            var batch = db.batch()
+            var ops = 0
+            for (id in cleanIds) {
+                val docRef = colRef.document(id)
+                docPath = docRef.path
+                batch.update(
+                    docRef,
+                    mapOf(
+                        "photographerPaid" to paid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                ops++
+                if (ops >= 400) {
+                    batch.commit().await()
+                    batch = db.batch()
+                    ops = 0
+                }
+            }
+            if (ops > 0) batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun autoCompletePastBookings(bookingIds: List<String>): Result<Int> {
+        val cleanIds = bookingIds.distinct().filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return Result.success(0)
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
+        return try {
+            val uid = requireUserId()
+            val colRef = db.collection("users").document(uid).collection("bookings")
+            var batch = db.batch()
+            var ops = 0
+            for (id in cleanIds) {
+                val docRef = colRef.document(id)
+                docPath = docRef.path
+                batch.update(
+                    docRef,
+                    mapOf(
+                        "status" to BookingStatus.COMPLETED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                ops++
+                if (ops >= 400) {
+                    batch.commit().await()
+                    batch = db.batch()
+                    ops = 0
+                }
+            }
+            if (ops > 0) batch.commit().await()
+            Result.success(cleanIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- OPERATING EXPENSES CRUD ---
+
+    suspend fun saveExpense(expense: StudioExpense): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = expense.title.trim().take(160)
+            require(cleanTitle.isNotEmpty()) { "يرجى إدخال عنوان المصروف" }
+            val safeAmount = expense.amount.coerceIn(0.0, 100_000_000.0)
+            val safeDate = if (expense.dateMillis > 0L) expense.dateMillis else System.currentTimeMillis()
+            val safeCategory = ExpenseCategory.fromRaw(expense.category).name
+            val colRef = db.collection("users").document(uid).collection("expenses")
+
+            if (expense.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "title" to cleanTitle,
+                        "category" to safeCategory,
+                        "amount" to safeAmount,
+                        "dateMillis" to safeDate,
+                        "note" to expense.note.trim().take(1000),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(docRef.id)
+            } else {
+                val docRef = colRef.document(expense.id)
+                docPath = docRef.path
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "category" to safeCategory,
+                        "amount" to safeAmount,
+                        "dateMillis" to safeDate,
+                        "note" to expense.note.trim().take(1000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(expense.id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteExpense(expenseId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses/$expenseId"
+        return try {
+            val uid = requireUserId()
+            require(expenseId.isNotBlank()) { "معرف المصروف غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("expenses").document(expenseId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFollowUp(
+        bookingId: String,
+        followUpNote: String,
+        followUpDone: Boolean
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "followUpNote" to followUpNote.trim().take(500),
+                    "followUpDone" to followUpDone,
+                    "pendingSync" to true,
+                    "syncedToSheet" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookingStatus(
+        bookingId: String,
+        status: BookingStatus
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to status.name,
+                    "pendingSync" to true,
+                    "syncedToSheet" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookingReminder(
+        bookingId: String,
+        reminderMinutesBefore: Long
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "reminderMinutesBefore" to reminderMinutesBefore.coerceIn(0L, 43_200L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBooking(
+        bookingId: String,
+        linkedFollowUpIds: List<String> = emptyList()
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            val userDoc = db.collection("users").document(uid)
+            val bookingRef = userDoc.collection("bookings").document(bookingId)
+            docPath = bookingRef.path
+
+            val batch = db.batch()
+            batch.delete(bookingRef)
+            linkedFollowUpIds.distinct().filter { it.isNotBlank() }.take(400).forEach { taskId ->
+                batch.delete(userDoc.collection("followups").document(taskId))
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- FOLLOW-UP TASKS CRUD ---
+
+    suspend fun saveFollowUpTask(task: FollowUpTask): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/followups"
+        return try {
+            val uid = requireUserId()
+            val cleanClientName = task.clientName.trim().take(100)
+            require(cleanClientName.isNotEmpty()) { "يرجى إدخال اسم العميل للمتابعة" }
+
+            val colRef = db.collection("users").document(uid).collection("followups")
+            val stage = FollowUpStage.fromRaw(task.stage).name
+            val priority = FollowUpPriority.fromRaw(task.priority).name
+
+            if (task.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "bookingId" to task.bookingId.trim().take(128),
+                        "clientName" to cleanClientName,
+                        "clientPhone" to task.clientPhone.trim().take(30),
+                        "dueDateMillis" to task.dueDateMillis.coerceAtLeast(0L),
+                        "stage" to stage,
+                        "priority" to priority,
+                        "done" to task.done,
+                        "note" to task.note.trim().take(500),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(docRef.id)
+            } else {
+                val docRef = colRef.document(task.id)
+                docPath = docRef.path
+                docRef.update(
+                    mapOf(
+                        "bookingId" to task.bookingId.trim().take(128),
+                        "clientName" to cleanClientName,
+                        "clientPhone" to task.clientPhone.trim().take(30),
+                        "dueDateMillis" to task.dueDateMillis.coerceAtLeast(0L),
+                        "stage" to stage,
+                        "priority" to priority,
+                        "done" to task.done,
+                        "note" to task.note.trim().take(500),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(task.id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleFollowUpTaskDone(taskId: String, done: Boolean): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/followups/$taskId"
+        return try {
+            val uid = requireUserId()
+            require(taskId.isNotBlank()) { "معرف مهمة المتابعة غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("followups").document(taskId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "done" to done,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFollowUpTask(taskId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/followups/$taskId"
+        return try {
+            val uid = requireUserId()
+            require(taskId.isNotBlank()) { "معرف مهمة المتابعة غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("followups").document(taskId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- PACKAGES & STUDIO PROFILE ---
+
+    suspend fun savePackage(pkg: StudioPackage): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/packages"
+        return try {
+            val uid = requireUserId()
+            val cleanName = pkg.name.trim().take(100)
+            require(cleanName.isNotEmpty()) { "يرجى إدخال اسم الباقة" }
+
+            val colRef = db.collection("users").document(uid).collection("packages")
+            if (pkg.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to cleanName,
+                        "category" to pkg.category.trim().take(60),
+                        "price" to pkg.price.coerceIn(0.0, 100_000_000.0),
+                        "defaultPrintCost" to pkg.defaultPrintCost.coerceIn(0.0, 100_000_000.0),
+                        "deliveryDays" to pkg.deliveryDays.coerceIn(0, 365),
+                        "durationHours" to pkg.durationHours.coerceIn(0.0, 720.0),
+                        "deliverables" to pkg.deliverables.trim().take(500),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val docRef = colRef.document(pkg.id)
+                docPath = docRef.path
+                docRef.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "category" to pkg.category.trim().take(60),
+                        "price" to pkg.price.coerceIn(0.0, 100_000_000.0),
+                        "defaultPrintCost" to pkg.defaultPrintCost.coerceIn(0.0, 100_000_000.0),
+                        "deliveryDays" to pkg.deliveryDays.coerceIn(0, 365),
+                        "durationHours" to pkg.durationHours.coerceIn(0.0, 720.0),
+                        "deliverables" to pkg.deliverables.trim().take(500),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePackage(packageId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/packages/$packageId"
+        return try {
+            val uid = requireUserId()
+            require(packageId.isNotBlank()) { "معرف الباقة غير صالح" }
+            val docRef = db.collection("users").document(uid)
+                .collection("packages").document(packageId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveStudioProfile(profile: StudioProfile): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/studio"
+        return try {
+            val uid = requireUserId()
+            val cleanName = profile.studioName.trim().ifBlank { "استوديو فاروق" }.take(100)
+            val cleanCurrency = profile.currency.trim().ifBlank { "ج.م" }.take(15)
+            val cleanTheme = ReceiptTheme.fromRaw(profile.receiptTheme).name
+            val cleanDeleted = profile.deletedReceiptNumbers
+                .map { normalizeReceiptKey(it) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .takeLast(500)
+            val docRef = db.collection("users").document(uid)
+                .collection("settings").document("studio")
+            docPath = docRef.path
+
+            val existingSnap = docRef.get().await()
+            if (existingSnap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "studioName" to cleanName,
+                        "studioEnglishName" to profile.studioEnglishName.trim().take(100),
+                        "studioPhone" to profile.studioPhone.trim().take(30),
+                        "studioPhone2" to profile.studioPhone2.trim().take(30),
+                        "studioAddress" to profile.studioAddress.trim().take(200),
+                        "qrUrl" to profile.qrUrl.trim().take(300),
+                        "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
+                        "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
+                        "deletedReceiptNumbers" to cleanDeleted,
+                        "receiptTheme" to cleanTheme,
+                        "currency" to cleanCurrency,
+                        "receiptTerms" to profile.receiptTerms.trim().take(1000),
+                        "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "studioName" to cleanName,
+                        "studioEnglishName" to profile.studioEnglishName.trim().take(100),
+                        "studioPhone" to profile.studioPhone.trim().take(30),
+                        "studioPhone2" to profile.studioPhone2.trim().take(30),
+                        "studioAddress" to profile.studioAddress.trim().take(200),
+                        "qrUrl" to profile.qrUrl.trim().take(300),
+                        "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
+                        "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
+                        "deletedReceiptNumbers" to cleanDeleted,
+                        "receiptTheme" to cleanTheme,
+                        "currency" to cleanCurrency,
+                        "receiptTerms" to profile.receiptTerms.trim().take(1000),
+                        "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordDeletedReceiptNumber(
+        currentProfile: StudioProfile,
+        receiptNumber: String
+    ): Result<Unit> {
+        val norm = normalizeReceiptKey(receiptNumber)
+        if (norm.isBlank()) return Result.success(Unit)
+        val merged = (currentProfile.deletedReceiptNumbers.map { normalizeReceiptKey(it) } + norm)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .takeLast(500)
+        return saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = merged))
+    }
+
+    suspend fun addStarterPackages(): Result<Unit> {
+        val starters = listOf(
+            StudioPackage(
+                name = "باقة الزفاف الملكية",
+                category = "زفاف",
+                price = 12000.0,
+                defaultPrintCost = 1800.0,
+                deliveryDays = 21,
+                durationHours = 8.0,
+                deliverables = "تغطية كاملة لليوم + 200 صورة معدلة + فوتوبوك فاخر + تابلوه 50×70"
+            ),
+            StudioPackage(
+                name = "سيشن خطوبة أوت دور",
+                category = "خطوبة",
+                price = 4500.0,
+                defaultPrintCost = 650.0,
+                deliveryDays = 14,
+                durationHours = 3.0,
+                deliverables = "80 صورة معدلة بألوان سينمائية + ريلز قصير"
+            ),
+            StudioPackage(
+                name = "سيشن كتب كتاب",
+                category = "كتب كتاب",
+                price = 3500.0,
+                defaultPrintCost = 450.0,
+                deliveryDays = 7,
+                durationHours = 2.5,
+                deliverables = "65 صورة معدلة + تسليم سريع خلال أسبوع"
+            ),
+            StudioPackage(
+                name = "سيشن تخرج أو بورتريه",
+                category = "تخرج",
+                price = 1800.0,
+                defaultPrintCost = 200.0,
+                deliveryDays = 5,
+                durationHours = 1.5,
+                deliverables = "35 صورة احترافية معدلة + نسخة عالية الجودة"
+            )
+        )
+        for (pkg in starters) {
+            val res = savePackage(pkg)
+            if (res.isFailure) return res
+        }
+        return Result.success(Unit)
+    }
+}

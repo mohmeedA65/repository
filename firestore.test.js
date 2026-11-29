@@ -1,0 +1,536 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "photographer_alice";
+const BOB_UID = "photographer_bob";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function validBookingPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    receiptNumber: "FS-26001",
+    clientName: "أحمد محمود",
+    clientPhone: "01012345678",
+    clientPhone2: "01198765432",
+    occasionType: "زفاف",
+    packageName: "باقة الزفاف الكاملة",
+    sessionDateMillis: Date.now() + 86400000 * 3,
+    hasExplicitTime: true,
+    deliveryDate: "2026-12-15",
+    location: "فندق نايل ريتز كارلتون",
+    totalAmount: 12500,
+    depositAmount: 4000,
+    extrasSummary: "ألبوم إضافي:500",
+    extrasTotal: 500,
+    photographerName: "محمد فاروق",
+    printCost: 1500,
+    photographerFee: 1000,
+    paymentMethod: "INSTAPAY",
+    status: "CONFIRMED",
+    reminderMinutesBefore: 1440,
+    notes: "تصوير فوتو + ألبوم مطبوع 40x60",
+    followUpNote: "تم تأكيد الموعد مع العريس",
+    followUpDone: false,
+    deliveryStage: "NOT_STARTED",
+    galleryLink: "",
+    paymentHistory: "",
+    photographerPaid: false,
+    pendingSync: true,
+    syncedToSheet: false,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validExpensePayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    title: "إيجار الاستوديو الشهري",
+    category: "RENT",
+    amount: 3500,
+    dateMillis: Date.now() - 86400000,
+    note: "إيجار شهر نوفمبر",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validPackagePayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    name: "سيشن خطوبة أوت دور",
+    category: "خطوبة",
+    price: 4500,
+    defaultPrintCost: 600,
+    deliveryDays: 14,
+    durationHours: 3,
+    deliverables: "80 صورة معدلة + ريلز قصير",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validProfilePayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    studioName: "استوديو فاروق",
+    studioEnglishName: "Mohamed Farouk Studio",
+    studioPhone: "01000000000",
+    studioPhone2: "01113162053",
+    studioAddress: "القاهرة - مدينة نصر",
+    qrUrl: "https://faroukstudio.example.com",
+    googleSheetsUrl: "https://script.google.com/macros/s/AKfycbxTest/exec",
+    googleSheetsSecret: "",
+    deletedReceiptNumbers: [],
+    receiptTheme: "CLASSIC",
+    currency: "ج.م",
+    receiptTerms: "العربون غير قابل للاسترداد في حالة الإلغاء قبل الموعد بـ 48 ساعة.",
+    defaultReminderMinutes: 1440,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated users are denied all reads and writes", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/bookings`).get());
+  await assertFails(
+    unauthDb
+      .collection(`users/${ALICE_UID}/bookings`)
+      .doc("b1")
+      .set(validBookingPayload(ALICE_UID))
+  );
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/packages`).get());
+  await assertFails(unauthDb.doc(`users/${ALICE_UID}/settings/studio`).get());
+});
+
+test("Owner can list empty user-scoped collections and create/update/sync/delete bookings", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bookingsCol = aliceDb.collection(`users/${ALICE_UID}/bookings`);
+
+  await assertSucceeds(bookingsCol.get());
+  await assertSucceeds(bookingsCol.doc("booking_01").set(validBookingPayload(ALICE_UID)));
+
+  // Mark synced to Google Sheets + record payment
+  await assertSucceeds(
+    bookingsCol.doc("booking_01").update({
+      depositAmount: 12500,
+      pendingSync: false,
+      syncedToSheet: true,
+      followUpDone: true,
+      followUpNote: "تم تحصيل كامل المبلغ ومزامنة الشيت",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Transition to COMPLETED
+  await assertSucceeds(
+    bookingsCol.doc("booking_01").update({
+      status: "COMPLETED",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Post-session balance collection + follow-up + sync status update allowed on COMPLETED booking
+  await assertSucceeds(
+    bookingsCol.doc("booking_01").update({
+      depositAmount: 12500,
+      paymentMethod: "CASH",
+      followUpNote: "تم تسليم الصور النهائية وتحصيل المتبقي",
+      followUpDone: true,
+      pendingSync: false,
+      syncedToSheet: true,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Total amount mutation still blocked on COMPLETED booking
+  await assertFails(
+    bookingsCol.doc("booking_01").update({
+      totalAmount: 99999,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reopening COMPLETED -> IN_PROGRESS is allowed
+  await assertSucceeds(
+    bookingsCol.doc("booking_01").update({
+      status: "IN_PROGRESS",
+      pendingSync: true,
+      syncedToSheet: false,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  await assertSucceeds(bookingsCol.doc("booking_01").delete());
+});
+
+test("Cancelled booking locks status/financial edits while allowing sync flag update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const docRef = aliceDb.collection(`users/${ALICE_UID}/bookings`).doc("booking_cancel");
+
+  await assertSucceeds(docRef.set(validBookingPayload(ALICE_UID)));
+  await assertSucceeds(
+    docRef.update({
+      status: "CANCELLED",
+      pendingSync: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Sync status update allowed on CANCELLED booking
+  await assertSucceeds(
+    docRef.update({
+      pendingSync: false,
+      syncedToSheet: true,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Status revert or financial edits on CANCELLED booking must be rejected
+  await assertFails(
+    docRef.update({
+      status: "CONFIRMED",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Schema validation rejects ghost fields, negative costs, invalid receiptTheme, and future timestamps", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bookingsCol = aliceDb.collection(`users/${ALICE_UID}/bookings`);
+  const profileRef = aliceDb.doc(`users/${ALICE_UID}/settings/studio`);
+
+  // Ghost field / @DocumentId 'id' rejected
+  await assertFails(
+    bookingsCol.doc("b_ghost").set(validBookingPayload(ALICE_UID, { id: "b_ghost" }))
+  );
+  await assertFails(
+    bookingsCol.doc("b_ghost2").set(validBookingPayload(ALICE_UID, { isAdmin: true }))
+  );
+
+  // Negative printCost rejected
+  await assertFails(
+    bookingsCol.doc("b_neg").set(validBookingPayload(ALICE_UID, { printCost: -100 }))
+  );
+
+  // Invalid paymentMethod enum rejected
+  await assertFails(
+    bookingsCol.doc("b_enum").set(validBookingPayload(ALICE_UID, { paymentMethod: "CRYPTO" }))
+  );
+
+  // Invalid receiptTheme enum rejected
+  await assertFails(
+    profileRef.set(validProfilePayload(ALICE_UID, { receiptTheme: "NEON" }))
+  );
+
+  // Tampered future timestamp rejected
+  await assertFails(
+    bookingsCol
+      .doc("b_future")
+      .set(validBookingPayload(ALICE_UID, { createdAt: new Date(Date.now() + 60000) }))
+  );
+
+  // Immutable createdAt mutation rejected
+  await assertSucceeds(bookingsCol.doc("b_imm").set(validBookingPayload(ALICE_UID)));
+  await assertFails(
+    bookingsCol.doc("b_imm").update({
+      createdAt: new Date(Date.now() - 100),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Cross-user isolation blocks Bob from reading or modifying Alice's studio data", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${ALICE_UID}/bookings/b1`).set(validBookingPayload(ALICE_UID));
+    await db.doc(`users/${ALICE_UID}/packages/p1`).set(validPackagePayload(ALICE_UID));
+    await db.doc(`users/${ALICE_UID}/settings/studio`).set(validProfilePayload(ALICE_UID));
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/bookings`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/bookings/b1`).get());
+  await assertFails(
+    bobDb.doc(`users/${ALICE_UID}/bookings/b1`).update({
+      clientName: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/bookings/b1`).delete());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/packages`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/settings/studio`).get());
+});
+
+test("Owner can CRUD StudioPackages and StudioProfile with Google Sheets URL and receiptTheme", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const pkgRef = aliceDb.collection(`users/${ALICE_UID}/packages`).doc("pkg_1");
+  const profileRef = aliceDb.doc(`users/${ALICE_UID}/settings/studio`);
+
+  await assertSucceeds(pkgRef.set(validPackagePayload(ALICE_UID)));
+  await assertSucceeds(
+    pkgRef.update({
+      price: 5200,
+      defaultPrintCost: 850,
+      deliveryDays: 10,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(pkgRef.delete());
+
+  await assertSucceeds(profileRef.set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(
+    profileRef.update({
+      studioName: "استوديو فاروق",
+      studioPhone2: "01222334455",
+      googleSheetsUrl: "https://script.google.com/macros/s/AKfycbUpdated/exec",
+      receiptTheme: "EDITORIAL",
+      currency: "ج.م",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Booking supports IN_PROGRESS lifecycle transition and FollowUpTask enforces schema & owner isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const bookingRef = aliceDb.collection(`users/${ALICE_UID}/bookings`).doc("b_progress");
+  const taskCol = aliceDb.collection(`users/${ALICE_UID}/followups`);
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(bookingRef.set(validBookingPayload(ALICE_UID)));
+  await assertSucceeds(
+    bookingRef.update({
+      status: "IN_PROGRESS",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    bookingRef.update({
+      status: "COMPLETED",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  await assertSucceeds(taskCol.get());
+
+  const validTask = {
+    userId: ALICE_UID,
+    bookingId: "b_progress",
+    clientName: "أحمد محمود",
+    clientPhone: "01012345678",
+    dueDateMillis: Date.now() + 3600000,
+    stage: "BEFORE_EVENT",
+    priority: "HIGH",
+    done: false,
+    note: "تأكيد موعد التصوير والعنوان قبل 24 ساعة",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(taskCol.doc("task_1").set(validTask));
+  await assertSucceeds(
+    taskCol.doc("task_1").update({
+      done: true,
+      note: "تم التأكيد عبر واتساب",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertFails(
+    taskCol.doc("task_bad_stage").set({ ...validTask, stage: "UNKNOWN" })
+  );
+  await assertFails(
+    taskCol.doc("task_ghost").set({ ...validTask, isDone: true })
+  );
+
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/followups`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/followups/task_1`).delete());
+
+  await assertSucceeds(taskCol.doc("task_1").delete());
+});
+
+test("Validates hasExplicitTime, googleSheetsSecret, and deletedReceiptNumbers constraints", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bookingsCol = aliceDb.collection(`users/${ALICE_UID}/bookings`);
+  const profileRef = aliceDb.doc(`users/${ALICE_UID}/settings/studio`);
+
+  // Date-only Sheet booking with hasExplicitTime: false succeeds
+  await assertSucceeds(
+    bookingsCol.doc("sheet_1001_abc").set(validBookingPayload(ALICE_UID, { hasExplicitTime: false }))
+  );
+
+  // Non-boolean hasExplicitTime fails
+  await assertFails(
+    bookingsCol.doc("b_bad_time_flag").set(validBookingPayload(ALICE_UID, { hasExplicitTime: "yes" }))
+  );
+
+  // Valid googleSheetsSecret & deletedReceiptNumbers succeed
+  await assertSucceeds(
+    profileRef.set(
+      validProfilePayload(ALICE_UID, {
+        googleSheetsSecret: "studio_secret_token_2026",
+        deletedReceiptNumbers: ["1001", "1002"],
+      })
+    )
+  );
+
+  // googleSheetsSecret > 200 chars fails
+  await assertFails(
+    profileRef.update({
+      googleSheetsSecret: "x".repeat(201),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Invalid deletedReceiptNumbers type (string instead of list) fails
+  await assertFails(
+    profileRef.update({
+      deletedReceiptNumbers: "1001",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Booking supports deliveryStage, galleryLink, paymentHistory, and photographerPaid including on COMPLETED bookings", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const docRef = aliceDb.collection(`users/${ALICE_UID}/bookings`).doc("b_ecosystem");
+
+  await assertSucceeds(
+    docRef.set(
+      validBookingPayload(ALICE_UID, {
+        deliveryStage: "EDITING",
+        galleryLink: "https://drive.google.com/drive/folders/sample123",
+        paymentHistory: "1780000000000|4000|INSTAPAY|عربون الحجز",
+        photographerPaid: false,
+      })
+    )
+  );
+
+  // Move to COMPLETED
+  await assertSucceeds(
+    docRef.update({
+      status: "COMPLETED",
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+
+  // Updating deliveryStage, galleryLink, paymentHistory, photographerPaid on COMPLETED booking succeeds
+  await assertSucceeds(
+    docRef.update({
+      deliveryStage: "DELIVERED",
+      galleryLink: "https://photos.example.com/album/99",
+      paymentHistory: "1780000000000|4000|INSTAPAY|عربون الحجز;1780100000000|8500|CASH|دفعة التسليم",
+      depositAmount: 12500,
+      photographerPaid: true,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Invalid deliveryStage enum rejected
+  await assertFails(
+    docRef.update({
+      deliveryStage: "SHIPPED_BY_DRONE",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Unauthorized totalAmount change on COMPLETED booking still rejected
+  await assertFails(
+    docRef.update({
+      totalAmount: 1,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("StudioExpense collection enforces owner CRUD, strict schema validation, and cross-user isolation", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const expCol = aliceDb.collection(`users/${ALICE_UID}/expenses`);
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/expenses`).get());
+
+  // Owner can list empty collection and create/update/delete valid expense
+  await assertSucceeds(expCol.get());
+  await assertSucceeds(expCol.doc("exp_1").set(validExpensePayload(ALICE_UID)));
+  await assertSucceeds(
+    expCol.doc("exp_1").update({
+      title: "إيجار وصيانة إضاءة",
+      category: "EQUIPMENT",
+      amount: 4200,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject negative amount
+  await assertFails(
+    expCol.doc("exp_neg").set(validExpensePayload(ALICE_UID, { amount: -50 }))
+  );
+
+  // Reject invalid category
+  await assertFails(
+    expCol.doc("exp_cat").set(validExpensePayload(ALICE_UID, { category: "LUXURY" }))
+  );
+
+  // Reject ghost field
+  await assertFails(
+    expCol.doc("exp_ghost").set(validExpensePayload(ALICE_UID, { approvedBy: "admin" }))
+  );
+
+  // Reject cross-user access by Bob
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/expenses`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/expenses/exp_1`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/expenses/exp_1`).delete());
+
+  // Owner delete succeeds
+  await assertSucceeds(expCol.doc("exp_1").delete());
+});
+
+

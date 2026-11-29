@@ -1,0 +1,901 @@
+package com.example.data
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.example.receipt.ReceiptGenerator
+import com.example.sync.GoogleSheetsSyncClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// =============================================================================
+// 1. BOOKING CALENDAR LOGIC (Monthly RTL Sat->Fri + Yearly 12-Month Overview)
+// =============================================================================
+
+data class CalendarDayCell(
+    val year: Int,
+    val monthZeroBased: Int,
+    val dayOfMonth: Int,
+    val startOfDayMillis: Long,
+    val bookings: List<Booking>,
+    val activeBookingsCount: Int,
+    val hasConfirmed: Boolean,
+    val hasPending: Boolean,
+    val hasCompleted: Boolean,
+    val hasConflict: Boolean,
+    val isToday: Boolean
+)
+
+data class MonthKpis(
+    val activeBookingsCount: Int,
+    val uniqueBookedDays: Int,
+    val totalDaysInMonth: Int,
+    val revenue: Double,
+    val collected: Double,
+    val remaining: Double,
+    val netProfit: Double
+)
+
+data class MonthCalendarData(
+    val year: Int,
+    val monthZeroBased: Int,
+    val leadingBlanks: Int,
+    val days: List<CalendarDayCell>,
+    val kpis: MonthKpis
+)
+
+data class MonthOverviewTile(
+    val year: Int,
+    val monthZeroBased: Int,
+    val arabicName: String,
+    val activeBookingsCount: Int,
+    val uniqueBookedDays: Int,
+    val totalDaysInMonth: Int,
+    val revenue: Double,
+    val collected: Double,
+    val remaining: Double,
+    val hasRemaining: Boolean
+)
+
+data class YearCalendarSummary(
+    val year: Int,
+    val months: List<MonthOverviewTile>,
+    val totalBookings: Int,
+    val totalUniqueBookedDays: Int,
+    val totalDaysInYear: Int,
+    val totalRevenue: Double,
+    val totalCollected: Double,
+    val totalRemaining: Double,
+    val totalNetProfit: Double
+)
+
+object BookingCalendarLogic {
+    val ARABIC_MONTHS: List<String> = listOf(
+        "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+        "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+    )
+
+    // Saturday-first Arabic week headers (RTL visual order: سبت -> جمعة)
+    val ARABIC_WEEKDAYS_SAT_FIRST: List<String> = listOf(
+        "سبت", "أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة"
+    )
+
+    fun arabicMonthName(monthZeroBased: Int): String =
+        ARABIC_MONTHS.getOrElse(monthZeroBased.coerceIn(0, 11)) { "" }
+
+    fun daysInMonth(year: Int, monthZeroBased: Int): Int {
+        val cal = Calendar.getInstance().apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased.coerceIn(0, 11))
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        return cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+
+    fun isLeapYear(year: Int): Boolean =
+        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+
+    fun startOfDayMillis(year: Int, monthZeroBased: Int, dayOfMonth: Int, hour: Int = 12): Long {
+        return Calendar.getInstance().apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    /**
+     * Converts Calendar.DAY_OF_WEEK (Sunday=1..Saturday=7) into Saturday-first column index (Sat=0, Sun=1..Fri=6).
+     */
+    fun saturdayFirstIndex(calendarDayOfWeek: Int): Int = when (calendarDayOfWeek) {
+        Calendar.SATURDAY -> 0
+        Calendar.SUNDAY -> 1
+        Calendar.MONDAY -> 2
+        Calendar.TUESDAY -> 3
+        Calendar.WEDNESDAY -> 4
+        Calendar.THURSDAY -> 5
+        Calendar.FRIDAY -> 6
+        else -> 0
+    }
+
+    fun buildMonthGrid(
+        year: Int,
+        monthZeroBased: Int,
+        bookings: List<Booking>,
+        todayMillis: Long = System.currentTimeMillis()
+    ): MonthCalendarData {
+        val safeMonth = monthZeroBased.coerceIn(0, 11)
+        val totalDays = daysInMonth(year, safeMonth)
+        val firstDayCal = Calendar.getInstance().apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, safeMonth)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        val leadingBlanks = saturdayFirstIndex(firstDayCal.get(Calendar.DAY_OF_WEEK))
+
+        val todayCal = Calendar.getInstance().apply { timeInMillis = todayMillis }
+        val todayY = todayCal.get(Calendar.YEAR)
+        val todayM = todayCal.get(Calendar.MONTH)
+        val todayD = todayCal.get(Calendar.DAY_OF_MONTH)
+
+        val dayMap = mutableMapOf<Int, MutableList<Booking>>()
+        val tempCal = Calendar.getInstance()
+        for (booking in bookings) {
+            if (booking.sessionDateMillis <= 0L) continue
+            tempCal.timeInMillis = booking.sessionDateMillis
+            if (tempCal.get(Calendar.YEAR) == year && tempCal.get(Calendar.MONTH) == safeMonth) {
+                val d = tempCal.get(Calendar.DAY_OF_MONTH)
+                dayMap.getOrPut(d) { mutableListOf() }.add(booking)
+            }
+        }
+
+        var monthActiveCount = 0
+        var monthUniqueBookedDays = 0
+        var monthRevenue = 0.0
+        var monthCollected = 0.0
+        var monthRemaining = 0.0
+        var monthNetProfit = 0.0
+
+        val cells = (1..totalDays).map { day ->
+            val dayBookings = (dayMap[day] ?: emptyList()).sortedBy { it.sessionDateMillis }
+            val activeDayBookings = dayBookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+
+            if (activeDayBookings.isNotEmpty()) {
+                monthUniqueBookedDays++
+                monthActiveCount += activeDayBookings.size
+                for (b in activeDayBookings) {
+                    monthRevenue += b.totalAmount
+                    monthCollected += b.depositAmount
+                    monthRemaining += b.remainingAmount()
+                    monthNetProfit += b.financials().netProfit
+                }
+            }
+
+            val hasConflict = hasAnySlotConflict(activeDayBookings)
+            val hasConfirmed = activeDayBookings.any {
+                it.statusEnum() == BookingStatus.CONFIRMED || it.statusEnum() == BookingStatus.IN_PROGRESS
+            }
+            val hasPending = activeDayBookings.any { it.statusEnum() == BookingStatus.PENDING }
+            val hasCompleted = activeDayBookings.any { it.statusEnum() == BookingStatus.COMPLETED }
+
+            CalendarDayCell(
+                year = year,
+                monthZeroBased = safeMonth,
+                dayOfMonth = day,
+                startOfDayMillis = startOfDayMillis(year, safeMonth, day, hour = 16),
+                bookings = dayBookings,
+                activeBookingsCount = activeDayBookings.size,
+                hasConfirmed = hasConfirmed,
+                hasPending = hasPending,
+                hasCompleted = hasCompleted,
+                hasConflict = hasConflict,
+                isToday = (year == todayY && safeMonth == todayM && day == todayD)
+            )
+        }
+
+        return MonthCalendarData(
+            year = year,
+            monthZeroBased = safeMonth,
+            leadingBlanks = leadingBlanks,
+            days = cells,
+            kpis = MonthKpis(
+                activeBookingsCount = monthActiveCount,
+                uniqueBookedDays = monthUniqueBookedDays,
+                totalDaysInMonth = totalDays,
+                revenue = monthRevenue,
+                collected = monthCollected,
+                remaining = monthRemaining,
+                netProfit = monthNetProfit
+            )
+        )
+    }
+
+    fun buildYearlySummary(
+        year: Int,
+        bookings: List<Booking>
+    ): YearCalendarSummary {
+        val tempCal = Calendar.getInstance()
+        val byMonth = Array(12) { mutableListOf<Booking>() }
+        for (booking in bookings) {
+            if (booking.sessionDateMillis <= 0L) continue
+            if (booking.statusEnum() == BookingStatus.CANCELLED) continue
+            tempCal.timeInMillis = booking.sessionDateMillis
+            if (tempCal.get(Calendar.YEAR) == year) {
+                val m = tempCal.get(Calendar.MONTH)
+                if (m in 0..11) byMonth[m].add(booking)
+            }
+        }
+
+        var totalBookings = 0
+        var totalUniqueDays = 0
+        var totalRevenue = 0.0
+        var totalCollected = 0.0
+        var totalRemaining = 0.0
+        var totalNetProfit = 0.0
+
+        val tiles = (0..11).map { m ->
+            val list = byMonth[m]
+            val daysSet = HashSet<Int>()
+            var rev = 0.0
+            var col = 0.0
+            var rem = 0.0
+            var net = 0.0
+            for (b in list) {
+                tempCal.timeInMillis = b.sessionDateMillis
+                daysSet.add(tempCal.get(Calendar.DAY_OF_MONTH))
+                rev += b.totalAmount
+                col += b.depositAmount
+                rem += b.remainingAmount()
+                net += b.financials().netProfit
+            }
+            totalBookings += list.size
+            totalUniqueDays += daysSet.size
+            totalRevenue += rev
+            totalCollected += col
+            totalRemaining += rem
+            totalNetProfit += net
+
+            MonthOverviewTile(
+                year = year,
+                monthZeroBased = m,
+                arabicName = arabicMonthName(m),
+                activeBookingsCount = list.size,
+                uniqueBookedDays = daysSet.size,
+                totalDaysInMonth = daysInMonth(year, m),
+                revenue = rev,
+                collected = col,
+                remaining = rem,
+                hasRemaining = rem > 0.0
+            )
+        }
+
+        return YearCalendarSummary(
+            year = year,
+            months = tiles,
+            totalBookings = totalBookings,
+            totalUniqueBookedDays = totalUniqueDays,
+            totalDaysInYear = if (isLeapYear(year)) 366 else 365,
+            totalRevenue = totalRevenue,
+            totalCollected = totalCollected,
+            totalRemaining = totalRemaining,
+            totalNetProfit = totalNetProfit
+        )
+    }
+
+    fun formatCompactAmount(amount: Double): String {
+        val absVal = abs(amount)
+        val sign = if (amount < 0.0) "-" else ""
+        return when {
+            absVal >= 1_000_000.0 -> {
+                val m = absVal / 1_000_000.0
+                if (m % 1.0 < 0.05) "${sign}${m.toLong()}M" else "${sign}${String.format(Locale.US, "%.1fM", m)}"
+            }
+            absVal >= 1_000.0 -> {
+                val k = absVal / 1_000.0
+                if (k % 1.0 < 0.05) "${sign}${k.toLong()}k" else "${sign}${String.format(Locale.US, "%.1fk", k)}"
+            }
+            else -> "${sign}${absVal.roundToInt()}"
+        }
+    }
+
+    private fun hasAnySlotConflict(activeDayBookings: List<Booking>): Boolean {
+        val timed = activeDayBookings.filter { it.hasExplicitTime && it.sessionDateMillis > 0L }
+            .sortedBy { it.sessionDateMillis }
+        if (timed.size < 2) return false
+        val windowMs = 2L * 60L * 60L * 1000L
+        for (i in 0 until timed.lastIndex) {
+            if (abs(timed[i + 1].sessionDateMillis - timed[i].sessionDateMillis) < windowMs) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+// =============================================================================
+// 2. CLIENTS CRM AGGREGATOR (Zero-Extra-Collection Smart Directory)
+// =============================================================================
+
+data class ClientProfileSummary(
+    val key: String,
+    val name: String,
+    val phone: String,
+    val phone2: String,
+    val bookingCount: Int,
+    val totalBookingsCount: Int = bookingCount,
+    val totalAmount: Double,
+    val totalPaid: Double,
+    val totalRemaining: Double,
+    val isVip: Boolean,
+    val lastSessionMillis: Long,
+    val bookings: List<Booking>
+)
+
+object ClientCrmAggregator {
+    fun normalizePhoneKey(phone: String): String {
+        val digits = StudioDigits.normalizeToLatin(phone).filter { it.isDigit() }
+        return if (digits.length >= 8) digits.takeLast(10) else digits
+    }
+
+    fun aggregateClients(bookings: List<Booking>): List<ClientProfileSummary> {
+        val grouped = LinkedHashMap<String, MutableList<Booking>>()
+        for (b in bookings) {
+            val phoneKey = normalizePhoneKey(b.clientPhone)
+            val nameKey = b.clientName.trim().lowercase(Locale.getDefault())
+            val key = when {
+                phoneKey.length >= 8 -> "p:$phoneKey"
+                nameKey.isNotBlank() -> "n:$nameKey"
+                else -> continue
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(b)
+        }
+
+        return grouped.map { (key, list) ->
+            val sorted = list.sortedByDescending { it.sessionDateMillis }
+            val active = sorted.filter { it.statusEnum() != BookingStatus.CANCELLED }
+            val latest = sorted.first()
+            val primaryPhone = sorted.firstOrNull { it.clientPhone.isNotBlank() }?.clientPhone.orEmpty()
+            val secondaryPhone = sorted.firstOrNull { it.clientPhone2.isNotBlank() }?.clientPhone2.orEmpty()
+            val totalAmt = active.sumOf { it.totalAmount }
+            val totalPaid = active.sumOf { it.depositAmount }
+            val totalRem = active.sumOf { it.remainingAmount() }
+            ClientProfileSummary(
+                key = key,
+                name = latest.clientName.ifBlank { "عميل" },
+                phone = primaryPhone,
+                phone2 = secondaryPhone,
+                bookingCount = active.size,
+                totalBookingsCount = sorted.size,
+                totalAmount = totalAmt,
+                totalPaid = totalPaid,
+                totalRemaining = totalRem,
+                isVip = active.size > 1,
+                lastSessionMillis = sorted.maxOfOrNull { it.sessionDateMillis } ?: 0L,
+                bookings = sorted
+            )
+        }.sortedWith(
+            compareByDescending<ClientProfileSummary> { it.isVip }
+                .thenByDescending { it.lastSessionMillis }
+        )
+    }
+
+    fun suggestClients(query: String, bookings: List<Booking>, limit: Int = 4): List<ClientProfileSummary> {
+        val clean = query.trim()
+        if (clean.length < 2) return emptyList()
+        val norm = StudioDigits.normalizeToLatin(clean).lowercase(Locale.getDefault())
+        return aggregateClients(bookings).filter { client ->
+            client.name.lowercase(Locale.getDefault()).contains(norm) ||
+                StudioDigits.normalizeToLatin(client.phone).contains(norm)
+        }.take(limit)
+    }
+}
+
+// =============================================================================
+// 3. EXPENSES, REAL NET PROFIT, PHOTOGRAPHER PAYOUTS & DELIVERY QUEUE
+// =============================================================================
+
+data class StudioFinancialReport(
+    val bookingsCount: Int,
+    val revenue: Double,
+    val collected: Double,
+    val remaining: Double,
+    val printCosts: Double,
+    val photographerFees: Double,
+    val operatingExpenses: Double,
+    val realNetProfit: Double,
+    val collectionRatePercent: Int,
+    val expenseByCategory: Map<ExpenseCategory, Double>
+)
+
+data class PhotographerPayoutSummary(
+    val photographerName: String,
+    val bookingCount: Int,
+    val totalFees: Double,
+    val paidFees: Double,
+    val unpaidFees: Double,
+    val unpaidBookingIds: List<String>
+)
+
+data class DeliveryQueueItem(
+    val booking: Booking,
+    val stage: DeliveryStage,
+    val deliveryDateMillis: Long?,
+    val isOverdue: Boolean,
+    val isDueWithin3Days: Boolean
+)
+
+object ExpenseAndTeamAnalytics {
+
+    fun filterBookingsByPeriod(
+        bookings: List<Booking>,
+        year: Int?,
+        monthZeroBased: Int?
+    ): List<Booking> {
+        if (year == null) return bookings
+        val cal = Calendar.getInstance()
+        return bookings.filter { b ->
+            if (b.sessionDateMillis <= 0L) return@filter false
+            cal.timeInMillis = b.sessionDateMillis
+            val sameYear = cal.get(Calendar.YEAR) == year
+            val sameMonth = monthZeroBased == null || cal.get(Calendar.MONTH) == monthZeroBased
+            sameYear && sameMonth
+        }
+    }
+
+    fun filterExpensesByPeriod(
+        expenses: List<StudioExpense>,
+        year: Int?,
+        monthZeroBased: Int?
+    ): List<StudioExpense> {
+        if (year == null) return expenses
+        val cal = Calendar.getInstance()
+        return expenses.filter { e ->
+            if (e.dateMillis <= 0L) return@filter false
+            cal.timeInMillis = e.dateMillis
+            val sameYear = cal.get(Calendar.YEAR) == year
+            val sameMonth = monthZeroBased == null || cal.get(Calendar.MONTH) == monthZeroBased
+            sameYear && sameMonth
+        }
+    }
+
+    fun computeFinancialReport(
+        bookings: List<Booking>,
+        expenses: List<StudioExpense>,
+        year: Int? = null,
+        monthZeroBased: Int? = null
+    ): StudioFinancialReport {
+        val periodBookings = filterBookingsByPeriod(bookings, year, monthZeroBased)
+            .filter { it.statusEnum() != BookingStatus.CANCELLED }
+        val periodExpenses = filterExpensesByPeriod(expenses, year, monthZeroBased)
+
+        val revenue = periodBookings.sumOf { it.totalAmount }
+        val collected = periodBookings.sumOf { it.depositAmount }
+        val remaining = periodBookings.sumOf { it.remainingAmount() }
+        val printCosts = periodBookings.sumOf { it.printCost.coerceAtLeast(0.0) }
+        val photographerFees = periodBookings.sumOf { it.photographerFee.coerceAtLeast(0.0) }
+        val operatingExpenses = periodExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
+        val realNetProfit = revenue - printCosts - photographerFees - operatingExpenses
+        val collectionRate = if (revenue > 0.0) ((collected / revenue) * 100.0).roundToInt().coerceIn(0, 100) else 0
+
+        val byCat = LinkedHashMap<ExpenseCategory, Double>()
+        for (e in periodExpenses) {
+            val cat = e.categoryEnum()
+            byCat[cat] = (byCat[cat] ?: 0.0) + e.amount.coerceAtLeast(0.0)
+        }
+
+        return StudioFinancialReport(
+            bookingsCount = periodBookings.size,
+            revenue = revenue,
+            collected = collected,
+            remaining = remaining,
+            printCosts = printCosts,
+            photographerFees = photographerFees,
+            operatingExpenses = operatingExpenses,
+            realNetProfit = realNetProfit,
+            collectionRatePercent = collectionRate,
+            expenseByCategory = byCat
+        )
+    }
+
+    fun aggregatePhotographerPayouts(bookings: List<Booking>): List<PhotographerPayoutSummary> {
+        val grouped = LinkedHashMap<String, MutableList<Booking>>()
+        for (b in bookings) {
+            if (b.statusEnum() == BookingStatus.CANCELLED) continue
+            val name = b.photographerName.trim()
+            if (name.isBlank() || b.photographerFee <= 0.0) continue
+            grouped.getOrPut(name) { mutableListOf() }.add(b)
+        }
+        return grouped.map { (name, list) ->
+            var total = 0.0
+            var paid = 0.0
+            var unpaid = 0.0
+            val unpaidIds = mutableListOf<String>()
+            for (b in list) {
+                val fee = b.photographerFee.coerceAtLeast(0.0)
+                total += fee
+                if (b.photographerPaid) {
+                    paid += fee
+                } else {
+                    unpaid += fee
+                    if (b.id.isNotBlank()) unpaidIds.add(b.id)
+                }
+            }
+            PhotographerPayoutSummary(
+                photographerName = name,
+                bookingCount = list.size,
+                totalFees = total,
+                paidFees = paid,
+                unpaidFees = unpaid,
+                unpaidBookingIds = unpaidIds
+            )
+        }.sortedWith(
+            compareByDescending<PhotographerPayoutSummary> { it.unpaidFees }
+                .thenByDescending { it.totalFees }
+        )
+    }
+
+    fun parseDeliveryDateMillis(raw: String): Long? {
+        val clean = StudioDigits.normalizeToLatin(raw).trim()
+        if (clean.isBlank()) return null
+        val patterns = listOf("yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy")
+        for (p in patterns) {
+            try {
+                val fmt = SimpleDateFormat(p, Locale.US).apply { isLenient = false }
+                val date = fmt.parse(clean)
+                if (date != null) {
+                    return Calendar.getInstance().apply {
+                        time = date
+                        set(Calendar.HOUR_OF_DAY, 23)
+                        set(Calendar.MINUTE, 59)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    fun findPendingDeliveries(
+        bookings: List<Booking>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<DeliveryQueueItem> {
+        val threeDaysMs = 3L * 24L * 60L * 60L * 1000L
+        return bookings.mapNotNull { booking ->
+            val status = booking.statusEnum()
+            if (status == BookingStatus.CANCELLED) return@mapNotNull null
+            val stage = booking.deliveryStageEnum()
+            if (stage == DeliveryStage.DELIVERED) return@mapNotNull null
+
+            val sessionAlreadyStartedOrDone =
+                status == BookingStatus.COMPLETED ||
+                    status == BookingStatus.IN_PROGRESS ||
+                    stage != DeliveryStage.NOT_STARTED ||
+                    (booking.sessionDateMillis in 1L..nowMillis)
+
+            if (!sessionAlreadyStartedOrDone) return@mapNotNull null
+
+            val dueMillis = parseDeliveryDateMillis(booking.deliveryDate)
+            val isOverdue = dueMillis != null && dueMillis < nowMillis
+            val isDueSoon = dueMillis != null && dueMillis in nowMillis..(nowMillis + threeDaysMs)
+
+            DeliveryQueueItem(
+                booking = booking,
+                stage = stage,
+                deliveryDateMillis = dueMillis,
+                isOverdue = isOverdue,
+                isDueWithin3Days = isDueSoon
+            )
+        }.sortedWith(
+            compareBy<DeliveryQueueItem> { if (it.isOverdue) 0 else if (it.isDueWithin3Days) 1 else 2 }
+                .thenBy { it.deliveryDateMillis ?: Long.MAX_VALUE }
+                .thenBy { it.booking.sessionDateMillis }
+        )
+    }
+}
+
+// =============================================================================
+// 4. QUICK WHATSAPP TEMPLATES
+// =============================================================================
+
+data class WhatsAppTemplateItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val message: String
+)
+
+object WhatsAppTemplates {
+    fun buildForBooking(booking: Booking, profile: StudioProfile): List<WhatsAppTemplateItem> {
+        val studio = profile.studioName.ifBlank { "استوديو فاروق" }
+        val currency = profile.currency.ifBlank { "ج.م" }
+        val dateStr = ReceiptGenerator.formatSessionDate(booking.sessionDateMillis)
+        val timeStr = if (booking.hasExplicitTime) ReceiptGenerator.formatSessionTime(booking.sessionDateMillis) else ""
+        val dateTimeStr = if (timeStr.isNotBlank()) "$dateStr الساعة $timeStr" else dateStr
+        val remainingStr = ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)
+        val totalStr = ReceiptGenerator.formatMoney(booking.totalAmount, currency)
+        val depositStr = ReceiptGenerator.formatMoney(booking.depositAmount, currency)
+        val galleryLine = if (booking.galleryLink.isNotBlank()) {
+            "\nرابط تحميل الصور:\n${booking.galleryLink.trim()}"
+        } else {
+            "\nسأرسل لك رابط الصور حالاً 📸"
+        }
+
+        return listOf(
+            WhatsAppTemplateItem(
+                id = "confirm_receipt",
+                title = "تأكيد الحجز وتفاصيل الإيصال",
+                subtitle = "إرسال ملخص الحجز والباقة والمبالغ للعميل",
+                message = buildString {
+                    appendLine("أهلاً أ/ ${booking.clientName} ✨")
+                    appendLine("يسعدنا تأكيد حجزك مع $studio 📸")
+                    appendLine("• رقم الإيصال: #${booking.receiptNumber}")
+                    appendLine("• الباقة: ${booking.packageName}")
+                    appendLine("• الموعد: $dateTimeStr")
+                    if (booking.location.isNotBlank()) appendLine("• المكان: ${booking.location}")
+                    appendLine("• الإجمالي: $totalStr | المدفوع: $depositStr | المتبقي: $remainingStr")
+                    append("في انتظارك بكل حماس 🤍")
+                }
+            ),
+            WhatsAppTemplateItem(
+                id = "reminder_24h",
+                title = "تذكير قبل الموعد بـ 24 ساعة + اللوكيشن",
+                subtitle = "تأكيد موعد الغد وطلب إرسال الموقع",
+                message = buildString {
+                    appendLine("أهلاً أ/ ${booking.clientName} 👋")
+                    appendLine("معك $studio — نذكرك بأن موعد السيشن الخاص بك غداً بإذن الله ($dateTimeStr) 📸")
+                    if (booking.location.isNotBlank()) {
+                        appendLine("المكان المسجل لدينا: ${booking.location}")
+                    }
+                    append("برجاء إرسال اللوكيشن الدقيق (GPS) وتأكيد الموعد لضمان أفضل تنظيم ✨")
+                }
+            ),
+            WhatsAppTemplateItem(
+                id = "remaining_balance",
+                title = "تذكير بسداد المتبقي",
+                subtitle = if (booking.remainingAmount() > 0.0) "المتبقي حالياً: $remainingStr" else "الرصيد مسدد بالكامل",
+                message = buildString {
+                    appendLine("أهلاً أ/ ${booking.clientName} 🌷")
+                    appendLine("معك $studio بخصوص حجز رقم #${booking.receiptNumber} (${booking.packageName}).")
+                    if (booking.remainingAmount() > 0.0) {
+                        appendLine("نود التذكير بأن المبلغ المتبقي هو $remainingStr.")
+                    } else {
+                        appendLine("نشكرك على سداد كامل قيمة الحجز.")
+                    }
+                    append("في حالة التحويل عبر انستاباي أو فودافون كاش برجاء إرسال صورة الإيصال، وشكراً لتعاونك ✨")
+                }
+            ),
+            WhatsAppTemplateItem(
+                id = "gallery_ready",
+                title = "صورك جاهزة للتحميل + الرابط",
+                subtitle = if (booking.galleryLink.isNotBlank()) "يتضمن رابط الجاليري المحفوظ" else "أضف الرابط أو أرسله لاحقاً",
+                message = buildString {
+                    appendLine("أهلاً أ/ ${booking.clientName} 🎉📸")
+                    appendLine("بشرى سارة من $studio! صورك أصبحت جاهزة الآن بعد الفرز والمونتاج بأعلى جودة.")
+                    appendLine(galleryLine.trim())
+                    append("\nنتمنى أن تنال الصور إعجابك وتبقى ذكرى جميلة دائماً 🤍")
+                }
+            ),
+            WhatsAppTemplateItem(
+                id = "post_delivery_thanks",
+                title = "شكر وطلب تقييم بعد التسليم",
+                subtitle = "متابعة لطيفة لتعزيز ثقة العملاء",
+                message = buildString {
+                    appendLine("أهلاً أ/ ${booking.clientName} 🌟")
+                    appendLine("تشرّفنا جداً بتصويرك في $studio ونتمنى تكون الصور نالت إعجابك الكامل 📸✨")
+                    append("رأيك يهمنا جداً، لو عندك أي ملاحظة أو حابب تشاركنا تقييمك لتجربتك معنا يسعدنا جداً نسمع منك 🤍")
+                }
+            )
+        )
+    }
+}
+
+// =============================================================================
+// 5. EXCEL-COMPATIBLE CSV EXPORTER (UTF-8 BOM + FileProvider Share)
+// =============================================================================
+
+object StudioCsvExporter {
+    const val UTF8_BOM = "\uFEFF"
+
+    private fun csvCell(raw: String): String {
+        val clean = raw.replace("\r\n", " ").replace("\n", " ")
+        val trimmedStart = clean.trimStart()
+        val guarded = if (
+            trimmedStart.startsWith("=") ||
+            trimmedStart.startsWith("+") ||
+            trimmedStart.startsWith("-") ||
+            trimmedStart.startsWith("@")
+        ) {
+            "'$clean"
+        } else {
+            clean
+        }
+        return if (guarded.contains(',') || guarded.contains('"') || guarded.contains(';')) {
+            "\"${guarded.replace("\"", "\"\"")}\""
+        } else {
+            guarded
+        }
+    }
+
+    private fun csvNumber(value: Double): String = GoogleSheetsSyncClient.formatNumericString(value)
+
+    fun buildCsvContent(
+        bookings: List<Booking>,
+        expenses: List<StudioExpense>,
+        currency: String,
+        periodLabel: String,
+        studioName: String = "استوديو فاروق"
+    ): String {
+        val effectiveStudioName = studioName.trim().ifBlank { "استوديو فاروق" }
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val sb = StringBuilder()
+        sb.append(UTF8_BOM)
+        sb.appendLine("${csvCell("تقرير $effectiveStudioName المالي")},${csvCell(periodLabel)}")
+        sb.appendLine()
+
+        // Section 1: Bookings
+        sb.appendLine(
+            listOf(
+                "رقم الإيصال", "اسم العميل", "الهاتف", "المناسبة", "الباقة",
+                "تاريخ السيشن", "الحالة", "مرحلة التسليم", "الإجمالي ($currency)",
+                "المدفوع ($currency)", "المتبقي ($currency)", "المصور",
+                "أجر المصور", "تم دفع المصور", "تكلفة الطباعة", "صافي ربح الحجز"
+            ).joinToString(",") { csvCell(it) }
+        )
+
+        val activeBookings = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+        for (b in bookings.sortedByDescending { it.sessionDateMillis }) {
+            val dateStr = if (b.sessionDateMillis > 0L) dateFmt.format(Date(b.sessionDateMillis)) else ""
+            val row = listOf(
+                csvCell(b.receiptNumber),
+                csvCell(b.clientName),
+                csvCell(b.clientPhone),
+                csvCell(b.occasionType),
+                csvCell(b.packageName),
+                csvCell(dateStr),
+                csvCell(b.statusEnum().arabicLabel),
+                csvCell(b.deliveryStageEnum().arabicLabel),
+                csvNumber(b.totalAmount),
+                csvNumber(b.depositAmount),
+                csvNumber(b.remainingAmount()),
+                csvCell(b.photographerName),
+                csvNumber(b.photographerFee),
+                csvCell(if (b.photographerPaid) "نعم" else "لا"),
+                csvNumber(b.printCost),
+                csvNumber(b.financials().netProfit)
+            )
+            sb.appendLine(row.joinToString(","))
+        }
+
+        sb.appendLine()
+        // Section 2: Operating Expenses
+        sb.appendLine(
+            listOf("المصروف", "التصنيف", "التاريخ", "المبلغ ($currency)", "ملاحظات")
+                .joinToString(",") { csvCell(it) }
+        )
+        for (e in expenses.sortedByDescending { it.dateMillis }) {
+            val dateStr = if (e.dateMillis > 0L) dateFmt.format(Date(e.dateMillis)) else ""
+            sb.appendLine(
+                listOf(
+                    csvCell(e.title),
+                    csvCell(e.categoryEnum().arabicLabel),
+                    csvCell(dateStr),
+                    csvNumber(e.amount),
+                    csvCell(e.note)
+                ).joinToString(",")
+            )
+        }
+
+        // Section 3: Summary
+        val totalRev = activeBookings.sumOf { it.totalAmount }
+        val totalCol = activeBookings.sumOf { it.depositAmount }
+        val totalRem = activeBookings.sumOf { it.remainingAmount() }
+        val totalPrint = activeBookings.sumOf { it.printCost }
+        val totalPhoto = activeBookings.sumOf { it.photographerFee }
+        val totalExp = expenses.sumOf { it.amount }
+        val realNet = totalRev - totalPrint - totalPhoto - totalExp
+
+        sb.appendLine()
+        sb.appendLine("${csvCell("الملخص المالي")},${csvCell("القيمة ($currency)")}")
+        sb.appendLine("${csvCell("إجمالي الإيرادات (الحجوزات النشطة)")},${csvNumber(totalRev)}")
+        sb.appendLine("${csvCell("إجمالي المحصّل")},${csvNumber(totalCol)}")
+        sb.appendLine("${csvCell("المتبقي للتحصيل")},${csvNumber(totalRem)}")
+        sb.appendLine("${csvCell("تكاليف الطباعة")},${csvNumber(totalPrint)}")
+        sb.appendLine("${csvCell("أجور المصورين")},${csvNumber(totalPhoto)}")
+        sb.appendLine("${csvCell("المصروفات التشغيلية")},${csvNumber(totalExp)}")
+        sb.appendLine("${csvCell("صافي الربح الحقيقي")},${csvNumber(realNet)}")
+
+        return sb.toString()
+    }
+
+    suspend fun exportAndShareCsvAsync(
+        context: Context,
+        bookings: List<Booking>,
+        expenses: List<StudioExpense>,
+        currency: String,
+        periodLabel: String,
+        studioName: String = "استوديو فاروق"
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val effectiveStudioName = studioName.trim().ifBlank { "استوديو فاروق" }
+            val csvText = buildCsvContent(bookings, expenses, currency, periodLabel, effectiveStudioName)
+            val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+            val safeSuffix = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+            val file = File(reportsDir, "farouk_studio_report_$safeSuffix.csv")
+            file.writeBytes(csvText.toByteArray(StandardCharsets.UTF_8))
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+
+            withContext(Dispatchers.Main) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/csv"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "تقرير $effectiveStudioName — $periodLabel")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(shareIntent, "مشاركة أو فتح التقرير (CSV / Excel)").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
+// =============================================================================
+// 6. SMART AUTO-COMPLETE LIFECYCLE LOGIC FOR PAST BOOKINGS
+// =============================================================================
+
+object BookingAutoLifecycleLogic {
+
+    /**
+     * Returns local midnight (00:00:00.000) of the day containing [nowMillis].
+     */
+    fun startOfTodayMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    /**
+     * Finds active bookings (PENDING, CONFIRMED, IN_PROGRESS) whose session day has
+     * fully ended (strictly before local midnight of [nowMillis]), excluding any IDs
+     * in [excludedBookingIds] and ignoring COMPLETED, CANCELLED, or undated bookings.
+     */
+    fun findPastActiveBookingsToComplete(
+        bookings: List<Booking>,
+        nowMillis: Long = System.currentTimeMillis(),
+        excludedBookingIds: Set<String> = emptySet()
+    ): List<Booking> {
+        val todayStart = startOfTodayMillis(nowMillis)
+        return bookings.filter { booking ->
+            booking.id.isNotBlank() &&
+                booking.id !in excludedBookingIds &&
+                booking.sessionDateMillis > 0L &&
+                booking.sessionDateMillis < todayStart &&
+                booking.statusEnum().isEditable
+        }
+    }
+}
+

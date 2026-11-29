@@ -1,0 +1,953 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.Booking
+import com.example.data.BookingCalendarLogic
+import com.example.data.BookingStatus
+import com.example.data.ExpenseAndTeamAnalytics
+import com.example.data.ExpenseCategory
+import com.example.data.StudioCsvExporter
+import com.example.data.StudioDigits
+import com.example.data.StudioExpense
+import com.example.data.StudioProfile
+import com.example.receipt.ReceiptGenerator
+import com.example.ui.components.semanticAmberColor
+import com.example.ui.components.semanticCrimsonColor
+import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.StudioCrimson
+import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioGold
+import com.example.ui.theme.StudioObsidian
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+private enum class ReportPeriodMode(val arabicLabel: String) {
+    MONTH("شهري"),
+    YEAR("سنوي"),
+    ALL("الكل")
+}
+
+@Composable
+internal fun AnalyticsExpensesSubScreen(
+    bookings: List<Booking>,
+    expenses: List<StudioExpense>,
+    profile: StudioProfile,
+    autoOpenAddExpense: Boolean = false,
+    onConsumeAutoOpenExpense: () -> Unit = {},
+    onSaveExpense: (StudioExpense) -> Unit,
+    onDeleteExpense: (StudioExpense) -> Unit,
+    onMarkPhotographerPaid: (List<String>, String) -> Unit,
+    onFeedback: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currency = profile.currency.ifBlank { "ج.م" }
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val crimson = semanticCrimsonColor()
+
+    val nowCal = remember { Calendar.getInstance() }
+    var periodMode by rememberSaveable { mutableStateOf(ReportPeriodMode.MONTH) }
+    var selectedYear by rememberSaveable { mutableIntStateOf(nowCal.get(Calendar.YEAR)) }
+    var selectedMonth by rememberSaveable { mutableIntStateOf(nowCal.get(Calendar.MONTH)) }
+
+    var showAddExpenseDialog by rememberSaveable { mutableStateOf(false) }
+    var editingExpenseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingExpenseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var settlingPhotographerName by rememberSaveable { mutableStateOf<String?>(null) }
+    var isExportingCsv by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoOpenAddExpense) {
+        if (autoOpenAddExpense) {
+            editingExpenseId = null
+            showAddExpenseDialog = true
+            onConsumeAutoOpenExpense()
+        }
+    }
+
+    val editingExpense = remember(expenses, editingExpenseId) {
+        editingExpenseId?.let { id -> expenses.firstOrNull { it.id == id } }
+    }
+    val deletingExpense = remember(expenses, deletingExpenseId) {
+        deletingExpenseId?.let { id -> expenses.firstOrNull { it.id == id } }
+    }
+
+    val filterYear = if (periodMode == ReportPeriodMode.ALL) null else selectedYear
+    val filterMonth = if (periodMode == ReportPeriodMode.MONTH) selectedMonth else null
+    val periodLabel = when (periodMode) {
+        ReportPeriodMode.MONTH -> "${BookingCalendarLogic.arabicMonthName(selectedMonth)} $selectedYear"
+        ReportPeriodMode.YEAR -> "سنة $selectedYear"
+        ReportPeriodMode.ALL -> "جميع الفترات"
+    }
+
+    val periodBookings = remember(bookings, filterYear, filterMonth) {
+        ExpenseAndTeamAnalytics.filterBookingsByPeriod(bookings, filterYear, filterMonth)
+    }
+    val periodExpenses = remember(expenses, filterYear, filterMonth) {
+        ExpenseAndTeamAnalytics.filterExpensesByPeriod(expenses, filterYear, filterMonth)
+    }
+    val report = remember(bookings, expenses, filterYear, filterMonth) {
+        ExpenseAndTeamAnalytics.computeFinancialReport(bookings, expenses, filterYear, filterMonth)
+    }
+    val photographerPayouts = remember(periodBookings) {
+        ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(periodBookings)
+    }
+    val settlingPayout = remember(photographerPayouts, settlingPhotographerName) {
+        settlingPhotographerName?.let { name -> photographerPayouts.firstOrNull { it.photographerName == name } }
+    }
+
+    // 6-Month Revenue Bar Chart Data
+    val monthlyBars = remember(bookings) {
+        val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+        val cal = Calendar.getInstance()
+        val monthFmt = SimpleDateFormat("MMM", Locale.forLanguageTag("ar"))
+        (5 downTo 0).map { back ->
+            val mCal = (cal.clone() as Calendar).apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                add(Calendar.MONTH, -back)
+            }
+            val yr = mCal.get(Calendar.YEAR)
+            val mo = mCal.get(Calendar.MONTH)
+            val rev = active.filter { b ->
+                if (b.sessionDateMillis <= 0L) return@filter false
+                val bCal = Calendar.getInstance().apply { timeInMillis = b.sessionDateMillis }
+                bCal.get(Calendar.YEAR) == yr && bCal.get(Calendar.MONTH) == mo
+            }.sumOf { it.totalAmount }
+            monthFmt.format(mCal.time) to rev
+        }
+    }
+    val maxBar = (monthlyBars.maxOfOrNull { it.second } ?: 1.0).coerceAtLeast(1.0)
+    val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item { SubScreenTopBar(title = "التقارير والمصروفات", onBack = onBack) }
+
+        // Period Filter + CSV Export Card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ReportPeriodMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = periodMode == mode,
+                                onClick = { periodMode = mode },
+                                label = { Text(mode.arabicLabel, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = StudioGold,
+                                    selectedLabelColor = StudioObsidian
+                                ),
+                                modifier = Modifier.weight(1f).testTag("report_period_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (periodMode != ReportPeriodMode.ALL) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (periodMode == ReportPeriodMode.MONTH) {
+                                        if (selectedMonth == 0) {
+                                            selectedYear -= 1
+                                            selectedMonth = 11
+                                        } else {
+                                            selectedMonth -= 1
+                                        }
+                                    } else {
+                                        selectedYear -= 1
+                                    }
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Filled.ChevronRight, contentDescription = "الفترة السابقة")
+                            }
+                            Text(
+                                text = periodLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = {
+                                    if (periodMode == ReportPeriodMode.MONTH) {
+                                        if (selectedMonth == 11) {
+                                            selectedYear += 1
+                                            selectedMonth = 0
+                                        } else {
+                                            selectedMonth += 1
+                                        }
+                                    } else {
+                                        selectedYear += 1
+                                    }
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Filled.ChevronLeft, contentDescription = "الفترة التالية")
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (!isExportingCsv) {
+                                isExportingCsv = true
+                                scope.launch {
+                                    val ok = StudioCsvExporter.exportAndShareCsvAsync(
+                                        context = context,
+                                        bookings = periodBookings,
+                                        expenses = periodExpenses,
+                                        currency = currency,
+                                        periodLabel = periodLabel,
+                                        studioName = profile.studioName
+                                    )
+                                    isExportingCsv = false
+                                    if (!ok) onFeedback("تعذر تصدير ملف التقرير CSV")
+                                }
+                            }
+                        },
+                        enabled = !isExportingCsv,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StudioGold),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_csv_report_button")
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isExportingCsv) "جاري تجهيز ملف Excel / CSV..." else "تصدير تقرير ($periodLabel) — CSV / Excel",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Real Net Profit Hero Card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = StudioObsidian,
+                border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "صافي الربح الحقيقي ($periodLabel)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFFD1CCC2)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = StudioGold.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = "تحصيل ${report.collectionRatePercent}%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = StudioGold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = ReceiptGenerator.formatMoney(report.realNetProfit, currency),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 26.sp,
+                        color = if (report.realNetProfit >= 0.0) emerald else crimson
+                    )
+
+                    Text(
+                        text = "الإيرادات − (الطباعة + أجور المصورين + المصروفات التشغيلية)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFA8A296)
+                    )
+                }
+            }
+        }
+
+        // KPI Breakdown Grid (2x2)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnalyticsStatCard(
+                        title = "الإيرادات (${report.bookingsCount} حجز)",
+                        value = ReceiptGenerator.formatMoney(report.revenue, currency),
+                        accent = StudioGold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AnalyticsStatCard(
+                        title = "المحصّل فعلياً",
+                        value = ReceiptGenerator.formatMoney(report.collected, currency),
+                        accent = emerald,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnalyticsStatCard(
+                        title = "المتبقي تحصيله",
+                        value = ReceiptGenerator.formatMoney(report.remaining, currency),
+                        accent = amber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AnalyticsStatCard(
+                        title = "مصروفات + طباعة وفريق",
+                        value = ReceiptGenerator.formatMoney(
+                            report.operatingExpenses + report.printCosts + report.photographerFees,
+                            currency
+                        ),
+                        accent = crimson,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // 6-Month Revenue Bar Chart
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "الإيرادات خلال آخر 6 أشهر",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(126.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        monthlyBars.forEach { (monthLabel, amount) ->
+                            val frac = (amount / maxBar).toFloat().coerceIn(0.05f, 1f)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Bottom
+                            ) {
+                                if (amount > 0.0) {
+                                    Text(
+                                        text = BookingCalendarLogic.formatCompactAmount(amount),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.65f)
+                                        .height((76f * frac).dp)
+                                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                        .background(if (amount > 0.0) StudioGold else MaterialTheme.colorScheme.surfaceVariant)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = monthLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Operating Expenses Section Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = StudioGold, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "المصروفات التشغيلية (${periodExpenses.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Button(
+                    onClick = {
+                        editingExpenseId = null
+                        showAddExpenseDialog = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("add_expense_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("مصروف", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (periodExpenses.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = StudioGold)
+                        Text(
+                            text = "لا توجد مصروفات مسجلة في $periodLabel. أضف الإيجار أو الإعلانات أو المعدات لحساب صافي الربح الحقيقي.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(periodExpenses, key = { it.id }) { exp ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = exp.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = exp.categoryEnum().arabicLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = dateFmt.format(Date(exp.dateMillis)) +
+                                    if (exp.note.isNotBlank()) " · ${exp.note}" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = ReceiptGenerator.formatMoney(exp.amount, currency),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = crimson
+                            )
+                            IconButton(
+                                onClick = {
+                                    editingExpenseId = exp.id
+                                    showAddExpenseDialog = true
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = "تعديل المصروف", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { deletingExpenseId = exp.id },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف المصروف", tint = crimson, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Photographers & Team Payouts Section
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 6.dp)
+            ) {
+                Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = StudioGold, modifier = Modifier.size(20.dp))
+                Text(
+                    text = "حسابات المصورين والفريق (${photographerPayouts.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (photographerPayouts.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text(
+                        text = "لا توجد أجور مصورين مسجلة في $periodLabel. أضف اسم المصور وأجره داخل أي حجز لتتبع مستحقاته هنا.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(photographerPayouts, key = { it.photographerName }) { payout ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (payout.unpaidFees > 0.0) amber.copy(alpha = 0.45f) else emerald.copy(alpha = 0.4f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = payout.photographerName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${payout.bookingCount} سيشن • الإجمالي: ${ReceiptGenerator.formatMoney(payout.totalFees, currency)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (payout.unpaidFees > 0.0) {
+                                Button(
+                                    onClick = { settlingPhotographerName = payout.photographerName },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("settle_photographer_${payout.photographerName}")
+                                ) {
+                                    Text("تسديد المستحق", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
+                                    Text("مسدد بالكامل", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = emerald)
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "مدفوع: ${ReceiptGenerator.formatMoney(payout.paidFees, currency)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = emerald
+                            )
+                            Text(
+                                text = "مستحق: ${ReceiptGenerator.formatMoney(payout.unpaidFees, currency)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (payout.unpaidFees > 0.0) amber else emerald
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(28.dp)) }
+    }
+
+    if (showAddExpenseDialog) {
+        ExpenseEditorDialog(
+            initial = editingExpense,
+            currency = currency,
+            onDismiss = {
+                showAddExpenseDialog = false
+                editingExpenseId = null
+            },
+            onSave = { saved ->
+                onSaveExpense(saved)
+                showAddExpenseDialog = false
+                editingExpenseId = null
+            }
+        )
+    }
+
+    if (deletingExpense != null) {
+        AlertDialog(
+            onDismissRequest = { deletingExpenseId = null },
+            title = { Text("حذف المصروف") },
+            text = { Text("هل تريد حذف المصروف \"${deletingExpense.title}\"؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteExpense(deletingExpense)
+                        deletingExpenseId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
+                ) { Text("حذف", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingExpenseId = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (settlingPayout != null) {
+        AlertDialog(
+            onDismissRequest = { settlingPhotographerName = null },
+            title = { Text("تأكيد تسديد مستحقات المصور") },
+            text = {
+                Text(
+                    "هل تريد تأكيد تسديد مستحقات المصور \"${settlingPayout.photographerName}\" لعدد ${settlingPayout.unpaidBookingIds.size} سيشن بإجمالي ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}؟"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onMarkPhotographerPaid(settlingPayout.unpaidBookingIds, settlingPayout.photographerName)
+                        settlingPhotographerName = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_settle_photographer_button")
+                ) { Text("تأكيد التسديد", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { settlingPhotographerName = null }) { Text("إلغاء") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AnalyticsStatCard(
+    title: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpenseEditorDialog(
+    initial: StudioExpense?,
+    currency: String,
+    onDismiss: () -> Unit,
+    onSave: (StudioExpense) -> Unit
+) {
+    var title by rememberSaveable(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
+    var amountText by rememberSaveable(initial?.id) {
+        mutableStateOf(
+            if (initial != null && initial.amount > 0.0) {
+                if (initial.amount % 1.0 == 0.0) initial.amount.toLong().toString() else initial.amount.toString()
+            } else ""
+        )
+    }
+    var category by rememberSaveable(initial?.id) { mutableStateOf(initial?.categoryEnum() ?: ExpenseCategory.OTHER) }
+    var dateMillis by rememberSaveable(initial?.id) {
+        mutableLongStateOf(initial?.dateMillis?.takeIf { it > 0L } ?: System.currentTimeMillis())
+    }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var note by rememberSaveable(initial?.id) { mutableStateOf(initial?.note.orEmpty()) }
+
+    val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
+    val parsedAmount = StudioDigits.parseNumberOrZero(amountText)
+    val canSave = title.trim().isNotEmpty() && parsedAmount > 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "تسجيل مصروف جديد" else "تعديل المصروف") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(160) },
+                    label = { Text("البيان (مثال: إيجار الاستوديو / إعلان فيسبوك)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("expense_title_input")
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                    label = { Text("المبلغ ($currency)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("expense_amount_input")
+                )
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("expense_date_picker_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CalendarMonth,
+                        contentDescription = "تاريخ المصروف",
+                        tint = StudioGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "التاريخ: ${dateFmt.format(Date(dateMillis))}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text("التصنيف:", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(ExpenseCategory.entries) { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.arabicLabel) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = StudioGold,
+                                selectedLabelColor = StudioObsidian
+                            )
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(500) },
+                    label = { Text("ملاحظات (اختياري)") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        StudioExpense(
+                            id = initial?.id.orEmpty(),
+                            userId = initial?.userId.orEmpty(),
+                            title = title.trim(),
+                            category = category.name,
+                            amount = parsedAmount,
+                            dateMillis = dateMillis,
+                            note = note.trim()
+                        )
+                    )
+                },
+                enabled = canSave,
+                colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian),
+                modifier = Modifier.testTag("expense_save_button")
+            ) {
+                Text("حفظ", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+
+    if (showDatePicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = localMillisToUtcMidnight(dateMillis)
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { utcMillis ->
+                        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                            timeInMillis = utcMillis
+                        }
+                        dateMillis = Calendar.getInstance().apply {
+                            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+                            set(Calendar.HOUR_OF_DAY, 12)
+                            set(Calendar.MINUTE, 0)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                    }
+                    showDatePicker = false
+                }) { Text("تأكيد") }
+            },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("إلغاء") } }
+        ) { DatePicker(state = pickerState) }
+    }
+}

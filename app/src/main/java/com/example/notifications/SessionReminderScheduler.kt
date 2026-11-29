@@ -1,0 +1,267 @@
+package com.example.notifications
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.example.MainActivity
+import com.example.R
+import com.example.data.Booking
+import com.example.receipt.ReceiptGenerator
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+object SessionReminderScheduler {
+    const val CHANNEL_ID = "farouk_studio_session_reminders"
+    const val WORK_TAG_PREFIX = "session_reminder_"
+
+    const val EXTRA_BOOKING_ID = "extra_booking_id"
+    const val EXTRA_CLIENT_NAME = "extra_client_name"
+    const val EXTRA_PACKAGE_NAME = "extra_package_name"
+    const val EXTRA_SESSION_TIME_TEXT = "extra_session_time_text"
+    const val EXTRA_LOCATION = "extra_location"
+    const val EXTRA_REMAINING_TEXT = "extra_remaining_text"
+
+    private const val PREFS_NAME = "studio_reminders_prefs"
+    private const val KEY_SCHEDULED_IDS = "scheduled_booking_ids"
+    private const val KEY_FP_PREFIX = "fp_"
+
+    fun uniqueWorkName(bookingId: String): String = "$WORK_TAG_PREFIX$bookingId"
+
+    /**
+     * Computes delay in milliseconds before firing the session reminder.
+     * Returns null when reminders are disabled, the session has passed, or the reminder window
+     * has already elapsed (prevents repeating 15-second notifications on every Firestore snapshot).
+     */
+    fun computeReminderDelayMillis(
+        sessionDateMillis: Long,
+        reminderMinutesBefore: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        if (reminderMinutesBefore <= 0L || sessionDateMillis <= nowMillis) return null
+        val leadMillis = reminderMinutesBefore * 60_000L
+        val triggerAt = sessionDateMillis - leadMillis
+        if (triggerAt <= nowMillis) return null
+        return triggerAt - nowMillis
+    }
+
+    fun reminderFingerprint(booking: Booking, currency: String): String {
+        return listOf(
+            booking.sessionDateMillis.toString(),
+            booking.reminderMinutesBefore.toString(),
+            booking.hasExplicitTime.toString(),
+            ReceiptGenerator.formatNumberLatin(booking.remainingAmount()),
+            booking.location.trim(),
+            booking.clientName.trim(),
+            booking.packageName.trim(),
+            currency
+        ).joinToString("|")
+    }
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.notification_channel_desc)
+                    enableVibration(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
+
+    fun shouldScheduleReminder(
+        booking: Booking,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (booking.id.isBlank()) return false
+        return booking.statusEnum().isEditable &&
+            booking.reminderMinutesBefore > 0L &&
+            booking.sessionDateMillis > nowMillis
+    }
+
+    fun buildReminderWorkRequest(
+        booking: Booking,
+        currency: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): OneTimeWorkRequest? {
+        if (!shouldScheduleReminder(booking, nowMillis)) return null
+        val delayMillis = computeReminderDelayMillis(
+            sessionDateMillis = booking.sessionDateMillis,
+            reminderMinutesBefore = booking.reminderMinutesBefore,
+            nowMillis = nowMillis
+        ) ?: return null
+
+        val sessionTimeText = if (booking.hasExplicitTime) {
+            SimpleDateFormat("EEE d MMM • hh:mm a", Locale.forLanguageTag("ar"))
+                .format(Date(booking.sessionDateMillis))
+        } else {
+            SimpleDateFormat("EEE d MMM", Locale.forLanguageTag("ar"))
+                .format(Date(booking.sessionDateMillis))
+        }
+        val remaining = booking.remainingAmount()
+        val remainingText = if (remaining > 0.0) {
+            "${ReceiptGenerator.formatNumberLatin(remaining)} $currency"
+        } else {
+            "مدفوع بالكامل"
+        }
+
+        val inputData = Data.Builder()
+            .putString(EXTRA_BOOKING_ID, booking.id)
+            .putString(EXTRA_CLIENT_NAME, booking.clientName)
+            .putString(EXTRA_PACKAGE_NAME, booking.packageName)
+            .putString(EXTRA_SESSION_TIME_TEXT, sessionTimeText)
+            .putString(EXTRA_LOCATION, booking.location)
+            .putString(EXTRA_REMAINING_TEXT, remainingText)
+            .build()
+
+        return OneTimeWorkRequestBuilder<SessionReminderWorker>()
+            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            .setInputData(inputData)
+            .addTag(uniqueWorkName(booking.id))
+            .build()
+    }
+
+    fun syncReminders(
+        context: Context,
+        bookings: List<Booking>,
+        currency: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        ensureChannel(context)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val previouslyScheduled = prefs.getStringSet(KEY_SCHEDULED_IDS, emptySet())?.toMutableSet()
+            ?: mutableSetOf()
+        val activeIds = mutableSetOf<String>()
+        val editor = prefs.edit()
+
+        for (booking in bookings) {
+            if (booking.id.isBlank()) continue
+            val delay = if (shouldScheduleReminder(booking, nowMillis)) {
+                computeReminderDelayMillis(booking.sessionDateMillis, booking.reminderMinutesBefore, nowMillis)
+            } else {
+                null
+            }
+
+            if (delay != null) {
+                val fp = reminderFingerprint(booking, currency)
+                val storedFp = prefs.getString("$KEY_FP_PREFIX${booking.id}", null)
+                if (storedFp != fp || booking.id !in previouslyScheduled) {
+                    if (scheduleReminder(context, booking, currency, nowMillis)) {
+                        editor.putString("$KEY_FP_PREFIX${booking.id}", fp)
+                        activeIds.add(booking.id)
+                    }
+                } else {
+                    activeIds.add(booking.id)
+                }
+            } else {
+                if (booking.id in previouslyScheduled) {
+                    cancelReminder(context, booking.id)
+                    editor.remove("$KEY_FP_PREFIX${booking.id}")
+                }
+            }
+        }
+
+        // Cancel orphaned reminders for bookings deleted from Firestore
+        for (oldId in previouslyScheduled) {
+            if (oldId !in activeIds) {
+                cancelReminder(context, oldId)
+                editor.remove("$KEY_FP_PREFIX$oldId")
+            }
+        }
+
+        editor.putStringSet(KEY_SCHEDULED_IDS, activeIds).apply()
+    }
+
+    fun scheduleReminder(
+        context: Context,
+        booking: Booking,
+        currency: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (booking.id.isBlank() || booking.reminderMinutesBefore <= 0L) return false
+        ensureChannel(context)
+
+        val workRequest = buildReminderWorkRequest(booking, currency, nowMillis) ?: run {
+            cancelReminder(context, booking.id)
+            return false
+        }
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            uniqueWorkName(booking.id),
+            ExistingWorkPolicy.REPLACE,
+            workRequest
+        )
+        return true
+    }
+
+    fun cancelReminder(context: Context, bookingId: String) {
+        if (bookingId.isBlank()) return
+        WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(bookingId))
+    }
+
+    fun sendTestNotification(context: Context, studioName: String): Boolean {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return false
+
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            9901,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_studio_reminder)
+            .setContentTitle("تذكير تجريبي — ${studioName.ifBlank { "استوديو فاروق" }}")
+            .setContentText("إشعارات مواعيد السيشن مفعّلة بنجاح! ستصلك تنبيهات تلقائية قبل كل جلسة.")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("إشعارات مواعيد السيشن مفعّلة بنجاح! سيقوم التطبيق بتنبيهك تلقائياً قبل اقتراب موعد كل حجز مع اسم العميل والمكان والمبلغ المتبقي.")
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+            .build()
+
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(9901, notification)
+            true
+        }.getOrDefault(false)
+    }
+}

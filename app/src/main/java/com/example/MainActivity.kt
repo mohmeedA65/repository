@@ -1,0 +1,691 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.signOutGoogle
+import com.example.data.StudioRepository
+import com.example.data.UiState
+import com.example.notifications.SessionReminderScheduler
+import com.example.ui.StudioViewModel
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BookingDetailScreen
+import com.example.ui.screens.BookingEditorScreen
+import com.example.ui.screens.BookingsClientsScreen
+import com.example.ui.screens.FollowUpQueueScreen
+import com.example.ui.screens.FollowUpSubTab
+import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.SettingsSection
+import com.example.ui.screens.StudioManagementScreen
+import com.example.ui.theme.FaroukStudioTheme
+import com.example.ui.theme.StudioCrimson
+import com.example.ui.theme.StudioGold
+import com.example.ui.theme.StudioObsidian
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+private enum class StudioTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
+    BOOKINGS("الحجوزات", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    FOLLOW_UPS("المتابعة", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt),
+    SETTINGS("الإدارة", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+class MainActivity : ComponentActivity() {
+    private val notificationBookingIdFlow = MutableStateFlow<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        SessionReminderScheduler.ensureChannel(this)
+        handleIncomingIntent(intent)
+
+        setContent {
+            FaroukStudioTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    AppContent(
+                        pendingNotificationBookingIdFlow = notificationBookingIdFlow.asStateFlow(),
+                        onConsumeNotificationBookingId = { notificationBookingIdFlow.value = null }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val bookingId = intent?.getStringExtra(SessionReminderScheduler.EXTRA_BOOKING_ID)
+        if (!bookingId.isNullOrBlank()) {
+            notificationBookingIdFlow.value = bookingId
+        }
+    }
+}
+
+@Composable
+fun AppContent(
+    pendingNotificationBookingIdFlow: StateFlow<String?> = MutableStateFlow(null),
+    onConsumeNotificationBookingId: () -> Unit = {}
+) {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        val uid = user.uid
+        key(uid) {
+            AuthenticatedStudioShell(
+                currentUserId = uid,
+                userEmail = user.email,
+                pendingNotificationBookingIdFlow = pendingNotificationBookingIdFlow,
+                onConsumeNotificationBookingId = onConsumeNotificationBookingId
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedStudioShell(
+    currentUserId: String,
+    userEmail: String?,
+    pendingNotificationBookingIdFlow: StateFlow<String?>,
+    onConsumeNotificationBookingId: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: StudioViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                StudioViewModel(StudioRepository(db), currentUserId, app.applicationContext)
+            }
+        }
+    )
+
+    val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
+    val followUpsState by viewModel.followUpsState.collectAsStateWithLifecycle()
+    val packagesState by viewModel.packagesState.collectAsStateWithLifecycle()
+    val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val followUpFilter by viewModel.followUpFilter.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
+    val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
+    val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
+    val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarEvents.collect { event ->
+            val result = snackbarHostState.showSnackbar(
+                message = event.message,
+                actionLabel = event.actionLabel,
+                duration = if (event.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                event.onAction?.invoke()
+            }
+        }
+    }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(SessionReminderScheduler.hasNotificationPermission(context))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasNotifPermission = SessionReminderScheduler.hasNotificationPermission(context)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || SessionReminderScheduler.hasNotificationPermission(context)
+        viewModel.emitMessage(
+            if (hasNotifPermission) "تم تفعيل تنبيهات مواعيد السيشن بنجاح ✓"
+            else "تم رفض إذن الإشعارات؛ يمكنك تفعيله لاحقاً من إعدادات الهاتف."
+        )
+    }
+
+    val requestNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            hasNotifPermission = SessionReminderScheduler.hasNotificationPermission(context)
+            viewModel.emitMessage("تنبيهات مواعيد السيشن مفعّلة ✓")
+        }
+    }
+
+    val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+    val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
+    val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
+    val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
+    val kpis = remember(allBookings, allTasks, allExpenses) {
+        viewModel.computeKpis(allBookings, allTasks, allExpenses)
+    }
+
+    // Keep local WorkManager reminders synchronized with live Firestore bookings
+    LaunchedEffect(allBookings, studioProfile.currency) {
+        SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
+    }
+
+    var currentTab by rememberSaveable { mutableStateOf(StudioTab.HOME) }
+    var activeDetailBookingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isCreatingBooking by rememberSaveable { mutableStateOf(false) }
+    var editingBookingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var freshReceiptSerial by rememberSaveable { mutableStateOf(viewModel.generateReceiptNumber()) }
+    var prefillDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    var prefillClientName by rememberSaveable { mutableStateOf("") }
+    var prefillClientPhone by rememberSaveable { mutableStateOf("") }
+    var requestedFollowUpTab by rememberSaveable { mutableStateOf<FollowUpSubTab?>(null) }
+    var requestedManagementSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    var autoOpenAddExpense by rememberSaveable { mutableStateOf(false) }
+
+    // Handle notification tap both on cold launch and via singleTop onNewIntent
+    LaunchedEffect(pendingNotificationBookingId) {
+        val targetId = pendingNotificationBookingId
+        if (!targetId.isNullOrBlank()) {
+            editingBookingId = null
+            isCreatingBooking = false
+            activeDetailBookingId = targetId
+            onConsumeNotificationBookingId()
+        }
+    }
+
+    val editingBooking = remember(allBookings, editingBookingId) {
+        editingBookingId?.let { id -> allBookings.firstOrNull { it.id == id } }
+    }
+    val activeDetailBooking = remember(allBookings, activeDetailBookingId) {
+        activeDetailBookingId?.let { id -> allBookings.firstOrNull { it.id == id } }
+    }
+
+    val isSubScreenOpen = editingBooking != null ||
+        isCreatingBooking ||
+        activeDetailBooking != null
+
+    val clearEditorPrefills: () -> Unit = {
+        prefillDateMillis = null
+        prefillClientName = ""
+        prefillClientPhone = ""
+    }
+
+    val openNewBookingEditor: () -> Unit = {
+        clearEditorPrefills()
+        freshReceiptSerial = viewModel.generateReceiptNumber()
+        editingBookingId = null
+        activeDetailBookingId = null
+        isCreatingBooking = true
+    }
+
+    val openNewBookingForDate: (Long) -> Unit = { dateMillis ->
+        clearEditorPrefills()
+        prefillDateMillis = dateMillis
+        freshReceiptSerial = viewModel.generateReceiptNumber()
+        editingBookingId = null
+        activeDetailBookingId = null
+        isCreatingBooking = true
+    }
+
+    val openNewBookingForClient: (String, String) -> Unit = { name, phone ->
+        clearEditorPrefills()
+        prefillClientName = name
+        prefillClientPhone = phone
+        freshReceiptSerial = viewModel.generateReceiptNumber()
+        editingBookingId = null
+        activeDetailBookingId = null
+        isCreatingBooking = true
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background,
+            floatingActionButton = {
+                if (!isSubScreenOpen && currentTab == StudioTab.BOOKINGS) {
+                    ExtendedFloatingActionButton(
+                        onClick = openNewBookingEditor,
+                        icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
+                        text = { Text("حجز جديد") },
+                        containerColor = StudioGold,
+                        contentColor = StudioObsidian,
+                        modifier = Modifier.testTag("fab_new_booking")
+                    )
+                }
+            },
+            bottomBar = {
+                if (!useNavigationRail && !isSubScreenOpen) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp
+                    ) {
+                        StudioTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    val followUpBadgeCount = kpis.overdueFollowUps + kpis.urgentDeliveriesCount
+                                    if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
+                                                    Text("$followUpBadgeCount")
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    }
+                                },
+                                label = { Text(tab.label, maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavigationRail && !isSubScreenOpen) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        StudioTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    val followUpBadgeCount = kpis.overdueFollowUps + kpis.urgentDeliveriesCount
+                                    if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
+                                                    Text("$followUpBadgeCount")
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    }
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    val constrainedModifier = Modifier.widthIn(max = 720.dp)
+
+                    when {
+                        editingBooking != null -> {
+                            BookingEditorScreen(
+                                existingBooking = editingBooking,
+                                existingBookings = allBookings,
+                                generatedSerial = editingBooking.receiptNumber,
+                                packages = allPackages,
+                                profile = studioProfile,
+                                isSaving = isSaving,
+                                onSave = { updated, _ ->
+                                    viewModel.updateBooking(updated) {
+                                        editingBookingId = null
+                                        activeDetailBookingId = updated.id
+                                    }
+                                },
+                                onCancel = { editingBookingId = null },
+                                modifier = constrainedModifier
+                            )
+                        }
+
+                        isCreatingBooking -> {
+                            BookingEditorScreen(
+                                existingBooking = null,
+                                existingBookings = allBookings,
+                                generatedSerial = freshReceiptSerial,
+                                packages = allPackages,
+                                profile = studioProfile,
+                                isSaving = isSaving,
+                                prefillClientName = prefillClientName,
+                                prefillClientPhone = prefillClientPhone,
+                                prefillDateMillis = prefillDateMillis,
+                                onSave = { newBooking, autoFollowUp ->
+                                    viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
+                                        isCreatingBooking = false
+                                        clearEditorPrefills()
+                                        freshReceiptSerial = viewModel.generateReceiptNumber()
+                                        activeDetailBookingId = createdId
+                                        currentTab = StudioTab.BOOKINGS
+                                    }
+                                },
+                                onCancel = {
+                                    isCreatingBooking = false
+                                    clearEditorPrefills()
+                                },
+                                modifier = constrainedModifier
+                            )
+                        }
+
+                        activeDetailBooking != null -> {
+                            val linkedTasks = remember(allTasks, activeDetailBooking.id) {
+                                allTasks.filter { it.bookingId == activeDetailBooking.id }
+                            }
+                            BookingDetailScreen(
+                                booking = activeDetailBooking,
+                                linkedTasks = linkedTasks,
+                                profile = studioProfile,
+                                isSyncingSheets = isSyncingSheets,
+                                onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                                onBack = { activeDetailBookingId = null },
+                                onEditBooking = { bookingToEdit ->
+                                    editingBookingId = bookingToEdit.id
+                                },
+                                onRecordPayment = { booking, added, method ->
+                                    viewModel.recordPayment(booking, added, method)
+                                },
+                                onUpdateDelivery = { booking, stage, link ->
+                                    viewModel.updateBookingDelivery(booking, stage, link)
+                                },
+                                onReopenBooking = { booking ->
+                                    viewModel.reopenCompletedBooking(booking)
+                                },
+                                onAddFollowUpTask = { task ->
+                                    viewModel.saveFollowUpTask(task)
+                                },
+                                onToggleFollowUpTask = { task, done ->
+                                    viewModel.toggleFollowUpTaskDone(task, done)
+                                },
+                                onDeleteFollowUpTask = { task ->
+                                    viewModel.deleteFollowUpTask(task)
+                                },
+                                onUpdateStatus = { booking, status ->
+                                    viewModel.updateBookingStatus(booking, status)
+                                },
+                                onUpdateReminder = { id, minutes ->
+                                    viewModel.updateBookingReminder(id, minutes)
+                                },
+                                onDeleteBooking = { booking ->
+                                    SessionReminderScheduler.cancelReminder(context, booking.id)
+                                    viewModel.deleteBooking(booking) {
+                                        activeDetailBookingId = null
+                                    }
+                                },
+                                onShareFeedback = { msg -> viewModel.emitMessage(msg) },
+                                modifier = constrainedModifier
+                            )
+                        }
+
+                        currentTab == StudioTab.HOME -> {
+                            HomeDashboardScreen(
+                                bookingsState = bookingsState,
+                                profile = studioProfile,
+                                kpis = kpis,
+                                hasNotificationPermission = hasNotifPermission,
+                                isRefreshingFromSheet = isRefreshingFromSheet,
+                                onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
+                                onRequestNotificationPermission = requestNotifications,
+                                onCreateNewBooking = openNewBookingEditor,
+                                onOpenBooking = { booking ->
+                                    activeDetailBookingId = booking.id
+                                },
+                                onOpenAllBookings = {
+                                    currentTab = StudioTab.BOOKINGS
+                                },
+                                onOpenSettings = {
+                                    requestedManagementSection = SettingsSection.SHEETS
+                                    autoOpenAddExpense = false
+                                    currentTab = StudioTab.SETTINGS
+                                },
+                                onOpenDeliveriesTab = {
+                                    requestedFollowUpTab = FollowUpSubTab.DELIVERIES
+                                    currentTab = StudioTab.FOLLOW_UPS
+                                },
+                                onQuickAddExpense = {
+                                    requestedManagementSection = SettingsSection.ANALYTICS
+                                    autoOpenAddExpense = true
+                                    currentTab = StudioTab.SETTINGS
+                                },
+                                modifier = constrainedModifier
+                            )
+                        }
+
+                        currentTab == StudioTab.BOOKINGS -> {
+                            BookingsClientsScreen(
+                                bookingsState = bookingsState,
+                                profile = studioProfile,
+                                searchQuery = searchQuery,
+                                selectedFilter = selectedFilter,
+                                isRefreshing = isRefreshingFromSheet,
+                                onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
+                                onSearchQueryChange = viewModel::setSearchQuery,
+                                onFilterChange = viewModel::setFilter,
+                                onBookingClick = { bookingId ->
+                                    activeDetailBookingId = bookingId
+                                },
+                                onCreateBooking = openNewBookingEditor,
+                                onCreateBookingForDate = openNewBookingForDate,
+                                modifier = constrainedModifier
+                            )
+                        }
+
+                        currentTab == StudioTab.FOLLOW_UPS -> {
+                            FollowUpQueueScreen(
+                                followUpsState = followUpsState,
+                                bookings = allBookings,
+                                profile = studioProfile,
+                                selectedFilter = followUpFilter,
+                                onFilterSelect = viewModel::setFollowUpFilter,
+                                onToggleDone = { task, done ->
+                                    viewModel.toggleFollowUpTaskDone(task, done)
+                                },
+                                onSaveTask = { task ->
+                                    viewModel.saveFollowUpTask(task)
+                                },
+                                onDeleteTask = { task ->
+                                    viewModel.deleteFollowUpTask(task)
+                                },
+                                onOpenBookingById = { bookingId ->
+                                    activeDetailBookingId = bookingId
+                                },
+                                onUpdateDelivery = { booking, stage, link ->
+                                    viewModel.updateBookingDelivery(booking, stage, link)
+                                },
+                                requestedSubTab = requestedFollowUpTab,
+                                onConsumeRequestedSubTab = { requestedFollowUpTab = null },
+                                modifier = constrainedModifier
+                            )
+                        }
+
+                        currentTab == StudioTab.SETTINGS -> {
+                            StudioManagementScreen(
+                                bookings = allBookings,
+                                expenses = allExpenses,
+                                packagesState = packagesState,
+                                profile = studioProfile,
+                                kpis = kpis,
+                                userEmail = userEmail,
+                                hasNotificationPermission = hasNotifPermission,
+                                isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
+                                sheetsTestResult = sheetsTestResult,
+                                requestedSection = requestedManagementSection,
+                                autoOpenAddExpense = autoOpenAddExpense,
+                                onConsumeNavigationRequest = {
+                                    requestedManagementSection = null
+                                    autoOpenAddExpense = false
+                                },
+                                onBookingClick = { bookingId ->
+                                    activeDetailBookingId = bookingId
+                                },
+                                onCreateBookingForClient = openNewBookingForClient,
+                                onSaveExpense = { expense -> viewModel.saveExpense(expense) },
+                                onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
+                                onMarkPhotographerPaid = { bookingIds, name ->
+                                    viewModel.markPhotographerPaid(bookingIds, name)
+                                },
+                                onFeedback = { msg -> viewModel.emitMessage(msg) },
+                                onSavePackage = { pkg -> viewModel.savePackage(pkg) },
+                                onDeletePackage = { id -> viewModel.deletePackage(id) },
+                                onAddStarterPackages = { viewModel.addStarterPackages() },
+                                onSaveProfile = { updated -> viewModel.saveStudioProfile(updated) },
+                                onSaveAndTestGoogleSheets = { url, secret ->
+                                    viewModel.saveAndTestGoogleSheets(url, secret)
+                                },
+                                onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                                onRequestNotificationPermission = requestNotifications,
+                                onSendTestNotification = {
+                                    if (!hasNotifPermission) {
+                                        requestNotifications()
+                                    } else {
+                                        val sent = SessionReminderScheduler.sendTestNotification(
+                                            context,
+                                            studioProfile.studioName
+                                        )
+                                        viewModel.emitMessage(
+                                            if (sent) "تم إرسال إشعار تذكير تجريبي ✓"
+                                            else "تعذر إرسال الإشعار التجريبي"
+                                        )
+                                    }
+                                },
+                                onSignOut = {
+                                    signOutGoogle(credentialManager, scope)
+                                },
+                                modifier = constrainedModifier
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

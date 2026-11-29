@@ -1,0 +1,611 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+const val DEFAULT_GOOGLE_SHEETS_URL = ""
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data object Empty : UiState<Nothing>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+object StudioDigits {
+    private val FIRST_NUMBER_REGEX = Regex("""-?\d+(?:\.\d+)?""")
+
+    fun normalizeToLatin(raw: String): String {
+        if (raw.isEmpty()) return raw
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when (ch) {
+                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+                '٫' -> sb.append('.')
+                '٬', '،' -> sb.append(',')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun sanitizeDecimalInput(raw: String, maxLength: Int = 10): String {
+        val normalized = normalizeToLatin(raw)
+        val filtered = buildString {
+            var seenDot = false
+            for (ch in normalized) {
+                if (ch in '0'..'9') {
+                    append(ch)
+                } else if (ch == '.' && !seenDot) {
+                    seenDot = true
+                    append(ch)
+                }
+            }
+        }
+        return filtered.take(maxLength)
+    }
+
+    fun parseNumberOrZero(raw: Any?): Double {
+        if (raw == null) return 0.0
+        if (raw is Number) {
+            val d = raw.toDouble()
+            return if (d.isNaN() || d.isInfinite()) 0.0 else d.coerceAtLeast(0.0)
+        }
+        val cleaned = normalizeToLatin(raw.toString()).replace(",", "")
+        val match = FIRST_NUMBER_REGEX.find(cleaned)?.value ?: return 0.0
+        return match.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    }
+}
+
+enum class ReceiptTheme(val arabicLabel: String) {
+    CLASSIC("كلاسيكي (رسمي)"),
+    EDITORIAL("تحريري (دافئ)");
+
+    companion object {
+        fun fromRaw(raw: String): ReceiptTheme =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CLASSIC
+    }
+}
+
+enum class PaymentStatus(val arabicLabel: String) {
+    UNPAID("غير مدفوع"),
+    DEPOSIT_PAID("مدفوع عربون"),
+    FULLY_PAID("مدفوع بالكامل"),
+    OVERPAID("مدفوع بزيادة")
+}
+
+data class ReceiptExtra(
+    val label: String,
+    val price: Double
+)
+
+object ReceiptExtrasCodec {
+    fun parse(raw: String): List<ReceiptExtra> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split("|")
+            .mapNotNull { segment ->
+                val trimmed = segment.trim()
+                if (trimmed.isEmpty()) return@mapNotNull null
+                val colonIdx = trimmed.lastIndexOf(':')
+                if (colonIdx <= 0) {
+                    ReceiptExtra(label = trimmed, price = 0.0)
+                } else {
+                    val label = trimmed.substring(0, colonIdx).trim()
+                    val price = trimmed.substring(colonIdx + 1).trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    if (label.isBlank()) null else ReceiptExtra(label = label, price = price)
+                }
+            }
+    }
+
+    fun serialize(extras: List<ReceiptExtra>): String {
+        return extras
+            .filter { it.label.isNotBlank() }
+            .joinToString("|") { extra ->
+                val safeLabel = extra.label.replace("|", " ").replace(":", " ").trim()
+                val safePrice = extra.price.coerceAtLeast(0.0)
+                val formattedPrice = if (safePrice % 1.0 == 0.0) safePrice.toLong().toString() else safePrice.toString()
+                "$safeLabel:$formattedPrice"
+            }
+            .take(1000)
+    }
+
+    fun sumPrice(extras: List<ReceiptExtra>): Double =
+        extras.sumOf { it.price.coerceAtLeast(0.0) }
+}
+
+data class ReceiptFinancials(
+    val baseAmount: Double,
+    val extrasTotal: Double,
+    val finalTotal: Double,
+    val depositAmount: Double,
+    val remaining: Double,
+    val printCost: Double,
+    val photographerFee: Double,
+    val netProfit: Double,
+    val profitMarginPercent: Int,
+    val paymentStatus: PaymentStatus
+)
+
+object ReceiptPricingCalculator {
+    fun calculate(
+        baseAmount: Double,
+        extras: List<ReceiptExtra>,
+        depositAmount: Double,
+        printCost: Double = 0.0,
+        photographerFee: Double = 0.0
+    ): ReceiptFinancials {
+        val safeBase = baseAmount.coerceAtLeast(0.0)
+        val extrasTotal = ReceiptExtrasCodec.sumPrice(extras)
+        val finalTotal = (safeBase + extrasTotal).coerceAtLeast(0.0)
+        return calculateFromTotals(
+            finalTotal = finalTotal,
+            extrasTotal = extrasTotal,
+            depositAmount = depositAmount,
+            printCost = printCost,
+            photographerFee = photographerFee
+        )
+    }
+
+    fun calculate(booking: Booking): ReceiptFinancials {
+        val extrasList = ReceiptExtrasCodec.parse(booking.extrasSummary)
+        val extrasTotal = if (booking.extrasTotal > 0.0) {
+            booking.extrasTotal.coerceAtLeast(0.0)
+        } else {
+            ReceiptExtrasCodec.sumPrice(extrasList)
+        }
+        return calculateFromTotals(
+            finalTotal = booking.totalAmount.coerceAtLeast(0.0),
+            extrasTotal = extrasTotal,
+            depositAmount = booking.depositAmount.coerceAtLeast(0.0),
+            printCost = booking.printCost.coerceAtLeast(0.0),
+            photographerFee = booking.photographerFee.coerceAtLeast(0.0)
+        )
+    }
+
+    fun calculateFromTotals(
+        finalTotal: Double,
+        extrasTotal: Double,
+        depositAmount: Double,
+        printCost: Double = 0.0,
+        photographerFee: Double = 0.0
+    ): ReceiptFinancials {
+        val safeTotal = finalTotal.coerceAtLeast(0.0)
+        val safeExtras = extrasTotal.coerceIn(0.0, safeTotal)
+        val safeBase = (safeTotal - safeExtras).coerceAtLeast(0.0)
+        val safeDeposit = depositAmount.coerceAtLeast(0.0)
+        val remaining = (safeTotal - safeDeposit).coerceAtLeast(0.0)
+        val safePrintCost = printCost.coerceAtLeast(0.0)
+        val safePhotoFee = photographerFee.coerceAtLeast(0.0)
+        val netProfit = safeTotal - safePrintCost - safePhotoFee
+        val margin = if (safeTotal > 0.0) ((netProfit / safeTotal) * 100.0).roundToInt() else 0
+        val paymentStatus = when {
+            safeTotal > 0.0 && safeDeposit > safeTotal -> PaymentStatus.OVERPAID
+            safeTotal > 0.0 && safeDeposit >= safeTotal -> PaymentStatus.FULLY_PAID
+            safeDeposit > 0.0 -> PaymentStatus.DEPOSIT_PAID
+            else -> PaymentStatus.UNPAID
+        }
+        return ReceiptFinancials(
+            baseAmount = safeBase,
+            extrasTotal = safeExtras,
+            finalTotal = safeTotal,
+            depositAmount = safeDeposit,
+            remaining = remaining,
+            printCost = safePrintCost,
+            photographerFee = safePhotoFee,
+            netProfit = netProfit,
+            profitMarginPercent = margin,
+            paymentStatus = paymentStatus
+        )
+    }
+
+    fun computeDeliveryDateIso(sessionDateMillis: Long, deliveryDays: Int): String {
+        if (sessionDateMillis <= 0L || deliveryDays <= 0) return ""
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = sessionDateMillis
+            add(Calendar.DAY_OF_YEAR, deliveryDays.coerceIn(0, 365))
+        }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+}
+
+enum class BookingStatus(val arabicLabel: String) {
+    PENDING("بانتظار العربون"),
+    CONFIRMED("مؤكد"),
+    IN_PROGRESS("جاري التنفيذ"),
+    COMPLETED("مكتمل"),
+    CANCELLED("ملغي");
+
+    val isEditable: Boolean
+        get() = this == PENDING || this == CONFIRMED || this == IN_PROGRESS
+
+    companion object {
+        fun fromRaw(raw: String): BookingStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CONFIRMED
+    }
+}
+
+enum class PaymentMethod(val arabicLabel: String) {
+    CASH("نقدي"),
+    INSTAPAY("انستاباي"),
+    VODAFONE_CASH("فودافون كاش"),
+    BANK_TRANSFER("تحويل بنكي"),
+    CARD("بطاقة بنكية");
+
+    companion object {
+        fun fromRaw(raw: String): PaymentMethod =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CASH
+    }
+}
+
+enum class ReminderOption(val minutes: Long, val arabicLabel: String) {
+    NONE(0L, "بدون تنبيه"),
+    ONE_HOUR(60L, "قبل ساعة"),
+    THREE_HOURS(180L, "قبل 3 ساعات"),
+    SIX_HOURS(360L, "قبل 6 ساعات"),
+    ONE_DAY(1440L, "قبل 24 ساعة"),
+    TWO_DAYS(2880L, "قبل يومين");
+
+    companion object {
+        fun fromMinutes(minutes: Long): ReminderOption =
+            entries.firstOrNull { it.minutes == minutes }
+                ?: if (minutes <= 0L) NONE else ONE_DAY
+    }
+}
+
+enum class FollowUpStage(val arabicLabel: String) {
+    PRE_BOOKING("ما قبل الحجز"),
+    DEPOSIT_REMINDER("تذكير بالعربون"),
+    BEFORE_EVENT("تأكيد قبل السيشن"),
+    POST_DELIVERY("ما بعد التسليم");
+
+    companion object {
+        fun fromRaw(raw: String): FollowUpStage =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: BEFORE_EVENT
+    }
+}
+
+enum class FollowUpPriority(val arabicLabel: String) {
+    HIGH("عاجل"),
+    MEDIUM("متوسط"),
+    LOW("عادي");
+
+    companion object {
+        fun fromRaw(raw: String): FollowUpPriority =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+enum class DeliveryStage(val arabicLabel: String, val stepIndex: Int) {
+    NOT_STARTED("لم يبدأ", 0),
+    EDITING("فرز ومونتاج", 1),
+    PRINTING("في المطبعة", 2),
+    READY("جاهز للتسليم", 3),
+    DELIVERED("تم التسليم", 4);
+
+    fun nextStage(): DeliveryStage? = when (this) {
+        NOT_STARTED -> EDITING
+        EDITING -> PRINTING
+        PRINTING -> READY
+        READY -> DELIVERED
+        DELIVERED -> null
+    }
+
+    companion object {
+        fun fromRaw(raw: String): DeliveryStage =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NOT_STARTED
+    }
+}
+
+enum class ExpenseCategory(val arabicLabel: String) {
+    RENT("إيجار"),
+    EQUIPMENT("معدات"),
+    ADS("إعلانات"),
+    PRINTING("طباعة"),
+    TRANSPORT("مواصلات"),
+    OTHER("أخرى");
+
+    companion object {
+        fun fromRaw(raw: String): ExpenseCategory =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OTHER
+    }
+}
+
+data class PaymentRecord(
+    val amount: Double,
+    val method: String = PaymentMethod.CASH.name,
+    val dateMillis: Long = 0L,
+    val note: String = ""
+) {
+    fun methodEnum(): PaymentMethod = PaymentMethod.fromRaw(method)
+}
+
+object PaymentHistoryCodec {
+    private const val RECORD_SEP = ";"
+    private const val FIELD_SEP = "|"
+
+    fun parse(raw: String): List<PaymentRecord> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(RECORD_SEP).mapNotNull { entry ->
+            val trimmed = entry.trim()
+            if (trimmed.isEmpty()) return@mapNotNull null
+            val parts = trimmed.split(FIELD_SEP)
+            if (parts.size < 2) return@mapNotNull null
+            val dateMillis = StudioDigits.normalizeToLatin(parts[0]).toLongOrNull() ?: 0L
+            val amount = StudioDigits.parseNumberOrZero(parts[1])
+            if (amount <= 0.0) return@mapNotNull null
+            val method = parts.getOrNull(2)?.trim()?.ifBlank { PaymentMethod.CASH.name } ?: PaymentMethod.CASH.name
+            val note = parts.getOrNull(3)?.trim().orEmpty()
+            PaymentRecord(
+                amount = amount,
+                method = PaymentMethod.fromRaw(method).name,
+                dateMillis = dateMillis,
+                note = note
+            )
+        }
+    }
+
+    fun serialize(records: List<PaymentRecord>): String {
+        return records
+            .filter { it.amount > 0.0 }
+            .joinToString(RECORD_SEP) { rec ->
+                val safeAmt = if (rec.amount % 1.0 == 0.0) rec.amount.toLong().toString() else rec.amount.toString()
+                val safeNote = rec.note.replace(RECORD_SEP, " ").replace(FIELD_SEP, " ").trim().take(80)
+                val safeMethod = PaymentMethod.fromRaw(rec.method).name
+                "${rec.dateMillis}$FIELD_SEP$safeAmt$FIELD_SEP$safeMethod$FIELD_SEP$safeNote"
+            }
+            .take(4000)
+    }
+
+    fun append(raw: String, record: PaymentRecord): String {
+        if (record.amount <= 0.0) return raw.take(4000)
+        val existing = parse(raw)
+        val updated = (existing + record).takeLast(40)
+        return serialize(updated)
+    }
+
+    fun reconcileForDepositChange(
+        existingHistoryRaw: String,
+        previousDeposit: Double,
+        newDeposit: Double,
+        paymentMethod: String,
+        totalAmount: Double = 0.0,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val safePrev = previousDeposit.coerceAtLeast(0.0)
+        val safeNew = newDeposit.coerceAtLeast(0.0)
+        val existingRecords = parse(existingHistoryRaw)
+        val existingSum = existingRecords.sumOf { it.amount }
+
+        if (kotlin.math.abs(safeNew - safePrev) < 0.005) {
+            if (safeNew <= 0.0) return ""
+            if (existingRecords.isNotEmpty() && kotlin.math.abs(existingSum - safeNew) < 0.005) {
+                return existingHistoryRaw
+            }
+        }
+
+        if (safeNew <= 0.0) return ""
+
+        val resolvedMethod = PaymentMethod.fromRaw(paymentMethod).name
+        if (existingRecords.isEmpty()) {
+            val baseNote = if (totalAmount > 0.0 && safeNew >= totalAmount) {
+                "سداد كامل"
+            } else {
+                "عربون الحجز"
+            }
+            return serialize(
+                listOf(
+                    PaymentRecord(
+                        amount = safeNew,
+                        method = resolvedMethod,
+                        dateMillis = nowMillis,
+                        note = baseNote
+                    )
+                )
+            )
+        }
+
+        if (existingRecords.size == 1) {
+            val only = existingRecords.first()
+            return serialize(
+                listOf(
+                    only.copy(
+                        amount = safeNew,
+                        method = resolvedMethod,
+                        dateMillis = if (only.dateMillis > 0L) only.dateMillis else nowMillis
+                    )
+                )
+            )
+        }
+
+        val delta = safeNew - existingSum
+        if (kotlin.math.abs(delta) < 0.005) {
+            return serialize(existingRecords)
+        }
+        return if (delta > 0.0) {
+            append(
+                existingHistoryRaw,
+                PaymentRecord(
+                    amount = kotlin.math.round(delta * 100.0) / 100.0,
+                    method = resolvedMethod,
+                    dateMillis = nowMillis,
+                    note = "تعديل الدفعة"
+                )
+            )
+        } else {
+            var toDeduct = -delta
+            val mutable = existingRecords.toMutableList()
+            for (i in mutable.lastIndex downTo 0) {
+                if (toDeduct <= 0.005) break
+                val rec = mutable[i]
+                if (rec.amount <= toDeduct + 0.005) {
+                    toDeduct -= rec.amount
+                    mutable.removeAt(i)
+                } else {
+                    val remainingAmt = kotlin.math.round((rec.amount - toDeduct) * 100.0) / 100.0
+                    mutable[i] = rec.copy(
+                        amount = remainingAmt,
+                        note = if (rec.note.contains("معدّلة")) rec.note else "${rec.note.ifBlank { "دفعة" }} (معدّلة)"
+                    )
+                    toDeduct = 0.0
+                }
+            }
+            serialize(mutable)
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Booking(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val receiptNumber: String = "",
+    val clientName: String = "",
+    val clientPhone: String = "",
+    val clientPhone2: String = "",
+    val occasionType: String = "",
+    val packageName: String = "",
+    val sessionDateMillis: Long = 0L,
+    val hasExplicitTime: Boolean = true,
+    val deliveryDate: String = "",
+    val location: String = "",
+    val totalAmount: Double = 0.0,
+    val depositAmount: Double = 0.0,
+    val extrasSummary: String = "",
+    val extrasTotal: Double = 0.0,
+    val photographerName: String = "",
+    val printCost: Double = 0.0,
+    val photographerFee: Double = 0.0,
+    val paymentMethod: String = PaymentMethod.CASH.name,
+    val status: String = BookingStatus.CONFIRMED.name,
+    val reminderMinutesBefore: Long = 1440L,
+    val notes: String = "",
+    val followUpNote: String = "",
+    val followUpDone: Boolean = false,
+    val pendingSync: Boolean = false,
+    val syncedToSheet: Boolean = false,
+    val deliveryStage: String = DeliveryStage.NOT_STARTED.name,
+    val galleryLink: String = "",
+    val paymentHistory: String = "",
+    val photographerPaid: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun statusEnum(): BookingStatus = BookingStatus.fromRaw(status)
+    fun paymentMethodEnum(): PaymentMethod = PaymentMethod.fromRaw(paymentMethod)
+    fun deliveryStageEnum(): DeliveryStage = DeliveryStage.fromRaw(deliveryStage)
+    fun paymentRecords(): List<PaymentRecord> = PaymentHistoryCodec.parse(paymentHistory)
+    fun extrasList(): List<ReceiptExtra> = ReceiptExtrasCodec.parse(extrasSummary)
+    fun financials(): ReceiptFinancials = ReceiptPricingCalculator.calculate(this)
+    fun baseAmount(): Double = financials().baseAmount
+    fun remainingAmount(): Double = (totalAmount - depositAmount).coerceAtLeast(0.0)
+    fun paymentProgress(): Float =
+        if (totalAmount <= 0.0) 1f else (depositAmount / totalAmount).toFloat().coerceIn(0f, 1f)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StudioExpense(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = ExpenseCategory.OTHER.name,
+    val amount: Double = 0.0,
+    val dateMillis: Long = 0L,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun categoryEnum(): ExpenseCategory = ExpenseCategory.fromRaw(category)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FollowUpTask(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val bookingId: String = "",
+    val clientName: String = "",
+    val clientPhone: String = "",
+    val dueDateMillis: Long = 0L,
+    val stage: String = FollowUpStage.BEFORE_EVENT.name,
+    val priority: String = FollowUpPriority.MEDIUM.name,
+    val done: Boolean = false,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun stageEnum(): FollowUpStage = FollowUpStage.fromRaw(stage)
+    fun priorityEnum(): FollowUpPriority = FollowUpPriority.fromRaw(priority)
+    fun isOverdue(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        !done && dueDateMillis > 0L && dueDateMillis < nowMillis
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StudioPackage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val category: String = "",
+    val price: Double = 0.0,
+    val defaultPrintCost: Double = 0.0,
+    val deliveryDays: Int = 14,
+    val durationHours: Double = 2.0,
+    val deliverables: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StudioProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val studioName: String = "استوديو فاروق",
+    val studioEnglishName: String = "Mohamed Farouk Studio",
+    val studioPhone: String = "",
+    val studioPhone2: String = "",
+    val studioAddress: String = "",
+    val qrUrl: String = "",
+    val googleSheetsUrl: String = DEFAULT_GOOGLE_SHEETS_URL,
+    val googleSheetsSecret: String = "",
+    val deletedReceiptNumbers: List<String> = emptyList(),
+    val receiptTheme: String = ReceiptTheme.CLASSIC.name,
+    val currency: String = "ج.م",
+    val receiptTerms: String = "العربون لتأكيد حجز الموعد وغير قابل للاسترداد عند الإلغاء قبل السيشن بأقل من 48 ساعة.\nيتم سداد باقي المبلغ بالكامل يوم التصوير قبل استلام العمل.\nيتم تسليم الصور المعدلة خلال المدة المتفق عليها في الإيصال.",
+    val defaultReminderMinutes: Long = 1440L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun receiptThemeEnum(): ReceiptTheme = ReceiptTheme.fromRaw(receiptTheme)
+}
+
+object BookingConflictDetector {
+    private const val CONFLICT_WINDOW_MILLIS = 2L * 60L * 60L * 1000L // 2 hours slot overlap window
+
+    fun findConflicts(
+        targetSessionMillis: Long,
+        existingBookings: List<Booking>,
+        excludeBookingId: String = "",
+        targetHasExplicitTime: Boolean = true
+    ): List<Booking> {
+        if (targetSessionMillis <= 0L || !targetHasExplicitTime) return emptyList()
+        return existingBookings.filter { other ->
+            other.id != excludeBookingId &&
+                other.hasExplicitTime &&
+                other.statusEnum() != BookingStatus.CANCELLED &&
+                other.sessionDateMillis > 0L &&
+                abs(other.sessionDateMillis - targetSessionMillis) < CONFLICT_WINDOW_MILLIS
+        }.sortedBy { it.sessionDateMillis }
+    }
+}

@@ -1,0 +1,465 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.Booking
+import com.example.data.ClientCrmAggregator
+import com.example.data.ClientProfileSummary
+import com.example.data.StudioDigits
+import com.example.data.StudioProfile
+import com.example.receipt.ReceiptGenerator
+import com.example.ui.components.BookingListCard
+import com.example.ui.components.semanticAmberColor
+import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.StudioGold
+import com.example.ui.theme.StudioObsidian
+
+@Composable
+internal fun ClientsCrmSubScreen(
+    bookings: List<Booking>,
+    profile: StudioProfile,
+    onBookingClick: (String) -> Unit,
+    onCreateBookingForClient: (clientName: String, clientPhone: String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val currency = profile.currency.ifBlank { "ج.م" }
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedClientKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val allClients = remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
+    val selectedClient = remember(allClients, selectedClientKey) {
+        selectedClientKey?.let { key -> allClients.firstOrNull { it.key == key } }
+    }
+
+    if (selectedClient != null) {
+        BackHandler { selectedClientKey = null }
+        ClientDetailView(
+            client = selectedClient,
+            currency = currency,
+            onBack = { selectedClientKey = null },
+            onCall = { ReceiptGenerator.dialClient(context, selectedClient.phone) },
+            onWhatsApp = {
+                val msg = "أهلاً أ/ ${selectedClient.name} 👋\nمعك ${profile.studioName.ifBlank { "استوديو فاروق" }} ✨"
+                ReceiptGenerator.openWhatsAppDirect(context, selectedClient.phone, msg)
+            },
+            onCreateBooking = { onCreateBookingForClient(selectedClient.name, selectedClient.phone) },
+            onBookingClick = onBookingClick,
+            modifier = modifier
+        )
+        return
+    }
+
+    val filteredClients = remember(allClients, searchQuery) {
+        val clean = StudioDigits.normalizeToLatin(searchQuery).trim().lowercase()
+        if (clean.isEmpty()) {
+            allClients
+        } else {
+            allClients.filter { c ->
+                c.name.lowercase().contains(clean) ||
+                    StudioDigits.normalizeToLatin(c.phone).contains(clean) ||
+                    StudioDigits.normalizeToLatin(c.phone2).contains(clean)
+            }
+        }
+    }
+    val vipCount = remember(allClients) { allClients.count { it.isVip } }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { SubScreenTopBar(title = "دليل العملاء (CRM)", onBack = onBack) }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("إجمالي العملاء", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "${allClients.size}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    color = StudioGold.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("عملاء VIP (أكثر من حجز)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "$vipCount",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = StudioGold
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it.take(60) },
+                placeholder = { Text("ابحث باسم العميل أو رقم الهاتف...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().testTag("clients_crm_search_input")
+            )
+        }
+
+        if (filteredClients.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = StudioGold, modifier = Modifier.size(40.dp))
+                        Text("لا يوجد عملاء مطابقون", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "يتم تجميع دليل العملاء تلقائياً من حجوزاتك المسجلة مع تمييز العملاء الدائمين (VIP).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredClients, key = { it.key }) { client ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (client.isVip) 1.25.dp else 1.dp,
+                        color = if (client.isVip) StudioGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { selectedClientKey = client.key }
+                        .testTag("crm_client_card_${client.key}")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = client.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (client.isVip) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = StudioGold
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Star, contentDescription = "VIP", tint = StudioObsidian, modifier = Modifier.size(11.dp))
+                                                Text("VIP", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = StudioObsidian)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (client.phone.isNotBlank()) {
+                                    Text(
+                                        text = client.phone,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "${client.bookingCount} حجز",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "المدفوع: ${ReceiptGenerator.formatMoney(client.totalPaid, currency)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = emerald
+                            )
+                            Text(
+                                text = if (client.totalRemaining > 0.0) {
+                                    "المتبقي: ${ReceiptGenerator.formatMoney(client.totalRemaining, currency)}"
+                                } else {
+                                    "خالص ✓"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (client.totalRemaining > 0.0) amber else emerald
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun ClientDetailView(
+    client: ClientProfileSummary,
+    currency: String,
+    onBack: () -> Unit,
+    onCall: () -> Unit,
+    onWhatsApp: () -> Unit,
+    onCreateBooking: () -> Unit,
+    onBookingClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { SubScreenTopBar(title = "ملف العميل", onBack = onBack) }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = StudioObsidian,
+                border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = client.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            if (client.phone.isNotBlank()) {
+                                Text(
+                                    text = client.phone,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 13.sp,
+                                    color = StudioGold
+                                )
+                            }
+                        }
+                        if (client.isVip) {
+                            Surface(shape = RoundedCornerShape(999.dp), color = StudioGold) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(Icons.Filled.Star, contentDescription = null, tint = StudioObsidian, modifier = Modifier.size(14.dp))
+                                    Text("عميل VIP", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = StudioObsidian)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("الحجوزات", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
+                            Text("${client.bookingCount}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                        }
+                        Column(modifier = Modifier.weight(1.3f)) {
+                            Text("إجمالي المدفوع", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
+                            Text(ReceiptGenerator.formatMoney(client.totalPaid, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = emerald)
+                        }
+                        Column(modifier = Modifier.weight(1.3f)) {
+                            Text("المتبقي", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
+                            Text(ReceiptGenerator.formatMoney(client.totalRemaining, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (client.totalRemaining > 0.0) amber else emerald)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (client.phone.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = onCall,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = "اتصال", tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("اتصال", color = Color.White)
+                            }
+                            OutlinedButton(
+                                onClick = onWhatsApp,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, emerald),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "واتساب", tint = emerald, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("واتساب", color = emerald)
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onCreateBooking,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("crm_new_booking_for_client_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("حجز جديد لهذا العميل", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "سجل حجوزات العميل (${client.bookings.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        items(client.bookings, key = { it.id.ifBlank { it.receiptNumber } }) { booking ->
+            BookingListCard(
+                booking = booking,
+                currency = currency,
+                onClick = { onBookingClick(booking.id) }
+            )
+        }
+
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+}

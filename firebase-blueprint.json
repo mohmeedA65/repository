@@ -1,0 +1,451 @@
+{
+  "entities": {
+    "Booking": {
+      "title": "Booking",
+      "description": "A photography studio session booking, official receipt record, management cost sheet, and Google Sheets sync state owned by a photographer.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the studio owner."
+        },
+        "receiptNumber": {
+          "type": "string",
+          "description": "Unique human-readable receipt serial number (e.g., FS-26041)."
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Full name of the client."
+        },
+        "clientPhone": {
+          "type": "string",
+          "description": "Primary client phone number for calls and WhatsApp."
+        },
+        "clientPhone2": {
+          "type": "string",
+          "description": "Secondary client phone number printed on the receipt."
+        },
+        "occasionType": {
+          "type": "string",
+          "description": "Occasion category (e.g., Wedding, Engagement, Katb Ketab, Graduation)."
+        },
+        "packageName": {
+          "type": "string",
+          "description": "Selected photography package or offer details printed on the receipt."
+        },
+        "sessionDateMillis": {
+          "type": "integer",
+          "description": "Scheduled session start timestamp in UTC epoch milliseconds."
+        },
+        "hasExplicitTime": {
+          "type": "boolean",
+          "description": "True when the booking has a specific session clock time (false for date-only Google Sheets imports)."
+        },
+        "deliveryDate": {
+          "type": "string",
+          "description": "Expected photo/album delivery date printed on the receipt."
+        },
+        "location": {
+          "type": "string",
+          "description": "Session venue or studio location."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Final agreed total price including package base price and extras."
+        },
+        "depositAmount": {
+          "type": "number",
+          "description": "Deposit or total amount paid so far."
+        },
+        "extrasSummary": {
+          "type": "string",
+          "description": "Pipe-delimited list of extras (label:price|...)."
+        },
+        "extrasTotal": {
+          "type": "number",
+          "description": "Sum of all added extras prices."
+        },
+        "photographerName": {
+          "type": "string",
+          "description": "Assigned photographer name (management only)."
+        },
+        "printCost": {
+          "type": "number",
+          "description": "Internal printing/album cost (management only)."
+        },
+        "photographerFee": {
+          "type": "number",
+          "description": "Internal photographer fee (management only)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["CASH", "INSTAPAY", "VODAFONE_CASH", "BANK_TRANSFER", "CARD"],
+          "description": "Payment channel used for the deposit."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"],
+          "description": "Current lifecycle status of the booking."
+        },
+        "reminderMinutesBefore": {
+          "type": "integer",
+          "description": "Lead time in minutes before session to send a local reminder notification (0 disables reminder)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Session details, wardrobe notes, or deliverables printed on the receipt."
+        },
+        "followUpNote": {
+          "type": "string",
+          "description": "Internal client follow-up log or post-session delivery status."
+        },
+        "followUpDone": {
+          "type": "boolean",
+          "description": "Whether the photographer has completed client follow-up."
+        },
+        "pendingSync": {
+          "type": "boolean",
+          "description": "True when local/Firestore changes are queued waiting to sync to Google Sheets."
+        },
+        "syncedToSheet": {
+          "type": "boolean",
+          "description": "True once the latest booking state has been upserted to Google Sheets."
+        },
+        "deliveryStage": {
+          "type": "string",
+          "enum": ["NOT_STARTED", "EDITING", "PRINTING", "READY", "DELIVERED"],
+          "description": "Post-production editing, printing, and final delivery workflow stage."
+        },
+        "galleryLink": {
+          "type": "string",
+          "description": "Google Drive or online photo gallery URL shared with the client."
+        },
+        "paymentHistory": {
+          "type": "string",
+          "description": "Serialized log of individual payment installments (dateMillis|amount|method|note)."
+        },
+        "photographerPaid": {
+          "type": "boolean",
+          "description": "Whether the assigned photographer fee has been settled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "receiptNumber",
+        "clientName",
+        "clientPhone",
+        "packageName",
+        "sessionDateMillis",
+        "location",
+        "totalAmount",
+        "depositAmount",
+        "paymentMethod",
+        "status",
+        "reminderMinutesBefore",
+        "notes",
+        "followUpNote",
+        "followUpDone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FollowUpTask": {
+      "title": "FollowUpTask",
+      "description": "A scheduled client follow-up task linked to a booking or client stage.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the studio owner."
+        },
+        "bookingId": {
+          "type": "string",
+          "description": "Optional linked Booking document ID."
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Client display name."
+        },
+        "clientPhone": {
+          "type": "string",
+          "description": "Client phone number for direct call or WhatsApp follow-up."
+        },
+        "dueDateMillis": {
+          "type": "integer",
+          "description": "Scheduled follow-up due timestamp in UTC epoch milliseconds."
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["PRE_BOOKING", "DEPOSIT_REMINDER", "BEFORE_EVENT", "POST_DELIVERY"],
+          "description": "Stage of client follow-up workflow."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH"],
+          "description": "Task urgency priority."
+        },
+        "done": {
+          "type": "boolean",
+          "description": "Whether this follow-up task has been completed."
+        },
+        "note": {
+          "type": "string",
+          "description": "Actionable note or follow-up reminder details."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "bookingId",
+        "clientName",
+        "clientPhone",
+        "dueDateMillis",
+        "stage",
+        "priority",
+        "done",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioPackage": {
+      "title": "StudioPackage",
+      "description": "Reusable photography session package preset for rapid booking and receipt generation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the studio owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Package display name."
+        },
+        "category": {
+          "type": "string",
+          "description": "Session category such as Wedding, Engagement, Graduation, or Portrait."
+        },
+        "price": {
+          "type": "number",
+          "description": "Default price for the package."
+        },
+        "defaultPrintCost": {
+          "type": "number",
+          "description": "Default internal print/album cost for profit calculation."
+        },
+        "deliveryDays": {
+          "type": "integer",
+          "description": "Default turnaround days to auto-calculate delivery date."
+        },
+        "durationHours": {
+          "type": "number",
+          "description": "Estimated session duration in hours."
+        },
+        "deliverables": {
+          "type": "string",
+          "description": "Included photos, prints, albums, or editing scope."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "category",
+        "price",
+        "durationHours",
+        "deliverables",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioProfile": {
+      "title": "StudioProfile",
+      "description": "Studio branding, contact phones, QR link, receipt theme, Google Sheets endpoint, currency, receipt terms, and default reminder settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the studio owner."
+        },
+        "studioName": {
+          "type": "string",
+          "description": "Arabic studio display name shown on receipts."
+        },
+        "studioEnglishName": {
+          "type": "string",
+          "description": "English studio subtitle shown on receipts."
+        },
+        "studioPhone": {
+          "type": "string",
+          "description": "Primary studio contact phone printed on receipts."
+        },
+        "studioPhone2": {
+          "type": "string",
+          "description": "Secondary studio contact phone printed on receipts."
+        },
+        "studioAddress": {
+          "type": "string",
+          "description": "Studio address or city printed on receipts."
+        },
+        "qrUrl": {
+          "type": "string",
+          "description": "Optional URL encoded into the receipt header QR code."
+        },
+        "googleSheetsUrl": {
+          "type": "string",
+          "description": "Google Apps Script Web App URL for automatic booking row sync."
+        },
+        "googleSheetsSecret": {
+          "type": "string",
+          "description": "Optional shared secret token appended as a query parameter when calling Google Apps Script."
+        },
+        "deletedReceiptNumbers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Normalized receipt numbers deleted in-app so subsequent Google Sheets pulls do not recreate them."
+        },
+        "receiptTheme": {
+          "type": "string",
+          "enum": ["CLASSIC", "EDITORIAL"],
+          "description": "Selected visual style for on-screen and exported receipts."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Currency symbol or label (e.g., ج.م, ر.س)."
+        },
+        "receiptTerms": {
+          "type": "string",
+          "description": "Default booking and deposit policy terms printed at the footer of receipts."
+        },
+        "defaultReminderMinutes": {
+          "type": "integer",
+          "description": "Default notification lead time in minutes before sessions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "studioName",
+        "studioEnglishName",
+        "studioPhone",
+        "studioAddress",
+        "currency",
+        "receiptTerms",
+        "defaultReminderMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioExpense": {
+      "title": "StudioExpense",
+      "description": "Operating expense record owned by a studio photographer for real net profit calculation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the studio owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short Arabic description of the expense."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["RENT", "EQUIPMENT", "ADS", "PRINTING", "TRANSPORT", "OTHER"],
+          "description": "Expense category."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense cost amount."
+        },
+        "dateMillis": {
+          "type": "integer",
+          "description": "Expense date timestamp in UTC epoch milliseconds."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional expense details or vendor note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "amount",
+        "dateMillis",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Per-photographer session bookings, client follow-up status, delivery pipeline, payment history, Google Sheets sync state, and booking receipt records."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/StudioExpense" },
+      "description": "Per-photographer operating expenses for real net profit reporting."
+    },
+    "/users/{userId}/followups/{taskId}": {
+      "schema": { "$ref": "#/entities/FollowUpTask" },
+      "description": "Per-photographer client follow-up queue tasks."
+    },
+    "/users/{userId}/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/StudioPackage" },
+      "description": "Per-photographer photography package presets."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StudioProfile" },
+      "description": "Per-photographer studio identity, Google Sheets URL, and receipt configuration (document ID 'studio')."
+    }
+  }
+}

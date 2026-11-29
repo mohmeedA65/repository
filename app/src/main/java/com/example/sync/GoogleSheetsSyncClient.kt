@@ -1,0 +1,835 @@
+package com.example.sync
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
+import com.example.data.BookingStatus
+import com.example.data.ReceiptExtrasCodec
+import com.example.data.ReceiptPricingCalculator
+import com.example.data.StudioDigits
+import com.example.data.StudioProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.math.BigDecimal
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+
+data class SheetSyncResult(
+    val success: Boolean,
+    val message: String,
+    val httpCode: Int = 0
+)
+
+data class SheetFetchResult(
+    val success: Boolean,
+    val bookings: List<Booking> = emptyList(),
+    val rowCount: Int = 0,
+    val nextReceiptId: Long? = null,
+    val message: String,
+    val httpCode: Int = 0
+)
+
+class GoogleSheetsSyncClient(
+    private val httpClient: OkHttpClient = defaultHttpClient()
+) {
+    companion object {
+        private val JSON_UTF8_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * Exact 13 JSON keys expected by the live Google Apps Script doPost(e) contract.
+         */
+        val SHEET_POST_KEYS: List<String> = listOf(
+            "receiptId",
+            "clientName",
+            "phone",
+            "occasion",
+            "eventDate",
+            "location",
+            "totalAmount",
+            "deposit",
+            "remaining",
+            "photographer",
+            "printCost",
+            "netProfit",
+            "offer"
+        )
+
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .build()
+
+        fun isValidAppsScriptUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return false
+            val parsed = trimmed.toHttpUrlOrNull() ?: return false
+            return parsed.scheme.equals("https", ignoreCase = true) && parsed.host.isNotBlank()
+        }
+
+        /**
+         * Builds `<BASE_URL>?action=all` cleanly for the live Apps Script GET endpoint,
+         * optionally appending `token` when a secret is configured.
+         */
+        fun buildFetchAllUrl(baseUrl: String, secretToken: String = ""): String {
+            val trimmed = baseUrl.trim()
+            val token = secretToken.trim()
+            val parsed = trimmed.toHttpUrlOrNull()
+            if (parsed != null) {
+                val builder = parsed.newBuilder().setQueryParameter("action", "all")
+                if (token.isNotEmpty()) {
+                    builder.setQueryParameter("token", token)
+                }
+                return builder.build().toString()
+            }
+            val baseWithAction = if (trimmed.contains("?")) "$trimmed&action=all" else "$trimmed?action=all"
+            return if (token.isNotEmpty()) "$baseWithAction&token=$token" else baseWithAction
+        }
+
+        /**
+         * Strips `?action=all` if present so POST always targets `<BASE_URL>`,
+         * optionally appending `token` when a secret is configured.
+         */
+        fun buildPostBaseUrl(baseUrl: String, secretToken: String = ""): String {
+            val trimmed = baseUrl.trim()
+            val token = secretToken.trim()
+            val parsed = trimmed.toHttpUrlOrNull() ?: return trimmed
+            val builder = parsed.newBuilder().removeAllQueryParameters("action")
+            if (token.isNotEmpty()) {
+                builder.setQueryParameter("token", token)
+            }
+            return builder.build().toString()
+        }
+
+        fun isNetworkAvailable(context: Context): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val activeNetwork = cm.activeNetwork ?: return false
+            val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
+        /**
+         * Formats numbers strictly as plain English-digit strings (e.g., "5000", "4500.5").
+         */
+        fun formatNumericString(value: Double): String {
+            if (value.isNaN() || value.isInfinite()) return "0"
+            val rounded = kotlin.math.round(value * 100.0) / 100.0
+            return if (rounded % 1.0 == 0.0) {
+                rounded.toLong().toString()
+            } else {
+                BigDecimal.valueOf(rounded).stripTrailingZeros().toPlainString()
+            }
+        }
+
+        /**
+         * Formats date strictly as DD/MM/YYYY with English digits.
+         */
+        fun formatEventDateDdMmYyyy(
+            sessionDateMillis: Long,
+            fallbackMillis: Long = System.currentTimeMillis()
+        ): String {
+            val millis = if (sessionDateMillis > 0L) sessionDateMillis else fallbackMillis
+            return SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(millis))
+        }
+
+        /**
+         * Builds the exact 13-key map required by the live Apps Script doPost(e).
+         */
+        fun buildBookingFieldsMap(
+            booking: Booking,
+            nowMillis: Long = System.currentTimeMillis()
+        ): LinkedHashMap<String, String> {
+            val fin = ReceiptPricingCalculator.calculate(booking)
+            val extras = ReceiptExtrasCodec.parse(booking.extrasSummary)
+            val offerText = buildString {
+                append(booking.packageName.trim())
+                if (extras.isNotEmpty()) {
+                    val extrasStr = extras.joinToString(" + ") { ex ->
+                        "${ex.label} (${formatNumericString(ex.price)})"
+                    }
+                    if (isNotEmpty()) append(" | ")
+                    append(extrasStr)
+                }
+            }
+            val receiptKey = StudioDigits.normalizeToLatin(booking.receiptNumber)
+                .trim()
+                .ifBlank { booking.id.trim() }
+
+            return linkedMapOf(
+                "receiptId" to receiptKey,
+                "clientName" to booking.clientName.trim(),
+                "phone" to StudioDigits.normalizeToLatin(booking.clientPhone).trim(),
+                "occasion" to booking.occasionType.trim().ifBlank { booking.packageName.trim() },
+                "eventDate" to formatEventDateDdMmYyyy(booking.sessionDateMillis, nowMillis),
+                "location" to booking.location.trim(),
+                "totalAmount" to formatNumericString(fin.finalTotal),
+                "deposit" to formatNumericString(fin.depositAmount),
+                "remaining" to formatNumericString(fin.remaining),
+                "photographer" to booking.photographerName.trim(),
+                "printCost" to formatNumericString(fin.printCost),
+                "netProfit" to formatNumericString(fin.netProfit),
+                "offer" to offerText
+            )
+        }
+
+        private fun escapeJsonString(raw: String): String {
+            val sb = StringBuilder(raw.length + 16)
+            sb.append('"')
+            for (ch in raw) {
+                when (ch) {
+                    '"' -> sb.append("\\\"")
+                    '\\' -> sb.append("\\\\")
+                    '\b' -> sb.append("\\b")
+                    '\u000C' -> sb.append("\\f")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    else -> {
+                        if (ch.code < 0x20) {
+                            sb.append(String.format(Locale.US, "\\u%04x", ch.code))
+                        } else {
+                            sb.append(ch)
+                        }
+                    }
+                }
+            }
+            sb.append('"')
+            return sb.toString()
+        }
+
+        /**
+         * Pure-JVM UTF-8 JSON serializer outputting ONLY the exact 13 contract keys
+         * while preserving Arabic characters directly (no ASCII escaping).
+         */
+        fun buildBookingPayloadJson(
+            booking: Booking,
+            nowMillis: Long = System.currentTimeMillis()
+        ): String {
+            val fields = buildBookingFieldsMap(booking, nowMillis)
+            return fields.entries.joinToString(prefix = "{", postfix = "}") { (k, v) ->
+                "${escapeJsonString(k)}:${escapeJsonString(v)}"
+            }
+        }
+
+        fun buildBookingPayload(
+            booking: Booking,
+            nowMillis: Long = System.currentTimeMillis()
+        ): JSONObject = JSONObject(buildBookingPayloadJson(booking, nowMillis))
+
+        /**
+         * Evaluates the plain-text response returned by the live Apps Script `doPost(e)`:
+         * - Trimmed `"Success"` => synced!
+         * - Starts with `"Error:"` => not synced, surface exact raw script error!
+         * - HTML login wall or any other non-Success response => not synced, surface raw message!
+         */
+        fun parsePostResponse(rawBody: String, httpCode: Int = 200): SheetSyncResult {
+            val trimmed = rawBody.trim()
+            if (trimmed.equals("Success", ignoreCase = true)) {
+                return SheetSyncResult(
+                    success = true,
+                    message = "تم الحفظ في Google Sheets بنجاح ✓",
+                    httpCode = httpCode
+                )
+            }
+            if (trimmed.startsWith("Error:", ignoreCase = true)) {
+                return SheetSyncResult(
+                    success = false,
+                    message = trimmed,
+                    httpCode = httpCode
+                )
+            }
+            val scriptErr = detectScriptError(trimmed)
+            if (scriptErr != null) {
+                return SheetSyncResult(
+                    success = false,
+                    message = scriptErr,
+                    httpCode = httpCode
+                )
+            }
+            return SheetSyncResult(
+                success = false,
+                message = trimmed.ifBlank { "لم يرد Google Sheets بتأكيد Success (HTTP $httpCode)" }.take(240),
+                httpCode = httpCode
+            )
+        }
+
+        /**
+         * Inspects raw Apps Script response body for login walls, HTML errors,
+         * or plain-text `"Error: ..."` responses.
+         */
+        fun detectScriptError(rawBody: String): String? {
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase(Locale.US)
+
+            if (lower.contains("accounts.google.com") || lower.contains("servicelogin")) {
+                return "رابط Google Apps Script يتطلب صلاحية وصول عامة (اجعل النشر: Anyone)"
+            }
+            if (lower.startsWith("<!doctype html") || lower.startsWith("<html")) {
+                val snippet = trimmed.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim().take(180)
+                return "استجابة غير صالحة من Google Apps Script: $snippet"
+            }
+            if (lower.startsWith("error:") ||
+                lower.startsWith("error ") ||
+                lower.startsWith("exception") ||
+                lower.startsWith("typeerror") ||
+                lower.startsWith("referenceerror") ||
+                lower.startsWith("syntaxerror") ||
+                lower.contains("script function not found")
+            ) {
+                return trimmed.take(260)
+            }
+            if (trimmed.startsWith("{")) {
+                val parsed = runCatching { MinimalJsonParser(trimmed).parseValue() as? Map<*, *> }.getOrNull()
+                if (parsed != null) {
+                    val errorVal = parsed["error"]?.toString()?.trim().orEmpty()
+                    val okVal = parsed["ok"]
+                    val successVal = parsed["success"]
+                    if (okVal == false || successVal == false || (errorVal.isNotEmpty() && okVal != true && successVal != true)) {
+                        return errorVal.ifBlank { parsed["message"]?.toString()?.trim().orEmpty() }.ifBlank { trimmed.take(240) }
+                    }
+                }
+            }
+            return null
+        }
+
+        /**
+         * Pure-JVM crash-proof parser for the live Apps Script `GET <BASE_URL>?action=all` response:
+         * ```json
+         * {
+         *   "nextReceiptId": 1005,
+         *   "bookings": [
+         *     {
+         *       "receiptId": "1001",
+         *       "clientName": "...",
+         *       "phone": "...",
+         *       "occasion": "...",
+         *       "eventDate": "28/11/2026",
+         *       "location": "...",
+         *       "totalAmount": "5000",
+         *       "deposit": "1000",
+         *       "remaining": "4000",
+         *       "photographer": "...",
+         *       "printCost": "500",
+         *       "netProfit": "4500",
+         *       "calendarStatus": "...",
+         *       "offer": "..."
+         *     }
+         *   ]
+         * }
+         * ```
+         */
+        fun parseBookingsFromSheetResponse(
+            rawBody: String,
+            userId: String = ""
+        ): SheetFetchResult {
+            val scriptErr = detectScriptError(rawBody)
+            if (scriptErr != null) {
+                return SheetFetchResult(success = false, message = scriptErr)
+            }
+
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty()) {
+                return SheetFetchResult(
+                    success = false,
+                    message = "استجابة فارغة من Google Sheets"
+                )
+            }
+
+            val parsed = runCatching { MinimalJsonParser(trimmed).parseValue() }.getOrElse { ex ->
+                return SheetFetchResult(
+                    success = false,
+                    message = "تعذر قراءة استجابة Google Sheets: ${ex.message ?: trimmed.take(140)}"
+                )
+            }
+
+            var nextReceiptId: Long? = null
+            val rawRows: List<Map<String, Any?>> = when (parsed) {
+                is Map<*, *> -> {
+                    val map = parsed.entries.associate { (k, v) -> k.toString() to v }
+                    nextReceiptId = parseOptionalPositiveLong(map["nextReceiptId"])
+                    val listCandidate = map["bookings"] as? List<*>
+                        ?: map["rows"] as? List<*>
+                        ?: map["data"] as? List<*>
+                    listCandidate?.mapNotNull { item ->
+                        (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
+                    }.orEmpty()
+                }
+                is List<*> -> parsed.mapNotNull { item ->
+                    (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
+                }
+                else -> emptyList()
+            }
+
+            val bookings = rawRows.mapNotNull { row -> mapLiveRowToBooking(row, userId) }
+            val nextSuffix = nextReceiptId?.let { " (رقم الإيصال التالي: #$it)" }.orEmpty()
+            return SheetFetchResult(
+                success = true,
+                bookings = bookings,
+                rowCount = bookings.size,
+                nextReceiptId = nextReceiptId,
+                message = "تم الاتصال بـ Google Sheets بنجاح ✓ — تم تحميل ${bookings.size} حجز$nextSuffix"
+            )
+        }
+
+        private fun parseOptionalPositiveLong(raw: Any?): Long? {
+            if (raw == null) return null
+            if (raw is Number) {
+                val v = raw.toLong()
+                return if (v > 0L) v else null
+            }
+            val norm = StudioDigits.normalizeToLatin(raw.toString()).trim()
+            val v = norm.toLongOrNull() ?: norm.toDoubleOrNull()?.toLong()
+            return if (v != null && v > 0L) v else null
+        }
+
+        private fun strField(row: Map<String, Any?>, key: String): String =
+            row[key]?.toString()?.trim().orEmpty()
+
+        fun extractPackageNameFromOffer(offer: String, existingPackageName: String = ""): String {
+            val trimmedOffer = offer.trim()
+            val trimmedExisting = existingPackageName.trim()
+            if (trimmedOffer.isBlank()) return trimmedExisting.take(120)
+            if (trimmedExisting.isNotBlank()) {
+                if (trimmedOffer.equals(trimmedExisting, ignoreCase = true) ||
+                    trimmedOffer.startsWith("$trimmedExisting |") ||
+                    trimmedOffer.startsWith("$trimmedExisting|")
+                ) {
+                    return trimmedExisting.take(120)
+                }
+            }
+            val baseSegment = trimmedOffer.substringBefore(" | ").substringBefore("|").trim()
+            return baseSegment.ifBlank { trimmedOffer }.take(120)
+        }
+
+        private fun mapLiveRowToBooking(row: Map<String, Any?>, userId: String): Booking? {
+            val receiptId = StudioDigits.normalizeToLatin(strField(row, "receiptId")).trim().take(40)
+            val clientName = strField(row, "clientName").take(100)
+
+            // Ignore completely empty rows
+            if (receiptId.isBlank() && clientName.isBlank()) return null
+
+            val phone = StudioDigits.normalizeToLatin(strField(row, "phone")).trim().take(30)
+            val occasion = strField(row, "occasion").take(80)
+            val rawOffer = strField(row, "offer")
+            val offerPackage = extractPackageNameFromOffer(rawOffer)
+            val location = strField(row, "location").take(200)
+            val photographer = strField(row, "photographer").take(100)
+            val calendarStatus = strField(row, "calendarStatus").take(120)
+
+            val eventDateRaw = strField(row, "eventDate")
+            val sessionMillis = parseSessionMillis(eventDateRaw)
+            val hasExplicitTime = StudioDigits.normalizeToLatin(eventDateRaw).contains(":")
+
+            val totalRaw = StudioDigits.parseNumberOrZero(row["totalAmount"])
+            val deposit = StudioDigits.parseNumberOrZero(row["deposit"])
+            val remainingRaw = StudioDigits.parseNumberOrZero(row["remaining"])
+            val printCost = StudioDigits.parseNumberOrZero(row["printCost"])
+            val netProfitRaw = row["netProfit"]
+            val netProfit = StudioDigits.parseNumberOrZero(netProfitRaw)
+
+            val totalAmount = when {
+                totalRaw > 0.0 -> totalRaw
+                deposit + remainingRaw > 0.0 -> deposit + remainingRaw
+                else -> 0.0
+            }
+
+            // Preserve netProfit from Sheet via photographerFee only if there was an extra deduction beyond printCost
+            val hasExplicitNetProfit = netProfitRaw != null && netProfitRaw.toString().isNotBlank()
+            val impliedPhotoFee = if (hasExplicitNetProfit && totalAmount > 0.0) {
+                (totalAmount - printCost - netProfit).coerceAtLeast(0.0)
+            } else {
+                0.0
+            }
+
+            val status = parseCalendarOrBookingStatus(calendarStatus, totalAmount, deposit, sessionMillis)
+            val displayPackage = offerPackage.ifBlank { occasion.ifBlank { "جلسة تصوير" } }
+            val finalReceiptId = receiptId.ifBlank {
+                "SH-${(clientName.hashCode() and 0x7FFFFFFF) % 90000 + 10000}"
+            }
+
+            return Booking(
+                id = "",
+                userId = userId,
+                receiptNumber = finalReceiptId,
+                clientName = clientName.ifBlank { "عميل #$finalReceiptId" },
+                clientPhone = phone,
+                occasionType = occasion,
+                packageName = displayPackage,
+                sessionDateMillis = sessionMillis,
+                hasExplicitTime = hasExplicitTime,
+                location = location,
+                totalAmount = totalAmount,
+                depositAmount = deposit,
+                photographerName = photographer,
+                printCost = printCost,
+                photographerFee = impliedPhotoFee,
+                status = status.name,
+                reminderMinutesBefore = 1440L,
+                followUpNote = calendarStatus,
+                pendingSync = false,
+                syncedToSheet = true
+            )
+        }
+
+        private fun parseCalendarOrBookingStatus(
+            calendarStatus: String,
+            totalAmount: Double,
+            deposit: Double,
+            sessionMillis: Long
+        ): BookingStatus {
+            val norm = calendarStatus.trim().lowercase(Locale.US)
+            return when {
+                norm.contains("cancel") || norm.contains("ملغ") -> BookingStatus.CANCELLED
+                norm.contains("complet") || norm.contains("مكتمل") || norm.contains("تم التسليم") -> BookingStatus.COMPLETED
+                sessionMillis > 0L && sessionMillis < BookingAutoLifecycleLogic.startOfTodayMillis() -> BookingStatus.COMPLETED
+                norm.contains("progress") || norm.contains("جاري") -> BookingStatus.IN_PROGRESS
+                deposit > 0.0 -> BookingStatus.CONFIRMED
+                else -> BookingStatus.PENDING
+            }
+        }
+
+        /**
+         * Parses `DD/MM/YYYY` strictly first (handling English & Arabic-Indic digits),
+         * with safe fallbacks for ISO dates (`yyyy-MM-dd` / ISO-8601) and epoch millis.
+         */
+        fun parseSessionMillis(dateRaw: String, timeRaw: String = ""): Long {
+            val cleanDate = StudioDigits.normalizeToLatin(dateRaw).trim()
+            if (cleanDate.isEmpty()) return 0L
+
+            cleanDate.toLongOrNull()?.let { num ->
+                if (num > 1_000_000_000_000L) return num
+                if (num > 1_000_000_000L) return num * 1000L
+            }
+
+            // Strictly prioritize DD/MM/YYYY as required by the live Apps Script contract
+            val dateFormats = listOf(
+                "dd/MM/yyyy",
+                "d/M/yyyy",
+                "dd-MM-yyyy",
+                "d-M-yyyy",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss",
+                "yyyy-MM-dd HH:mm",
+                "yyyy-MM-dd",
+                "yyyy/MM/dd"
+            )
+            var parsedDate: Date? = null
+            for (pattern in dateFormats) {
+                val fmt = SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                    if (pattern.endsWith("'Z'")) timeZone = TimeZone.getTimeZone("UTC")
+                }
+                parsedDate = runCatching { fmt.parse(cleanDate) }.getOrNull()
+                if (parsedDate != null) break
+            }
+            if (parsedDate == null) return 0L
+
+            val cal = Calendar.getInstance().apply { time = parsedDate }
+            val cleanTime = StudioDigits.normalizeToLatin(timeRaw).trim()
+            if (cleanTime.isNotEmpty()) {
+                val timeFormats = listOf("HH:mm", "H:mm", "hh:mm a", "h:mm a")
+                for (tp in timeFormats) {
+                    val tDate = runCatching {
+                        SimpleDateFormat(tp, Locale.US).apply { isLenient = true }.parse(cleanTime)
+                    }.getOrNull()
+                    if (tDate != null) {
+                        val tCal = Calendar.getInstance().apply { time = tDate }
+                        cal.set(Calendar.HOUR_OF_DAY, tCal.get(Calendar.HOUR_OF_DAY))
+                        cal.set(Calendar.MINUTE, tCal.get(Calendar.MINUTE))
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        break
+                    }
+                }
+            } else if (!cleanDate.contains(":")) {
+                cal.set(Calendar.HOUR_OF_DAY, 12)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+            }
+            return cal.timeInMillis
+        }
+    }
+
+    suspend fun syncBooking(
+        endpointUrl: String,
+        booking: Booking,
+        profile: StudioProfile = StudioProfile()
+    ): SheetSyncResult = withContext(Dispatchers.IO) {
+        val secret = profile.googleSheetsSecret.trim()
+        val cleanUrl = buildPostBaseUrl(endpointUrl, secret)
+        if (!isValidAppsScriptUrl(cleanUrl)) {
+            return@withContext SheetSyncResult(
+                success = false,
+                message = "رابط Google Apps Script غير صالح (يجب أن يبدأ بـ https://)"
+            )
+        }
+        if (booking.clientName.trim().isEmpty()) {
+            return@withContext SheetSyncResult(
+                success = false,
+                message = "Error: اسم العميل مطلوب للحفظ في Google Sheets"
+            )
+        }
+        val fin = ReceiptPricingCalculator.calculate(booking)
+        if (fin.finalTotal <= 0.0) {
+            return@withContext SheetSyncResult(
+                success = false,
+                message = "Error: إجمالي المبلغ يجب أن يكون أكبر من صفر للحفظ في Google Sheets"
+            )
+        }
+
+        val payloadJson = buildBookingPayloadJson(booking)
+        val requestBody = payloadJson.toRequestBody(JSON_UTF8_MEDIA_TYPE)
+        val reqBuilder = Request.Builder()
+            .url(cleanUrl)
+            .header("Accept", "text/plain, application/json, */*")
+            .header("Accept-Charset", "utf-8")
+            .post(requestBody)
+        if (secret.isNotEmpty()) {
+            reqBuilder.header("X-Studio-Token", secret)
+        }
+        val request = reqBuilder.build()
+
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty().trim()
+                if (!response.isSuccessful) {
+                    val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
+                    return@use SheetSyncResult(
+                        success = false,
+                        message = "Error: فشل الحفظ في Google Sheets (${response.code}): $detail",
+                        httpCode = response.code
+                    )
+                }
+                parsePostResponse(bodyText, response.code)
+            }
+        }.getOrElse { ex ->
+            SheetSyncResult(
+                success = false,
+                message = "Error: تعذر الاتصال بـ Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}"
+            )
+        }
+    }
+
+    /**
+     * Calls `GET <BASE_URL>?action=all` with automatic 302 redirect handling
+     * to fetch `nextReceiptId` and all existing `bookings` from the live Google Sheet.
+     */
+    suspend fun fetchAllBookings(
+        endpointUrl: String,
+        userId: String = "",
+        secretToken: String = ""
+    ): SheetFetchResult = withContext(Dispatchers.IO) {
+        val cleanBase = endpointUrl.trim()
+        if (!isValidAppsScriptUrl(cleanBase)) {
+            return@withContext SheetFetchResult(
+                success = false,
+                message = "يرجى إدخال رابط Google Apps Script صالح في الإعدادات أولاً"
+            )
+        }
+
+        val secret = secretToken.trim()
+        val fetchUrl = buildFetchAllUrl(cleanBase, secret)
+        val reqBuilder = Request.Builder()
+            .url(fetchUrl)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Charset", "utf-8")
+            .get()
+        if (secret.isNotEmpty()) {
+            reqBuilder.header("X-Studio-Token", secret)
+        }
+        val request = reqBuilder.build()
+
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty().trim()
+                if (!response.isSuccessful) {
+                    val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
+                    return@use SheetFetchResult(
+                        success = false,
+                        message = "Error: فشل جلب البيانات من Google Sheets (HTTP ${response.code}): $detail",
+                        httpCode = response.code
+                    )
+                }
+                parseBookingsFromSheetResponse(bodyText, userId).copy(httpCode = response.code)
+            }
+        }.getOrElse { ex ->
+            SheetFetchResult(
+                success = false,
+                message = "Error: تعذر الوصول إلى Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}"
+            )
+        }
+    }
+
+    suspend fun testConnection(endpointUrl: String, secretToken: String = ""): SheetSyncResult {
+        val fetch = fetchAllBookings(endpointUrl, secretToken = secretToken)
+        return SheetSyncResult(
+            success = fetch.success,
+            message = fetch.message,
+            httpCode = fetch.httpCode
+        )
+    }
+}
+
+/**
+ * Lightweight, zero-dependency, pure-JVM RFC 8259 JSON parser so Sheet parsing works
+ * identically in Android runtime and pure-JVM unit tests without Android JSON stubs.
+ */
+private class MinimalJsonParser(private val src: String) {
+    private var idx = 0
+
+    fun parseValue(): Any? {
+        skipWhitespace()
+        if (idx >= src.length) throw IllegalArgumentException("Unexpected end of JSON")
+        return when (src[idx]) {
+            '{' -> parseObject()
+            '[' -> parseArray()
+            '"' -> parseString()
+            't' -> parseLiteral("true", true)
+            'f' -> parseLiteral("false", false)
+            'n' -> parseLiteral("null", null)
+            else -> parseNumber()
+        }
+    }
+
+    private fun parseObject(): LinkedHashMap<String, Any?> {
+        expect('{')
+        val map = LinkedHashMap<String, Any?>()
+        skipWhitespace()
+        if (peek() == '}') {
+            idx++
+            return map
+        }
+        while (true) {
+            skipWhitespace()
+            val key = parseString()
+            skipWhitespace()
+            expect(':')
+            val value = parseValue()
+            map[key] = value
+            skipWhitespace()
+            when (peek()) {
+                ',' -> idx++
+                '}' -> {
+                    idx++
+                    return map
+                }
+                else -> throw IllegalArgumentException("Expected ',' or '}' at index $idx")
+            }
+        }
+    }
+
+    private fun parseArray(): List<Any?> {
+        expect('[')
+        val list = ArrayList<Any?>()
+        skipWhitespace()
+        if (peek() == ']') {
+            idx++
+            return list
+        }
+        while (true) {
+            list.add(parseValue())
+            skipWhitespace()
+            when (peek()) {
+                ',' -> idx++
+                ']' -> {
+                    idx++
+                    return list
+                }
+                else -> throw IllegalArgumentException("Expected ',' or ']' at index $idx")
+            }
+        }
+    }
+
+    private fun parseString(): String {
+        expect('"')
+        val sb = StringBuilder()
+        while (idx < src.length) {
+            val c = src[idx++]
+            when (c) {
+                '"' -> return sb.toString()
+                '\\' -> {
+                    if (idx >= src.length) throw IllegalArgumentException("Unterminated escape")
+                    when (val esc = src[idx++]) {
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        '/' -> sb.append('/')
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            val hex = src.substring(idx, (idx + 4).coerceAtMost(src.length))
+                            sb.append(hex.toInt(16).toChar())
+                            idx += 4
+                        }
+                        else -> sb.append(esc)
+                    }
+                }
+                else -> sb.append(c)
+            }
+        }
+        throw IllegalArgumentException("Unterminated string")
+    }
+
+    private fun parseLiteral(literal: String, value: Any?): Any? {
+        if (src.startsWith(literal, idx)) {
+            idx += literal.length
+            return value
+        }
+        throw IllegalArgumentException("Unexpected token at index $idx")
+    }
+
+    private fun parseNumber(): Number {
+        val start = idx
+        if (peek() == '-') idx++
+        while (idx < src.length && src[idx] in '0'..'9') idx++
+        var isFloat = false
+        if (peek() == '.') {
+            isFloat = true
+            idx++
+            while (idx < src.length && src[idx] in '0'..'9') idx++
+        }
+        if (peek() == 'e' || peek() == 'E') {
+            isFloat = true
+            idx++
+            if (peek() == '+' || peek() == '-') idx++
+            while (idx < src.length && src[idx] in '0'..'9') idx++
+        }
+        val numStr = src.substring(start, idx)
+        if (numStr.isEmpty()) throw IllegalArgumentException("Invalid number at index $start")
+        return if (isFloat) numStr.toDouble() else numStr.toLongOrNull() ?: numStr.toDouble()
+    }
+
+    private fun skipWhitespace() {
+        while (idx < src.length && src[idx].isWhitespace()) idx++
+    }
+
+    private fun peek(): Char? = if (idx < src.length) src[idx] else null
+
+    private fun expect(ch: Char) {
+        if (idx >= src.length || src[idx] != ch) {
+            throw IllegalArgumentException("Expected '$ch' at index $idx")
+        }
+        idx++
+    }
+}
