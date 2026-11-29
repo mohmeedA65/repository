@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioMember
 import com.example.data.StudioProfile
+import com.example.sync.SheetSyncResult
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -78,6 +79,7 @@ internal fun TeamAccessSubScreen(
     sharedOwnerEmail: String?,
     sharedStudioName: String?,
     isBusy: Boolean,
+    accessCodeStatus: SheetSyncResult? = null,
     onApplyAccessCode: (String, () -> Unit) -> Unit,
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit,
     onRevokeMemberAccess: (String) -> Unit,
@@ -282,12 +284,29 @@ internal fun TeamAccessSubScreen(
                     OutlinedTextField(
                         value = codeInput,
                         onValueChange = { codeInput = it.take(4000) },
-                        label = { Text("الصق كود الصلاحية أو رسالة الدعوة هنا") },
+                        label = { Text("الصق كود الصلاحية أو رابط Google Sheets هنا") },
                         minLines = 2,
                         maxLines = 4,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().testTag("paste_access_code_input")
                     )
+                    if (accessCodeStatus != null) {
+                        val statusAccent = if (accessCodeStatus.success) emerald else crimson
+                        Surface(
+                            color = statusAccent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("access_code_status_banner")
+                        ) {
+                            Text(
+                                text = accessCodeStatus.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusAccent,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
                     Button(
                         onClick = {
                             onApplyAccessCode(codeInput) {

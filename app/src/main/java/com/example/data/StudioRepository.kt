@@ -338,10 +338,18 @@ class StudioRepository(
         return try {
             val uid = requireUserId()
             val colRef = db.collection("users").document(uid).collection("bookings")
-            val existingByReceipt = existingBookings
+            val resolvedExisting = if (existingBookings.isNotEmpty()) {
+                existingBookings
+            } else {
+                colRef.get().await().toObjects(
+                    Booking::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            val existingByReceipt = resolvedExisting
                 .filter { it.receiptNumber.isNotBlank() }
                 .associateBy { normalizeReceiptKey(it.receiptNumber) }
-            val existingById = existingBookings
+            val existingById = resolvedExisting
                 .filter { it.id.isNotBlank() }
                 .associateBy { it.id }
 
@@ -1138,14 +1146,11 @@ class StudioRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
 
-            try {
+            val exists = docRef.get().await().exists()
+            if (exists) {
                 docRef.update(updatePayload).await()
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                    docRef.set(createPayload).await()
-                } else {
-                    throw e
-                }
+            } else {
+                docRef.set(createPayload).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1169,7 +1174,8 @@ class StudioRepository(
             docPath = docRef.path
             val cleanUrl = url.trim().take(500)
             val cleanSecret = secret.trim().take(200)
-            try {
+            val exists = docRef.get().await().exists()
+            if (exists) {
                 docRef.update(
                     mapOf(
                         "googleSheetsUrl" to cleanUrl,
@@ -1178,17 +1184,13 @@ class StudioRepository(
                     )
                 ).await()
                 Result.success(Unit)
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                    saveStudioProfile(
-                        fallbackProfile.copy(
-                            googleSheetsUrl = cleanUrl,
-                            googleSheetsSecret = cleanSecret
-                        )
+            } else {
+                saveStudioProfile(
+                    fallbackProfile.copy(
+                        googleSheetsUrl = cleanUrl,
+                        googleSheetsSecret = cleanSecret
                     )
-                } else {
-                    throw e
-                }
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -1214,7 +1216,8 @@ class StudioRepository(
                 .filter { it.isNotBlank() }
                 .distinct()
                 .takeLast(500)
-            try {
+            val exists = docRef.get().await().exists()
+            if (exists) {
                 if (currentProfile.deletedReceiptNumbers.size >= 490) {
                     docRef.update(
                         mapOf(
@@ -1231,12 +1234,8 @@ class StudioRepository(
                     ).await()
                 }
                 Result.success(Unit)
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                    saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = merged))
-                } else {
-                    throw e
-                }
+            } else {
+                saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = merged))
             }
         } catch (e: CancellationException) {
             throw e
@@ -1258,15 +1257,13 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("settings").document("studio")
             docPath = docRef.path
-            try {
+            if (docRef.get().await().exists()) {
                 docRef.update(
                     mapOf(
                         "deletedReceiptNumbers" to FieldValue.arrayRemove(norm),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) throw e
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

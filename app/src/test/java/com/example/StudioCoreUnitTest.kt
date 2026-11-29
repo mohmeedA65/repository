@@ -1838,6 +1838,31 @@ class StudioCoreUnitTest {
         assertTrue(com.example.data.StudioAccessLinkCodec.isValidEmail("assistant@gmail.com"))
         assertFalse(com.example.data.StudioAccessLinkCodec.isValidEmail("invalid-email"))
         assertFalse(com.example.data.StudioAccessLinkCodec.isValidEmail("bad/path@gmail.com"))
+
+        // Compact encoding for default profile shrinks code well under 320 chars and preserves defaults
+        val compactDefault = StudioProfile(
+            googleSheetsUrl = "https://script.google.com/macros/s/AKfycbShort/exec"
+        )
+        val compactCode = com.example.data.StudioAccessLinkCodec.encode(compactDefault)
+        assertTrue("Compact access code should stay under 320 chars (actual ${compactCode.length})", compactCode.length < 320)
+        val compactDecoded = com.example.data.StudioAccessLinkCodec.decode(compactCode)!!
+        assertEquals("https://script.google.com/macros/s/AKfycbShort/exec", compactDecoded.googleSheetsUrl)
+        assertEquals("01113162053", compactDecoded.studioPhone)
+        assertEquals("01096783469", compactDecoded.studioPhone2)
+
+        // Wrapped multi-line code + invisible BiDi marks (WhatsApp copy-paste artifact) still decodes
+        val mid = compactCode.length / 2
+        val wrappedWithBidi = "\u200F" + compactCode.substring(0, mid) + "\n  \u200E" + compactCode.substring(mid) + "\uFEFF"
+        val bidiDecoded = com.example.data.StudioAccessLinkCodec.decode(wrappedWithBidi)
+        assertNotNull(bidiDecoded)
+        assertEquals("https://script.google.com/macros/s/AKfycbShort/exec", bidiDecoded!!.googleSheetsUrl)
+
+        // Direct Apps Script URL pasted without prefix works as seamless fallback
+        val directUrlDecoded = com.example.data.StudioAccessLinkCodec.decode(
+            "رابط الشيت: https://script.google.com/macros/s/AKfycbDirect/exec."
+        )
+        assertNotNull(directUrlDecoded)
+        assertEquals("https://script.google.com/macros/s/AKfycbDirect/exec", directUrlDecoded!!.googleSheetsUrl)
     }
 }
 

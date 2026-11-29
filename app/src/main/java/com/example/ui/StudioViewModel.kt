@@ -296,6 +296,9 @@ class StudioViewModel(
     private val _sheetsTestResult = MutableStateFlow<SheetSyncResult?>(null)
     val sheetsTestResult: StateFlow<SheetSyncResult?> = _sheetsTestResult.asStateFlow()
 
+    private val _accessCodeStatus = MutableStateFlow<SheetSyncResult?>(null)
+    val accessCodeStatus: StateFlow<SheetSyncResult?> = _accessCodeStatus.asStateFlow()
+
     private val _nextReceiptIdFromSheet = MutableStateFlow<Long?>(null)
     val nextReceiptIdFromSheet: StateFlow<Long?> = _nextReceiptIdFromSheet.asStateFlow()
 
@@ -1364,9 +1367,12 @@ class StudioViewModel(
     }
 
     fun applyStudioAccessCode(rawInput: String, onLinked: () -> Unit = {}) {
+        _accessCodeStatus.value = null
         val payload = StudioAccessLinkCodec.decode(rawInput)
-        if (payload == null) {
-            emitMessage("كود الصلاحية غير صالح؛ تأكد من نسخه بالكامل")
+        if (payload == null || !GoogleSheetsSyncClient.isValidAppsScriptUrl(payload.googleSheetsUrl)) {
+            val msg = "كود الصلاحية غير صالح أو غير مكتمل؛ تأكد من نسخ الكود بالكامل."
+            _accessCodeStatus.value = SheetSyncResult(false, msg)
+            emitMessage(msg)
             return
         }
         viewModelScope.launch {
@@ -1392,7 +1398,10 @@ class StudioViewModel(
                 if (skipAutoFetchForConfig == targetConfig) {
                     skipAutoFetchForConfig = null
                 }
-                emitMessage(saveRes.exceptionOrNull()?.message ?: "تعذر حفظ إعدادات الربط")
+                val errMsg = saveRes.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ إعدادات الربط"
+                val fullMsg = "تعذر حفظ إعدادات الربط: $errMsg"
+                _accessCodeStatus.value = SheetSyncResult(false, fullMsg)
+                emitMessage(fullMsg)
                 return@launch
             }
             val pullOk = syncMutex.withLock {
@@ -1402,8 +1411,20 @@ class StudioViewModel(
                     manualTrigger = true
                 )
             }
+            val sheetRes = _sheetsTestResult.value
             if (pullOk) {
+                _accessCodeStatus.value = SheetSyncResult(
+                    success = true,
+                    message = sheetRes?.message ?: "تم تفعيل الربط وجلب البيانات بنجاح ✓",
+                    httpCode = sheetRes?.httpCode ?: 200
+                )
                 onLinked()
+            } else {
+                _accessCodeStatus.value = SheetSyncResult(
+                    success = false,
+                    message = sheetRes?.message ?: "تم حفظ الرابط لكن تعذر جلب البيانات من Google Sheets (تحقق من الإنترنت)",
+                    httpCode = sheetRes?.httpCode ?: 0
+                )
             }
         }
     }

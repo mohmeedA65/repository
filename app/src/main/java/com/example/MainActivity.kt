@@ -266,6 +266,7 @@ private fun AuthenticatedStudioShell(
     val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
+    val accessCodeStatus by viewModel.accessCodeStatus.collectAsStateWithLifecycle()
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
 
@@ -729,6 +730,7 @@ private fun AuthenticatedStudioShell(
                                 hasNotificationPermission = hasNotifPermission,
                                 isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
                                 sheetsTestResult = sheetsTestResult,
+                                accessCodeStatus = accessCodeStatus,
                                 studioMembers = studioMembers,
                                 isSharedWorkspace = isSharedWorkspace,
                                 sharedOwnerEmail = sharedOwnerEmail,

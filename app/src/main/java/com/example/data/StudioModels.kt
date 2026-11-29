@@ -901,7 +901,8 @@ data class StudioAccessPayload(
 
 object StudioAccessLinkCodec {
     const val PREFIX = "FAROUK-STUDIO-V1:"
-    private val TOKEN_REGEX = Regex("""FAROUK-STUDIO-V1:[A-Za-z0-9_\-=]+""")
+    private val INVISIBLE_MARKS_REGEX = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]")
+    private val APPS_SCRIPT_URL_REGEX = Regex("""https://script\.google\.com/\S+""", RegexOption.IGNORE_CASE)
     private val EMAIL_REGEX = Regex("""^[^/\s@]+@[^/\s@]+\.[^/\s@]+$""")
     private const val B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -913,55 +914,91 @@ object StudioAccessLinkCodec {
     }
 
     fun encode(profile: StudioProfile, ownerEmail: String = ""): String {
-        val pairs = listOf(
-            "v" to "1",
-            "sn" to profile.studioName.trim(),
-            "se" to profile.studioEnglishName.trim(),
-            "p1" to profile.studioPhone.trim(),
-            "p2" to profile.studioPhone2.trim(),
-            "ad" to profile.studioAddress.trim(),
-            "qr" to profile.qrUrl.trim(),
-            "su" to profile.googleSheetsUrl.trim(),
-            "ss" to profile.googleSheetsSecret.trim(),
-            "cu" to profile.currency.trim(),
-            "th" to ReceiptTheme.fromRaw(profile.receiptTheme).name,
-            "tr" to profile.receiptTerms.trim(),
-            "oe" to normalizeEmail(ownerEmail)
-        )
+        val cleanName = profile.studioName.trim()
+        val cleanEng = profile.studioEnglishName.trim()
+        val cleanPhone1 = profile.studioPhone.trim()
+        val cleanPhone2 = profile.studioPhone2.trim()
+        val cleanAddress = profile.studioAddress.trim()
+        val cleanQr = profile.qrUrl.trim()
+        val cleanSheetsUrl = profile.googleSheetsUrl.trim()
+        val cleanSecret = profile.googleSheetsSecret.trim()
+        val cleanCurrency = profile.currency.trim()
+        val cleanTheme = ReceiptTheme.fromRaw(profile.receiptTheme).name
+        val cleanTerms = profile.receiptTerms.trim()
+        val cleanOwnerEmail = normalizeEmail(ownerEmail)
+
+        val pairs = buildList {
+            add("v" to "1")
+            add("su" to cleanSheetsUrl)
+            if (cleanSecret.isNotEmpty()) add("ss" to cleanSecret)
+            if (cleanName.isNotEmpty() && cleanName != "استوديو فاروق") add("sn" to cleanName)
+            if (cleanEng.isNotEmpty() && cleanEng != DEFAULT_STUDIO_BRAND_SUBTITLE) add("se" to cleanEng)
+            if (cleanPhone1.isNotEmpty() && cleanPhone1 != DEFAULT_STUDIO_PHONE_1) add("p1" to cleanPhone1)
+            if (cleanPhone2.isNotEmpty() && cleanPhone2 != DEFAULT_STUDIO_PHONE_2) add("p2" to cleanPhone2)
+            if (cleanAddress.isNotEmpty()) add("ad" to cleanAddress)
+            if (cleanQr.isNotEmpty() && cleanQr != DEFAULT_STUDIO_QR_URL) add("qr" to cleanQr)
+            if (cleanCurrency.isNotEmpty() && cleanCurrency != "ج.م") add("cu" to cleanCurrency)
+            if (cleanTheme != ReceiptTheme.CLASSIC.name) add("th" to cleanTheme)
+            if (cleanTerms.isNotEmpty() && cleanTerms != DEFAULT_RECEIPT_TERMS) add("tr" to cleanTerms)
+            if (cleanOwnerEmail.isNotEmpty()) add("oe" to cleanOwnerEmail)
+        }
         val serialized = pairs.joinToString("\n") { (k, v) -> "$k=${escapeValue(v)}" }
         return PREFIX + encodeBase64Url(serialized.encodeToByteArray())
     }
 
     fun decode(rawInput: String): StudioAccessPayload? {
-        val match = TOKEN_REGEX.find(rawInput.trim()) ?: return null
-        val encoded = match.value.removePrefix(PREFIX)
-        if (encoded.isEmpty()) return null
-        val decodedText = runCatching { decodeBase64Url(encoded)?.decodeToString() }.getOrNull() ?: return null
-        val map = LinkedHashMap<String, String>()
-        for (line in decodedText.split('\n')) {
-            val eqIdx = line.indexOf('=')
-            if (eqIdx <= 0) continue
-            val key = line.substring(0, eqIdx)
-            val value = unescapeValue(line.substring(eqIdx + 1))
-            map[key] = value
+        val sanitized = rawInput.replace(INVISIBLE_MARKS_REGEX, "").trim()
+        if (sanitized.isEmpty()) return null
+
+        val prefixIdx = sanitized.indexOf(PREFIX, ignoreCase = true)
+        if (prefixIdx >= 0) {
+            val encodedBuilder = StringBuilder()
+            for (i in (prefixIdx + PREFIX.length) until sanitized.length) {
+                val ch = sanitized[i]
+                when {
+                    ch.isWhitespace() -> continue
+                    ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
+                        ch == '-' || ch == '_' || ch == '=' || ch == '+' || ch == '/' -> encodedBuilder.append(ch)
+                    else -> break
+                }
+            }
+            val encoded = encodedBuilder.toString()
+            if (encoded.isEmpty()) return null
+            val decodedText = runCatching { decodeBase64Url(encoded)?.decodeToString() }.getOrNull() ?: return null
+            val map = LinkedHashMap<String, String>()
+            for (line in decodedText.split('\n')) {
+                val eqIdx = line.indexOf('=')
+                if (eqIdx <= 0) continue
+                val key = line.substring(0, eqIdx)
+                val value = unescapeValue(line.substring(eqIdx + 1))
+                map[key] = value
+            }
+            if (map["v"] != "1") return null
+            val sheetsUrl = map["su"].orEmpty().trim()
+            if (sheetsUrl.isBlank()) return null
+            return StudioAccessPayload(
+                studioName = map["sn"].orEmpty().ifBlank { "استوديو فاروق" },
+                studioEnglishName = map["se"].orEmpty().ifBlank { DEFAULT_STUDIO_BRAND_SUBTITLE },
+                studioPhone = map["p1"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_1 },
+                studioPhone2 = map["p2"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_2 },
+                studioAddress = map["ad"].orEmpty(),
+                qrUrl = map["qr"].orEmpty().ifBlank { DEFAULT_STUDIO_QR_URL },
+                googleSheetsUrl = sheetsUrl,
+                googleSheetsSecret = map["ss"].orEmpty(),
+                currency = map["cu"].orEmpty().ifBlank { "ج.م" },
+                receiptTheme = ReceiptTheme.fromRaw(map["th"].orEmpty()).name,
+                receiptTerms = map["tr"].orEmpty().ifBlank { DEFAULT_RECEIPT_TERMS },
+                ownerEmail = map["oe"].orEmpty()
+            )
         }
-        if (map["v"] != "1") return null
-        val sheetsUrl = map["su"].orEmpty().trim()
-        if (sheetsUrl.isBlank()) return null
-        return StudioAccessPayload(
-            studioName = map["sn"].orEmpty().ifBlank { "استوديو فاروق" },
-            studioEnglishName = map["se"].orEmpty().ifBlank { DEFAULT_STUDIO_BRAND_SUBTITLE },
-            studioPhone = map["p1"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_1 },
-            studioPhone2 = map["p2"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_2 },
-            studioAddress = map["ad"].orEmpty(),
-            qrUrl = map["qr"].orEmpty().ifBlank { DEFAULT_STUDIO_QR_URL },
-            googleSheetsUrl = sheetsUrl,
-            googleSheetsSecret = map["ss"].orEmpty(),
-            currency = map["cu"].orEmpty().ifBlank { "ج.م" },
-            receiptTheme = ReceiptTheme.fromRaw(map["th"].orEmpty()).name,
-            receiptTerms = map["tr"].orEmpty().ifBlank { DEFAULT_RECEIPT_TERMS },
-            ownerEmail = map["oe"].orEmpty()
-        )
+
+        val directUrl = APPS_SCRIPT_URL_REGEX.find(sanitized)?.value
+            ?.trimEnd('.', ',', ')', ']', '،')
+            ?.trim()
+        if (!directUrl.isNullOrBlank()) {
+            return StudioAccessPayload(googleSheetsUrl = directUrl)
+        }
+        return null
     }
 
     fun buildShareMessage(code: String, studioName: String): String {
