@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,17 +49,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ClientProfileSummary
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.components.BookingListCard
+import com.example.ui.components.PhoneActionPickerDialog
+import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -83,26 +90,58 @@ internal fun ClientsCrmSubScreen(
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedClientKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
 
     val selectedClient = remember(allClients, selectedClientKey) {
         selectedClientKey?.let { key -> allClients.firstOrNull { it.key == key } }
     }
 
     if (selectedClient != null) {
+        val clientPhones = remember(selectedClient.phone, selectedClient.phone2) {
+            StudioPhoneUtils.extractPhones(selectedClient.phone, selectedClient.phone2)
+        }
         BackHandler { selectedClientKey = null }
         ClientDetailView(
             client = selectedClient,
             currency = currency,
             onBack = { selectedClientKey = null },
-            onCall = { ReceiptGenerator.dialClient(context, selectedClient.phone) },
+            onCall = {
+                dispatchPhoneAction(
+                    context = context,
+                    clientName = selectedClient.name,
+                    phones = clientPhones
+                ) { phonePickerRequest = it }
+            },
             onWhatsApp = {
                 val msg = "أهلاً أ/ ${selectedClient.name} 👋\nمعك ${profile.studioName.ifBlank { "استوديو فاروق" }} ✨"
-                ReceiptGenerator.openWhatsAppDirect(context, selectedClient.phone, msg)
+                dispatchPhoneAction(
+                    context = context,
+                    clientName = selectedClient.name,
+                    phones = clientPhones,
+                    whatsappMessage = msg
+                ) { phonePickerRequest = it }
             },
-            onCreateBooking = { onCreateBookingForClient(selectedClient.name, selectedClient.phone) },
+            onCreateBooking = {
+                onCreateBookingForClient(selectedClient.name, clientPhones.firstOrNull().orEmpty())
+            },
             onBookingClick = onBookingClick,
             modifier = modifier
         )
+        phonePickerRequest?.let { req ->
+            PhoneActionPickerDialog(
+                request = req,
+                onSelectPhone = { chosen ->
+                    phonePickerRequest = null
+                    val waMsg = req.whatsappMessage
+                    if (waMsg != null) {
+                        ReceiptGenerator.openWhatsAppDirect(context, chosen, waMsg)
+                    } else {
+                        ReceiptGenerator.dialClient(context, chosen)
+                    }
+                },
+                onDismiss = { phonePickerRequest = null }
+            )
+        }
         return
     }
 
@@ -272,13 +311,18 @@ internal fun ClientsCrmSubScreen(
                                         }
                                     }
                                 }
-                                if (client.phone.isNotBlank()) {
-                                    Text(
-                                        text = client.phone,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                val displayPhones = remember(client.phone, client.phone2) {
+                                    StudioPhoneUtils.formatDisplayPhones(client.phone, client.phone2)
+                                }
+                                if (displayPhones.isNotBlank()) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = displayPhones,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                             Surface(
@@ -372,13 +416,18 @@ private fun ClientDetailView(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White
                             )
-                            if (client.phone.isNotBlank()) {
-                                Text(
-                                    text = client.phone,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 13.sp,
-                                    color = studioTheme.heroAccent
-                                )
+                            val detailPhones = remember(client.phone, client.phone2) {
+                                StudioPhoneUtils.extractPhones(client.phone, client.phone2)
+                            }
+                            if (detailPhones.isNotEmpty()) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = detailPhones.joinToString(" / "),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 13.sp,
+                                        color = studioTheme.heroAccent
+                                    )
+                                }
                             }
                         }
                         if (client.isVip) {
@@ -417,7 +466,10 @@ private fun ClientDetailView(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (client.phone.isNotBlank()) {
+                        val actionPhones = remember(client.phone, client.phone2) {
+                            StudioPhoneUtils.extractPhones(client.phone, client.phone2)
+                        }
+                        if (actionPhones.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = onCall,
                                 shape = RoundedCornerShape(12.dp),

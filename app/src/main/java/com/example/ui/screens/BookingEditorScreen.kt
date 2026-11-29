@@ -95,6 +95,7 @@ import com.example.data.ReceiptTheme
 import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioPackage
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -171,11 +172,25 @@ fun BookingEditorScreen(
     var clientName by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.clientName ?: prefillClientName)
     }
+    val initialPhones = remember(editorKey) {
+        StudioPhoneUtils.splitBookingPhones(
+            existingBooking?.clientPhone ?: prefillClientPhone,
+            existingBooking?.clientPhone2.orEmpty()
+        )
+    }
     var clientPhone by rememberSaveable(editorKey) {
-        mutableStateOf(existingBooking?.clientPhone ?: prefillClientPhone)
+        mutableStateOf(
+            initialPhones.first.ifBlank {
+                StudioDigits.normalizeToLatin(existingBooking?.clientPhone ?: prefillClientPhone).trim()
+            }
+        )
     }
     var clientPhone2 by rememberSaveable(editorKey) {
-        mutableStateOf(existingBooking?.clientPhone2 ?: "")
+        mutableStateOf(
+            initialPhones.second.ifBlank {
+                StudioDigits.normalizeToLatin(existingBooking?.clientPhone2.orEmpty()).trim()
+            }
+        )
     }
     var occasionType by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.occasionType ?: "")
@@ -248,7 +263,6 @@ fun BookingEditorScreen(
                     existingBooking.printCost > 0.0 ||
                     existingBooking.photographerFee > 0.0 ||
                     existingBooking.notes.isNotBlank() ||
-                    existingBooking.clientPhone2.isNotBlank() ||
                     existingBooking.deliveryDate.isNotBlank()
                 )
         )
@@ -359,13 +373,18 @@ fun BookingEditorScreen(
                 BookingStatus.CONFIRMED.name
             else -> existingBooking.status
         }
+        val (splitPhone1, splitPhone2) = StudioPhoneUtils.splitBookingPhones(clientPhone, clientPhone2)
+        val safePhone1 = splitPhone1.ifBlank { StudioDigits.normalizeToLatin(clientPhone).trim() }
+        val safePhone2 = splitPhone2.ifBlank {
+            if (splitPhone1.isNotBlank()) "" else StudioDigits.normalizeToLatin(clientPhone2).trim()
+        }
         return Booking(
             id = existingBooking?.id ?: "",
             userId = existingBooking?.userId ?: profile.userId,
             receiptNumber = receiptNumber.ifBlank { generatedSerial },
             clientName = clientName.trim(),
-            clientPhone = StudioDigits.normalizeToLatin(clientPhone).trim(),
-            clientPhone2 = StudioDigits.normalizeToLatin(clientPhone2).trim(),
+            clientPhone = safePhone1,
+            clientPhone2 = safePhone2,
             occasionType = occasionType.trim(),
             packageName = packageName.trim(),
             sessionDateMillis = combinedSessionMillis,
@@ -584,13 +603,34 @@ fun BookingEditorScreen(
             )
             OutlinedTextField(
                 value = clientPhone,
-                onValueChange = { clientPhone = StudioDigits.normalizeToLatin(it).take(30) },
-                label = { Text("رقم الهاتف / واتساب") },
+                onValueChange = { rawInput ->
+                    val normalized = StudioDigits.normalizeToLatin(rawInput)
+                    if ((normalized.contains('/') || normalized.contains('،')) && clientPhone2.isBlank()) {
+                        val (p1, p2) = StudioPhoneUtils.splitBookingPhones(normalized)
+                        if (p1.isNotBlank() && p2.isNotBlank()) {
+                            clientPhone = p1.take(30)
+                            clientPhone2 = p2.take(30)
+                            return@OutlinedTextField
+                        }
+                    }
+                    clientPhone = normalized.take(30)
+                },
+                label = { Text("رقم الهاتف 1 / واتساب") },
                 leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("client_phone_input")
+            )
+            OutlinedTextField(
+                value = clientPhone2,
+                onValueChange = { clientPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
+                label = { Text("رقم هاتف بديل (هاتف 2)") },
+                leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("client_phone2_input")
             )
             if (!isEdit && existingBookings.isNotEmpty()) {
                 val clientSuggestions = remember(clientName, clientPhone, existingBookings) {
@@ -1006,16 +1046,6 @@ fun BookingEditorScreen(
                                 )
                             }
                         }
-
-                        OutlinedTextField(
-                            value = clientPhone2,
-                            onValueChange = { clientPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
-                            label = { Text("رقم هاتف بديل (هاتف 2)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("client_phone2_input")
-                        )
 
                         // Delivery Date Picker Row
                         Row(

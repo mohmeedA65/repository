@@ -110,6 +110,96 @@ object StudioArabicSearch {
     }
 }
 
+/**
+ * Normalizes, validates, deduplicates, and splits multi-phone client entries such as
+ * `"01025332436 / 01157845331"`, `"٠١٠٠ ١٩٢٤٩٨٠ / ٠١١٥٦٦٠٨٧١١"`, `"01115516517 / +20 102 774 2555"`,
+ * `"1033000431"` (missing leading zero), `" / 01030391384"`, and rejects Sheet errors (`#ERROR!`, `NaN`).
+ */
+object StudioPhoneUtils {
+    private val BIDI_INVISIBLE_REGEX =
+        Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]")
+    private val MULTI_PHONE_SPLIT_REGEX =
+        Regex("""(?:\s*[/\\|,،;\n\r]+\s*|\s+-\s+)""")
+    private val INVALID_PHONE_TOKENS = setOf(
+        "#error!", "#n/a", "#ref!", "#value!", "#name?", "#div/0!",
+        "nan", "null", "undefined", "-", "--", "لا يوجد", "لايوجد"
+    )
+
+    fun cleanSinglePhone(raw: String): String {
+        val noBidi = BIDI_INVISIBLE_REGEX.replace(raw, "")
+        val cleaned = StudioDigits.normalizeToLatin(noBidi).trim()
+        if (cleaned.isBlank()) return ""
+        val lower = cleaned.lowercase(Locale.US)
+        if (lower in INVALID_PHONE_TOKENS || cleaned.startsWith("#")) return ""
+        val hasLeadingPlus = cleaned.startsWith("+")
+        val digits = cleaned.filter { it.isDigit() }
+        if (digits.length < 6) return ""
+        if (!hasLeadingPlus &&
+            digits.length == 10 &&
+            (digits.startsWith("10") || digits.startsWith("11") || digits.startsWith("12") || digits.startsWith("15"))
+        ) {
+            return "0$digits"
+        }
+        return if (hasLeadingPlus) "+$digits" else digits
+    }
+
+    fun comparisonKey(cleanedPhone: String): String {
+        val digits = StudioDigits.normalizeToLatin(cleanedPhone).filter { it.isDigit() }
+        val noIntlZero = if (digits.startsWith("00")) digits.drop(2) else digits
+        val localEgypt = if (noIntlZero.startsWith("20") && noIntlZero.length == 12) {
+            "0${noIntlZero.drop(2)}"
+        } else {
+            noIntlZero
+        }
+        return if (localEgypt.length >= 10) localEgypt.takeLast(10) else localEgypt
+    }
+
+    fun extractPhones(rawPhone1: String, rawPhone2: String = ""): List<String> {
+        val candidates = listOf(rawPhone1, rawPhone2)
+            .flatMap { raw ->
+                val noBidi = BIDI_INVISIBLE_REGEX.replace(raw, "")
+                if (noBidi.isBlank()) emptyList() else MULTI_PHONE_SPLIT_REGEX.split(noBidi)
+            }
+            .map { cleanSinglePhone(it) }
+            .filter { it.isNotBlank() }
+
+        val seenKeys = LinkedHashSet<String>()
+        val result = ArrayList<String>(candidates.size)
+        for (phone in candidates) {
+            val key = comparisonKey(phone).ifBlank { phone }
+            if (seenKeys.add(key)) {
+                result.add(phone)
+            }
+        }
+        return result
+    }
+
+    fun splitBookingPhones(rawPhone1: String, rawPhone2: String = ""): Pair<String, String> {
+        val list = extractPhones(rawPhone1, rawPhone2)
+        return (list.getOrElse(0) { "" } to list.getOrElse(1) { "" })
+    }
+
+    fun formatSheetPhoneColumn(rawPhone1: String, rawPhone2: String = ""): String =
+        extractPhones(rawPhone1, rawPhone2).take(2).joinToString(" / ")
+
+    fun formatDisplayPhones(rawPhone1: String, rawPhone2: String = ""): String =
+        extractPhones(rawPhone1, rawPhone2).joinToString(" / ")
+
+    fun toDialPhone(rawPhone: String): String =
+        extractPhones(rawPhone).firstOrNull().orEmpty()
+
+    fun toWhatsAppDigits(rawPhone: String): String {
+        val primary = extractPhones(rawPhone).firstOrNull().orEmpty()
+        if (primary.isBlank()) return ""
+        val digits = primary.filter { it.isDigit() }
+        return when {
+            digits.startsWith("00") -> digits.drop(2)
+            digits.startsWith("01") && digits.length == 11 -> "2$digits"
+            else -> digits
+        }
+    }
+}
+
 enum class ReceiptTheme(val arabicLabel: String) {
     CLASSIC("كلاسيكي (رسمي)"),
     EDITORIAL("تحريري (دافئ)");
@@ -556,6 +646,9 @@ data class Booking(
     fun financials(): ReceiptFinancials = ReceiptPricingCalculator.calculate(this)
     fun baseAmount(): Double = financials().baseAmount
     fun remainingAmount(): Double = (totalAmount - depositAmount).coerceAtLeast(0.0)
+    fun resolvedPhones(): List<String> = StudioPhoneUtils.extractPhones(clientPhone, clientPhone2)
+    fun primaryPhone(): String = resolvedPhones().firstOrNull().orEmpty()
+    fun secondaryPhone(): String = resolvedPhones().getOrNull(1).orEmpty()
     fun paymentProgress(): Float =
         if (totalAmount <= 0.0) 1f else (depositAmount / totalAmount).toFloat().coerceIn(0f, 1f)
 }

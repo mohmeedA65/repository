@@ -10,6 +10,7 @@ import com.example.data.ReceiptExtra
 import com.example.data.ReceiptExtrasCodec
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioDigits
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,6 +27,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 data class SheetSyncResult(
     val success: Boolean,
@@ -175,7 +177,7 @@ class GoogleSheetsSyncClient(
             return linkedMapOf(
                 "receiptId" to receiptKey,
                 "clientName" to booking.clientName.trim(),
-                "phone" to StudioDigits.normalizeToLatin(booking.clientPhone).trim(),
+                "phone" to StudioPhoneUtils.formatSheetPhoneColumn(booking.clientPhone, booking.clientPhone2),
                 "occasion" to booking.occasionType.trim().ifBlank { booking.packageName.trim() },
                 "eventDate" to formatEventDateDdMmYyyy(booking.sessionDateMillis, nowMillis),
                 "location" to booking.location.trim(),
@@ -460,7 +462,10 @@ class GoogleSheetsSyncClient(
             // Ignore completely empty rows
             if (receiptId.isBlank() && clientName.isBlank()) return null
 
-            val phone = StudioDigits.normalizeToLatin(strField(row, "phone")).trim().take(30)
+            val (phone1, phone2) = StudioPhoneUtils.splitBookingPhones(
+                strField(row, "phone"),
+                strField(row, "phone2").ifBlank { strField(row, "secondaryPhone") }
+            )
             val occasion = strField(row, "occasion").take(80)
             val rawOffer = strField(row, "offer")
             val offerPackage = extractPackageNameFromOffer(rawOffer)
@@ -470,6 +475,9 @@ class GoogleSheetsSyncClient(
             val location = strField(row, "location").take(200)
             val photographer = strField(row, "photographer").take(100)
             val calendarStatus = strField(row, "calendarStatus").take(120)
+            val statusHint = listOf(strField(row, "status"), calendarStatus)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
 
             val eventDateRaw = strField(row, "eventDate")
             val sessionMillis = parseSessionMillis(eventDateRaw)
@@ -488,15 +496,24 @@ class GoogleSheetsSyncClient(
                 else -> 0.0
             }
 
-            // Preserve netProfit from Sheet via photographerFee only if there was an extra deduction beyond printCost
+            // Preserve netProfit from Sheet via photographerFee only if it reflects a real deduction beyond printCost
+            // (and not a Sheet formula computing `remaining - printCost`).
+            val explicitPhotoFee = StudioDigits.parseNumberOrZero(row["photographerFee"])
             val hasExplicitNetProfit = netProfitRaw != null && netProfitRaw.toString().isNotBlank()
-            val impliedPhotoFee = if (hasExplicitNetProfit && totalAmount > 0.0) {
-                (totalAmount - printCost - netProfit).coerceAtLeast(0.0)
-            } else {
-                0.0
+            val impliedPhotoFee = when {
+                explicitPhotoFee > 0.0 -> explicitPhotoFee
+                hasExplicitNetProfit && totalAmount > 0.0 -> {
+                    val remainingMinusPrint = (remainingRaw - printCost).coerceAtLeast(0.0)
+                    if (deposit > 0.0 && abs(netProfit - remainingMinusPrint) < 0.01) {
+                        0.0
+                    } else {
+                        (totalAmount - printCost - netProfit).coerceAtLeast(0.0)
+                    }
+                }
+                else -> 0.0
             }
 
-            val status = parseCalendarOrBookingStatus(calendarStatus, totalAmount, deposit, sessionMillis)
+            val status = parseCalendarOrBookingStatus(statusHint, totalAmount, deposit, sessionMillis)
             val displayPackage = offerPackage.ifBlank { occasion.ifBlank { "جلسة تصوير" } }
             val finalReceiptId = receiptId.ifBlank {
                 "SH-${(clientName.hashCode() and 0x7FFFFFFF) % 90000 + 10000}"
@@ -507,7 +524,8 @@ class GoogleSheetsSyncClient(
                 userId = userId,
                 receiptNumber = finalReceiptId,
                 clientName = clientName.ifBlank { "عميل #$finalReceiptId" },
-                clientPhone = phone,
+                clientPhone = phone1.take(30),
+                clientPhone2 = phone2.take(30),
                 occasionType = occasion,
                 packageName = displayPackage,
                 sessionDateMillis = sessionMillis,
@@ -553,7 +571,9 @@ class GoogleSheetsSyncClient(
             val norm = calendarStatus.trim().lowercase(Locale.US)
             return when {
                 norm.contains("cancel") || norm.contains("ملغ") -> BookingStatus.CANCELLED
-                norm.contains("complet") || norm.contains("مكتمل") || norm.contains("تم التسليم") -> BookingStatus.COMPLETED
+                norm.contains("complet") || norm.contains("مكتمل") || norm.contains("تم التسليم") ||
+                    norm.contains("منته") || norm.contains("انته") ||
+                    norm.contains("finished") || norm.contains("done") -> BookingStatus.COMPLETED
                 sessionMillis > 0L && sessionMillis < BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis) -> BookingStatus.COMPLETED
                 norm.contains("progress") || norm.contains("جاري") -> BookingStatus.IN_PROGRESS
                 deposit > 0.0 -> BookingStatus.CONFIRMED

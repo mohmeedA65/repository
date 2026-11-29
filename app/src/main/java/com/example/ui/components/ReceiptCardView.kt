@@ -49,8 +49,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingStatus
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.ReceiptTheme
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -138,6 +140,15 @@ fun EditorialReceiptCard(
     }
     val eventCombined = remember(booking.sessionDateMillis, booking.hasExplicitTime) {
         ReceiptGenerator.formatEventDateTime(booking)
+    }
+    val (clientPhone1, clientPhone2) = remember(booking.clientPhone, booking.clientPhone2) {
+        StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
+    }
+    val receiptStatusLabel = when {
+        booking.statusEnum() == BookingStatus.CANCELLED -> "ملغي"
+        fin.remaining <= 0.0 && fin.finalTotal > 0.0 -> "مدفوع بالكامل ✓"
+        fin.depositAmount > 0.0 -> "مؤكد (عربون)"
+        else -> "بانتظار العربون"
     }
 
     Column(
@@ -306,7 +317,9 @@ fun EditorialReceiptCard(
                     }
                 }
 
-                // ==================== ZONE 4: 2-COLUMN DOTTED-UNDERLINE FIELDS ====================
+                // ==================== ZONE 4: CLIENT NAME + 2-COLUMN DETAILS + FULL-WIDTH OFFER & LOCATION ====================
+                ReceiptDottedRow("اسم العميل", booking.clientName, s, maxLines = 2)
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -317,12 +330,14 @@ fun EditorialReceiptCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        ReceiptDottedRow("اسم العميل", booking.clientName, s)
-                        ReceiptDottedRow("رقم الهاتف 1", booking.clientPhone, s, isLtrMono = true)
-                        ReceiptDottedRow("رقم الهاتف 2", booking.clientPhone2, s, isLtrMono = true)
-                        ReceiptDottedRow("تفاصيل العرض", booking.packageName, s)
+                        ReceiptDottedRow("رقم الهاتف 1", clientPhone1, s, isLtrMono = true)
+                        ReceiptDottedRow("رقم الهاتف 2", clientPhone2, s, isLtrMono = true)
+                        ReceiptDottedRow("المصور", booking.photographerName.trim(), s, maxLines = 2)
+                        ReceiptDottedRow("طريقة الدفع", booking.paymentMethodEnum().arabicLabel, s)
                         if (booking.deliveryDate.isNotBlank()) {
                             ReceiptDottedRow("تاريخ التسليم", booking.deliveryDate, s, isLtrMono = true)
+                        } else {
+                            ReceiptDottedRow("حالة الحجز", receiptStatusLabel, s)
                         }
                     }
 
@@ -385,8 +400,9 @@ fun EditorialReceiptCard(
                     }
                 }
 
-                // ==================== ZONE 5: FULL-WIDTH LOCATION ROW ====================
-                ReceiptDottedRow("مكان التصوير", booking.location, s)
+                // ==================== ZONE 5: FULL-WIDTH OFFER & LOCATION ROWS ====================
+                ReceiptDottedRow("تفاصيل العرض", booking.packageName, s, maxLines = 4)
+                ReceiptDottedRow("مكان التصوير", booking.location, s, maxLines = 3)
 
                 // Optional Extras & Client Notes Strip
                 if (extras.isNotEmpty() || booking.notes.isNotBlank()) {
@@ -603,11 +619,12 @@ private fun ReceiptDottedRow(
     label: String,
     value: String,
     s: ComposeReceiptColors,
-    isLtrMono: Boolean = false
+    isLtrMono: Boolean = false,
+    maxLines: Int = 1
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Bottom,
+        verticalAlignment = if (maxLines > 1) Alignment.Top else Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
@@ -629,7 +646,8 @@ private fun ReceiptDottedRow(
                         fontSize = 11.5.sp,
                         color = s.text,
                         textAlign = TextAlign.End,
-                        maxLines = 1,
+                        maxLines = maxLines,
+                        softWrap = maxLines > 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -640,7 +658,8 @@ private fun ReceiptDottedRow(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = s.text,
-                    maxLines = 1,
+                    maxLines = maxLines,
+                    softWrap = maxLines > 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth()
                 )

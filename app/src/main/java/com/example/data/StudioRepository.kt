@@ -206,6 +206,10 @@ class StudioRepository(
             val reminder = booking.reminderMinutesBefore.coerceIn(0L, 43_200L)
             val paymentMethod = PaymentMethod.fromRaw(booking.paymentMethod).name
             val status = BookingStatus.fromRaw(booking.status).name
+            val (cleanPhone1, cleanPhone2) = StudioPhoneUtils.splitBookingPhones(
+                booking.clientPhone,
+                booking.clientPhone2
+            )
 
             val docRef = db.collection("users").document(uid).collection("bookings").document()
             docPath = docRef.path
@@ -214,8 +218,8 @@ class StudioRepository(
                 "userId" to uid,
                 "receiptNumber" to receiptNo,
                 "clientName" to cleanClientName,
-                "clientPhone" to booking.clientPhone.trim().take(30),
-                "clientPhone2" to booking.clientPhone2.trim().take(30),
+                "clientPhone" to cleanPhone1.take(30),
+                "clientPhone2" to cleanPhone2.take(30),
                 "occasionType" to booking.occasionType.trim().take(80),
                 "packageName" to cleanPackageName,
                 "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
@@ -267,12 +271,16 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(booking.id)
             docPath = docRef.path
+            val (cleanPhone1, cleanPhone2) = StudioPhoneUtils.splitBookingPhones(
+                booking.clientPhone,
+                booking.clientPhone2
+            )
 
             val updates = mapOf(
                 "receiptNumber" to booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40),
                 "clientName" to cleanClientName,
-                "clientPhone" to booking.clientPhone.trim().take(30),
-                "clientPhone2" to booking.clientPhone2.trim().take(30),
+                "clientPhone" to cleanPhone1.take(30),
+                "clientPhone2" to cleanPhone2.take(30),
                 "occasionType" to booking.occasionType.trim().take(80),
                 "packageName" to cleanPackageName,
                 "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
@@ -421,6 +429,7 @@ class StudioRepository(
 
                     val hasDiff = cleanClientName != existing.clientName ||
                         sheetRow.clientPhone.trim() != existing.clientPhone ||
+                        sheetRow.clientPhone2.trim() != existing.clientPhone2 ||
                         sheetRow.occasionType.trim() != existing.occasionType ||
                         cleanPackageName != existing.packageName ||
                         sheetRow.location.trim() != existing.location ||
@@ -438,6 +447,7 @@ class StudioRepository(
                         val updates = mutableMapOf<String, Any>(
                             "clientName" to cleanClientName,
                             "clientPhone" to sheetRow.clientPhone.trim().take(30),
+                            "clientPhone2" to sheetRow.clientPhone2.trim().take(30),
                             "occasionType" to sheetRow.occasionType.trim().take(80),
                             "packageName" to cleanPackageName,
                             "sessionDateMillis" to resolvedSessionMillis.coerceAtLeast(0L),

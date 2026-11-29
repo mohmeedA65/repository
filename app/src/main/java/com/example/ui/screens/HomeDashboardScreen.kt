@@ -77,6 +77,9 @@ import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.StudioKpis
 import com.example.ui.components.BookingStatusBadge
+import com.example.ui.components.PhoneActionPickerDialog
+import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -137,6 +140,7 @@ fun HomeDashboardScreen(
         StudioIntelligenceEngine.computePulse(allBookings, allExpenses, currency, nowMillis)
     }
     var showSmartInsightsDetails by rememberSaveable { mutableStateOf(false) }
+    var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshingFromSheet,
@@ -385,7 +389,12 @@ fun HomeDashboardScreen(
                                 onOpenPriorityBooking = { booking -> onOpenBooking(booking) },
                                 onQuickWhatsApp = { booking ->
                                     val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
-                                    ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
+                                    dispatchPhoneAction(
+                                        context = context,
+                                        clientName = booking.clientName,
+                                        phones = booking.resolvedPhones(),
+                                        whatsappMessage = smartMsg.message
+                                    ) { phonePickerRequest = it }
                                 }
                             )
                         }
@@ -453,6 +462,22 @@ fun HomeDashboardScreen(
                 }
             }
         }
+    }
+
+    phonePickerRequest?.let { req ->
+        PhoneActionPickerDialog(
+            request = req,
+            onSelectPhone = { chosen ->
+                phonePickerRequest = null
+                val waMsg = req.whatsappMessage
+                if (waMsg != null) {
+                    ReceiptGenerator.openWhatsAppDirect(context, chosen, waMsg)
+                } else {
+                    ReceiptGenerator.dialClient(context, chosen)
+                }
+            },
+            onDismiss = { phonePickerRequest = null }
+        )
     }
 }
 

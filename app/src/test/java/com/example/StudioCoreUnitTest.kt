@@ -21,6 +21,7 @@ import com.example.data.StudioCsvExporter
 import com.example.data.StudioExpense
 import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioPackage
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.WhatsAppTemplates
@@ -1474,6 +1475,112 @@ class StudioCoreUnitTest {
             nowMillis = now
         )
         assertEquals(setOf("upcoming_5d", "open_bal"), queue.map { it.booking.id }.toSet())
+    }
+
+    // -------------------------------------------------------------------------
+    // 15. Multi-Phone Parsing, Dial/WhatsApp Safety & Full Receipt Details
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `StudioPhoneUtils cleans and splits real multi-phone Egyptian and international formats`() {
+        assertEquals(
+            "01025332436" to "01157845331",
+            StudioPhoneUtils.splitBookingPhones("01025332436 / 01157845331")
+        )
+        assertEquals(
+            "01115516517" to "+201027742555",
+            StudioPhoneUtils.splitBookingPhones("01115516517 / +20 102 774 2555")
+        )
+        assertEquals(
+            "+201010152972" to "",
+            StudioPhoneUtils.splitBookingPhones("\u200F\u200F\u202A+20 10 10152972\u202C\u200F\u202C\u200F")
+        )
+        assertEquals(
+            "01001924980" to "01156608711",
+            StudioPhoneUtils.splitBookingPhones("٠١٠٠ ١٩٢٤٩٨٠\u202C / ٠١١٥٦٦٠٨٧١١")
+        )
+        assertEquals(
+            "01030391384" to "",
+            StudioPhoneUtils.splitBookingPhones(" / ٠١٠٣٠٣٩١٣٨٤")
+        )
+        assertEquals(
+            "01109359440" to "",
+            StudioPhoneUtils.splitBookingPhones("01109359440 / 01109359440")
+        )
+        assertEquals(
+            "01033000431" to "",
+            StudioPhoneUtils.splitBookingPhones("1033000431")
+        )
+        assertEquals("" to "", StudioPhoneUtils.splitBookingPhones("#ERROR!"))
+        assertEquals("" to "", StudioPhoneUtils.splitBookingPhones("NaN"))
+    }
+
+    @Test
+    fun `normalizeDialPhone and normalizeWhatsAppPhone never concatenate two numbers`() {
+        assertEquals("01025332436", ReceiptGenerator.normalizeDialPhone("01025332436 / 01157845331"))
+        assertEquals("201025332436", ReceiptGenerator.normalizeWhatsAppPhone("01025332436 / 01157845331"))
+        assertEquals("01033000431", ReceiptGenerator.normalizeDialPhone("1033000431"))
+        assertEquals("201033000431", ReceiptGenerator.normalizeWhatsAppPhone("1033000431"))
+        assertEquals("", ReceiptGenerator.normalizeDialPhone("#ERROR!"))
+        assertEquals("", ReceiptGenerator.normalizeWhatsAppPhone("NaN"))
+    }
+
+    @Test
+    fun `parseBookingsFromSheetResponse splits phones handles Arabic status and preserves zero photographerFee`() {
+        val futureJson = """
+            {
+              "bookings": [
+                {
+                  "receiptId": "1016",
+                  "clientName": "هاجر رمضان",
+                  "phone": "01025332436 / 01157845331",
+                  "occasion": "زفاف",
+                  "eventDate": "22/03/2099",
+                  "location": "حديقه الميريلاند مصر الجديده",
+                  "totalAmount": "4000",
+                  "deposit": "1000",
+                  "remaining": "3000",
+                  "photographer": "احمد فاروق",
+                  "printCost": "400",
+                  "netProfit": "2600",
+                  "status": "منتهي",
+                  "offer": "Full day | ألبوم (500)"
+                }
+              ]
+            }
+        """.trimIndent()
+        val res = GoogleSheetsSyncClient.parseBookingsFromSheetResponse(futureJson, userId = "u_1")
+        assertTrue(res.success)
+        assertEquals(1, res.bookings.size)
+        val b = res.bookings.first()
+        assertEquals("01025332436", b.clientPhone)
+        assertEquals("01157845331", b.clientPhone2)
+        assertEquals(BookingStatus.COMPLETED, b.statusEnum())
+        assertEquals(0.0, b.photographerFee, 0.01)
+
+        val outbound = GoogleSheetsSyncClient.buildBookingFieldsMap(b)
+        assertEquals("01025332436 / 01157845331", outbound["phone"])
+    }
+
+    @Test
+    fun `buildWhatsAppConfirmationMessage includes both split phones and photographer name`() {
+        val msg = ReceiptGenerator.buildWhatsAppConfirmationMessage(
+            booking = Booking(
+                receiptNumber = "1016",
+                clientName = "هاجر رمضان",
+                clientPhone = "01025332436 / 01157845331",
+                occasionType = "زفاف",
+                packageName = "Full day",
+                photographerName = "احمد فاروق",
+                location = "حديقه الميريلاند",
+                totalAmount = 4000.0,
+                depositAmount = 1000.0
+            ),
+            profile = StudioProfile(studioName = "استوديو فاروق")
+        )
+        assertTrue(msg.contains("01025332436"))
+        assertTrue(msg.contains("01157845331"))
+        assertTrue(msg.contains("احمد فاروق"))
     }
 }
 

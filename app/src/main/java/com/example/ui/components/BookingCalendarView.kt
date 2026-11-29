@@ -45,7 +45,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +73,9 @@ import com.example.data.StudioProfile
 import com.example.data.WhatsAppTemplates
 import com.example.data.YearCalendarSummary
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.components.PhoneActionPickerDialog
+import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioDarkAmber
@@ -684,6 +690,7 @@ private fun SelectedDayDetailsCard(
     val crimson = semanticCrimsonColor()
     val emerald = semanticEmeraldColor()
     val studioTheme = LocalStudioTheme.current
+    var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
     val formattedDate = remember(dayCell.startOfDayMillis) {
         ReceiptGenerator.formatSessionDate(dayCell.startOfDayMillis)
     }
@@ -910,6 +917,7 @@ private fun SelectedDayDetailsCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     visibleBookings.forEachIndexed { idx, booking ->
+                        val bookingPhones = booking.resolvedPhones()
                         CalendarAgendaBookingCard(
                             booking = booking,
                             currency = currency,
@@ -917,15 +925,42 @@ private fun SelectedDayDetailsCard(
                             onClick = { onBookingClick(booking.id) },
                             onWhatsApp = {
                                 val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile)
-                                ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
+                                dispatchPhoneAction(
+                                    context = context,
+                                    clientName = booking.clientName,
+                                    phones = bookingPhones,
+                                    whatsappMessage = smartMsg.message
+                                ) { phonePickerRequest = it }
                             },
-                            onCall = { ReceiptGenerator.dialClient(context, booking.clientPhone) },
+                            onCall = {
+                                dispatchPhoneAction(
+                                    context = context,
+                                    clientName = booking.clientName,
+                                    phones = bookingPhones
+                                ) { phonePickerRequest = it }
+                            },
                             modifier = Modifier.testTag("calendar_day_booking_${booking.id}")
                         )
                     }
                 }
             }
         }
+    }
+
+    phonePickerRequest?.let { req ->
+        PhoneActionPickerDialog(
+            request = req,
+            onSelectPhone = { chosen ->
+                phonePickerRequest = null
+                val waMsg = req.whatsappMessage
+                if (waMsg != null) {
+                    ReceiptGenerator.openWhatsAppDirect(context, chosen, waMsg)
+                } else {
+                    ReceiptGenerator.dialClient(context, chosen)
+                }
+            },
+            onDismiss = { phonePickerRequest = null }
+        )
     }
 }
 
@@ -1165,7 +1200,7 @@ private fun CalendarAgendaBookingCard(
                         onClick = onWhatsApp,
                         tag = "calendar_whatsapp_${booking.id}"
                     )
-                    if (booking.clientPhone.isNotBlank()) {
+                    if (booking.resolvedPhones().isNotEmpty()) {
                         QuickActionPill(
                             icon = Icons.Filled.Call,
                             label = "اتصال",

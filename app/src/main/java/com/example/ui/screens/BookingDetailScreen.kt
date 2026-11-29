@@ -87,8 +87,11 @@ import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.components.DeliveryWorkflowCard
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.PaymentHistoryCard
+import com.example.ui.components.PhoneActionPickerDialog
+import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.WhatsAppTemplatesSheet
 import com.example.ui.components.addBookingToPhoneCalendar
+import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.followUpStageColors
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
@@ -147,6 +150,10 @@ fun BookingDetailScreen(
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showAddTaskDialog by rememberSaveable { mutableStateOf(false) }
     var showWhatsAppTemplates by rememberSaveable { mutableStateOf(false) }
+    var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
+    val resolvedPhones = remember(booking.clientPhone, booking.clientPhone2) {
+        booking.resolvedPhones()
+    }
 
     Column(
         modifier = modifier
@@ -177,9 +184,15 @@ fun BookingDetailScreen(
                 )
             }
             Row {
-                if (booking.clientPhone.isNotBlank()) {
+                if (resolvedPhones.isNotEmpty()) {
                     IconButton(
-                        onClick = { ReceiptGenerator.dialClient(context, booking.clientPhone) },
+                        onClick = {
+                            dispatchPhoneAction(
+                                context = context,
+                                clientName = booking.clientName,
+                                phones = resolvedPhones
+                            ) { phonePickerRequest = it }
+                        },
                         modifier = Modifier.testTag("detail_call_button")
                     ) {
                         Icon(Icons.Filled.Call, contentDescription = "اتصال بالعميل", tint = emerald)
@@ -389,7 +402,12 @@ fun BookingDetailScreen(
                 onSendGalleryWhatsApp = { link ->
                     val studio = profile.studioName.ifBlank { "استوديو فاروق" }
                     val msg = "أهلاً أ/ ${booking.clientName} 🎉📸\nصورك من $studio أصبحت جاهزة للتحميل بأعلى جودة:\n$link\nنتمنى أن تنال إعجابك 🤍"
-                    ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, msg)
+                    dispatchPhoneAction(
+                        context = context,
+                        clientName = booking.clientName,
+                        phones = resolvedPhones,
+                        whatsappMessage = msg
+                    ) { phonePickerRequest = it }
                 }
             )
         }
@@ -768,7 +786,12 @@ fun BookingDetailScreen(
             onDismiss = { showWhatsAppTemplates = false },
             onSelectTemplate = { tpl ->
                 showWhatsAppTemplates = false
-                ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, tpl.message)
+                dispatchPhoneAction(
+                    context = context,
+                    clientName = booking.clientName,
+                    phones = resolvedPhones,
+                    whatsappMessage = tpl.message
+                ) { phonePickerRequest = it }
             }
         )
     }
@@ -987,6 +1010,22 @@ fun BookingDetailScreen(
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }
             }
+        )
+    }
+
+    phonePickerRequest?.let { req ->
+        PhoneActionPickerDialog(
+            request = req,
+            onSelectPhone = { chosen ->
+                phonePickerRequest = null
+                val waMsg = req.whatsappMessage
+                if (waMsg != null) {
+                    ReceiptGenerator.openWhatsAppDirect(context, chosen, waMsg)
+                } else {
+                    ReceiptGenerator.dialClient(context, chosen)
+                }
+            },
+            onDismiss = { phonePickerRequest = null }
         )
     }
 }

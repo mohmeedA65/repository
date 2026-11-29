@@ -365,7 +365,8 @@ data class ClientProfileSummary(
 
 object ClientCrmAggregator {
     fun normalizePhoneKey(phone: String): String {
-        val digits = StudioDigits.normalizeToLatin(phone).filter { it.isDigit() }
+        val primary = StudioPhoneUtils.extractPhones(phone).firstOrNull().orEmpty()
+        val digits = primary.filter { it.isDigit() }
         return if (digits.length >= 8) digits.takeLast(10) else digits
     }
 
@@ -386,8 +387,10 @@ object ClientCrmAggregator {
             val sorted = list.sortedByDescending { it.sessionDateMillis }
             val active = sorted.filter { it.statusEnum() != BookingStatus.CANCELLED }
             val latest = sorted.first()
-            val primaryPhone = sorted.firstOrNull { it.clientPhone.isNotBlank() }?.clientPhone.orEmpty()
-            val secondaryPhone = sorted.firstOrNull { it.clientPhone2.isNotBlank() }?.clientPhone2.orEmpty()
+            val allPhones = sorted.flatMap { it.resolvedPhones() }
+                .distinctBy { StudioPhoneUtils.comparisonKey(it) }
+            val primaryPhone = allPhones.getOrElse(0) { "" }
+            val secondaryPhone = allPhones.getOrElse(1) { "" }
             val totalAmt = active.sumOf { it.totalAmount }
             val totalPaid = active.sumOf { it.depositAmount }
             val totalRem = active.sumOf { it.remainingAmount() }

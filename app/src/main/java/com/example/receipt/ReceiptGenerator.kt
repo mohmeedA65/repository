@@ -31,6 +31,7 @@ import com.example.data.BookingStatus
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.ReceiptTheme
 import com.example.data.StudioDigits
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -237,16 +238,26 @@ object ReceiptGenerator {
             booking.depositAmount > 0.0 -> "تم تأكيد الحجز بدفع العربون ✓"
             else -> "بانتظار تأكيد العربون"
         }
+        val (phone1, phone2) = StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
         return buildString {
             appendLine("📸 *${profile.studioName.ifBlank { "استوديو فاروق" }}*")
             appendLine("إيصال حجز رسمي")
             appendLine("━━━━━━━━━━━━━━━━")
             appendLine("🔖 رقم الإيصال: #${booking.receiptNumber}")
             appendLine("👤 اسم العميل: ${booking.clientName}")
+            if (phone1.isNotBlank()) {
+                appendLine("📞 رقم الهاتف 1: $phone1")
+            }
+            if (phone2.isNotBlank()) {
+                appendLine("📞 رقم الهاتف 2: $phone2")
+            }
             if (booking.occasionType.isNotBlank()) {
                 appendLine("🎉 نوع المناسبة: ${booking.occasionType}")
             }
             appendLine("✨ تفاصيل العرض: ${booking.packageName}")
+            if (booking.photographerName.isNotBlank()) {
+                appendLine("📷 المصور: ${booking.photographerName.trim()}")
+            }
             if (extras.isNotEmpty()) {
                 appendLine("➕ الإضافات: ${extras.joinToString(" · ") { "${it.label} (${formatNumberLatin(it.price)})" }}")
             }
@@ -280,26 +291,14 @@ object ReceiptGenerator {
 
     fun openWhatsApp(context: Context, booking: Booking, profile: StudioProfile) {
         val message = buildWhatsAppConfirmationMessage(booking, profile)
-        openWhatsAppDirect(context, booking.clientPhone, message)
+        openWhatsAppDirect(context, booking.primaryPhone(), message)
     }
 
-    fun normalizeWhatsAppPhone(phone: String): String {
-        val digits = StudioDigits.normalizeToLatin(phone).filter { it.isDigit() }
-        return when {
-            digits.startsWith("00") -> digits.drop(2)
-            digits.startsWith("01") && digits.length == 11 -> "2$digits" // Egypt format helper
-            else -> digits
-        }
-    }
+    fun normalizeWhatsAppPhone(phone: String): String =
+        StudioPhoneUtils.toWhatsAppDigits(phone)
 
-    fun normalizeDialPhone(phone: String): String {
-        val normalized = StudioDigits.normalizeToLatin(phone).trim()
-        if (normalized.isBlank()) return ""
-        val hasLeadingPlus = normalized.startsWith("+")
-        val digits = normalized.filter { it.isDigit() }
-        if (digits.isBlank()) return ""
-        return if (hasLeadingPlus) "+$digits" else digits
-    }
+    fun normalizeDialPhone(phone: String): String =
+        StudioPhoneUtils.toDialPhone(phone)
 
     private fun applySafeActivityFlags(context: Context, intent: Intent): Intent {
         if (context !is android.app.Activity) {
@@ -549,10 +548,54 @@ object ReceiptGenerator {
         val innerLeft = margin + 44f
         val innerRight = width - margin - 44f
         val contentWidth = innerRight - innerLeft
+        val fieldLabelW = 152f
+        val fullValueW = (contentWidth - fieldLabelW - 14f).coerceAtLeast(120f)
+
+        val fieldLabelPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 24f
+            typeface = tajawalBold
+        }
+        val fieldValuePaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 24f
+            typeface = tajawalBold
+        }
+        val fieldMonoPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 24f
+            typeface = monoBold
+            textAlign = Paint.Align.RIGHT
+        }
+        val fieldCurrPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 22f
+            typeface = tajawalBold
+        }
 
         val qrMatrix = generateQrMatrix(profile.qrUrl)
         val hasQr = qrMatrix != null
         val qrSize = 128f
+
+        fun measureRtlFieldLayout(text: String, maxLines: Int): StaticLayout? {
+            val clean = text.trim()
+            if (clean.isEmpty()) return null
+            return StaticLayout.Builder
+                .obtain(clean, 0, clean.length, fieldValuePaint, fullValueW.toInt())
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(TextDirectionHeuristics.RTL)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setLineSpacing(4f, 1.0f)
+                .setMaxLines(maxLines)
+                .build()
+        }
+
+        fun fullRowAdvance(layout: StaticLayout?): Float =
+            maxOf(34f, layout?.height?.toFloat() ?: 34f) + 34f
+
+        val preClientNameLayout = measureRtlFieldLayout(booking.clientName, maxLines = 2)
+        val preOfferLayout = measureRtlFieldLayout(booking.packageName, maxLines = 4)
+        val preLocationLayout = measureRtlFieldLayout(booking.location, maxLines = 3)
 
         val stripLines = if (hasExtrasOrNotes) {
             buildString {
@@ -580,7 +623,7 @@ object ReceiptGenerator {
                 .setTextDirection(TextDirectionHeuristics.RTL)
                 .setEllipsize(TextUtils.TruncateAt.END)
                 .setLineSpacing(6f, 1.0f)
-                .setMaxLines(4)
+                .setMaxLines(6)
                 .build()
         } else {
             null
@@ -616,12 +659,16 @@ object ReceiptGenerator {
         }.toFloat()
 
         val headerHeightEst = if (hasQr) qrSize else 112f
-        val baseBeforeNotesY = (margin + 40f) + headerHeightEst + 28f + 32f + 108f + 74f + 54f + (82f * 5 + 32f) + 74f +
-            (if (preStripLayout != null) preStripLayout.height + 32f + 28f else 16f) + 32f
+        val baseBeforeNotesY = (margin + 40f) + headerHeightEst + 28f + 32f + 108f + (74f + 44f) +
+            fullRowAdvance(preClientNameLayout) +
+            (82f * 5f + 24f) +
+            fullRowAdvance(preOfferLayout) +
+            fullRowAdvance(preLocationLayout) +
+            (if (preStripLayout != null) preStripLayout.height + 32f + 24f else 16f) + 28f
         val addressReserve = if (studioAddress.isNotBlank()) 52f else 0f
         val measuredLogicalHeight = (baseBeforeNotesY + 26f + preHeaderLayout.height + 18f + totalBulletsH + 24f + 36f + addressReserve + margin).toInt()
         val baseLogicalHeight = (baseOutputHeight / hdScale).toInt()
-        val height = maxOf(baseLogicalHeight, measuredLogicalHeight).coerceIn(1580, 3800)
+        val height = maxOf(baseLogicalHeight, measuredLogicalHeight).coerceIn(1580, 4200)
         val outputHeight = (height * hdScale).toInt()
 
         val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888).apply {
@@ -911,37 +958,14 @@ object ReceiptGenerator {
         }
         drawRtlText("إيصال حجز", pillRect.left, pillRect.top + 14f, pillW, pillTextPaint, Layout.Alignment.ALIGN_CENTER, 1)
 
-        cursorY += pillH + 54f
+        cursorY += pillH + 44f
 
-        // ==================== ZONE 4: 2-COLUMN DOTTED-UNDERLINE FIELDS GRID ====================
+        // ==================== ZONE 4: CLIENT NAME + 2-COLUMN DETAILS + FULL-WIDTH OFFER & LOCATION ====================
         val colGap = 48f
         val colWidth = (contentWidth - colGap) / 2f
         val rightColLeft = innerRight - colWidth // RTL Column 1 (Right)
         val leftColLeft = innerLeft              // RTL Column 2 (Left)
-        val fieldLabelW = 152f
         val rowStepY = 82f
-
-        val fieldLabelPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-            color = p.text
-            textSize = 24f
-            typeface = tajawalBold
-        }
-        val fieldValuePaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-            color = p.text
-            textSize = 24f
-            typeface = tajawalBold
-        }
-        val fieldMonoPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-            color = p.text
-            textSize = 24f
-            typeface = monoBold
-            textAlign = Paint.Align.RIGHT
-        }
-        val fieldCurrPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-            color = p.text
-            textSize = 22f
-            typeface = tajawalBold
-        }
 
         fun drawDottedField(
             colLeft: Float,
@@ -957,12 +981,19 @@ object ReceiptGenerator {
 
             drawRtlText(label, labelLeft, rowTop + 6f, fieldLabelW, fieldLabelPaint, Layout.Alignment.ALIGN_NORMAL, 1)
             canvas.save()
-            canvas.clipRect(valLeft, rowTop - 8f, valLeft + valWidth, rowTop + 54f)
+            canvas.clipRect(valLeft, rowTop - 8f, valLeft + valWidth, rowTop + 56f)
             if (isNumeric) {
-                val fittedMono = autoFitTextSize(value, fieldMonoPaint, valWidth - 4f, minTextSize = 15f)
+                val fittedMono = autoFitTextSize(value, fieldMonoPaint, valWidth - 4f, minTextSize = 14f)
                 canvas.drawText(value, valLeft + valWidth, rowTop + 34f, fittedMono)
             } else {
-                drawRtlText(value, valLeft, rowTop + 6f, valWidth, fieldValuePaint, Layout.Alignment.ALIGN_NORMAL, 1)
+                val cleanVal = value.trim()
+                val fittedRtl = if (cleanVal.isNotEmpty()) {
+                    autoFitTextSize(cleanVal, fieldValuePaint, valWidth - 4f, minTextSize = 17f)
+                } else {
+                    fieldValuePaint
+                }
+                val topOffset = if (fittedRtl.textSize < 20f) rowTop + 10f else rowTop + 6f
+                drawRtlText(cleanVal, valLeft, topOffset, valWidth, fittedRtl, Layout.Alignment.ALIGN_NORMAL, 2)
             }
             canvas.restore()
             canvas.drawLine(valLeft, rowTop + 48f, valLeft + valWidth, rowTop + 48f, dottedPaint)
@@ -993,16 +1024,51 @@ object ReceiptGenerator {
             canvas.drawLine(valLeft, rowTop + 48f, valLeft + valWidth, rowTop + 48f, dottedPaint)
         }
 
+        fun drawFullWidthMultiLineField(
+            label: String,
+            valueLayout: StaticLayout?,
+            rowTop: Float
+        ): Float {
+            val labelLeft = innerRight - fieldLabelW
+            val valRight = innerRight - fieldLabelW - 14f
+            drawRtlText(label, labelLeft, rowTop + 6f, fieldLabelW, fieldLabelPaint, Layout.Alignment.ALIGN_NORMAL, 1)
+            if (valueLayout != null) {
+                canvas.save()
+                canvas.translate(innerLeft, rowTop + 6f)
+                valueLayout.draw(canvas)
+                canvas.restore()
+            }
+            val contentH = maxOf(34f, valueLayout?.height?.toFloat() ?: 34f)
+            canvas.drawLine(innerLeft, rowTop + contentH + 14f, valRight, rowTop + contentH + 14f, dottedPaint)
+            return rowTop + contentH + 34f
+        }
+
+        val (clientPhone1, clientPhone2) = StudioPhoneUtils.splitBookingPhones(
+            booking.clientPhone,
+            booking.clientPhone2
+        )
+        val receiptStatusLabel = when {
+            booking.statusEnum() == BookingStatus.CANCELLED -> "ملغي"
+            fin.remaining <= 0.0 && fin.finalTotal > 0.0 -> "مدفوع بالكامل ✓"
+            fin.depositAmount > 0.0 -> "مؤكد (عربون)"
+            else -> "بانتظار العربون"
+        }
+
+        // Full-width Client Name (multi-line safe for long couple names)
+        cursorY = drawFullWidthMultiLineField("اسم العميل", preClientNameLayout, cursorY)
+
         val gridStartY = cursorY
         val eventCombined = formatEventDateTime(booking)
 
         // Right Column (RTL)
-        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 0, "اسم العميل", booking.clientName)
-        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 1, "رقم الهاتف 1", booking.clientPhone, isNumeric = true)
-        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 2, "رقم الهاتف 2", booking.clientPhone2, isNumeric = true)
-        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 3, "تفاصيل العرض", booking.packageName)
+        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 0, "رقم الهاتف 1", clientPhone1, isNumeric = true)
+        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 1, "رقم الهاتف 2", clientPhone2, isNumeric = true)
+        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 2, "المصور", booking.photographerName.trim())
+        drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 3, "طريقة الدفع", booking.paymentMethodEnum().arabicLabel)
         if (booking.deliveryDate.isNotBlank()) {
             drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 4, "تاريخ التسليم", booking.deliveryDate, isNumeric = true)
+        } else {
+            drawDottedField(rightColLeft, colWidth, gridStartY + rowStepY * 4, "حالة الحجز", receiptStatusLabel)
         }
 
         // Left Column (RTL)
@@ -1044,11 +1110,11 @@ object ReceiptGenerator {
             rightPadding = 14f
         )
 
-        cursorY = gridStartY + rowStepY * 5 + 32f
+        cursorY = gridStartY + rowStepY * 5 + 24f
 
-        // ==================== ZONE 5: FULL-WIDTH SHOOTING LOCATION ROW ====================
-        drawDottedField(innerLeft, contentWidth, cursorY, "مكان التصوير", booking.location)
-        cursorY += 74f
+        // ==================== ZONE 5: FULL-WIDTH OFFER & SHOOTING LOCATION ROWS ====================
+        cursorY = drawFullWidthMultiLineField("تفاصيل العرض", preOfferLayout, cursorY)
+        cursorY = drawFullWidthMultiLineField("مكان التصوير", preLocationLayout, cursorY)
 
         // Optional Extras & Client Notes Box
         if (preStripLayout != null) {
@@ -1066,14 +1132,14 @@ object ReceiptGenerator {
             canvas.translate(innerLeft + 20f, cursorY + 16f)
             preStripLayout.draw(canvas)
             canvas.restore()
-            cursorY += stripH + 28f
+            cursorY += stripH + 24f
         } else {
             cursorY += 16f
         }
 
         // Hairline Section Divider
         canvas.drawLine(innerLeft, cursorY, innerRight, cursorY, hairlinePaint)
-        cursorY += 32f
+        cursorY += 28f
 
         // ==================== ZONE 6: BORDERED IMPORTANT NOTES FOOTER BOX ====================
         val notesBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.notesBg }

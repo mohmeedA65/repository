@@ -90,12 +90,16 @@ import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
 import com.example.data.StudioDigits
 import com.example.data.StudioIntelligenceEngine
+import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.FollowUpFilter
+import com.example.ui.components.PhoneActionPickerDialog
+import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.QuickActionPill
+import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.followUpPriorityColors
 import com.example.ui.components.followUpStageColors
 import com.example.ui.components.semanticAmberColor
@@ -138,6 +142,8 @@ fun FollowUpQueueScreen(
     var activeSubTab by rememberSaveable { mutableStateOf(FollowUpSubTab.AUTO_PRIORITY) }
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var showTaskSheet by rememberSaveable { mutableStateOf(false) }
+    var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
+    val bookingsById = remember(bookings) { bookings.associateBy { it.id } }
 
     LaunchedEffect(requestedSubTab) {
         if (requestedSubTab != null) {
@@ -292,6 +298,7 @@ fun FollowUpQueueScreen(
                         } else {
                             items(smartPriorityItems, key = { "prio_${it.booking.id}" }) { smartItem ->
                                 val booking = smartItem.booking
+                                val bookingPhones = booking.resolvedPhones()
                                 val isSoon = booking.statusEnum().isEditable &&
                                     booking.sessionDateMillis in todayStartMillis..(nowMillis + sevenDaysMs)
                                 PriorityBookingFollowUpCard(
@@ -303,9 +310,20 @@ fun FollowUpQueueScreen(
                                     smartActionLabel = smartItem.suggestedActionLabel,
                                     onWhatsApp = {
                                         val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
-                                        ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
+                                        dispatchPhoneAction(
+                                            context = context,
+                                            clientName = booking.clientName,
+                                            phones = bookingPhones,
+                                            whatsappMessage = smartMsg.message
+                                        ) { phonePickerRequest = it }
                                     },
-                                    onCall = { ReceiptGenerator.dialClient(context, booking.clientPhone) },
+                                    onCall = {
+                                        dispatchPhoneAction(
+                                            context = context,
+                                            clientName = booking.clientName,
+                                            phones = bookingPhones
+                                        ) { phonePickerRequest = it }
+                                    },
                                     onOpenReceipt = { onOpenBookingById(booking.id) }
                                 )
                             }
@@ -382,14 +400,30 @@ fun FollowUpQueueScreen(
                             }
                         } else {
                             items(filteredTasks, key = { it.id }) { task ->
+                                val linkedPhones = bookingsById[task.bookingId]?.resolvedPhones().orEmpty()
+                                val taskPhones = linkedPhones.ifEmpty {
+                                    StudioPhoneUtils.extractPhones(task.clientPhone)
+                                }
                                 FollowUpTaskCard(
                                     task = task,
                                     nowMillis = nowMillis,
+                                    hasPhone = taskPhones.isNotEmpty(),
                                     onToggleDone = { checked -> onToggleDone(task, checked) },
-                                    onCall = { ReceiptGenerator.dialClient(context, task.clientPhone) },
+                                    onCall = {
+                                        dispatchPhoneAction(
+                                            context = context,
+                                            clientName = task.clientName,
+                                            phones = taskPhones
+                                        ) { phonePickerRequest = it }
+                                    },
                                     onWhatsApp = {
                                         val msg = buildFollowUpWhatsAppMessage(task, profile.studioName)
-                                        ReceiptGenerator.openWhatsAppDirect(context, task.clientPhone, msg)
+                                        dispatchPhoneAction(
+                                            context = context,
+                                            clientName = task.clientName,
+                                            phones = taskPhones,
+                                            whatsappMessage = msg
+                                        ) { phonePickerRequest = it }
                                     },
                                     onEdit = {
                                         editingTaskId = task.id
@@ -422,6 +456,22 @@ fun FollowUpQueueScreen(
                 activeSubTab = FollowUpSubTab.MY_TASKS
                 onSaveTask(task)
             }
+        )
+    }
+
+    phonePickerRequest?.let { req ->
+        PhoneActionPickerDialog(
+            request = req,
+            onSelectPhone = { chosen ->
+                phonePickerRequest = null
+                val waMsg = req.whatsappMessage
+                if (waMsg != null) {
+                    ReceiptGenerator.openWhatsAppDirect(context, chosen, waMsg)
+                } else {
+                    ReceiptGenerator.dialClient(context, chosen)
+                }
+            },
+            onDismiss = { phonePickerRequest = null }
         )
     }
 }
@@ -565,7 +615,7 @@ private fun PriorityBookingFollowUpCard(
                     onClick = onWhatsApp,
                     tag = "prio_whatsapp_${booking.id}"
                 )
-                if (booking.clientPhone.isNotBlank()) {
+                if (booking.resolvedPhones().isNotEmpty()) {
                     QuickActionPill(
                         icon = Icons.Filled.Call,
                         label = "اتصال",
@@ -595,6 +645,7 @@ private fun PriorityBookingFollowUpCard(
 private fun FollowUpTaskCard(
     task: FollowUpTask,
     nowMillis: Long,
+    hasPhone: Boolean,
     onToggleDone: (Boolean) -> Unit,
     onCall: () -> Unit,
     onWhatsApp: () -> Unit,
@@ -739,7 +790,7 @@ private fun FollowUpTaskCard(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (task.clientPhone.isNotBlank()) {
+                    if (hasPhone) {
                         QuickActionPill(
                             icon = Icons.Filled.Call,
                             label = "اتصال",
