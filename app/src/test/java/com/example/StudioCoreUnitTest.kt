@@ -1864,6 +1864,25 @@ class StudioCoreUnitTest {
         assertNotNull(directUrlDecoded)
         assertEquals("https://script.google.com/macros/s/AKfycbDirect/exec", directUrlDecoded!!.googleSheetsUrl)
     }
+
+    @Test
+    fun `resolveWhatsAppApps detects both WhatsApp and WhatsApp Business in deterministic order`() {
+        val both = ReceiptGenerator.resolveWhatsAppApps(
+            setOf(ReceiptGenerator.WHATSAPP_BUSINESS_PACKAGE, ReceiptGenerator.WHATSAPP_PACKAGE)
+        )
+        assertEquals(2, both.size)
+        assertEquals(ReceiptGenerator.WHATSAPP_PACKAGE, both[0].packageName)
+        assertEquals(ReceiptGenerator.WHATSAPP_BUSINESS_PACKAGE, both[1].packageName)
+
+        val businessOnly = ReceiptGenerator.resolveWhatsAppApps(
+            setOf(ReceiptGenerator.WHATSAPP_BUSINESS_PACKAGE)
+        )
+        assertEquals(1, businessOnly.size)
+        assertEquals(ReceiptGenerator.WHATSAPP_BUSINESS_PACKAGE, businessOnly[0].packageName)
+
+        val none = ReceiptGenerator.resolveWhatsAppApps(setOf("com.example.other"))
+        assertTrue(none.isEmpty())
+    }
 }
 
 

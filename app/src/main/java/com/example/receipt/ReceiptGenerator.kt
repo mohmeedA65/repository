@@ -72,11 +72,18 @@ data class ReceiptPalette(
     val qrFg: Int
 )
 
+data class InstalledWhatsAppApp(
+    val packageName: String,
+    val displayName: String
+)
+
 object ReceiptGenerator {
 
     const val RECEIPT_LOGICAL_WIDTH = 1080f
     const val RECEIPT_EXPORT_WIDTH_PX = 1800 // True 3x density on 600dp receipt paper (>= 1600px HD)
     const val RECEIPT_EXPORT_DENSITY_DPI = DisplayMetrics.DENSITY_XXHIGH // 480 dpi = 3.0x
+    const val WHATSAPP_PACKAGE = "com.whatsapp"
+    const val WHATSAPP_BUSINESS_PACKAGE = "com.whatsapp.w4b"
     private const val CRISP_TEXT_FLAGS =
         Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
 
@@ -534,6 +541,27 @@ object ReceiptGenerator {
         }.getOrDefault(false)
     }
 
+    fun resolveWhatsAppApps(installedPackages: Set<String>): List<InstalledWhatsAppApp> = buildList {
+        if (WHATSAPP_PACKAGE in installedPackages) {
+            add(InstalledWhatsAppApp(WHATSAPP_PACKAGE, "واتساب (WhatsApp)"))
+        }
+        if (WHATSAPP_BUSINESS_PACKAGE in installedPackages) {
+            add(InstalledWhatsAppApp(WHATSAPP_BUSINESS_PACKAGE, "واتساب للأعمال (WhatsApp Business)"))
+        }
+    }
+
+    fun getInstalledWhatsAppApps(context: Context): List<InstalledWhatsAppApp> {
+        val pm = context.packageManager
+        val detected = buildSet {
+            for (pkg in listOf(WHATSAPP_PACKAGE, WHATSAPP_BUSINESS_PACKAGE)) {
+                if (runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess) {
+                    add(pkg)
+                }
+            }
+        }
+        return resolveWhatsAppApps(detected)
+    }
+
     /**
      * 1-tap Share Receipt lossless HD PNG image directly to WhatsApp (or WhatsApp Business)
      * with no accompanying text, falling back to the system image-only chooser if WhatsApp is not installed.
@@ -541,20 +569,18 @@ object ReceiptGenerator {
     suspend fun shareReceiptToWhatsAppAsync(
         context: Context,
         booking: Booking,
-        profile: StudioProfile
+        profile: StudioProfile,
+        targetPackage: String? = null
     ): Boolean {
         return runCatching {
             val uri = exportReceiptPngToCacheAsync(context, booking, profile)
-            val pm = context.packageManager
-            val waPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
-            val installedWa = waPackages.firstOrNull { pkg ->
-                runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
-            }
+            val resolvedPackage = targetPackage?.takeIf { it.isNotBlank() }
+                ?: getInstalledWhatsAppApps(context).firstOrNull()?.packageName
             withContext(Dispatchers.Main) {
-                if (installedWa != null) {
+                if (resolvedPackage != null) {
                     val waIntent = applySafeActivityFlags(
                         context,
-                        buildImageOnlyReceiptShareIntent(uri, targetPackage = installedWa)
+                        buildImageOnlyReceiptShareIntent(uri, targetPackage = resolvedPackage)
                     )
                     context.startActivity(waIntent)
                 } else {

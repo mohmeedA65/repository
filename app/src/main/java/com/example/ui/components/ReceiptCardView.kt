@@ -1,24 +1,36 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -27,34 +39,55 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.Booking
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.ReceiptTheme
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
+import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class ComposeReceiptColors(
     val bg: Color,
@@ -121,7 +154,8 @@ fun EditorialReceiptCard(
     onSaveToGallery: (() -> Unit)? = null,
     isExporting: Boolean = false,
     showShareActions: Boolean = true,
-    overrideTheme: ReceiptTheme? = null
+    overrideTheme: ReceiptTheme? = null,
+    enableFullScreenPreview: Boolean = true
 ) {
     val activeTheme = overrideTheme ?: profile.receiptThemeEnum()
     val s = remember(activeTheme) { receiptColorsFor(activeTheme) }
@@ -153,6 +187,8 @@ fun EditorialReceiptCard(
         StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
     }
 
+    var showFullScreenPreview by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -161,6 +197,13 @@ fun EditorialReceiptCard(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (enableFullScreenPreview) {
+                        Modifier.clickable { showFullScreenPreview = true }
+                    } else {
+                        Modifier
+                    }
+                )
                 .testTag("editorial_receipt_card"),
             shape = RoundedCornerShape(2.dp),
             colors = CardDefaults.cardColors(containerColor = s.bg),
@@ -493,6 +536,32 @@ fun EditorialReceiptCard(
             }
         }
 
+        if (enableFullScreenPreview) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showFullScreenPreview = true }
+                    .padding(vertical = 4.dp)
+                    .testTag("open_fullscreen_receipt_hint"),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ZoomIn,
+                    contentDescription = "عرض بملء الشاشة",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "اضغط على الإيصال للعرض بملء الشاشة والتكبير HD",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         // 1-Tap Share & Save Actions below the paper receipt
         if (showShareActions) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -575,6 +644,363 @@ fun EditorialReceiptCard(
             }
         }
     }
+
+    if (showFullScreenPreview) {
+        val effectiveProfile = remember(profile, overrideTheme) {
+            if (overrideTheme != null) profile.copy(receiptTheme = overrideTheme.name) else profile
+        }
+        FullScreenReceiptViewerDialog(
+            booking = booking,
+            profile = effectiveProfile,
+            showShareActions = showShareActions,
+            isExporting = isExporting,
+            onShareImage = {
+                showFullScreenPreview = false
+                onShareImage()
+            },
+            onShareWhatsApp = {
+                showFullScreenPreview = false
+                onShareWhatsApp()
+            },
+            onSaveToGallery = onSaveToGallery?.let { saveAction ->
+                {
+                    showFullScreenPreview = false
+                    saveAction()
+                }
+            },
+            onDismiss = { showFullScreenPreview = false }
+        )
+    }
+}
+
+@Composable
+fun FullScreenReceiptViewerDialog(
+    booking: Booking,
+    profile: StudioProfile,
+    showShareActions: Boolean,
+    isExporting: Boolean,
+    onShareImage: () -> Unit,
+    onShareWhatsApp: () -> Unit,
+    onSaveToGallery: (() -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var renderFailed by remember { mutableStateOf(false) }
+
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(candidate: Offset, zoomScale: Float, size: IntSize): Offset {
+        if (zoomScale <= 1.01f || size.width == 0 || size.height == 0) return Offset.Zero
+        val maxX = size.width * (zoomScale - 1f) / 2f
+        val maxY = size.height * (zoomScale - 1f) / 2f
+        return Offset(
+            x = candidate.x.coerceIn(-maxX, maxX),
+            y = candidate.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    LaunchedEffect(booking, profile) {
+        renderFailed = false
+        val newBitmap = runCatching {
+            withContext(Dispatchers.Default) {
+                ReceiptGenerator.renderReceiptBitmap(context, booking, profile)
+            }
+        }.getOrNull()
+        val previous = renderedBitmap
+        renderedBitmap = newBitmap
+        renderFailed = newBitmap == null
+        if (previous != null && previous != newBitmap && !previous.isRecycled) {
+            previous.recycle()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val bmp = renderedBitmap
+            renderedBitmap = null
+            if (bmp != null && !bmp.isRecycled) {
+                bmp.recycle()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF0A0A0D)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top Bar with Close & Precision Zoom Controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xE6111116))
+                        .statusBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("fullscreen_receipt_close")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "إغلاق المعاينة",
+                                tint = Color.White
+                            )
+                        }
+                        Text(
+                            text = "معاينة الإيصال HD",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val nextScale = (scale - 0.5f).coerceIn(1f, 4.5f)
+                                scale = nextScale
+                                offset = clampOffset(offset, nextScale, viewportSize)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ZoomOut,
+                                contentDescription = "تصغير",
+                                tint = Color.White
+                            )
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                }
+                        ) {
+                            Text(
+                                text = "${(scale * 100).toInt()}%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val nextScale = (scale + 0.5f).coerceIn(1f, 4.5f)
+                                scale = nextScale
+                                offset = clampOffset(offset, nextScale, viewportSize)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ZoomIn,
+                                contentDescription = "تكبير",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Pinch-to-Zoom + Double-Tap HD Receipt Canvas
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(0.dp))
+                        .onSizeChanged { viewportSize = it }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.25f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                        offset = Offset.Zero
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 4.5f)
+                                scale = nextScale
+                                offset = if (nextScale <= 1.01f) {
+                                    Offset.Zero
+                                } else {
+                                    clampOffset(offset + pan, nextScale, viewportSize)
+                                }
+                            }
+                        }
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val safeBitmap = renderedBitmap?.takeIf { !it.isRecycled }
+                    when {
+                        safeBitmap != null -> {
+                            val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "إيصال الحجز HD",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        translationX = offset.x
+                                        translationY = offset.y
+                                    }
+                            )
+                        }
+                        renderFailed -> {
+                            Text(
+                                text = "تعذر تجهيز معاينة الإيصال HD",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
+                        }
+                        else -> {
+                            CircularProgressIndicator(color = Color.White)
+                        }
+                    }
+                }
+
+                // Quick Bottom Share & Save Bar
+                if (showShareActions) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xE6111116))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val waEmerald = semanticEmeraldColor()
+                        OutlinedButton(
+                            onClick = onShareWhatsApp,
+                            enabled = !isExporting,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, waEmerald),
+                            modifier = Modifier.weight(1f).height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = waEmerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("واتساب", color = waEmerald, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onShareImage,
+                            enabled = !isExporting,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("مشاركة", maxLines = 1)
+                        }
+                        if (onSaveToGallery != null) {
+                            FilledTonalButton(
+                                onClick = onSaveToGallery,
+                                enabled = !isExporting,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("حفظ", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WhatsAppVariantPickerDialog(
+    apps: List<InstalledWhatsAppApp>,
+    onSelectApp: (InstalledWhatsAppApp) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val waEmerald = semanticEmeraldColor()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("اختر نسخة واتساب") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "تم العثور على نسختين من واتساب على الهاتف؛ اختر النسخة لإرسال صورة الإيصال HD:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                apps.forEach { app ->
+                    OutlinedButton(
+                        onClick = { onSelectApp(app) },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, waEmerald),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("wa_variant_${app.packageName}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = waEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = app.displayName,
+                            color = waEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }
 
 @Composable

@@ -47,6 +47,17 @@ class ExampleRobolectricTest {
     assertFalse(waIntent.hasExtra(Intent.EXTRA_TEXT))
     assertTrue(waIntent.hasExtra(Intent.EXTRA_STREAM))
     assertEquals(sampleUri, waIntent.clipData?.getItemAt(0)?.uri)
+
+    val waBizIntent = ReceiptGenerator.buildImageOnlyReceiptShareIntent(
+      sampleUri,
+      ReceiptGenerator.WHATSAPP_BUSINESS_PACKAGE
+    )
+    assertEquals(Intent.ACTION_SEND, waBizIntent.action)
+    assertEquals("image/png", waBizIntent.type)
+    assertEquals("com.whatsapp.w4b", waBizIntent.`package`)
+    assertFalse(waBizIntent.hasExtra(Intent.EXTRA_TEXT))
+    assertTrue(waBizIntent.hasExtra(Intent.EXTRA_STREAM))
+    assertEquals(sampleUri, waBizIntent.clipData?.getItemAt(0)?.uri)
   }
 
   @Test

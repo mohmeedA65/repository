@@ -83,6 +83,7 @@ import com.example.data.PaymentMethod
 import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioProfile
+import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.components.DeliveryWorkflowCard
@@ -91,6 +92,7 @@ import com.example.ui.components.PaymentHistoryCard
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.WhatsAppTemplatesSheet
+import com.example.ui.components.WhatsAppVariantPickerDialog
 import com.example.ui.components.addBookingToPhoneCalendar
 import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.followUpStageColors
@@ -152,8 +154,25 @@ fun BookingDetailScreen(
     var showAddTaskDialog by rememberSaveable { mutableStateOf(false) }
     var showWhatsAppTemplates by rememberSaveable { mutableStateOf(false) }
     var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
+    var pendingWhatsAppVariants by remember { mutableStateOf<List<InstalledWhatsAppApp>?>(null) }
     val resolvedPhones = remember(booking.clientPhone, booking.clientPhone2) {
         booking.resolvedPhones()
+    }
+
+    val launchWhatsAppShare: (String?) -> Unit = { targetPkg ->
+        if (!isExportingReceipt) {
+            isExportingReceipt = true
+            scope.launch {
+                val ok = ReceiptGenerator.shareReceiptToWhatsAppAsync(
+                    context = context,
+                    booking = booking,
+                    profile = profile,
+                    targetPackage = targetPkg
+                )
+                isExportingReceipt = false
+                if (!ok) onShareFeedback("تعذر فتح واتساب لمشاركة الإيصال")
+            }
+        }
     }
 
     Column(
@@ -233,11 +252,11 @@ fun BookingDetailScreen(
             },
             onShareWhatsApp = {
                 if (!isExportingReceipt) {
-                    isExportingReceipt = true
-                    scope.launch {
-                        val ok = ReceiptGenerator.shareReceiptToWhatsAppAsync(context, booking, profile)
-                        isExportingReceipt = false
-                        if (!ok) onShareFeedback("تعذر فتح واتساب لمشاركة الإيصال")
+                    val installedWa = ReceiptGenerator.getInstalledWhatsAppApps(context)
+                    if (installedWa.size >= 2) {
+                        pendingWhatsAppVariants = installedWa
+                    } else {
+                        launchWhatsAppShare(installedWa.firstOrNull()?.packageName)
                     }
                 }
             },
@@ -1052,6 +1071,17 @@ fun BookingDetailScreen(
                 }
             },
             onDismiss = { phonePickerRequest = null }
+        )
+    }
+
+    pendingWhatsAppVariants?.let { apps ->
+        WhatsAppVariantPickerDialog(
+            apps = apps,
+            onSelectApp = { selected ->
+                pendingWhatsAppVariants = null
+                launchWhatsAppShare(selected.packageName)
+            },
+            onDismiss = { pendingWhatsAppVariants = null }
         )
     }
 }
