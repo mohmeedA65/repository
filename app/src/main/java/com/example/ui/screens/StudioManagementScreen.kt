@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
 import com.example.data.StudioExpense
+import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.UiState
@@ -71,6 +73,7 @@ enum class SettingsSection {
     APPEARANCE,
     PACKAGES,
     BRANDING,
+    TEAM_ACCESS,
     SHEETS,
     NOTIFICATIONS_ACCOUNT
 }
@@ -87,6 +90,11 @@ fun StudioManagementScreen(
     hasNotificationPermission: Boolean,
     isSyncingSheets: Boolean,
     sheetsTestResult: SheetSyncResult?,
+    studioMembers: List<StudioMember> = emptyList(),
+    isSharedWorkspace: Boolean = false,
+    sharedOwnerEmail: String? = null,
+    sharedStudioName: String? = null,
+    isSaving: Boolean = false,
     themeStyle: AppThemeStyle = AppThemeStyle.OBSIDIAN_GOLD,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onThemeStyleChange: (AppThemeStyle) -> Unit = {},
@@ -106,6 +114,10 @@ fun StudioManagementScreen(
     onSaveProfile: (StudioProfile) -> Unit,
     onSaveAndTestGoogleSheets: (String, String) -> Unit,
     onSyncPendingNow: () -> Unit,
+    onApplyAccessCode: (String, () -> Unit) -> Unit = { _, _ -> },
+    onGrantMemberAccess: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onRevokeMemberAccess: (String) -> Unit = {},
+    onLeaveSharedWorkspace: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
     onSignOut: () -> Unit,
@@ -148,6 +160,8 @@ fun StudioManagementScreen(
                 currency = currency,
                 hasNotificationPermission = hasNotificationPermission,
                 userEmail = userEmail,
+                studioMembersCount = studioMembers.size,
+                isSharedWorkspace = isSharedWorkspace,
                 onSelectSection = { activeSection = it },
                 modifier = modifier
             )
@@ -214,6 +228,29 @@ fun StudioManagementScreen(
             )
         }
 
+        SettingsSection.TEAM_ACCESS -> {
+            TeamAccessSubScreen(
+                profile = profile,
+                userEmail = userEmail,
+                studioMembers = studioMembers,
+                isSharedWorkspace = isSharedWorkspace,
+                sharedOwnerEmail = sharedOwnerEmail,
+                sharedStudioName = sharedStudioName,
+                isBusy = isSaving || isSyncingSheets,
+                onApplyAccessCode = onApplyAccessCode,
+                onGrantMemberAccess = onGrantMemberAccess,
+                onRevokeMemberAccess = onRevokeMemberAccess,
+                onLeaveSharedWorkspace = {
+                    onLeaveSharedWorkspace()
+                    activeSection = SettingsSection.HUB
+                },
+                onOpenSheetsSettings = { activeSection = SettingsSection.SHEETS },
+                onFeedback = onFeedback,
+                onBack = { activeSection = SettingsSection.HUB },
+                modifier = modifier
+            )
+        }
+
         SettingsSection.SHEETS -> {
             GoogleSheetsSubScreen(
                 profile = profile,
@@ -254,6 +291,8 @@ private fun SettingsHubList(
     currency: String,
     hasNotificationPermission: Boolean,
     userEmail: String?,
+    studioMembersCount: Int,
+    isSharedWorkspace: Boolean,
     onSelectSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -344,6 +383,22 @@ private fun SettingsHubList(
                 subtitle = "التصميم: ${profile.receiptThemeEnum().arabicLabel} • معاينة حية للإيصال والشروط",
                 tag = "settings_hub_branding",
                 onClick = { onSelectSection(SettingsSection.BRANDING) }
+            )
+        }
+
+        item {
+            val teamSubtitle = when {
+                isSharedWorkspace -> "متصل باستوديو مشترك بصلاحية كاملة ✓"
+                studioMembersCount > 0 -> "$studioMembersCount حساب مصرح له • أو اربط بكود فوري"
+                else -> "اسمح لهاتف آخر بمتابعة وإدارة الاستوديو بحسابه الشخصي"
+            }
+            SettingsHubCard(
+                icon = Icons.Outlined.GroupAdd,
+                iconTint = if (isSharedWorkspace || studioMembersCount > 0) emerald else indigo,
+                title = "صلاحيات الأجهزة والفريق",
+                subtitle = teamSubtitle,
+                tag = "settings_hub_team_access",
+                onClick = { onSelectSection(SettingsSection.TEAM_ACCESS) }
             )
         }
 

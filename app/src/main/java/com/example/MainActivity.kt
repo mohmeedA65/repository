@@ -72,6 +72,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutGoogle
+import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
@@ -185,10 +186,25 @@ fun AppContent(
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
         val uid = user.uid
-        key(uid) {
+        val userEmail = user.email
+        val appContext = LocalContext.current.applicationContext
+        val sharedAccessFlow = remember(uid, userEmail) {
+            val databaseId = appContext.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(databaseId)
+            StudioRepository(db).observeSharedWorkspaceAccess(userEmail)
+        }
+        val sharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(initialValue = null)
+        val workspaceOwnerId = sharedAccess?.ownerUid?.takeIf { it.isNotBlank() } ?: uid
+        val isSharedWorkspace = workspaceOwnerId != uid
+
+        key(uid, workspaceOwnerId) {
             AuthenticatedStudioShell(
-                currentUserId = uid,
-                userEmail = user.email,
+                signedInUserId = uid,
+                workspaceOwnerId = workspaceOwnerId,
+                isSharedWorkspace = isSharedWorkspace,
+                sharedOwnerEmail = sharedAccess?.ownerEmail,
+                sharedStudioName = sharedAccess?.studioName,
+                userEmail = userEmail,
                 pendingNotificationBookingIdFlow = pendingNotificationBookingIdFlow,
                 onConsumeNotificationBookingId = onConsumeNotificationBookingId,
                 themeStyle = themeStyle,
@@ -202,7 +218,11 @@ fun AppContent(
 
 @Composable
 private fun AuthenticatedStudioShell(
-    currentUserId: String,
+    signedInUserId: String,
+    workspaceOwnerId: String,
+    isSharedWorkspace: Boolean,
+    sharedOwnerEmail: String?,
+    sharedStudioName: String?,
     userEmail: String?,
     pendingNotificationBookingIdFlow: StateFlow<String?>,
     onConsumeNotificationBookingId: () -> Unit,
@@ -216,7 +236,7 @@ private fun AuthenticatedStudioShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: StudioViewModel = viewModel(
-        key = currentUserId,
+        key = "${signedInUserId}_$workspaceOwnerId",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -224,7 +244,11 @@ private fun AuthenticatedStudioShell(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                StudioViewModel(StudioRepository(db), currentUserId, app.applicationContext)
+                StudioViewModel(
+                    repository = StudioRepository(db, workspaceOwnerId = workspaceOwnerId),
+                    currentUserId = workspaceOwnerId,
+                    appContext = app.applicationContext
+                )
             }
         }
     )
@@ -234,6 +258,7 @@ private fun AuthenticatedStudioShell(
     val packagesState by viewModel.packagesState.collectAsStateWithLifecycle()
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val studioMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val followUpFilter by viewModel.followUpFilter.collectAsStateWithLifecycle()
@@ -704,6 +729,11 @@ private fun AuthenticatedStudioShell(
                                 hasNotificationPermission = hasNotifPermission,
                                 isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
                                 sheetsTestResult = sheetsTestResult,
+                                studioMembers = studioMembers,
+                                isSharedWorkspace = isSharedWorkspace,
+                                sharedOwnerEmail = sharedOwnerEmail,
+                                sharedStudioName = sharedStudioName,
+                                isSaving = isSaving,
                                 themeStyle = themeStyle,
                                 themeMode = themeMode,
                                 onThemeStyleChange = onThemeStyleChange,
@@ -732,6 +762,16 @@ private fun AuthenticatedStudioShell(
                                     viewModel.saveAndTestGoogleSheets(url, secret)
                                 },
                                 onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                                onApplyAccessCode = { code, onDone ->
+                                    viewModel.applyStudioAccessCode(code, onDone)
+                                },
+                                onGrantMemberAccess = { email, label, onDone ->
+                                    viewModel.grantStudioMemberAccess(email, label, onDone)
+                                },
+                                onRevokeMemberAccess = { email ->
+                                    viewModel.revokeStudioMemberAccess(email)
+                                },
+                                onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
                                 onRequestNotificationPermission = requestNotifications,
                                 onSendTestNotification = {
                                     if (!hasNotifPermission) {

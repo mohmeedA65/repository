@@ -16,8 +16,10 @@ import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
 import com.example.data.StudioArabicSearch
+import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
+import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
@@ -248,6 +250,14 @@ class StudioViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = StudioProfile(userId = currentUserId)
+        )
+
+    val studioMembers: StateFlow<List<StudioMember>> = repository.observeStudioMembers(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
         )
 
     private val _searchQuery = MutableStateFlow("")
@@ -1349,6 +1359,98 @@ class StudioViewModel(
                 emitMessage("تم حفظ الإعدادات بنجاح ✓")
             }.onFailure { err ->
                 emitMessage(err.message ?: "تعذر حفظ الإعدادات")
+            }
+        }
+    }
+
+    fun applyStudioAccessCode(rawInput: String, onLinked: () -> Unit = {}) {
+        val payload = StudioAccessLinkCodec.decode(rawInput)
+        if (payload == null) {
+            emitMessage("كود الصلاحية غير صالح؛ تأكد من نسخه بالكامل")
+            return
+        }
+        viewModelScope.launch {
+            val existing = studioProfile.value
+            val targetConfig = payload.googleSheetsUrl to payload.googleSheetsSecret
+            skipAutoFetchForConfig = targetConfig
+
+            val merged = existing.copy(
+                studioName = payload.studioName,
+                studioEnglishName = payload.studioEnglishName,
+                studioPhone = payload.studioPhone,
+                studioPhone2 = payload.studioPhone2,
+                studioAddress = payload.studioAddress,
+                qrUrl = payload.qrUrl,
+                googleSheetsUrl = payload.googleSheetsUrl,
+                googleSheetsSecret = payload.googleSheetsSecret,
+                currency = payload.currency,
+                receiptTheme = payload.receiptTheme,
+                receiptTerms = payload.receiptTerms
+            )
+            val saveRes = withSavingState { repository.saveStudioProfile(merged) }
+            if (saveRes.isFailure) {
+                if (skipAutoFetchForConfig == targetConfig) {
+                    skipAutoFetchForConfig = null
+                }
+                emitMessage(saveRes.exceptionOrNull()?.message ?: "تعذر حفظ إعدادات الربط")
+                return@launch
+            }
+            val pullOk = syncMutex.withLock {
+                pullFromGoogleSheetsLocked(
+                    endpointUrl = payload.googleSheetsUrl,
+                    secretToken = payload.googleSheetsSecret,
+                    manualTrigger = true
+                )
+            }
+            if (pullOk) {
+                onLinked()
+            }
+        }
+    }
+
+    fun grantStudioMemberAccess(
+        memberEmail: String,
+        label: String,
+        onGranted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = withSavingState {
+                repository.grantStudioMemberAccess(
+                    memberEmailRaw = memberEmail,
+                    label = label,
+                    studioName = studioProfile.value.studioName
+                )
+            }
+            result.onSuccess {
+                val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
+                emitMessage("تم منح الصلاحية الكاملة لحساب $cleanEmail ✓")
+                onGranted()
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر منح الصلاحية")
+            }
+        }
+    }
+
+    fun revokeStudioMemberAccess(memberEmail: String) {
+        viewModelScope.launch {
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
+            val result = withSavingState { repository.revokeStudioMemberAccess(cleanEmail) }
+            result.onSuccess {
+                emitMessage("تم إلغاء صلاحية $cleanEmail")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر إلغاء الصلاحية")
+            }
+        }
+    }
+
+    fun leaveSharedWorkspace(onLeft: () -> Unit = {}) {
+        viewModelScope.launch {
+            val result = withSavingState { repository.leaveSharedWorkspace() }
+            result.onSuccess {
+                emitMessage("تمت مغادرة الاستوديو المشترك والعودة لحسابك الشخصي")
+                onLeft()
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر مغادرة الاستوديو المشترك")
             }
         }
     }

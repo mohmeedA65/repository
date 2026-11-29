@@ -533,4 +533,80 @@ test("StudioExpense collection enforces owner CRUD, strict schema validation, an
   await assertSucceeds(expCol.doc("exp_1").delete());
 });
 
+test("Authorized secondary Gmail member gets full studio access until revoked", async () => {
+  const bobEmail = "bob@gmail.com";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: bobEmail,
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/members/${bobEmail}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: bobEmail,
+      label: "مساعد الاستوديو",
+      role: "FULL_ACCESS",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.doc(`studio_access/${bobEmail}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: bobEmail,
+      studioName: "استوديو فاروق",
+      role: "FULL_ACCESS",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can read his own access doc, cannot list studio_access collection
+  await assertSucceeds(bobDb.doc(`studio_access/${bobEmail}`).get());
+  await assertFails(bobDb.collection("studio_access").get());
+
+  // Bob has full CRUD access to Alice's bookings and expenses (with userId: ALICE_UID)
+  const aliceBookingsForBob = bobDb.collection(`users/${ALICE_UID}/bookings`);
+  const aliceExpensesForBob = bobDb.collection(`users/${ALICE_UID}/expenses`);
+  await assertSucceeds(aliceBookingsForBob.get());
+  await assertSucceeds(aliceBookingsForBob.doc("shared_b1").set(validBookingPayload(ALICE_UID)));
+  await assertSucceeds(
+    aliceBookingsForBob.doc("shared_b1").update({
+      clientName: "عميل مشترك",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(aliceExpensesForBob.doc("shared_e1").set(validExpensePayload(ALICE_UID)));
+  await assertSucceeds(aliceBookingsForBob.doc("shared_b1").delete());
+
+  // Bob cannot modify Alice's team members list (owner-only)
+  await assertFails(
+    bobDb.doc(`users/${ALICE_UID}/members/attacker@gmail.com`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: "attacker@gmail.com",
+      label: "Attacker",
+      role: "FULL_ACCESS",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice revokes Bob -> immediate denial on Alice's bookings and expenses
+  await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/members/${bobEmail}`).delete());
+  await assertSucceeds(aliceDb.doc(`studio_access/${bobEmail}`).delete());
+  await assertFails(aliceBookingsForBob.get());
+  await assertFails(aliceExpensesForBob.get());
+});
+
 

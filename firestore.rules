@@ -16,6 +16,33 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function signedInEmail() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0 &&
+        request.auth.token.email_verified == true
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isValidMemberEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 160 &&
+        email.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$');
+    }
+
+    function isAuthorizedMember(userId) {
+      let email = signedInEmail();
+      return email != '' &&
+        exists(/databases/$(database)/documents/users/$(userId)/members/$(email)) &&
+        get(/databases/$(database)/documents/users/$(userId)/members/$(email)).data.active == true;
+    }
+
+    function hasStudioAccess(userId) {
+      return isOwner(userId) || isAuthorizedMember(userId);
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -179,17 +206,51 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // --- USER-SCOPED COLLECTIONS ---
+    function isValidStudioMember(data, userId, memberEmail) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerEmail', 'memberEmail', 'label', 'role', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'ownerEmail', 'memberEmail', 'label', 'role', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId && data.ownerUid.size() <= 128 &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
+        data.memberEmail is string && data.memberEmail == memberEmail && data.memberEmail.size() <= 160 &&
+        data.label is string && data.label.size() <= 80 &&
+        data.role is string && data.role == 'FULL_ACCESS' &&
+        data.active is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStudioAccess(data, memberEmail) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
+        data.memberEmail is string && data.memberEmail == memberEmail && data.memberEmail.size() <= 160 &&
+        data.studioName is string && data.studioName.size() <= 100 &&
+        data.role is string && data.role == 'FULL_ACCESS' &&
+        data.active is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- USER-SCOPED & TEAM-SHARED COLLECTIONS ---
 
     match /users/{userId}/bookings/{bookingId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(bookingId);
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(bookingId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if hasStudioAccess(userId) &&
                        isValidId(bookingId) &&
                        isValidBooking(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if hasStudioAccess(userId) &&
                        isValidId(bookingId) &&
                        isValidBooking(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -229,18 +290,18 @@ service cloud.firestore {
                            ]))
                         );
 
-      allow delete: if isOwner(userId) && isValidId(bookingId);
+      allow delete: if hasStudioAccess(userId) && isValidId(bookingId);
     }
 
     match /users/{userId}/expenses/{expenseId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(expenseId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if hasStudioAccess(userId) &&
                        isValidId(expenseId) &&
                        isValidStudioExpense(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if hasStudioAccess(userId) &&
                        isValidId(expenseId) &&
                        isValidStudioExpense(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -249,18 +310,18 @@ service cloud.firestore {
                          'title', 'category', 'amount', 'dateMillis', 'note', 'updatedAt'
                        ]);
 
-      allow delete: if isOwner(userId) && isValidId(expenseId);
+      allow delete: if hasStudioAccess(userId) && isValidId(expenseId);
     }
 
     match /users/{userId}/followups/{taskId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(taskId);
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(taskId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if hasStudioAccess(userId) &&
                        isValidId(taskId) &&
                        isValidFollowUpTask(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if hasStudioAccess(userId) &&
                        isValidId(taskId) &&
                        isValidFollowUpTask(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -270,18 +331,18 @@ service cloud.firestore {
                          'stage', 'priority', 'done', 'note', 'updatedAt'
                        ]);
 
-      allow delete: if isOwner(userId) && isValidId(taskId);
+      allow delete: if hasStudioAccess(userId) && isValidId(taskId);
     }
 
     match /users/{userId}/packages/{packageId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(packageId);
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(packageId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if hasStudioAccess(userId) &&
                        isValidId(packageId) &&
                        isValidStudioPackage(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if hasStudioAccess(userId) &&
                        isValidId(packageId) &&
                        isValidStudioPackage(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -291,18 +352,18 @@ service cloud.firestore {
                          'durationHours', 'deliverables', 'updatedAt'
                        ]);
 
-      allow delete: if isOwner(userId) && isValidId(packageId);
+      allow delete: if hasStudioAccess(userId) && isValidId(packageId);
     }
 
     match /users/{userId}/settings/{settingId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(settingId);
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(settingId);
 
-      allow create: if isOwner(userId) &&
+      allow create: if hasStudioAccess(userId) &&
                        isValidId(settingId) &&
                        isValidStudioProfile(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      allow update: if hasStudioAccess(userId) &&
                        isValidId(settingId) &&
                        isValidStudioProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -314,7 +375,49 @@ service cloud.firestore {
                          'defaultReminderMinutes', 'updatedAt'
                        ]);
 
-      allow delete: if isOwner(userId) && isValidId(settingId);
+      allow delete: if hasStudioAccess(userId) && isValidId(settingId);
+    }
+
+    match /users/{userId}/members/{memberEmail} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidMemberEmail(memberEmail);
+
+      allow create: if isOwner(userId) &&
+                       isValidMemberEmail(memberEmail) &&
+                       isValidStudioMember(incoming(), userId, memberEmail);
+
+      allow update: if isOwner(userId) &&
+                       isValidMemberEmail(memberEmail) &&
+                       isValidStudioMember(incoming(), userId, memberEmail) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().memberEmail == existing().memberEmail &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isOwner(userId) && isValidMemberEmail(memberEmail);
+    }
+
+    match /studio_access/{memberEmail} {
+      allow list: if false;
+      allow get: if isSignedIn() &&
+                    isValidMemberEmail(memberEmail) &&
+                    (signedInEmail() == memberEmail ||
+                     (resource != null && resource.data.ownerUid == request.auth.uid));
+
+      allow create: if isSignedIn() &&
+                       isValidMemberEmail(memberEmail) &&
+                       isValidStudioAccess(incoming(), memberEmail);
+
+      allow update: if isSignedIn() &&
+                       isValidMemberEmail(memberEmail) &&
+                       isValidStudioAccess(incoming(), memberEmail) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().memberEmail == existing().memberEmail &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isSignedIn() &&
+                       isValidMemberEmail(memberEmail) &&
+                       (existing().ownerUid == request.auth.uid || signedInEmail() == memberEmail);
     }
   }
 }

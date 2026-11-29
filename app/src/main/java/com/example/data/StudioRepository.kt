@@ -27,7 +27,8 @@ data class SheetImportSummary(
 
 class StudioRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val workspaceOwnerId: String? = null
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -59,9 +60,14 @@ class StudioRepository(
         }
     }
 
-    private fun requireUserId(): String {
+    private fun requireSignedInUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+    }
+
+    private fun requireUserId(): String {
+        val signedInUid = requireSignedInUserId()
+        return workspaceOwnerId?.takeIf { it.isNotBlank() } ?: signedInUid
     }
 
     fun observeBookings(userId: String): Flow<List<Booking>> = callbackFlow {
@@ -71,7 +77,7 @@ class StudioRepository(
         val registration = db.collection("users").document(uid).collection("bookings")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth.currentUser != null) {
                         handleFirestoreError(error, OperationType.LIST, path)
                     }
                     close(error)
@@ -93,7 +99,7 @@ class StudioRepository(
         val registration = db.collection("users").document(uid).collection("followups")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth.currentUser != null) {
                         handleFirestoreError(error, OperationType.LIST, path)
                     }
                     close(error)
@@ -118,7 +124,7 @@ class StudioRepository(
         val registration = db.collection("users").document(uid).collection("packages")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth.currentUser != null) {
                         handleFirestoreError(error, OperationType.LIST, path)
                     }
                     close(error)
@@ -140,7 +146,7 @@ class StudioRepository(
         val registration = db.collection("users").document(uid).collection("expenses")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth.currentUser != null) {
                         handleFirestoreError(error, OperationType.LIST, path)
                     }
                     close(error)
@@ -163,7 +169,7 @@ class StudioRepository(
             .collection("settings").document("studio")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth.currentUser != null) {
                         handleFirestoreError(error, OperationType.GET, path)
                     }
                     close(error)
@@ -1315,5 +1321,182 @@ class StudioRepository(
             if (res.isFailure) return res
         }
         return Result.success(Unit)
+    }
+
+    // --- MULTI-DEVICE TEAM & WORKSPACE ACCESS ---
+
+    fun observeSharedWorkspaceAccess(memberEmail: String?): Flow<SharedWorkspaceAccess?> = callbackFlow {
+        val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail.orEmpty())
+        if (!StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection("studio_access").document(cleanEmail)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    // Fail silently if rules are not yet deployed or user has no shared workspace
+                    trySend(null)
+                    close()
+                    return@addSnapshotListener
+                }
+                val access = if (snapshot != null && snapshot.exists()) {
+                    snapshot.toObject(
+                        SharedWorkspaceAccess::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+                val signedInUid = auth.currentUser?.uid
+                val resolved = access?.takeIf {
+                    it.active && it.ownerUid.isNotBlank() && it.ownerUid != signedInUid
+                }
+                trySend(resolved)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    fun observeStudioMembers(ownerUid: String): Flow<List<StudioMember>> = callbackFlow {
+        if (auth.currentUser?.uid != ownerUid) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection("users").document(ownerUid).collection("members")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    close()
+                    return@addSnapshotListener
+                }
+                val members = snapshot?.toObjects(
+                    StudioMember::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.sortedBy { it.memberEmail }.orEmpty()
+                trySend(members)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun grantStudioMemberAccess(
+        memberEmailRaw: String,
+        label: String,
+        studioName: String
+    ): Result<Unit> {
+        return try {
+            val signedInUser = auth.currentUser
+                ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+            val ownerUid = signedInUser.uid
+            if (requireUserId() != ownerUid) {
+                return Result.failure(IllegalStateException("فقط صاحب الحساب الأساسي يمكنه إدارة صلاحيات الأعضاء."))
+            }
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmailRaw)
+            require(StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
+                "يرجى إدخال بريد Gmail صحيح."
+            }
+            val ownerEmail = StudioAccessLinkCodec.normalizeEmail(signedInUser.email.orEmpty())
+            if (cleanEmail == ownerEmail) {
+                return Result.failure(IllegalStateException("هذا هو حسابك الحالي بالفعل."))
+            }
+            val cleanLabel = label.trim().take(80)
+            val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }.take(100)
+
+            val memberRef = db.collection("users").document(ownerUid)
+                .collection("members").document(cleanEmail)
+            val accessRef = db.collection("studio_access").document(cleanEmail)
+
+            val existingMemberCreatedAt = runCatching {
+                memberRef.get().await().takeIf { it.exists() }?.getTimestamp("createdAt")
+            }.getOrNull()
+            val existingAccessCreatedAt = runCatching {
+                accessRef.get().await().takeIf {
+                    it.exists() && it.getString("ownerUid") == ownerUid
+                }?.getTimestamp("createdAt")
+            }.getOrNull()
+
+            val memberPayload = mapOf(
+                "ownerUid" to ownerUid,
+                "ownerEmail" to ownerEmail.take(160),
+                "memberEmail" to cleanEmail,
+                "label" to cleanLabel,
+                "role" to "FULL_ACCESS",
+                "active" to true,
+                "createdAt" to (existingMemberCreatedAt ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val accessPayload = mapOf(
+                "ownerUid" to ownerUid,
+                "ownerEmail" to ownerEmail.take(160),
+                "memberEmail" to cleanEmail,
+                "studioName" to cleanStudio,
+                "role" to "FULL_ACCESS",
+                "active" to true,
+                "createdAt" to (existingAccessCreatedAt ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.batch().apply {
+                set(memberRef, memberPayload)
+                set(accessRef, accessPayload)
+            }.commit().await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                Result.failure(
+                    IllegalStateException(
+                        "لتفعيل المشاركة اللحظية المباشرة عبر Gmail يرجى نشر ملف firestore.rules المحدّث في Firebase Console. ويمكنك استخدام كود الربط الفوري أعلاه الآن بدون أي إعدادات."
+                    )
+                )
+            } else {
+                Result.failure(e)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeStudioMemberAccess(memberEmailRaw: String): Result<Unit> {
+        return try {
+            val ownerUid = requireSignedInUserId()
+            if (requireUserId() != ownerUid) {
+                return Result.failure(IllegalStateException("فقط صاحب الحساب الأساسي يمكنه إلغاء صلاحيات الأعضاء."))
+            }
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmailRaw)
+            require(StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
+                "البريد الإلكتروني غير صالح."
+            }
+            val memberRef = db.collection("users").document(ownerUid)
+                .collection("members").document(cleanEmail)
+            val accessRef = db.collection("studio_access").document(cleanEmail)
+
+            db.batch().apply {
+                delete(memberRef)
+                delete(accessRef)
+            }.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveSharedWorkspace(): Result<Unit> {
+        return try {
+            val signedInEmail = StudioAccessLinkCodec.normalizeEmail(auth.currentUser?.email.orEmpty())
+            require(StudioAccessLinkCodec.isValidEmail(signedInEmail)) {
+                "تعذر تحديد البريد الإلكتروني للحساب الحالي."
+            }
+            db.collection("studio_access").document(signedInEmail).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 }

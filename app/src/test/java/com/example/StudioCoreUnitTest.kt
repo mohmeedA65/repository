@@ -1786,6 +1786,59 @@ class StudioCoreUnitTest {
         )
         assertEquals("29/11/2026", eventFormatted)
     }
+
+    @Test
+    fun `studio access link codec encodes decodes from WhatsApp text and validates emails`() {
+        val originalProfile = StudioProfile(
+            studioName = "استوديو محمد فاروق",
+            studioEnglishName = "Photography",
+            studioPhone = "01113162053",
+            studioPhone2 = "01096783469",
+            studioAddress = "القاهرة - مدينة نصر",
+            qrUrl = "https://www.facebook.com/profile.php?id=100071674834703",
+            googleSheetsUrl = "https://script.google.com/macros/s/AKfycbTest123/exec?v=2",
+            googleSheetsSecret = "sec=ret\\123",
+            currency = "ج.م",
+            receiptTerms = "بند ١\nبند ٢=مهم"
+        )
+        val encoded = com.example.data.StudioAccessLinkCodec.encode(
+            profile = originalProfile,
+            ownerEmail = "Owner@Gmail.COM "
+        )
+        assertTrue(encoded.startsWith(com.example.data.StudioAccessLinkCodec.PREFIX))
+
+        val whatsappMessage = com.example.data.StudioAccessLinkCodec.buildShareMessage(
+            code = encoded,
+            studioName = originalProfile.studioName
+        )
+        val decoded = com.example.data.StudioAccessLinkCodec.decode(whatsappMessage)
+        assertNotNull(decoded)
+        val payload = decoded!!
+        assertEquals("استوديو محمد فاروق", payload.studioName)
+        assertEquals("Photography", payload.studioEnglishName)
+        assertEquals("01113162053", payload.studioPhone)
+        assertEquals("01096783469", payload.studioPhone2)
+        assertEquals("القاهرة - مدينة نصر", payload.studioAddress)
+        assertEquals(originalProfile.qrUrl, payload.qrUrl)
+        assertEquals(originalProfile.googleSheetsUrl, payload.googleSheetsUrl)
+        assertEquals("sec=ret\\123", payload.googleSheetsSecret)
+        assertEquals("بند ١\nبند ٢=مهم", payload.receiptTerms)
+        assertEquals("owner@gmail.com", payload.ownerEmail)
+
+        assertNull(com.example.data.StudioAccessLinkCodec.decode(""))
+        assertNull(com.example.data.StudioAccessLinkCodec.decode("RANDOM-PREFIX:abc"))
+        assertNull(com.example.data.StudioAccessLinkCodec.decode("FAROUK-STUDIO-V1:!!!"))
+        val blankSheetsCode = com.example.data.StudioAccessLinkCodec.encode(
+            originalProfile.copy(googleSheetsUrl = ""),
+            "owner@gmail.com"
+        )
+        assertNull(com.example.data.StudioAccessLinkCodec.decode(blankSheetsCode))
+
+        assertEquals("assistant@gmail.com", com.example.data.StudioAccessLinkCodec.normalizeEmail("  Assistant@GMAIL.com "))
+        assertTrue(com.example.data.StudioAccessLinkCodec.isValidEmail("assistant@gmail.com"))
+        assertFalse(com.example.data.StudioAccessLinkCodec.isValidEmail("invalid-email"))
+        assertFalse(com.example.data.StudioAccessLinkCodec.isValidEmail("bad/path@gmail.com"))
+    }
 }
 
 

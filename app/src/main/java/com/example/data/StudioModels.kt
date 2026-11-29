@@ -852,3 +852,209 @@ object BookingConflictDetector {
         return results
     }
 }
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class StudioMember(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val ownerEmail: String = "",
+    val memberEmail: String = "",
+    val label: String = "",
+    val role: String = "FULL_ACCESS",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class SharedWorkspaceAccess(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val ownerEmail: String = "",
+    val memberEmail: String = "",
+    val studioName: String = "",
+    val role: String = "FULL_ACCESS",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Immutable
+data class StudioAccessPayload(
+    val studioName: String = "استوديو فاروق",
+    val studioEnglishName: String = DEFAULT_STUDIO_BRAND_SUBTITLE,
+    val studioPhone: String = DEFAULT_STUDIO_PHONE_1,
+    val studioPhone2: String = DEFAULT_STUDIO_PHONE_2,
+    val studioAddress: String = "",
+    val qrUrl: String = DEFAULT_STUDIO_QR_URL,
+    val googleSheetsUrl: String = "",
+    val googleSheetsSecret: String = "",
+    val currency: String = "ج.م",
+    val receiptTheme: String = ReceiptTheme.CLASSIC.name,
+    val receiptTerms: String = DEFAULT_RECEIPT_TERMS,
+    val ownerEmail: String = ""
+)
+
+object StudioAccessLinkCodec {
+    const val PREFIX = "FAROUK-STUDIO-V1:"
+    private val TOKEN_REGEX = Regex("""FAROUK-STUDIO-V1:[A-Za-z0-9_\-=]+""")
+    private val EMAIL_REGEX = Regex("""^[^/\s@]+@[^/\s@]+\.[^/\s@]+$""")
+    private const val B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+    fun normalizeEmail(raw: String): String = raw.trim().lowercase(Locale.US)
+
+    fun isValidEmail(email: String): Boolean {
+        val norm = normalizeEmail(email)
+        return norm.length in 5..160 && EMAIL_REGEX.matches(norm)
+    }
+
+    fun encode(profile: StudioProfile, ownerEmail: String = ""): String {
+        val pairs = listOf(
+            "v" to "1",
+            "sn" to profile.studioName.trim(),
+            "se" to profile.studioEnglishName.trim(),
+            "p1" to profile.studioPhone.trim(),
+            "p2" to profile.studioPhone2.trim(),
+            "ad" to profile.studioAddress.trim(),
+            "qr" to profile.qrUrl.trim(),
+            "su" to profile.googleSheetsUrl.trim(),
+            "ss" to profile.googleSheetsSecret.trim(),
+            "cu" to profile.currency.trim(),
+            "th" to ReceiptTheme.fromRaw(profile.receiptTheme).name,
+            "tr" to profile.receiptTerms.trim(),
+            "oe" to normalizeEmail(ownerEmail)
+        )
+        val serialized = pairs.joinToString("\n") { (k, v) -> "$k=${escapeValue(v)}" }
+        return PREFIX + encodeBase64Url(serialized.encodeToByteArray())
+    }
+
+    fun decode(rawInput: String): StudioAccessPayload? {
+        val match = TOKEN_REGEX.find(rawInput.trim()) ?: return null
+        val encoded = match.value.removePrefix(PREFIX)
+        if (encoded.isEmpty()) return null
+        val decodedText = runCatching { decodeBase64Url(encoded)?.decodeToString() }.getOrNull() ?: return null
+        val map = LinkedHashMap<String, String>()
+        for (line in decodedText.split('\n')) {
+            val eqIdx = line.indexOf('=')
+            if (eqIdx <= 0) continue
+            val key = line.substring(0, eqIdx)
+            val value = unescapeValue(line.substring(eqIdx + 1))
+            map[key] = value
+        }
+        if (map["v"] != "1") return null
+        val sheetsUrl = map["su"].orEmpty().trim()
+        if (sheetsUrl.isBlank()) return null
+        return StudioAccessPayload(
+            studioName = map["sn"].orEmpty().ifBlank { "استوديو فاروق" },
+            studioEnglishName = map["se"].orEmpty().ifBlank { DEFAULT_STUDIO_BRAND_SUBTITLE },
+            studioPhone = map["p1"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_1 },
+            studioPhone2 = map["p2"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_2 },
+            studioAddress = map["ad"].orEmpty(),
+            qrUrl = map["qr"].orEmpty().ifBlank { DEFAULT_STUDIO_QR_URL },
+            googleSheetsUrl = sheetsUrl,
+            googleSheetsSecret = map["ss"].orEmpty(),
+            currency = map["cu"].orEmpty().ifBlank { "ج.م" },
+            receiptTheme = ReceiptTheme.fromRaw(map["th"].orEmpty()).name,
+            receiptTerms = map["tr"].orEmpty().ifBlank { DEFAULT_RECEIPT_TERMS },
+            ownerEmail = map["oe"].orEmpty()
+        )
+    }
+
+    fun buildShareMessage(code: String, studioName: String): String {
+        val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }
+        return buildString {
+            appendLine("دعوة متابعة وإدارة بيانات: $cleanStudio")
+            appendLine("1) افتح التطبيق وسجّل بحساب Gmail الخاص بك.")
+            appendLine("2) افتح: الإدارة ← صلاحيات الأجهزة والفريق ← الصق الكود بالأسفل واضغط تفعيل.")
+            appendLine()
+            append(code.trim())
+        }
+    }
+
+    private fun escapeValue(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '=' -> append("\\e")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private fun unescapeValue(input: String): String = buildString(input.length) {
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch == '\\' && i + 1 < input.length) {
+                when (val next = input[i + 1]) {
+                    '\\' -> append('\\')
+                    'n' -> append('\n')
+                    'r' -> append('\r')
+                    'e' -> append('=')
+                    else -> append(next)
+                }
+                i += 2
+            } else {
+                append(ch)
+                i++
+            }
+        }
+    }
+
+    private fun encodeBase64Url(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val out = StringBuilder((bytes.size * 4 + 2) / 3)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val hasB1 = i + 1 < bytes.size
+            val hasB2 = i + 2 < bytes.size
+            val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
+            out.append(B64_ALPHABET[b0 ushr 2])
+            out.append(B64_ALPHABET[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            if (hasB1) out.append(B64_ALPHABET[((b1 and 0x0F) shl 2) or (b2 ushr 6)])
+            if (hasB2) out.append(B64_ALPHABET[b2 and 0x3F])
+            i += 3
+        }
+        return out.toString()
+    }
+
+    private fun decodeBase64Url(input: String): ByteArray? {
+        val clean = input.trimEnd('=')
+        if (clean.length % 4 == 1) return null
+        val out = ByteArray((clean.length * 3) / 4)
+        var outIdx = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = decodeChar(clean[i]) ?: return null
+            val c1 = decodeChar(clean[i + 1]) ?: return null
+            val c2 = if (i + 2 < clean.length) decodeChar(clean[i + 2]) ?: return null else -1
+            val c3 = if (i + 3 < clean.length) decodeChar(clean[i + 3]) ?: return null else -1
+            out[outIdx++] = ((c0 shl 2) or (c1 ushr 4)).toByte()
+            if (c2 >= 0) {
+                out[outIdx++] = (((c1 and 0x0F) shl 4) or (c2 ushr 2)).toByte()
+            }
+            if (c3 >= 0) {
+                out[outIdx++] = (((c2 and 0x03) shl 6) or c3).toByte()
+            }
+            i += 4
+        }
+        return if (outIdx == out.size) out else out.copyOf(outIdx)
+    }
+
+    private fun decodeChar(ch: Char): Int? = when (ch) {
+        in 'A'..'Z' -> ch.code - 'A'.code
+        in 'a'..'z' -> ch.code - 'a'.code + 26
+        in '0'..'9' -> ch.code - '0'.code + 52
+        '-', '+' -> 62
+        '_', '/' -> 63
+        else -> null
+    }
+}
