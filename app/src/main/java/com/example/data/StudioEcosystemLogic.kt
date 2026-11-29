@@ -803,13 +803,14 @@ object WhatsAppTemplates {
 
     fun recommendTemplateId(booking: Booking, nowMillis: Long = System.currentTimeMillis()): String {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val twoDaysAfterToday = BookingAutoLifecycleLogic.addLocalDays(todayStart, 2)
         val stage = booking.deliveryStageEnum()
         return when {
             stage == DeliveryStage.DELIVERED -> "post_delivery_thanks"
             stage == DeliveryStage.READY || booking.galleryLink.isNotBlank() -> "gallery_ready"
             booking.remainingAmount() > 0.0 && booking.sessionDateMillis in 1L until todayStart -> "remaining_balance"
             booking.depositAmount <= 0.0 && booking.totalAmount > 0.0 && booking.statusEnum() == BookingStatus.PENDING -> "deposit_reminder"
-            booking.sessionDateMillis in todayStart..(todayStart + 48L * 60L * 60L * 1000L) -> "reminder_24h"
+            booking.sessionDateMillis in todayStart..twoDaysAfterToday -> "reminder_24h"
             else -> "confirm_receipt"
         }
     }
@@ -964,6 +965,14 @@ object StudioCsvExporter {
             val effectiveStudioName = studioName.trim().ifBlank { "استوديو فاروق" }
             val csvText = buildCsvContent(bookings, expenses, currency, periodLabel, effectiveStudioName)
             val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            reportsDir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.forEachIndexed { idx, oldFile ->
+                    if (idx >= 15 || oldFile.lastModified() < cutoff) {
+                        oldFile.delete()
+                    }
+                }
             val safeSuffix = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
             val file = File(reportsDir, "farouk_studio_report_$safeSuffix.csv")
             file.writeBytes(csvText.toByteArray(StandardCharsets.UTF_8))
@@ -1008,6 +1017,16 @@ object BookingAutoLifecycleLogic {
     }
 
     /**
+     * Adds [days] local calendar days to [baseMillis] safely across DST transitions.
+     */
+    fun addLocalDays(baseMillis: Long, days: Int): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = baseMillis
+            add(Calendar.DAY_OF_YEAR, days)
+        }.timeInMillis
+    }
+
+    /**
      * Finds active bookings (PENDING, CONFIRMED, IN_PROGRESS) whose session day has
      * fully ended (strictly before local midnight of [nowMillis]), excluding any IDs
      * in [excludedBookingIds] and ignoring COMPLETED, CANCELLED, or undated bookings.
@@ -1048,7 +1067,7 @@ object BookingAutoLifecycleLogic {
         if (sessionMillis <= 0L) return "غير محدد"
         val todayStart = startOfTodayMillis(nowMillis)
         val sessionDayStart = startOfTodayMillis(sessionMillis)
-        val dayDiff = ((sessionDayStart - todayStart) / 86_400_000L).toInt()
+        val dayDiff = kotlin.math.round((sessionDayStart - todayStart) / 86_400_000.0).toInt()
         return when {
             dayDiff < 0 -> "انتهى الموعد"
             dayDiff == 0 -> {
@@ -1107,15 +1126,13 @@ data class StudioPulseSummary(
 
 object StudioIntelligenceEngine {
 
-    private const val DAY_MS = 24L * 60L * 60L * 1000L
-
     fun prioritizeFollowUps(
         bookings: List<Booking>,
         nowMillis: Long = System.currentTimeMillis()
     ): List<SmartPriorityItem> {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
-        val twoDaysEnd = todayStart + 2L * DAY_MS
-        val sevenDaysEnd = todayStart + 7L * DAY_MS
+        val twoDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 2)
+        val sevenDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 7)
 
         return bookings.mapNotNull { b ->
             val status = b.statusEnum()
@@ -1123,11 +1140,15 @@ object StudioIntelligenceEngine {
 
             val remaining = b.remainingAmount()
             val isApproaching48h = status.isEditable && b.sessionDateMillis in todayStart..twoDaysEnd
+            val isUpcoming7Days = status.isEditable &&
+                !isApproaching48h &&
+                b.sessionDateMillis in (twoDaysEnd + 1L)..sevenDaysEnd
             val isUnconfirmedSoon = status == BookingStatus.PENDING &&
                 b.depositAmount <= 0.0 &&
                 b.totalAmount > 0.0 &&
                 b.sessionDateMillis in todayStart..sevenDaysEnd
             val isPastDueBalance = remaining > 0.0 && b.sessionDateMillis in 1L until todayStart
+            val hasOpenBalance = remaining > 0.0 && !isPastDueBalance && !isApproaching48h
 
             val reasons = mutableListOf<String>()
             var score = 0
@@ -1137,6 +1158,9 @@ object StudioIntelligenceEngine {
             if (isApproaching48h) {
                 score += if (BookingAutoLifecycleLogic.isSameLocalDay(b.sessionDateMillis, nowMillis)) 90 else 80
                 reasons += if (BookingAutoLifecycleLogic.isSameLocalDay(b.sessionDateMillis, nowMillis)) "سيشن اليوم" else "سيشن غداً/قريباً"
+            } else if (isUpcoming7Days) {
+                score += 45
+                reasons += "سيشن خلال 7 أيام"
             }
             if (isUnconfirmedSoon) {
                 score += 75
@@ -1156,6 +1180,13 @@ object StudioIntelligenceEngine {
             } else if (remaining > 0.0 && status != BookingStatus.COMPLETED && b.sessionDateMillis in todayStart..twoDaysEnd) {
                 score += 25
                 reasons += "تحصيل عند التصوير"
+            } else if (hasOpenBalance) {
+                score += 30
+                reasons += "عليه مبلغ متبقي"
+                if (!isUpcoming7Days && !isUnconfirmedSoon) {
+                    ctaType = SmartCtaType.COLLECT_PAYMENT
+                    ctaLabel = "تسجيل دفعة"
+                }
             }
 
             if (score <= 0) return@mapNotNull null
@@ -1248,7 +1279,7 @@ object StudioIntelligenceEngine {
         }
 
         // 3. Unconfirmed approaching bookings
-        val sevenDaysEnd = todayStart + 7L * DAY_MS
+        val sevenDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 7)
         val unconfirmedSoon = futureActive.filter {
             it.statusEnum() == BookingStatus.PENDING &&
                 it.depositAmount <= 0.0 &&
@@ -1310,8 +1341,8 @@ object StudioIntelligenceEngine {
         nowMillis: Long = System.currentTimeMillis()
     ): StudioPulseSummary {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
-        val tomorrowStart = todayStart + DAY_MS
-        val sevenDaysEnd = todayStart + 7L * DAY_MS
+        val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
+        val sevenDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 7)
 
         val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
         val todayCount = active.count { it.statusEnum().isEditable && it.sessionDateMillis in todayStart until tomorrowStart }

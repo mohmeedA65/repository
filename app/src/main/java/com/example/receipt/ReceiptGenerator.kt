@@ -347,7 +347,16 @@ object ReceiptGenerator {
         return withContext(Dispatchers.IO) {
             try {
                 val receiptsDir = File(context.cacheDir, "receipts").apply { mkdirs() }
-                val safeSerial = booking.receiptNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+                receiptsDir.listFiles()
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.forEachIndexed { idx, oldFile ->
+                        if (idx >= 20 || oldFile.lastModified() < cutoff) {
+                            oldFile.delete()
+                        }
+                    }
+                val safeSerial = StudioDigits.normalizeToLatin(booking.receiptNumber)
+                    .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                 val file = File(receiptsDir, "receipt_${safeSerial.ifBlank { "booking" }}.png")
                 FileOutputStream(file).use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -446,7 +455,7 @@ object ReceiptGenerator {
             }
             withContext(Dispatchers.IO) {
                 try {
-                    val safeSerial = booking.receiptNumber
+                    val safeSerial = StudioDigits.normalizeToLatin(booking.receiptNumber)
                         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                         .ifBlank { "booking" }
                     val fileName = "FaroukStudio_${safeSerial}_${System.currentTimeMillis()}.png"
@@ -529,14 +538,91 @@ object ReceiptGenerator {
         val monoBold = Typeface.create(mono, Typeface.BOLD)
 
         val hasExtrasOrNotes = extras.isNotEmpty() || booking.notes.isNotBlank()
-        val (outputWidth, outputHeight) = computeExportDimensions(
+        val (outputWidth, baseOutputHeight) = computeExportDimensions(
             hasExtrasOrNotes = hasExtrasOrNotes,
             termsCount = termsBullets.size,
             hasAddress = studioAddress.isNotBlank()
         )
         val hdScale = outputWidth / RECEIPT_LOGICAL_WIDTH
         val width = RECEIPT_LOGICAL_WIDTH.toInt()
-        val height = (outputHeight / hdScale).toInt()
+        val margin = 36f
+        val innerLeft = margin + 44f
+        val innerRight = width - margin - 44f
+        val contentWidth = innerRight - innerLeft
+
+        val qrMatrix = generateQrMatrix(profile.qrUrl)
+        val hasQr = qrMatrix != null
+        val qrSize = 128f
+
+        val stripLines = if (hasExtrasOrNotes) {
+            buildString {
+                if (extras.isNotEmpty()) {
+                    append("الإضافات: ")
+                    append(extras.joinToString(" · ") { "${it.label} (${formatNumberLatin(it.price)})" })
+                }
+                if (booking.notes.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append("ملاحظات: ").append(booking.notes.trim())
+                }
+            }
+        } else {
+            ""
+        }
+        val stripPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 22f
+            typeface = tajawal
+        }
+        val preStripLayout = if (stripLines.isNotEmpty()) {
+            StaticLayout.Builder
+                .obtain(stripLines, 0, stripLines.length, stripPaint, (contentWidth - 40f).toInt())
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(TextDirectionHeuristics.RTL)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setLineSpacing(6f, 1.0f)
+                .setMaxLines(4)
+                .build()
+        } else {
+            null
+        }
+        val notesHeaderPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 26f
+            typeface = tajawalBold
+        }
+        val bulletPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
+            color = p.text
+            textSize = 22f
+            typeface = tajawalBold
+        }
+        val preHeaderLayout = StaticLayout.Builder
+            .obtain("ملاحظات هامة", 0, "ملاحظات هامة".length, notesHeaderPaint, (contentWidth - 52f).toInt())
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(TextDirectionHeuristics.RTL)
+            .setLineSpacing(4f, 1.0f)
+            .setMaxLines(1)
+            .build()
+        val totalBulletsH = termsBullets.sumOf { bullet ->
+            val line = "•  $bullet"
+            StaticLayout.Builder
+                .obtain(line, 0, line.length, bulletPaint, (contentWidth - 52f).toInt())
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(TextDirectionHeuristics.RTL)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setLineSpacing(4f, 1.0f)
+                .setMaxLines(4)
+                .build()
+                .height + 14
+        }.toFloat()
+
+        val headerHeightEst = if (hasQr) qrSize else 112f
+        val baseBeforeNotesY = (margin + 40f) + headerHeightEst + 28f + 32f + 108f + 74f + 54f + (82f * 5 + 32f) + 74f +
+            (if (preStripLayout != null) preStripLayout.height + 32f + 28f else 16f) + 32f
+        val addressReserve = if (studioAddress.isNotBlank()) 52f else 0f
+        val measuredLogicalHeight = (baseBeforeNotesY + 26f + preHeaderLayout.height + 18f + totalBulletsH + 24f + 36f + addressReserve + margin).toInt()
+        val baseLogicalHeight = (baseOutputHeight / hdScale).toInt()
+        val height = maxOf(baseLogicalHeight, measuredLogicalHeight).coerceIn(1580, 3800)
+        val outputHeight = (height * hdScale).toInt()
 
         val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888).apply {
             density = RECEIPT_EXPORT_DENSITY_DPI
@@ -547,10 +633,6 @@ object ReceiptGenerator {
         canvas.scale(hdScale, hdScale)
 
         // Outer border frame (matches ReceiptPaper.tsx 1.5px solid border)
-        val margin = 36f
-        val innerLeft = margin + 44f
-        val innerRight = width - margin - 44f
-        val contentWidth = innerRight - innerLeft
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             color = p.border
@@ -670,9 +752,6 @@ object ReceiptGenerator {
         // ==================== ZONE 1: HEADER (RTL: Real QR right | Brand center | Phones left) ====================
         var cursorY = margin + 40f
         val headerTop = cursorY
-        val qrSize = 128f
-        val qrMatrix = generateQrMatrix(profile.qrUrl)
-        val hasQr = qrMatrix != null
         val qrLeft = innerRight - qrSize // Right side in RTL
 
         if (qrMatrix != null) {
@@ -972,31 +1051,8 @@ object ReceiptGenerator {
         cursorY += 74f
 
         // Optional Extras & Client Notes Box
-        if (extras.isNotEmpty() || booking.notes.isNotBlank()) {
-            val stripLines = buildString {
-                if (extras.isNotEmpty()) {
-                    append("الإضافات: ")
-                    append(extras.joinToString(" · ") { "${it.label} (${formatNumberLatin(it.price)})" })
-                }
-                if (booking.notes.isNotBlank()) {
-                    if (isNotEmpty()) append("\n")
-                    append("ملاحظات: ").append(booking.notes.trim())
-                }
-            }
-            val stripPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-                color = p.text
-                textSize = 22f
-                typeface = tajawal
-            }
-            val stripLayout = StaticLayout.Builder
-                .obtain(stripLines, 0, stripLines.length, stripPaint, (contentWidth - 40f).toInt())
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setTextDirection(TextDirectionHeuristics.RTL)
-                .setEllipsize(TextUtils.TruncateAt.END)
-                .setLineSpacing(6f, 1.0f)
-                .setMaxLines(4)
-                .build()
-            val stripH = stripLayout.height + 32f
+        if (preStripLayout != null) {
+            val stripH = preStripLayout.height + 32f
             val stripRect = RectF(innerLeft, cursorY, innerRight, cursorY + stripH)
             val notesBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.notesBg }
             val notesBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1008,7 +1064,7 @@ object ReceiptGenerator {
             canvas.drawRoundRect(stripRect, 14f, 14f, notesBorderPaint)
             canvas.save()
             canvas.translate(innerLeft + 20f, cursorY + 16f)
-            stripLayout.draw(canvas)
+            preStripLayout.draw(canvas)
             canvas.restore()
             cursorY += stripH + 28f
         } else {
@@ -1026,26 +1082,17 @@ object ReceiptGenerator {
             style = Paint.Style.STROKE
             strokeWidth = 2f
         }
-        val addressReserve = if (studioAddress.isNotBlank()) 52f else 0f
         val notesTop = cursorY
         val notesBottom = (height - margin - 36f - addressReserve).coerceAtLeast(notesTop + 210f)
         val notesRect = RectF(innerLeft, notesTop, innerRight, notesBottom)
         canvas.drawRoundRect(notesRect, 20f, 20f, notesBgPaint)
         canvas.drawRoundRect(notesRect, 20f, 20f, notesBorderPaint)
 
-        val notesHeaderPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-            color = p.text
-            textSize = 26f
-            typeface = tajawalBold
-        }
+        canvas.save()
+        canvas.clipRect(notesRect)
         var ny = notesTop + 26f
         ny += drawRtlText("ملاحظات هامة", innerLeft + 26f, ny, contentWidth - 52f, notesHeaderPaint, Layout.Alignment.ALIGN_NORMAL, 1) + 18f
 
-        val bulletPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
-            color = p.text
-            textSize = 22f
-            typeface = tajawalBold
-        }
         for (bullet in termsBullets) {
             if (ny > notesBottom - 36f) break
             val h = drawRtlText(
@@ -1055,10 +1102,11 @@ object ReceiptGenerator {
                 boxWidth = contentWidth - 52f,
                 paint = bulletPaint,
                 alignment = Layout.Alignment.ALIGN_NORMAL,
-                maxLines = 3
+                maxLines = 4
             )
             ny += h + 14f
         }
+        canvas.restore()
 
         // Optional Studio Address line at the bottom of the receipt
         if (studioAddress.isNotBlank()) {

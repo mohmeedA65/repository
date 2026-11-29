@@ -74,9 +74,8 @@ import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
 
 @Composable
 internal fun SubScreenTopBar(
@@ -122,6 +121,7 @@ internal fun PackagesSubScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val studioTheme = LocalStudioTheme.current
     val crimson = semanticCrimsonColor()
     var editingPackageId by rememberSaveable { mutableStateOf<String?>(null) }
     var showPackageDialog by rememberSaveable { mutableStateOf(false) }
@@ -153,8 +153,8 @@ internal fun PackagesSubScreen(
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioGold,
-                            contentColor = StudioObsidian
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
                         ),
                         modifier = Modifier.testTag("add_package_button")
                     ) {
@@ -191,7 +191,7 @@ internal fun PackagesSubScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("add_starter_packages_button")
                         ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("إضافة 4 باقات تصوير افتراضية")
                         }
@@ -233,7 +233,7 @@ internal fun PackagesSubScreen(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = StudioGold
+                                color = studioTheme.accent
                             )
                             if (pkg.deliverables.isNotBlank()) {
                                 Text(
@@ -435,6 +435,7 @@ internal fun BrandingReceiptSubScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val studioTheme = LocalStudioTheme.current
     var studioName by rememberSaveable(profile.studioName) { mutableStateOf(profile.studioName) }
     var studioEnglishName by rememberSaveable(profile.studioEnglishName) { mutableStateOf(profile.studioEnglishName) }
     var studioPhone by rememberSaveable(profile.studioPhone) { mutableStateOf(profile.studioPhone) }
@@ -504,8 +505,8 @@ internal fun BrandingReceiptSubScreen(
                                 onClick = { receiptTheme = opt },
                                 label = { Text(opt.arabicLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGold,
-                                    selectedLabelColor = StudioObsidian
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
                                 ),
                                 modifier = Modifier.testTag("settings_theme_${opt.name.lowercase()}")
                             )
@@ -594,8 +595,8 @@ internal fun BrandingReceiptSubScreen(
                         onClick = { onSaveProfile(previewProfile) },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioGold,
-                            contentColor = StudioObsidian
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -642,6 +643,7 @@ internal fun GoogleSheetsSubScreen(
 ) {
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
+    val studioTheme = LocalStudioTheme.current
     val crimson = semanticCrimsonColor()
     var googleSheetsUrl by rememberSaveable(profile.googleSheetsUrl) { mutableStateOf(profile.googleSheetsUrl) }
     var googleSheetsSecret by rememberSaveable(profile.googleSheetsSecret) { mutableStateOf(profile.googleSheetsSecret) }
@@ -676,7 +678,7 @@ internal fun GoogleSheetsSubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = StudioGold)
+                            Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = studioTheme.accent)
                             Text("رابط تطبيق Google Apps Script", style = MaterialTheme.typography.titleMedium)
                         }
                         if (pendingSyncCount > 0) {
@@ -745,8 +747,8 @@ internal fun GoogleSheetsSubScreen(
                         enabled = !isSyncingSheets,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioGold,
-                            contentColor = StudioObsidian
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -757,7 +759,7 @@ internal fun GoogleSheetsSubScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = StudioObsidian
+                                color = studioTheme.onAccent
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
@@ -794,6 +796,7 @@ internal fun NotificationsAccountSubScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val studioTheme = LocalStudioTheme.current
     val crimson = semanticCrimsonColor()
     var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
 
@@ -821,7 +824,7 @@ internal fun NotificationsAccountSubScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = StudioGold)
+                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent)
                         Text("تذكيرات مواعيد السيشن", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,8 +65,7 @@ import com.example.data.WhatsAppTemplateItem
 import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.LocalStudioTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,6 +79,7 @@ fun DeliveryWorkflowCard(
 ) {
     val currentStage = booking.deliveryStageEnum()
     val nextStage = currentStage.nextStage()
+    val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val indigo = semanticIndigoColor()
     val canEditDelivery = booking.statusEnum() != BookingStatus.CANCELLED
@@ -108,7 +107,7 @@ fun DeliveryWorkflowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = StudioGold, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                     Text("مراحل المونتاج والتسليم", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 DeliveryStageBadge(stage = currentStage)
@@ -142,7 +141,7 @@ fun DeliveryWorkflowCard(
                                 .background(
                                     when {
                                         stage == DeliveryStage.DELIVERED && reached -> emerald
-                                        isCurrent -> StudioGold
+                                        isCurrent -> studioTheme.accent
                                         reached -> indigo
                                         else -> MaterialTheme.colorScheme.surfaceVariant
                                     }
@@ -162,7 +161,7 @@ fun DeliveryWorkflowCard(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
-                                    color = if (isCurrent) StudioObsidian else if (reached) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isCurrent) studioTheme.onAccent else if (reached) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -193,8 +192,8 @@ fun DeliveryWorkflowCard(
                     onClick = { onUpdateDelivery(nextStage, galleryLinkInput.trim()) },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (nextStage == DeliveryStage.DELIVERED) emerald else StudioGold,
-                        contentColor = if (nextStage == DeliveryStage.DELIVERED) Color.White else StudioObsidian
+                        containerColor = if (nextStage == DeliveryStage.DELIVERED) emerald else studioTheme.accent,
+                        contentColor = if (nextStage == DeliveryStage.DELIVERED) Color.White else studioTheme.onAccent
                     ),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("advance_delivery_stage_button")
                 ) {

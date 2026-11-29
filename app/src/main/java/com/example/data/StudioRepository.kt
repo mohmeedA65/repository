@@ -9,6 +9,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -326,6 +327,9 @@ class StudioRepository(
             val existingByReceipt = existingBookings
                 .filter { it.receiptNumber.isNotBlank() }
                 .associateBy { normalizeReceiptKey(it.receiptNumber) }
+            val existingById = existingBookings
+                .filter { it.id.isNotBlank() }
+                .associateBy { it.id }
 
             val importable = filterImportableSheetRows(sheetBookings, deletedReceiptNumbers)
             var importedCount = 0
@@ -344,11 +348,11 @@ class StudioRepository(
 
             for (sheetRow in importable) {
                 val key = normalizeReceiptKey(sheetRow.receiptNumber)
-                val existing = existingByReceipt[key]
+                val detDocId = deterministicSheetDocId(sheetRow.receiptNumber)
+                val existing = existingByReceipt[key] ?: existingById[detDocId]
 
                 if (existing == null) {
-                    val docId = deterministicSheetDocId(sheetRow.receiptNumber)
-                    val docRef = colRef.document(docId)
+                    val docRef = colRef.document(detDocId)
                     val cleanClientName = sheetRow.clientName.trim().ifBlank { "عميل #${sheetRow.receiptNumber}" }.take(100)
                     val cleanPackageName = GoogleSheetsSyncClient.extractPackageNameFromOffer(sheetRow.packageName)
                         .ifBlank { "جلسة تصوير" }
@@ -412,6 +416,8 @@ class StudioRepository(
                     }
                     val statusChanged = sheetTerminalStatus != null && sheetTerminalStatus != existing.statusEnum()
                     val depositChanged = abs(sheetRow.depositAmount - existing.depositAmount) > 0.01
+                    val photoFeeChanged = sheetRow.photographerFee > 0.0 && abs(sheetRow.photographerFee - existing.photographerFee) > 0.01
+                    val extrasChanged = sheetRow.extrasSummary.isNotBlank() && sheetRow.extrasSummary != existing.extrasSummary
 
                     val hasDiff = cleanClientName != existing.clientName ||
                         sheetRow.clientPhone.trim() != existing.clientPhone ||
@@ -422,6 +428,8 @@ class StudioRepository(
                         depositChanged ||
                         sheetRow.photographerName.trim() != existing.photographerName ||
                         abs(sheetRow.printCost - existing.printCost) > 0.01 ||
+                        photoFeeChanged ||
+                        extrasChanged ||
                         !sameDay ||
                         statusChanged
 
@@ -443,6 +451,13 @@ class StudioRepository(
                             "syncedToSheet" to true,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
+                        if (photoFeeChanged) {
+                            updates["photographerFee"] = sheetRow.photographerFee.coerceIn(0.0, 100_000_000.0)
+                        }
+                        if (extrasChanged) {
+                            updates["extrasSummary"] = sheetRow.extrasSummary.trim().take(1000)
+                            updates["extrasTotal"] = sheetRow.extrasTotal.coerceIn(0.0, 100_000_000.0)
+                        }
                         if (depositChanged) {
                             updates["paymentHistory"] = PaymentHistoryCodec.reconcileForDepositChange(
                                 existingHistoryRaw = existing.paymentHistory,
@@ -491,6 +506,11 @@ class StudioRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                OperationType.WRITE,
+                "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
+            )
             Result.failure(e)
         }
     }
@@ -537,7 +557,8 @@ class StudioRepository(
         newStatus: BookingStatus,
         paymentMethod: PaymentMethod? = null,
         paymentHistory: String? = null,
-        isCompletedBooking: Boolean = false
+        isCompletedBooking: Boolean = false,
+        markPendingSync: Boolean = true
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
@@ -548,7 +569,7 @@ class StudioRepository(
             docPath = docRef.path
             val payload = mutableMapOf<String, Any>(
                 "depositAmount" to newDepositAmount.coerceIn(0.0, 100_000_000.0),
-                "pendingSync" to true,
+                "pendingSync" to markPendingSync,
                 "syncedToSheet" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -1080,49 +1101,79 @@ class StudioRepository(
                 .collection("settings").document("studio")
             docPath = docRef.path
 
-            val existingSnap = docRef.get().await()
-            if (existingSnap.exists()) {
-                docRef.update(
-                    mapOf(
-                        "studioName" to cleanName,
-                        "studioEnglishName" to profile.studioEnglishName.trim().take(100),
-                        "studioPhone" to profile.studioPhone.trim().take(30),
-                        "studioPhone2" to profile.studioPhone2.trim().take(30),
-                        "studioAddress" to profile.studioAddress.trim().take(200),
-                        "qrUrl" to profile.qrUrl.trim().take(300),
-                        "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
-                        "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
-                        "deletedReceiptNumbers" to cleanDeleted,
-                        "receiptTheme" to cleanTheme,
-                        "currency" to cleanCurrency,
-                        "receiptTerms" to profile.receiptTerms.trim().take(1000),
-                        "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "studioName" to cleanName,
-                        "studioEnglishName" to profile.studioEnglishName.trim().take(100),
-                        "studioPhone" to profile.studioPhone.trim().take(30),
-                        "studioPhone2" to profile.studioPhone2.trim().take(30),
-                        "studioAddress" to profile.studioAddress.trim().take(200),
-                        "qrUrl" to profile.qrUrl.trim().take(300),
-                        "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
-                        "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
-                        "deletedReceiptNumbers" to cleanDeleted,
-                        "receiptTheme" to cleanTheme,
-                        "currency" to cleanCurrency,
-                        "receiptTerms" to profile.receiptTerms.trim().take(1000),
-                        "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val updatePayload = mapOf(
+                "studioName" to cleanName,
+                "studioEnglishName" to profile.studioEnglishName.trim().take(100),
+                "studioPhone" to profile.studioPhone.trim().take(30),
+                "studioPhone2" to profile.studioPhone2.trim().take(30),
+                "studioAddress" to profile.studioAddress.trim().take(200),
+                "qrUrl" to profile.qrUrl.trim().take(300),
+                "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
+                "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
+                "deletedReceiptNumbers" to cleanDeleted,
+                "receiptTheme" to cleanTheme,
+                "currency" to cleanCurrency,
+                "receiptTerms" to profile.receiptTerms.trim().take(1000),
+                "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val createPayload = updatePayload + mapOf(
+                "userId" to uid,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+            try {
+                docRef.update(updatePayload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    docRef.set(createPayload).await()
+                } else {
+                    throw e
+                }
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGoogleSheetsConfig(
+        url: String,
+        secret: String,
+        fallbackProfile: StudioProfile
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/studio"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+                .collection("settings").document("studio")
+            docPath = docRef.path
+            val cleanUrl = url.trim().take(500)
+            val cleanSecret = secret.trim().take(200)
+            try {
+                docRef.update(
+                    mapOf(
+                        "googleSheetsUrl" to cleanUrl,
+                        "googleSheetsSecret" to cleanSecret,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(Unit)
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    saveStudioProfile(
+                        fallbackProfile.copy(
+                            googleSheetsUrl = cleanUrl,
+                            googleSheetsSecret = cleanSecret
+                        )
+                    )
+                } else {
+                    throw e
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1137,11 +1188,46 @@ class StudioRepository(
     ): Result<Unit> {
         val norm = normalizeReceiptKey(receiptNumber)
         if (norm.isBlank()) return Result.success(Unit)
-        val merged = (currentProfile.deletedReceiptNumbers.map { normalizeReceiptKey(it) } + norm)
-            .filter { it.isNotBlank() }
-            .distinct()
-            .takeLast(500)
-        return saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = merged))
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/studio"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+                .collection("settings").document("studio")
+            docPath = docRef.path
+            val merged = (currentProfile.deletedReceiptNumbers.map { normalizeReceiptKey(it) } + norm)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .takeLast(500)
+            try {
+                if (currentProfile.deletedReceiptNumbers.size >= 490) {
+                    docRef.update(
+                        mapOf(
+                            "deletedReceiptNumbers" to merged,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.update(
+                        mapOf(
+                            "deletedReceiptNumbers" to FieldValue.arrayUnion(norm),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                Result.success(Unit)
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = merged))
+                } else {
+                    throw e
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
     suspend fun removeDeletedReceiptNumber(
@@ -1150,12 +1236,29 @@ class StudioRepository(
     ): Result<Unit> {
         val norm = normalizeReceiptKey(receiptNumber)
         if (norm.isBlank()) return Result.success(Unit)
-        val filtered = currentProfile.deletedReceiptNumbers
-            .map { normalizeReceiptKey(it) }
-            .filter { it.isNotBlank() && it != norm }
-            .distinct()
-        if (filtered.size == currentProfile.deletedReceiptNumbers.size) return Result.success(Unit)
-        return saveStudioProfile(currentProfile.copy(deletedReceiptNumbers = filtered))
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/studio"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+                .collection("settings").document("studio")
+            docPath = docRef.path
+            try {
+                docRef.update(
+                    mapOf(
+                        "deletedReceiptNumbers" to FieldValue.arrayRemove(norm),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) throw e
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
     suspend fun addStarterPackages(): Result<Unit> {

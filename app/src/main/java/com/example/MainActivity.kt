@@ -75,11 +75,13 @@ import com.example.auth.signOutGoogle
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
+import com.example.ui.BookingFilter
 import com.example.ui.StudioViewModel
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookingDetailScreen
 import com.example.ui.screens.BookingEditorScreen
 import com.example.ui.screens.BookingsClientsScreen
+import com.example.ui.screens.BookingsViewMode
 import com.example.ui.screens.FollowUpQueueScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.SettingsSection
@@ -287,8 +289,14 @@ private fun AuthenticatedStudioShell(
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
     val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
-    val kpis = remember(allBookings, allTasks, allExpenses, clockMillis) {
-        viewModel.computeKpis(allBookings, allTasks, allExpenses, clockMillis)
+    val kpis = remember(allBookings, allTasks, allExpenses, clockMillis, studioProfile.googleSheetsUrl) {
+        viewModel.computeKpis(
+            bookings = allBookings,
+            tasks = allTasks,
+            expenses = allExpenses,
+            nowMillis = clockMillis,
+            sheetsConfigured = studioProfile.googleSheetsUrl.isNotBlank()
+        )
     }
 
     // Keep local WorkManager reminders synchronized off the UI thread with debouncing
@@ -315,6 +323,7 @@ private fun AuthenticatedStudioShell(
     var prefillClientPhone by rememberSaveable { mutableStateOf("") }
     var requestedManagementSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var autoOpenAddExpense by rememberSaveable { mutableStateOf(false) }
+    var requestedBookingsViewMode by rememberSaveable { mutableStateOf<BookingsViewMode?>(null) }
 
     // Handle notification tap both on cold launch and via singleTop onNewIntent
     LaunchedEffect(pendingNotificationBookingId) {
@@ -545,6 +554,7 @@ private fun AuthenticatedStudioShell(
                                 linkedTasks = linkedTasks,
                                 profile = studioProfile,
                                 isSyncingSheets = isSyncingSheets,
+                                isSaving = isSaving,
                                 onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
                                 onBack = { activeDetailBookingId = null },
                                 onEditBooking = { bookingToEdit ->
@@ -600,7 +610,18 @@ private fun AuthenticatedStudioShell(
                                 onOpenBooking = { booking ->
                                     activeDetailBookingId = booking.id
                                 },
+                                onOpenCalendarTab = {
+                                    requestedBookingsViewMode = BookingsViewMode.CALENDAR
+                                    currentTab = StudioTab.BOOKINGS
+                                },
+                                onOpenBalanceDueBookings = {
+                                    viewModel.setFilter(BookingFilter.BALANCE_DUE)
+                                    requestedBookingsViewMode = BookingsViewMode.LIST
+                                    currentTab = StudioTab.BOOKINGS
+                                },
                                 onOpenAllBookings = {
+                                    viewModel.setFilter(BookingFilter.ALL)
+                                    requestedBookingsViewMode = BookingsViewMode.LIST
                                     currentTab = StudioTab.BOOKINGS
                                 },
                                 onOpenSettings = {
@@ -633,6 +654,8 @@ private fun AuthenticatedStudioShell(
                                 selectedFilter = selectedFilter,
                                 clockMillis = clockMillis,
                                 isRefreshing = isRefreshingFromSheet,
+                                requestedViewMode = requestedBookingsViewMode,
+                                onConsumeRequestedViewMode = { requestedBookingsViewMode = null },
                                 onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
                                 onSearchQueryChange = viewModel::setSearchQuery,
                                 onFilterChange = viewModel::setFilter,
@@ -677,6 +700,7 @@ private fun AuthenticatedStudioShell(
                                 profile = studioProfile,
                                 kpis = kpis,
                                 userEmail = userEmail,
+                                clockMillis = clockMillis,
                                 hasNotificationPermission = hasNotifPermission,
                                 isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
                                 sheetsTestResult = sheetsTestResult,
@@ -724,6 +748,7 @@ private fun AuthenticatedStudioShell(
                                     }
                                 },
                                 onSignOut = {
+                                    SessionReminderScheduler.cancelAllScheduledReminders(context)
                                     signOutGoogle(credentialManager, scope)
                                 },
                                 modifier = constrainedModifier

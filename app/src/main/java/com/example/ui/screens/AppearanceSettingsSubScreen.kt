@@ -76,7 +76,7 @@ internal fun AppearanceThemeSubScreen(
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = themeExtras.heroStart,
-                border = BorderStroke(1.dp, themeExtras.accent.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, themeExtras.heroAccent.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
@@ -98,7 +98,7 @@ internal fun AppearanceThemeSubScreen(
                                 Icon(
                                     Icons.Outlined.Palette,
                                     contentDescription = null,
-                                    tint = themeExtras.accent,
+                                    tint = themeExtras.heroAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
@@ -110,14 +110,14 @@ internal fun AppearanceThemeSubScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = themeExtras.accent.copy(alpha = 0.2f),
-                                border = BorderStroke(1.dp, themeExtras.accent.copy(alpha = 0.6f))
+                                color = themeExtras.heroAccent.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, themeExtras.heroAccent.copy(alpha = 0.6f))
                             ) {
                                 Text(
                                     text = themeStyle.arabicName,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = themeExtras.accent,
+                                    color = themeExtras.heroAccent,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }

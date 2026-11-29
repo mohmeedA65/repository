@@ -84,6 +84,7 @@ import com.example.data.StudioDigits
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.components.DeliveryWorkflowCard
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.PaymentHistoryCard
 import com.example.ui.components.WhatsAppTemplatesSheet
@@ -93,10 +94,9 @@ import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.components.semanticIndigoColor
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.TimeZone
@@ -108,6 +108,7 @@ fun BookingDetailScreen(
     linkedTasks: List<FollowUpTask>,
     profile: StudioProfile,
     isSyncingSheets: Boolean = false,
+    isSaving: Boolean = false,
     onSyncPendingNow: () -> Unit = {},
     onBack: () -> Unit,
     onEditBooking: (Booking) -> Unit,
@@ -132,6 +133,7 @@ fun BookingDetailScreen(
     val canCollectPayment = status != BookingStatus.CANCELLED && booking.remainingAmount() > 0.0
     val currency = profile.currency.ifBlank { "ج.م" }
 
+    val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
@@ -260,74 +262,76 @@ fun BookingDetailScreen(
                     if (!ok) onShareFeedback("لم يتم العثور على تطبيق تقويم على الهاتف")
                 },
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, StudioGold),
+                border = BorderStroke(1.dp, studioTheme.accent),
                 modifier = Modifier.weight(1f).height(48.dp).testTag("detail_add_phone_calendar_button")
             ) {
-                Icon(Icons.Outlined.Event, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("تقويم الهاتف", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
-        // Google Sheets Sync Status Strip
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = if (booking.syncedToSheet && !booking.pendingSync) {
-                emerald.copy(alpha = 0.12f)
-            } else {
-                amber.copy(alpha = 0.14f)
-            },
-            border = BorderStroke(
-                1.dp,
-                if (booking.syncedToSheet && !booking.pendingSync) {
-                    emerald.copy(alpha = 0.4f)
+        // Google Sheets Sync Status Strip (shown when Sheets is configured or booking has synced history)
+        if (profile.googleSheetsUrl.isNotBlank() || booking.syncedToSheet) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = if (booking.syncedToSheet && !booking.pendingSync) {
+                    emerald.copy(alpha = 0.12f)
                 } else {
-                    amber.copy(alpha = 0.45f)
-                }
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    amber.copy(alpha = 0.14f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (booking.syncedToSheet && !booking.pendingSync) {
+                        emerald.copy(alpha = 0.4f)
+                    } else {
+                        amber.copy(alpha = 0.45f)
+                    }
+                )
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (booking.syncedToSheet && !booking.pendingSync) {
-                            Icons.Outlined.CloudDone
-                        } else {
-                            Icons.Outlined.CloudOff
-                        },
-                        contentDescription = null,
-                        tint = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (booking.syncedToSheet && !booking.pendingSync) {
-                            "متزامن مع Google Sheets ✓"
-                        } else {
-                            "محفوظ في Firestore • بانتظار المزامنة مع Google Sheets"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber
-                    )
-                }
-                if (booking.pendingSync || !booking.syncedToSheet) {
-                    TextButton(
-                        onClick = onSyncPendingNow,
-                        enabled = !isSyncingSheets,
-                        modifier = Modifier.testTag("detail_sync_now_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isSyncingSheets) "جاري..." else "مزامنة الآن")
+                        Icon(
+                            imageVector = if (booking.syncedToSheet && !booking.pendingSync) {
+                                Icons.Outlined.CloudDone
+                            } else {
+                                Icons.Outlined.CloudOff
+                            },
+                            contentDescription = null,
+                            tint = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (booking.syncedToSheet && !booking.pendingSync) {
+                                "متزامن مع Google Sheets ✓"
+                            } else {
+                                "محفوظ في Firestore • بانتظار المزامنة مع Google Sheets"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber
+                        )
+                    }
+                    if (booking.pendingSync || !booking.syncedToSheet) {
+                        TextButton(
+                            onClick = onSyncPendingNow,
+                            enabled = !isSyncingSheets,
+                            modifier = Modifier.testTag("detail_sync_now_button")
+                        ) {
+                            Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isSyncingSheets) "جاري..." else "مزامنة الآن")
+                        }
                     }
                 }
             }
@@ -377,6 +381,19 @@ fun BookingDetailScreen(
         // Payment History Card
         PaymentHistoryCard(booking = booking, currency = currency)
 
+        // Post-Production Editing & Delivery Workflow Stepper Card
+        if (status != BookingStatus.CANCELLED) {
+            DeliveryWorkflowCard(
+                booking = booking,
+                onUpdateDelivery = { stage, link -> onUpdateDelivery(booking, stage, link) },
+                onSendGalleryWhatsApp = { link ->
+                    val studio = profile.studioName.ifBlank { "استوديو فاروق" }
+                    val msg = "أهلاً أ/ ${booking.clientName} 🎉📸\nصورك من $studio أصبحت جاهزة للتحميل بأعلى جودة:\n$link\nنتمنى أن تنال إعجابك 🤍"
+                    ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, msg)
+                }
+            )
+        }
+
         // Session Reminder Card (for active bookings)
         if (isEditable) {
             Surface(
@@ -398,7 +415,7 @@ fun BookingDetailScreen(
                         Icon(
                             Icons.Outlined.NotificationsActive,
                             contentDescription = null,
-                            tint = StudioGold,
+                            tint = studioTheme.accent,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -413,8 +430,8 @@ fun BookingDetailScreen(
                                 onClick = { onUpdateReminder(booking.id, option.minutes) },
                                 label = { Text(option.arabicLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGold,
-                                    selectedLabelColor = StudioObsidian
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
                                 ),
                                 modifier = Modifier.testTag("detail_reminder_${option.minutes}")
                             )
@@ -637,15 +654,15 @@ fun BookingDetailScreen(
                     OutlinedButton(
                         onClick = { showReopenConfirm = true },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, StudioGold),
+                        border = BorderStroke(1.dp, studioTheme.accent),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("reopen_completed_booking_button")
                     ) {
-                        Icon(Icons.Filled.Replay, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Replay, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("إعادة فتح الحجز (جاري التنفيذ)", color = StudioGold, fontWeight = FontWeight.Bold)
+                        Text("إعادة فتح الحجز (جاري التنفيذ)", color = studioTheme.accent, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -668,7 +685,10 @@ fun BookingDetailScreen(
             onDismissRequest = { showPaymentDialog = false },
             title = { Text("تسجيل دفعة جديدة") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "المبلغ المتبقي حالياً: ${ReceiptGenerator.formatMoney(remainingNow, currency)}",
                         style = MaterialTheme.typography.bodySmall
@@ -715,8 +735,8 @@ fun BookingDetailScreen(
                                 onClick = { selectedMethod = method },
                                 label = { Text(method.arabicLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGold,
-                                    selectedLabelColor = StudioObsidian
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
                                 )
                             )
                         }
@@ -731,7 +751,7 @@ fun BookingDetailScreen(
                         }
                         showPaymentDialog = false
                     },
-                    enabled = parsedAmount > 0.0,
+                    enabled = parsedAmount > 0.0 && !isSaving,
                     modifier = Modifier.testTag("confirm_payment_dialog_button")
                 ) { Text("تأكيد الدفع") }
             },
@@ -774,7 +794,10 @@ fun BookingDetailScreen(
             onDismissRequest = { showAddTaskDialog = false },
             title = { Text("إضافة مهمة متابعة للحجز") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(FollowUpStage.entries) { stageOpt ->
                             FilterChip(
@@ -782,8 +805,8 @@ fun BookingDetailScreen(
                                 onClick = { taskStage = stageOpt },
                                 label = { Text(stageOpt.arabicLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGold,
-                                    selectedLabelColor = StudioObsidian
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
                                 )
                             )
                         }
@@ -798,8 +821,8 @@ fun BookingDetailScreen(
                                 onClick = { taskPriority = prio },
                                 label = { Text(prio.arabicLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGold,
-                                    selectedLabelColor = StudioObsidian
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
@@ -918,7 +941,7 @@ fun BookingDetailScreen(
                         showReopenConfirm = false
                         onReopenBooking(booking)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian)
+                    colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent)
                 ) { Text("إعادة فتح", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {

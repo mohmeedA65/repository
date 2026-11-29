@@ -46,14 +46,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class BookingFilter(val arabicLabel: String) {
+    ALL("الكل"),
     CONFIRMED("المؤكدة"),
     UPCOMING("قادم"),
+    PENDING("بانتظار العربون"),
+    IN_PROGRESS("جاري التنفيذ"),
     BALANCE_DUE("عليه متبقي"),
     COMPLETED("مكتمل"),
-    CANCELLED("ملغي"),
-    ALL("الكل")
+    CANCELLED("ملغي")
 }
 
 enum class FollowUpFilter(val arabicLabel: String) {
@@ -102,6 +105,8 @@ object BookingListLogic {
                 BookingFilter.CONFIRMED -> status == BookingStatus.CONFIRMED
                 BookingFilter.UPCOMING -> status.isEditable &&
                     booking.sessionDateMillis >= todayStart
+                BookingFilter.PENDING -> status == BookingStatus.PENDING
+                BookingFilter.IN_PROGRESS -> status == BookingStatus.IN_PROGRESS
                 BookingFilter.BALANCE_DUE -> status != BookingStatus.CANCELLED &&
                     booking.remainingAmount() > 0.0
                 BookingFilter.COMPLETED -> status == BookingStatus.COMPLETED
@@ -109,7 +114,12 @@ object BookingListLogic {
             }
             matchesMonth && matchesQuery && matchesFilter
         }
-        return if (selectedFilter == BookingFilter.UPCOMING || selectedFilter == BookingFilter.CONFIRMED) {
+        return if (
+            selectedFilter == BookingFilter.UPCOMING ||
+            selectedFilter == BookingFilter.CONFIRMED ||
+            selectedFilter == BookingFilter.PENDING ||
+            selectedFilter == BookingFilter.IN_PROGRESS
+        ) {
             filtered.sortedBy { if (it.sessionDateMillis > 0L) it.sessionDateMillis else Long.MAX_VALUE }
         } else {
             filtered.sortedByDescending { it.sessionDateMillis }
@@ -243,14 +253,29 @@ class StudioViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _selectedFilter = MutableStateFlow(BookingFilter.CONFIRMED)
+    private val _selectedFilter = MutableStateFlow(BookingFilter.ALL)
     val selectedFilter: StateFlow<BookingFilter> = _selectedFilter.asStateFlow()
 
     private val _followUpFilter = MutableStateFlow(FollowUpFilter.OPEN)
     val followUpFilter: StateFlow<FollowUpFilter> = _followUpFilter.asStateFlow()
 
+    private val activeSaveCount = AtomicInteger(0)
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private suspend inline fun <T> withSavingState(crossinline block: suspend () -> T): T {
+        if (activeSaveCount.incrementAndGet() > 0) {
+            _isSaving.value = true
+        }
+        return try {
+            block()
+        } finally {
+            if (activeSaveCount.decrementAndGet() <= 0) {
+                activeSaveCount.set(0)
+                _isSaving.value = false
+            }
+        }
+    }
 
     private val _isSyncingSheets = MutableStateFlow(false)
     val isSyncingSheets: StateFlow<Boolean> = _isSyncingSheets.asStateFlow()
@@ -282,7 +307,37 @@ class StudioViewModel(
     private val manuallyReopenedBookingIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
     private val autoCompleteProcessedIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
+    private fun loadPersistedReopenedIds() {
+        val ctx = appContext ?: return
+        val prefs = ctx.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getStringSet("$REOPENED_KEY_PREFIX$currentUserId", emptySet()).orEmpty()
+        if (saved.isNotEmpty()) {
+            synchronized(manuallyReopenedBookingIds) {
+                manuallyReopenedBookingIds.addAll(saved)
+            }
+        }
+    }
+
+    private fun markManuallyReopened(bookingId: String, reopened: Boolean) {
+        if (bookingId.isBlank()) return
+        val snapshot: Set<String>
+        synchronized(manuallyReopenedBookingIds) {
+            if (reopened) {
+                manuallyReopenedBookingIds.add(bookingId)
+            } else {
+                manuallyReopenedBookingIds.remove(bookingId)
+            }
+            snapshot = manuallyReopenedBookingIds.toSet()
+        }
+        appContext?.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putStringSet("$REOPENED_KEY_PREFIX$currentUserId", snapshot)
+            ?.apply()
+    }
+
     init {
+        loadPersistedReopenedIds()
+
         viewModelScope.launch {
             studioProfile
                 .map { it.googleSheetsUrl.trim() to it.googleSheetsSecret.trim() }
@@ -313,6 +368,7 @@ class StudioViewModel(
             val dayBoundaryFlow = flow {
                 while (true) {
                     val now = System.currentTimeMillis()
+                    _clockMillis.value = now
                     val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(now)
                     emit(todayStart)
                     val nextMidnight = Calendar.getInstance().apply {
@@ -335,9 +391,10 @@ class StudioViewModel(
                         synchronized(manuallyReopenedBookingIds) { addAll(manuallyReopenedBookingIds) }
                         synchronized(autoCompleteProcessedIds) { addAll(autoCompleteProcessedIds) }
                     }
+                    val effectiveNow = maxOf(_clockMillis.value, System.currentTimeMillis())
                     val toComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
                         bookings = bookings,
-                        nowMillis = _clockMillis.value,
+                        nowMillis = effectiveNow,
                         excludedBookingIds = excluded
                     )
                     if (toComplete.isEmpty()) return@collect
@@ -380,7 +437,9 @@ class StudioViewModel(
         if (sheetsUrl.isBlank()) return
         val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
         val hasDirtyBookings = currentList.any {
-            (it.pendingSync || !it.syncedToSheet) && (it.totalAmount > 0.0 || it.depositAmount > 0.0)
+            (it.pendingSync || !it.syncedToSheet) &&
+                it.totalAmount > 0.0 &&
+                it.clientName.isNotBlank()
         }
         val minInterval = if (hasDirtyBookings) 15_000L else 180_000L
         if (now - lastResumeFlushAtMillis >= minInterval) {
@@ -454,7 +513,8 @@ class StudioViewModel(
         bookings: List<Booking>,
         tasks: List<FollowUpTask>,
         expenses: List<StudioExpense> = emptyList(),
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        sheetsConfigured: Boolean = true
     ): StudioKpis {
         val now = nowMillis
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(now)
@@ -480,7 +540,9 @@ class StudioViewModel(
         }
         val openTasks = tasks.count { !it.done }
         val overdueTasks = tasks.count { it.isOverdue(now) }
-        val pendingSyncCount = bookings.count { it.pendingSync }
+        val pendingDeliveries = ExpenseAndTeamAnalytics.findPendingDeliveries(bookings, now)
+        val urgentDeliveries = pendingDeliveries.count { it.isOverdue || it.isDueWithin3Days }
+        val pendingSyncCount = if (sheetsConfigured) bookings.count { it.pendingSync } else 0
         return StudioKpis(
             totalRevenue = totalRev,
             totalCollected = totalCollected,
@@ -493,8 +555,8 @@ class StudioViewModel(
             totalActiveBookings = active.size,
             pendingFollowUps = openTasks,
             overdueFollowUps = overdueTasks,
-            pendingDeliveriesCount = 0,
-            urgentDeliveriesCount = 0,
+            pendingDeliveriesCount = pendingDeliveries.size,
+            urgentDeliveriesCount = urgentDeliveries,
             pendingSheetsSyncCount = pendingSyncCount
         )
     }
@@ -507,7 +569,13 @@ class StudioViewModel(
         val profile = studioProfile.value
         val sheetsUrl = profile.googleSheetsUrl.trim()
         if (sheetsUrl.isBlank()) {
-            repository.updateBookingSyncState(booking.id, pendingSync = true, syncedToSheet = false)
+            if (booking.pendingSync) {
+                repository.updateBookingSyncState(
+                    booking.id,
+                    pendingSync = false,
+                    syncedToSheet = booking.syncedToSheet
+                )
+            }
             return null
         }
         val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
@@ -551,9 +619,18 @@ class StudioViewModel(
                 val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                 val deleted = studioProfile.value.deletedReceiptNumbers
                 val mergeRes = repository.importSheetBookings(fetchResult.bookings, currentList, deleted)
-                val summary = mergeRes.getOrNull()
-                val importedCount = summary?.importedCount ?: 0
-                val updatedCount = summary?.updatedCount ?: 0
+                if (mergeRes.isFailure) {
+                    val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
+                        ?: "تعذر حفظ بيانات Google Sheets في السحابة"
+                    if (manualTrigger) {
+                        _sheetsTestResult.value = SheetSyncResult(false, errMsg, fetchResult.httpCode)
+                        emitMessage("تعذر استيراد الحجوزات: $errMsg")
+                    }
+                    return false
+                }
+                val summary = mergeRes.getOrThrow()
+                val importedCount = summary.importedCount
+                val updatedCount = summary.updatedCount
                 if (manualTrigger) {
                     _sheetsTestResult.value = SheetSyncResult(true, fetchResult.message, fetchResult.httpCode)
                     val msg = when {
@@ -608,7 +685,9 @@ class StudioViewModel(
                 try {
                     val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                     val toPush = currentList.filter {
-                        (it.pendingSync || !it.syncedToSheet) && (it.totalAmount > 0.0 || it.depositAmount > 0.0)
+                        (it.pendingSync || !it.syncedToSheet) &&
+                            it.totalAmount > 0.0 &&
+                            it.clientName.isNotBlank()
                     }
                     var pushedOk = 0
                     var pushError: String? = null
@@ -630,24 +709,34 @@ class StudioViewModel(
                     )
                     var pulledNew = 0
                     var pulledUpdated = 0
+                    var importError: String? = null
                     if (fetchResult.success) {
                         fetchResult.nextReceiptId?.let { nextId ->
                             _nextReceiptIdFromSheet.value = nextId
                         }
                         val latestList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                        val summary = repository.importSheetBookings(
+                        val mergeRes = repository.importSheetBookings(
                             sheetBookings = fetchResult.bookings,
                             existingBookings = latestList,
                             deletedReceiptNumbers = studioProfile.value.deletedReceiptNumbers
-                        ).getOrNull()
-                        pulledNew = summary?.importedCount ?: 0
-                        pulledUpdated = summary?.updatedCount ?: 0
+                        )
+                        if (mergeRes.isFailure) {
+                            importError = mergeRes.exceptionOrNull()?.localizedMessage
+                                ?: "تعذر حفظ الحجوزات المستوردة في Firestore"
+                        } else {
+                            val summary = mergeRes.getOrThrow()
+                            pulledNew = summary.importedCount
+                            pulledUpdated = summary.updatedCount
+                        }
                     }
 
                     if (!fetchResult.success) {
                         val err = pushError ?: fetchResult.message
                         _sheetsTestResult.value = SheetSyncResult(false, err, fetchResult.httpCode)
                         if (manualTrigger) emitMessage(err)
+                    } else if (importError != null) {
+                        _sheetsTestResult.value = SheetSyncResult(false, importError, fetchResult.httpCode)
+                        if (manualTrigger) emitMessage(importError)
                     } else if (pushError != null) {
                         _sheetsTestResult.value = SheetSyncResult(false, pushError)
                         if (manualTrigger) emitMessage("تم الجلب من الشيت، وتعذر إرسال بعض السجلات: $pushError")
@@ -681,11 +770,18 @@ class StudioViewModel(
             // Suppress a duplicate background pull from the studioProfile collector for this manual save
             skipAutoFetchForConfig = targetConfig
 
-            val updatedProfile = studioProfile.value.copy(
-                googleSheetsUrl = trimmedUrl,
-                googleSheetsSecret = trimmedSecret
+            val saveRes = repository.updateGoogleSheetsConfig(
+                url = trimmedUrl,
+                secret = trimmedSecret,
+                fallbackProfile = studioProfile.value
             )
-            repository.saveStudioProfile(updatedProfile)
+            if (saveRes.isFailure) {
+                skipAutoFetchForConfig = null
+                val errMsg = saveRes.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ إعدادات Google Sheets"
+                _sheetsTestResult.value = SheetSyncResult(false, errMsg)
+                emitMessage(errMsg)
+                return@launch
+            }
 
             if (trimmedUrl.isBlank()) {
                 lastSyncedSheetConfig = null
@@ -708,18 +804,26 @@ class StudioViewModel(
                 try {
                     val fetchRes = sheetsSyncClient.fetchAllBookings(trimmedUrl, currentUserId, trimmedSecret)
                     if (fetchRes.success) {
-                        lastSyncedSheetConfig = targetConfig
                         fetchRes.nextReceiptId?.let { nextId ->
                             _nextReceiptIdFromSheet.value = nextId
                         }
                         if (fetchRes.bookings.isNotEmpty()) {
                             val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                            repository.importSheetBookings(
+                            val mergeRes = repository.importSheetBookings(
                                 sheetBookings = fetchRes.bookings,
                                 existingBookings = currentList,
                                 deletedReceiptNumbers = studioProfile.value.deletedReceiptNumbers
                             )
+                            if (mergeRes.isFailure) {
+                                val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
+                                    ?: "تم الاتصال بالشيت، ولكن تعذر حفظ الحجوزات في Firestore"
+                                val res = SheetSyncResult(false, errMsg, fetchRes.httpCode)
+                                _sheetsTestResult.value = res
+                                emitMessage(errMsg)
+                                return@withLock
+                            }
                         }
+                        lastSyncedSheetConfig = targetConfig
                     }
                     val res = SheetSyncResult(fetchRes.success, fetchRes.message, fetchRes.httpCode)
                     _sheetsTestResult.value = res
@@ -737,7 +841,7 @@ class StudioViewModel(
         onCreated: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
-            _isSaving.value = true
+            val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
             val initialHistory = if (booking.depositAmount > 0.0 && booking.paymentHistory.isBlank()) {
                 PaymentHistoryCodec.serialize(
                     listOf(
@@ -758,56 +862,68 @@ class StudioViewModel(
             }
             val pendingBooking = booking.copy(
                 paymentHistory = initialHistory,
-                pendingSync = true,
+                pendingSync = hasSheets,
                 syncedToSheet = false
             )
-            val result = repository.createBooking(pendingBooking)
-            _isSaving.value = false
-            result.onSuccess { newId ->
-                if (autoCreateFollowUp) {
-                    val isDepositPending = booking.depositAmount <= 0.0 && booking.totalAmount > 0.0
-                    val stage = if (isDepositPending) FollowUpStage.DEPOSIT_REMINDER else FollowUpStage.BEFORE_EVENT
-                    val priority = if (isDepositPending) FollowUpPriority.HIGH else FollowUpPriority.MEDIUM
-                    val dueMillis = if (isDepositPending) {
-                        System.currentTimeMillis() + 24L * 60L * 60L * 1000L
-                    } else {
-                        (booking.sessionDateMillis - 24L * 60L * 60L * 1000L)
-                            .coerceAtLeast(System.currentTimeMillis() + 3_600_000L)
-                    }
-                    val note = if (isDepositPending) {
-                        "متابعة سداد العربون لتأكيد حجز ${booking.packageName}"
-                    } else {
-                        "تأكيد توقيت ومكان سيشن ${booking.packageName} قبل الموعد بـ 24 ساعة"
-                    }
-                    repository.saveFollowUpTask(
-                        FollowUpTask(
-                            bookingId = newId,
-                            clientName = booking.clientName,
-                            clientPhone = booking.clientPhone,
-                            dueDateMillis = dueMillis,
-                            stage = stage.name,
-                            priority = priority.name,
-                            done = false,
-                            note = note
+            val result = withSavingState {
+                val res = repository.createBooking(pendingBooking)
+                res.onSuccess { newId ->
+                    if (autoCreateFollowUp) {
+                        val isDepositPending = booking.depositAmount <= 0.0 && booking.totalAmount > 0.0
+                        val stage = if (isDepositPending) FollowUpStage.DEPOSIT_REMINDER else FollowUpStage.BEFORE_EVENT
+                        val priority = if (isDepositPending) FollowUpPriority.HIGH else FollowUpPriority.MEDIUM
+                        val dueMillis = if (isDepositPending) {
+                            System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+                        } else {
+                            (booking.sessionDateMillis - 24L * 60L * 60L * 1000L)
+                                .coerceAtLeast(System.currentTimeMillis() + 3_600_000L)
+                        }
+                        val note = if (isDepositPending) {
+                            "متابعة سداد العربون لتأكيد حجز ${booking.packageName}"
+                        } else {
+                            "تأكيد توقيت ومكان سيشن ${booking.packageName} قبل الموعد بـ 24 ساعة"
+                        }
+                        repository.saveFollowUpTask(
+                            FollowUpTask(
+                                bookingId = newId,
+                                clientName = booking.clientName,
+                                clientPhone = booking.clientPhone,
+                                dueDateMillis = dueMillis,
+                                stage = stage.name,
+                                priority = priority.name,
+                                done = false,
+                                note = note
+                            )
                         )
-                    )
+                    }
+                    StudioDigits.normalizeToLatin(booking.receiptNumber).trim().toLongOrNull()?.let { usedId ->
+                        val currentNext = _nextReceiptIdFromSheet.value ?: 0L
+                        _nextReceiptIdFromSheet.value = maxOf(currentNext, usedId + 1L)
+                    }
+                    if (booking.receiptNumber.isNotBlank()) {
+                        repository.removeDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
+                    }
                 }
-                StudioDigits.normalizeToLatin(booking.receiptNumber).trim().toLongOrNull()?.let { usedId ->
-                    val currentNext = _nextReceiptIdFromSheet.value ?: 0L
-                    _nextReceiptIdFromSheet.value = maxOf(currentNext, usedId + 1L)
-                }
-                if (booking.receiptNumber.isNotBlank()) {
-                    repository.removeDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
-                }
-                val savedWithId = pendingBooking.copy(id = newId)
-                val syncRes = syncBookingToSheetIfConfigured(savedWithId)
-                val msg = when {
-                    syncRes == null -> "تم حفظ الإيصال #${booking.receiptNumber} ✓"
-                    syncRes.success -> "تم حفظ الإيصال #${booking.receiptNumber} ومزامنته مع Google Sheets ✓"
-                    else -> "تم الحفظ في التطبيق، وتعذر إرساله لـ Sheets: ${syncRes.message}"
-                }
-                emitMessage(msg)
+                res
+            }
+            result.onSuccess { newId ->
+                emitMessage(
+                    if (hasSheets) "تم حفظ الإيصال #${booking.receiptNumber} — جاري المزامنة مع Google Sheets..."
+                    else "تم حفظ الإيصال #${booking.receiptNumber} ✓"
+                )
                 onCreated(newId)
+                if (hasSheets) {
+                    viewModelScope.launch {
+                        val savedWithId = pendingBooking.copy(id = newId)
+                        val syncRes = syncBookingToSheetIfConfigured(savedWithId)
+                        if (syncRes != null) {
+                            emitMessage(
+                                if (syncRes.success) "تمت مزامنة الإيصال #${booking.receiptNumber} مع Google Sheets ✓"
+                                else "تم الحفظ في التطبيق، وتعذر إرساله لـ Sheets: ${syncRes.message}"
+                            )
+                        }
+                    }
+                }
             }.onFailure { err ->
                 emitMessage(err.message ?: "حدث خطأ أثناء حفظ الحجز")
             }
@@ -816,7 +932,7 @@ class StudioViewModel(
 
     fun updateBooking(booking: Booking, onUpdated: () -> Unit = {}) {
         viewModelScope.launch {
-            _isSaving.value = true
+            val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
             val existing = (bookingsState.value as? UiState.Success)?.data?.firstOrNull { it.id == booking.id }
             val reconciledHistory = PaymentHistoryCodec.reconcileForDepositChange(
                 existingHistoryRaw = existing?.paymentHistory ?: booking.paymentHistory,
@@ -833,32 +949,44 @@ class StudioViewModel(
             val pendingBooking = booking.copy(
                 status = promotedStatus,
                 paymentHistory = reconciledHistory,
-                pendingSync = true,
+                pendingSync = hasSheets,
                 syncedToSheet = false
             )
-            val result = repository.updateBooking(pendingBooking)
-            _isSaving.value = false
-            result.onSuccess {
-                if (pendingBooking.id.isNotBlank()) {
-                    val movedToTodayOrFuture = pendingBooking.sessionDateMillis >= BookingAutoLifecycleLogic.startOfTodayMillis()
-                    if (movedToTodayOrFuture || !pendingBooking.statusEnum().isEditable) {
-                        manuallyReopenedBookingIds.remove(pendingBooking.id)
-                        autoCompleteProcessedIds.remove(pendingBooking.id)
+            val result = withSavingState {
+                val res = repository.updateBooking(pendingBooking)
+                res.onSuccess {
+                    if (pendingBooking.id.isNotBlank()) {
+                        val movedToTodayOrFuture = pendingBooking.sessionDateMillis >= BookingAutoLifecycleLogic.startOfTodayMillis()
+                        if (movedToTodayOrFuture || !pendingBooking.statusEnum().isEditable) {
+                            markManuallyReopened(pendingBooking.id, false)
+                            autoCompleteProcessedIds.remove(pendingBooking.id)
+                        }
+                        autoCloseLinkedFollowUps(
+                            bookingIds = listOf(pendingBooking.id),
+                            triggerStatus = pendingBooking.statusEnum().takeIf { !it.isEditable },
+                            balanceCleared = pendingBooking.remainingAmount() <= 0.0 && pendingBooking.totalAmount > 0.0
+                        )
                     }
-                    autoCloseLinkedFollowUps(
-                        bookingIds = listOf(pendingBooking.id),
-                        triggerStatus = pendingBooking.statusEnum().takeIf { !it.isEditable },
-                        balanceCleared = pendingBooking.remainingAmount() <= 0.0 && pendingBooking.totalAmount > 0.0
-                    )
                 }
-                val syncRes = syncBookingToSheetIfConfigured(pendingBooking)
-                val msg = when {
-                    syncRes == null -> "تم تحديث بيانات الحجز بنجاح ✓"
-                    syncRes.success -> "تم تحديث الحجز و Google Sheets بنجاح ✓"
-                    else -> "تم التحديث محلياً، وتعذر تحديث Sheets: ${syncRes.message}"
-                }
-                emitMessage(msg)
+                res
+            }
+            result.onSuccess {
+                emitMessage(
+                    if (hasSheets) "تم تحديث بيانات الحجز — جاري تحديث Google Sheets..."
+                    else "تم تحديث بيانات الحجز بنجاح ✓"
+                )
                 onUpdated()
+                if (hasSheets) {
+                    viewModelScope.launch {
+                        val syncRes = syncBookingToSheetIfConfigured(pendingBooking)
+                        if (syncRes != null) {
+                            emitMessage(
+                                if (syncRes.success) "تم تحديث Google Sheets بنجاح ✓"
+                                else "تم التحديث محلياً، وتعذر تحديث Sheets: ${syncRes.message}"
+                            )
+                        }
+                    }
+                }
             }.onFailure { err ->
                 emitMessage(err.message ?: "تعذر تحديث الحجز")
             }
@@ -873,7 +1001,7 @@ class StudioViewModel(
     ) {
         if (addedAmount <= 0.0) return
         viewModelScope.launch {
-            _isSaving.value = true
+            val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
             val currentStatus = booking.statusEnum()
             val updatedDeposit = (booking.depositAmount + addedAmount).coerceAtLeast(0.0)
             val updatedStatus = if (currentStatus == BookingStatus.PENDING && updatedDeposit > 0.0) {
@@ -908,22 +1036,24 @@ class StudioViewModel(
                     note = entryNote
                 )
             )
-            val result = repository.recordPayment(
-                bookingId = booking.id,
-                newDepositAmount = updatedDeposit,
-                newStatus = updatedStatus,
-                paymentMethod = paymentMethod,
-                paymentHistory = updatedHistory,
-                isCompletedBooking = currentStatus == BookingStatus.COMPLETED
-            )
-            _isSaving.value = false
+            val result = withSavingState {
+                repository.recordPayment(
+                    bookingId = booking.id,
+                    newDepositAmount = updatedDeposit,
+                    newStatus = updatedStatus,
+                    paymentMethod = paymentMethod,
+                    paymentHistory = updatedHistory,
+                    isCompletedBooking = currentStatus == BookingStatus.COMPLETED,
+                    markPendingSync = hasSheets
+                )
+            }
             result.onSuccess {
                 val updated = booking.copy(
                     depositAmount = updatedDeposit,
                     paymentMethod = effectiveMethod.name,
                     paymentHistory = updatedHistory,
                     status = updatedStatus.name,
-                    pendingSync = true,
+                    pendingSync = hasSheets,
                     syncedToSheet = false
                 )
                 if (booking.id.isNotBlank() && updated.remainingAmount() <= 0.0) {
@@ -933,8 +1063,12 @@ class StudioViewModel(
                         balanceCleared = true
                     )
                 }
-                syncBookingToSheetIfConfigured(updated, notifyError = false)
                 emitMessage("تم تسجيل الدفعة وتحديث الإيصال ✓")
+                if (hasSheets) {
+                    viewModelScope.launch {
+                        syncBookingToSheetIfConfigured(updated, notifyError = false)
+                    }
+                }
             }.onFailure { err ->
                 emitMessage(err.message ?: "تعذر تسجيل الدفعة")
             }
@@ -977,9 +1111,7 @@ class StudioViewModel(
 
     fun saveExpense(expense: StudioExpense, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            _isSaving.value = true
-            val result = repository.saveExpense(expense)
-            _isSaving.value = false
+            val result = withSavingState { repository.saveExpense(expense) }
             result.onSuccess {
                 emitMessage(if (expense.id.isBlank()) "تم تسجيل المصروف بنجاح ✓" else "تم تحديث المصروف ✓")
                 onSaved()
@@ -1010,25 +1142,6 @@ class StudioViewModel(
         }
     }
 
-    fun updateFollowUp(bookingId: String, note: String, done: Boolean) {
-        viewModelScope.launch {
-            val result = repository.updateFollowUp(bookingId, note, done)
-            result.onSuccess {
-                val target = (bookingsState.value as? UiState.Success)?.data
-                    ?.firstOrNull { it.id == bookingId }
-                if (target != null) {
-                    syncBookingToSheetIfConfigured(
-                        target.copy(followUpNote = note, followUpDone = done, pendingSync = true, syncedToSheet = false),
-                        notifyError = false
-                    )
-                }
-                emitMessage(if (done) "تم تأكيد متابعة العميل ✓" else "تم حفظ ملاحظة المتابعة")
-            }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حفظ المتابعة")
-            }
-        }
-    }
-
     fun updateBookingStatus(
         booking: Booking,
         newStatus: BookingStatus
@@ -1037,10 +1150,10 @@ class StudioViewModel(
         if (previousStatus == newStatus) return
         if (booking.id.isNotBlank()) {
             if (previousStatus == BookingStatus.COMPLETED && newStatus.isEditable) {
-                manuallyReopenedBookingIds.add(booking.id)
+                markManuallyReopened(booking.id, true)
                 autoCompleteProcessedIds.remove(booking.id)
             } else if (!newStatus.isEditable) {
-                manuallyReopenedBookingIds.remove(booking.id)
+                markManuallyReopened(booking.id, false)
             }
         }
         viewModelScope.launch {
@@ -1054,10 +1167,12 @@ class StudioViewModel(
                         balanceCleared = false
                     )
                 }
-                syncBookingToSheetIfConfigured(
-                    booking.copy(status = newStatus.name, pendingSync = hasSheets, syncedToSheet = !hasSheets),
-                    notifyError = false
-                )
+                if (hasSheets) {
+                    syncBookingToSheetIfConfigured(
+                        booking.copy(status = newStatus.name, pendingSync = true, syncedToSheet = false),
+                        notifyError = false
+                    )
+                }
                 val canUndo = newStatus.isEditable || (previousStatus == BookingStatus.COMPLETED && newStatus == BookingStatus.IN_PROGRESS)
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
@@ -1067,13 +1182,15 @@ class StudioViewModel(
                             {
                                 viewModelScope.launch {
                                     if (booking.id.isNotBlank() && !previousStatus.isEditable) {
-                                        manuallyReopenedBookingIds.remove(booking.id)
+                                        markManuallyReopened(booking.id, false)
                                     }
                                     repository.updateBookingStatus(booking.id, previousStatus, markPendingSync = hasSheets)
-                                    syncBookingToSheetIfConfigured(
-                                        booking.copy(status = previousStatus.name),
-                                        notifyError = false
-                                    )
+                                    if (hasSheets) {
+                                        syncBookingToSheetIfConfigured(
+                                            booking.copy(status = previousStatus.name),
+                                            notifyError = false
+                                        )
+                                    }
                                 }
                             }
                         } else null
@@ -1081,7 +1198,7 @@ class StudioViewModel(
                 )
             }.onFailure { err ->
                 if (booking.id.isNotBlank() && previousStatus == BookingStatus.COMPLETED && newStatus.isEditable) {
-                    manuallyReopenedBookingIds.remove(booking.id)
+                    markManuallyReopened(booking.id, false)
                 }
                 emitMessage(err.message ?: "تعذر تغيير حالة الحجز")
             }
@@ -1091,7 +1208,7 @@ class StudioViewModel(
     fun reopenCompletedBooking(booking: Booking) {
         if (booking.statusEnum() != BookingStatus.COMPLETED) return
         if (booking.id.isNotBlank()) {
-            manuallyReopenedBookingIds.add(booking.id)
+            markManuallyReopened(booking.id, true)
             autoCompleteProcessedIds.remove(booking.id)
         }
         updateBookingStatus(booking, BookingStatus.IN_PROGRESS)
@@ -1117,6 +1234,8 @@ class StudioViewModel(
                 .map { it.id }
             val result = repository.deleteBooking(booking.id, linkedTasks)
             result.onSuccess {
+                markManuallyReopened(booking.id, false)
+                autoCompleteProcessedIds.remove(booking.id)
                 appContext?.let { ctx ->
                     SessionReminderScheduler.cancelReminder(ctx, booking.id)
                 }
@@ -1135,9 +1254,7 @@ class StudioViewModel(
 
     fun saveFollowUpTask(task: FollowUpTask, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            _isSaving.value = true
-            val result = repository.saveFollowUpTask(task)
-            _isSaving.value = false
+            val result = withSavingState { repository.saveFollowUpTask(task) }
             result.onSuccess {
                 emitMessage(if (task.id.isBlank()) "تمت إضافة مهمة المتابعة ✓" else "تم تحديث مهمة المتابعة")
                 onSaved()
@@ -1193,9 +1310,7 @@ class StudioViewModel(
 
     fun savePackage(pkg: StudioPackage, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            _isSaving.value = true
-            val result = repository.savePackage(pkg)
-            _isSaving.value = false
+            val result = withSavingState { repository.savePackage(pkg) }
             result.onSuccess {
                 emitMessage("تم حفظ باقة \"${pkg.name}\"")
                 onSaved()
@@ -1218,9 +1333,7 @@ class StudioViewModel(
 
     fun addStarterPackages() {
         viewModelScope.launch {
-            _isSaving.value = true
-            val result = repository.addStarterPackages()
-            _isSaving.value = false
+            val result = withSavingState { repository.addStarterPackages() }
             result.onSuccess {
                 emitMessage("تم إضافة 4 باقات تصوير افتراضية بنجاح")
             }.onFailure { err ->
@@ -1231,9 +1344,7 @@ class StudioViewModel(
 
     fun saveStudioProfile(profile: StudioProfile) {
         viewModelScope.launch {
-            _isSaving.value = true
-            val result = repository.saveStudioProfile(profile)
-            _isSaving.value = false
+            val result = withSavingState { repository.saveStudioProfile(profile) }
             result.onSuccess {
                 emitMessage("تم حفظ الإعدادات بنجاح ✓")
             }.onFailure { err ->
@@ -1249,5 +1360,7 @@ class StudioViewModel(
     private companion object {
         const val TAG = "StudioViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val REOPENED_PREFS_NAME = "studio_reopened_bookings_prefs"
+        const val REOPENED_KEY_PREFIX = "reopened_"
     }
 }

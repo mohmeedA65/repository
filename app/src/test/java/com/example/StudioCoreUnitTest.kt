@@ -37,6 +37,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.StandardCharsets
 import java.util.Calendar
+import java.util.TimeZone
 
 class StudioCoreUnitTest {
 
@@ -1316,6 +1317,163 @@ class StudioCoreUnitTest {
         assertTrue(grid.days[17].isToday)
         assertEquals("12,500", ReceiptGenerator.formatNumberLatin(12500.0))
         assertEquals("12,500", ReceiptGenerator.formatNumberLatin(12500.0))
+    }
+
+    // -------------------------------------------------------------------------
+    // 14. Regression Tests for Lifecycle, Filters, Conflicts & Sync Fixes
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `DST countdown rounding and addLocalDays handle 23-hour spring-forward transitions`() {
+        val originalTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Africa/Cairo"))
+            // Verify calendar-day arithmetic around Cairo DST spring-forward (2026-04-24 00:00 -> 01:00)
+            val beforeDst = Calendar.getInstance().apply {
+                set(2026, Calendar.APRIL, 23, 23, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val plusFourDays = BookingAutoLifecycleLogic.addLocalDays(beforeDst, 4)
+            val plusCal = Calendar.getInstance().apply { timeInMillis = plusFourDays }
+            assertEquals(2026, plusCal.get(Calendar.YEAR))
+            assertEquals(Calendar.APRIL, plusCal.get(Calendar.MONTH))
+            assertEquals(27, plusCal.get(Calendar.DAY_OF_MONTH))
+            assertEquals(23, plusCal.get(Calendar.HOUR_OF_DAY))
+
+            val now = Calendar.getInstance().apply {
+                set(2026, Calendar.APRIL, 23, 12, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val targetSession = Calendar.getInstance().apply {
+                set(2026, Calendar.APRIL, 26, 15, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val countdown = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+                sessionMillis = targetSession,
+                hasExplicitTime = true,
+                nowMillis = now
+            )
+            assertEquals("بعد 3 أيام", countdown)
+        } finally {
+            TimeZone.setDefault(originalTz)
+        }
+    }
+
+    @Test
+    fun `BookingFilter PENDING and IN_PROGRESS match only their respective statuses`() {
+        val now = 1_780_000_000_000L
+        val bookings = listOf(
+            Booking(id = "p1", clientName = "قيد الانتظار", sessionDateMillis = now + 50_000L, status = BookingStatus.PENDING.name),
+            Booking(id = "c1", clientName = "مؤكد", sessionDateMillis = now + 60_000L, status = BookingStatus.CONFIRMED.name),
+            Booking(id = "i1", clientName = "قيد التنفيذ", sessionDateMillis = now + 70_000L, status = BookingStatus.IN_PROGRESS.name),
+            Booking(id = "d1", clientName = "مكتمل", sessionDateMillis = now - 50_000L, status = BookingStatus.COMPLETED.name)
+        )
+        assertEquals(listOf("p1"), BookingListLogic.filterAndSort(bookings, "", BookingFilter.PENDING, now).map { it.id })
+        assertEquals(listOf("i1"), BookingListLogic.filterAndSort(bookings, "", BookingFilter.IN_PROGRESS, now).map { it.id })
+    }
+
+    @Test
+    fun `suggestAvailableSlotsOnDay excludes photographer conflicts at the same hour`() {
+        val day = Calendar.getInstance().apply {
+            set(2026, Calendar.AUGUST, 10, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dateOnlyBooking = Booking(
+            id = "b_date_only",
+            clientName = "حجز بدون ساعة",
+            sessionDateMillis = day,
+            hasExplicitTime = false,
+            location = "قاعة أخرى",
+            photographerName = "فاروق",
+            status = BookingStatus.CONFIRMED.name
+        )
+        val withoutPhotographerCheck = BookingConflictDetector.suggestAvailableSlotsOnDay(
+            dayMillis = day,
+            existingBookings = listOf(dateOnlyBooking),
+            preferredHours = listOf(10, 12),
+            photographerName = ""
+        )
+        assertEquals(2, withoutPhotographerCheck.size)
+
+        val blockedByPhotographer = BookingConflictDetector.suggestAvailableSlotsOnDay(
+            dayMillis = day,
+            existingBookings = listOf(dateOnlyBooking),
+            preferredHours = listOf(10, 12),
+            photographerName = "فاروق"
+        )
+        assertTrue(blockedByPhotographer.isEmpty())
+
+        val tenAm = Calendar.getInstance().apply {
+            timeInMillis = day
+            set(Calendar.HOUR_OF_DAY, 10)
+        }.timeInMillis
+        val bookings = listOf(
+            Booking(
+                id = "b_other",
+                clientName = "حجز مصور",
+                sessionDateMillis = tenAm,
+                hasExplicitTime = true,
+                location = "قاعة أخرى",
+                photographerName = "فاروق",
+                status = BookingStatus.CONFIRMED.name
+            )
+        )
+        val slots = BookingConflictDetector.suggestAvailableSlotsOnDay(
+            dayMillis = day,
+            existingBookings = bookings,
+            slotDurationHours = 2,
+            preferredHours = listOf(10, 12),
+            maxSuggestions = 4,
+            photographerName = "فاروق"
+        )
+        assertEquals(1, slots.size)
+        val suggestedHour = Calendar.getInstance().apply { timeInMillis = slots.first() }.get(Calendar.HOUR_OF_DAY)
+        assertEquals(12, suggestedHour)
+    }
+
+    @Test
+    fun `parseExtrasFromOffer extracts structured and unstructured extras from sheet offer string`() {
+        val parsed = GoogleSheetsSyncClient.parseExtrasFromOffer(
+            "باقة VIP | فيديو 4K (1,500) + ألبوم جلدي: 800"
+        )
+        assertEquals(2, parsed.size)
+        assertEquals("فيديو 4K", parsed[0].label)
+        assertEquals(1500.0, parsed[0].price, 0.01)
+        assertEquals("ألبوم جلدي", parsed[1].label)
+        assertEquals(800.0, parsed[1].price, 0.01)
+        assertTrue(GoogleSheetsSyncClient.parseExtrasFromOffer("باقة أساسية فقط").isEmpty())
+    }
+
+    @Test
+    fun `prioritizeFollowUps surfaces 3-to-7 day upcoming and open balance bookings`() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.SEPTEMBER, 1, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val fiveDaysLater = BookingAutoLifecycleLogic.addLocalDays(now, 5)
+        val twentyDaysLater = BookingAutoLifecycleLogic.addLocalDays(now, 20)
+        val queue = StudioIntelligenceEngine.prioritizeFollowUps(
+            bookings = listOf(
+                Booking(
+                    id = "upcoming_5d",
+                    clientName = "نوران",
+                    sessionDateMillis = fiveDaysLater,
+                    totalAmount = 5000.0,
+                    depositAmount = 5000.0,
+                    status = BookingStatus.CONFIRMED.name
+                ),
+                Booking(
+                    id = "open_bal",
+                    clientName = "شادي",
+                    sessionDateMillis = twentyDaysLater,
+                    totalAmount = 4000.0,
+                    depositAmount = 1000.0,
+                    status = BookingStatus.CONFIRMED.name
+                )
+            ),
+            nowMillis = now
+        )
+        assertEquals(setOf("upcoming_5d", "open_bal"), queue.map { it.booking.id }.toSet())
     }
 }
 

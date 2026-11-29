@@ -56,10 +56,8 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.PlayfairDisplayFontFamily
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
 
 @Composable
 fun AuthScreen(
@@ -68,6 +66,7 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val studioTheme = LocalStudioTheme.current
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
@@ -94,8 +93,8 @@ fun AuthScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        StudioObsidian,
-                        StudioCharcoal,
+                        studioTheme.heroStart,
+                        studioTheme.heroEnd,
                         MaterialTheme.colorScheme.background
                     ),
                     startY = 0f,
@@ -118,8 +117,8 @@ fun AuthScreen(
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 14.dp,
-                border = BorderStroke(1.5.dp, StudioGold.copy(alpha = 0.7f)),
-                color = StudioObsidian
+                border = BorderStroke(1.5.dp, studioTheme.heroAccent.copy(alpha = 0.7f)),
+                color = studioTheme.heroStart
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.farouk_studio_icon_1795823097112),
@@ -146,7 +145,7 @@ fun AuthScreen(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 letterSpacing = 2.5.sp,
-                color = StudioGold,
+                color = studioTheme.heroAccent,
                 textAlign = TextAlign.Center
             )
 
@@ -244,14 +243,14 @@ fun AuthScreen(
                             .testTag("google_sign_in_button"),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioObsidian,
-                            contentColor = Color.White
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
                         )
                     ) {
                         if (isLoading || isCheckingAutoSignIn) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
-                                color = StudioGold,
+                                color = studioTheme.onAccent,
                                 strokeWidth = 2.5.dp
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -296,7 +295,7 @@ private fun AuthFeaturePill(icon: ImageVector, text: String) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = StudioGold,
+                tint = LocalStudioTheme.current.accent,
                 modifier = Modifier.size(20.dp)
             )
             Text(

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -51,8 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.Booking
-import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
@@ -62,8 +62,9 @@ import com.example.ui.components.BookingListCard
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.LocalStudioTheme
+import com.example.ui.theme.StudioDarkAmber
+import com.example.ui.theme.StudioDarkEmerald
 
 @Composable
 internal fun ClientsCrmSubScreen(
@@ -76,6 +77,7 @@ internal fun ClientsCrmSubScreen(
 ) {
     val context = LocalContext.current
     val currency = profile.currency.ifBlank { "ج.م" }
+    val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
 
@@ -155,8 +157,8 @@ internal fun ClientsCrmSubScreen(
                 Surface(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
-                    color = StudioGold.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.45f))
+                    color = studioTheme.accent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("عملاء VIP (أكثر من حجز)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -165,7 +167,7 @@ internal fun ClientsCrmSubScreen(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
-                            color = StudioGold
+                            color = studioTheme.accent
                         )
                     }
                 }
@@ -204,7 +206,7 @@ internal fun ClientsCrmSubScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = StudioGold, modifier = Modifier.size(40.dp))
+                        Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(40.dp))
                         Text("لا يوجد عملاء مطابقون", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
                             text = "يتم تجميع دليل العملاء تلقائياً من حجوزاتك المسجلة مع تمييز العملاء الدائمين (VIP).",
@@ -225,7 +227,7 @@ internal fun ClientsCrmSubScreen(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = if (client.isVip) 1.25.dp else 1.dp,
-                        color = if (client.isVip) StudioGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+                        color = if (client.isVip) studioTheme.accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -257,15 +259,15 @@ internal fun ClientsCrmSubScreen(
                                     if (client.isVip) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = StudioGold
+                                            color = studioTheme.accent
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
-                                                Icon(Icons.Filled.Star, contentDescription = "VIP", tint = StudioObsidian, modifier = Modifier.size(11.dp))
-                                                Text("VIP", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = StudioObsidian)
+                                                Icon(Icons.Filled.Star, contentDescription = "VIP", tint = studioTheme.onAccent, modifier = Modifier.size(11.dp))
+                                                Text("VIP", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = studioTheme.onAccent)
                                             }
                                         }
                                     }
@@ -333,8 +335,7 @@ private fun ClientDetailView(
     onBookingClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val emerald = semanticEmeraldColor()
-    val amber = semanticAmberColor()
+    val studioTheme = LocalStudioTheme.current
 
     LazyColumn(
         modifier = modifier
@@ -349,11 +350,14 @@ private fun ClientDetailView(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                color = StudioObsidian,
-                border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.5f))
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.5f))
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(listOf(studioTheme.heroStart, studioTheme.heroEnd)))
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -373,19 +377,19 @@ private fun ClientDetailView(
                                     text = client.phone,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 13.sp,
-                                    color = StudioGold
+                                    color = studioTheme.heroAccent
                                 )
                             }
                         }
                         if (client.isVip) {
-                            Surface(shape = RoundedCornerShape(999.dp), color = StudioGold) {
+                            Surface(shape = RoundedCornerShape(999.dp), color = studioTheme.accent) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Icon(Icons.Filled.Star, contentDescription = null, tint = StudioObsidian, modifier = Modifier.size(14.dp))
-                                    Text("عميل VIP", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = StudioObsidian)
+                                    Icon(Icons.Filled.Star, contentDescription = null, tint = studioTheme.onAccent, modifier = Modifier.size(14.dp))
+                                    Text("عميل VIP", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = studioTheme.onAccent)
                                 }
                             }
                         }
@@ -401,11 +405,11 @@ private fun ClientDetailView(
                         }
                         Column(modifier = Modifier.weight(1.3f)) {
                             Text("إجمالي المدفوع", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
-                            Text(ReceiptGenerator.formatMoney(client.totalPaid, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = emerald)
+                            Text(ReceiptGenerator.formatMoney(client.totalPaid, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StudioDarkEmerald)
                         }
                         Column(modifier = Modifier.weight(1.3f)) {
                             Text("المتبقي", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
-                            Text(ReceiptGenerator.formatMoney(client.totalRemaining, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (client.totalRemaining > 0.0) amber else emerald)
+                            Text(ReceiptGenerator.formatMoney(client.totalRemaining, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (client.totalRemaining > 0.0) StudioDarkAmber else StudioDarkEmerald)
                         }
                     }
 
@@ -427,12 +431,12 @@ private fun ClientDetailView(
                             OutlinedButton(
                                 onClick = onWhatsApp,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, emerald),
+                                border = BorderStroke(1.dp, StudioDarkEmerald),
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "واتساب", tint = emerald, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "واتساب", tint = StudioDarkEmerald, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("واتساب", color = emerald)
+                                Text("واتساب", color = StudioDarkEmerald)
                             }
                         }
                     }
@@ -440,7 +444,7 @@ private fun ClientDetailView(
                     Button(
                         onClick = onCreateBooking,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("crm_new_booking_for_client_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))

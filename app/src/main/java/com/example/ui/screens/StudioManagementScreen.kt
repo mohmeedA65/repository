@@ -49,9 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Booking
-import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
-import com.example.data.StudioArabicSearch
 import com.example.data.StudioExpense
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
@@ -65,7 +63,6 @@ import com.example.ui.components.semanticIndigoColor
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.LocalStudioTheme
-import com.example.ui.theme.StudioGold
 
 enum class SettingsSection {
     HUB,
@@ -86,6 +83,7 @@ fun StudioManagementScreen(
     profile: StudioProfile,
     kpis: StudioKpis,
     userEmail: String?,
+    clockMillis: Long = System.currentTimeMillis(),
     hasNotificationPermission: Boolean,
     isSyncingSheets: Boolean,
     sheetsTestResult: SheetSyncResult?,
@@ -132,21 +130,9 @@ fun StudioManagementScreen(
 
     val packages = (packagesState as? UiState.Success)?.data.orEmpty()
     val currency = profile.currency.ifBlank { "ج.م" }
-    val (clientsCount, vipClientsCount) = remember(bookings) {
-        val counts = HashMap<String, Int>()
-        for (b in bookings) {
-            val phoneKey = ClientCrmAggregator.normalizePhoneKey(b.clientPhone)
-            val nameKey = StudioArabicSearch.normalize(b.clientName)
-            val key = when {
-                phoneKey.length >= 8 -> "p:$phoneKey"
-                nameKey.isNotBlank() -> "n:$nameKey"
-                else -> continue
-            }
-            val inc = if (b.statusEnum() != BookingStatus.CANCELLED) 1 else 0
-            counts[key] = (counts[key] ?: 0) + inc
-        }
-        counts.size to counts.values.count { it > 1 }
-    }
+    val allClients = remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
+    val clientsCount = allClients.size
+    val vipClientsCount = remember(allClients) { allClients.count { it.isVip } }
 
     when (activeSection) {
         SettingsSection.HUB -> {
@@ -181,7 +167,7 @@ fun StudioManagementScreen(
 
         SettingsSection.CLIENTS -> {
             ClientsCrmSubScreen(
-                bookings = bookings,
+                allClients = allClients,
                 profile = profile,
                 onBookingClick = onBookingClick,
                 onCreateBookingForClient = onCreateBookingForClient,
@@ -195,6 +181,7 @@ fun StudioManagementScreen(
                 bookings = bookings,
                 expenses = expenses,
                 profile = profile,
+                clockMillis = clockMillis,
                 autoOpenAddExpense = pendingAutoOpenExpense,
                 onConsumeAutoOpenExpense = { pendingAutoOpenExpense = false },
                 onSaveExpense = onSaveExpense,
@@ -341,7 +328,7 @@ private fun SettingsHubList(
         item {
             SettingsHubCard(
                 icon = Icons.Outlined.CameraAlt,
-                iconTint = StudioGold,
+                iconTint = studioAccent,
                 title = "باقات التصوير والأسعار",
                 subtitle = if (packagesCount > 0) "$packagesCount باقة جاهزة لإصدار الإيصالات سريعاً" else "أضف باقاتك الخاصة أو استخدم الباقات الجاهزة",
                 tag = "settings_hub_packages",
@@ -352,7 +339,7 @@ private fun SettingsHubList(
         item {
             SettingsHubCard(
                 icon = Icons.Outlined.Storefront,
-                iconTint = StudioGold,
+                iconTint = studioAccent,
                 title = "هوية الاستوديو وتصميم الإيصال",
                 subtitle = "التصميم: ${profile.receiptThemeEnum().arabicLabel} • معاينة حية للإيصال والشروط",
                 tag = "settings_hub_branding",

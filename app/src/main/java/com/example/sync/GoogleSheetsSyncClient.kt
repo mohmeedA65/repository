@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
+import com.example.data.ReceiptExtra
 import com.example.data.ReceiptExtrasCodec
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioDigits
@@ -418,6 +419,40 @@ class GoogleSheetsSyncClient(
             return baseSegment.ifBlank { trimmedOffer }.take(120)
         }
 
+        private val PAREN_EXTRA_REGEX = Regex("""^(.*?)\s*\(([^()]+)\)\s*$""")
+
+        /**
+         * Parses extras serialized in Sheet's `offer` column after the first `|` delimiter,
+         * supporting both `"label (500) + label2 (300)"` and `"label:500 | label2:300"`.
+         */
+        fun parseExtrasFromOffer(rawOffer: String): List<ReceiptExtra> {
+            val trimmed = rawOffer.trim()
+            val pipeIdx = trimmed.indexOf('|')
+            if (pipeIdx < 0) return emptyList()
+            val tail = trimmed.substring(pipeIdx + 1).trim()
+            if (tail.isBlank()) return emptyList()
+            val segments = tail.split("|", "+")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            return segments.mapNotNull { seg ->
+                val parenMatch = PAREN_EXTRA_REGEX.matchEntire(seg)
+                if (parenMatch != null) {
+                    val label = parenMatch.groupValues[1].trim()
+                    val price = StudioDigits.parseNumberOrZero(parenMatch.groupValues[2])
+                    if (label.isNotBlank()) ReceiptExtra(label, price) else null
+                } else {
+                    val colonIdx = seg.lastIndexOf(':')
+                    if (colonIdx > 0) {
+                        val label = seg.substring(0, colonIdx).trim()
+                        val price = StudioDigits.parseNumberOrZero(seg.substring(colonIdx + 1))
+                        if (label.isNotBlank()) ReceiptExtra(label, price) else null
+                    } else {
+                        ReceiptExtra(seg, 0.0)
+                    }
+                }
+            }
+        }
+
         private fun mapLiveRowToBooking(row: Map<String, Any?>, userId: String): Booking? {
             val receiptId = StudioDigits.normalizeToLatin(strField(row, "receiptId")).trim().take(40)
             val clientName = strField(row, "clientName").take(100)
@@ -429,6 +464,9 @@ class GoogleSheetsSyncClient(
             val occasion = strField(row, "occasion").take(80)
             val rawOffer = strField(row, "offer")
             val offerPackage = extractPackageNameFromOffer(rawOffer)
+            val parsedExtras = parseExtrasFromOffer(rawOffer)
+            val extrasSummary = ReceiptExtrasCodec.serialize(parsedExtras)
+            val extrasTotal = ReceiptExtrasCodec.sumPrice(parsedExtras)
             val location = strField(row, "location").take(200)
             val photographer = strField(row, "photographer").take(100)
             val calendarStatus = strField(row, "calendarStatus").take(120)
@@ -477,6 +515,8 @@ class GoogleSheetsSyncClient(
                 location = location,
                 totalAmount = totalAmount,
                 depositAmount = deposit,
+                extrasSummary = extrasSummary,
+                extrasTotal = extrasTotal,
                 photographerName = photographer,
                 printCost = printCost,
                 photographerFee = impliedPhotoFee,

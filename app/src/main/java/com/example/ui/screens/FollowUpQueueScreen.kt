@@ -88,7 +88,6 @@ import com.example.data.BookingStatus
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
-import com.example.data.SmartPriorityItem
 import com.example.data.StudioDigits
 import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
@@ -106,8 +105,6 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -215,8 +212,8 @@ fun FollowUpQueueScreen(
                 },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = StudioGold,
-                    contentColor = StudioObsidian
+                    containerColor = studioTheme.accent,
+                    contentColor = studioTheme.onAccent
                 ),
                 modifier = Modifier.testTag("add_followup_task_button")
             ) {
@@ -256,7 +253,7 @@ fun FollowUpQueueScreen(
 
         if (followUpsState is UiState.Loading && prioritizedBookings.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = StudioGold)
+                CircularProgressIndicator(color = studioTheme.accent)
             }
         } else {
             LazyColumn(
@@ -279,7 +276,7 @@ fun FollowUpQueueScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = StudioGold, modifier = Modifier.size(36.dp))
+                                        Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(36.dp))
                                         Text(
                                             text = "كل المواعيد القريبة والأرصدة مستقرة حالياً ✓",
                                             style = MaterialTheme.typography.titleSmall
@@ -303,7 +300,7 @@ fun FollowUpQueueScreen(
                                     isUpcomingSoon = isSoon,
                                     nowMillis = nowMillis,
                                     smartReasonLabel = smartItem.reasonLabel,
-                                    smartWhatsAppLabel = smartItem.suggestedActionLabel,
+                                    smartActionLabel = smartItem.suggestedActionLabel,
                                     onWhatsApp = {
                                         val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
                                         ReceiptGenerator.openWhatsAppDirect(context, booking.clientPhone, smartMsg.message)
@@ -359,7 +356,7 @@ fun FollowUpQueueScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = StudioGold, modifier = Modifier.size(34.dp))
+                                        Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(34.dp))
                                         Text(
                                             text = when (selectedFilter) {
                                                 FollowUpFilter.OVERDUE -> "ممتاز! لا توجد مهام متأخرة"
@@ -436,11 +433,12 @@ private fun PriorityBookingFollowUpCard(
     isUpcomingSoon: Boolean,
     nowMillis: Long,
     smartReasonLabel: String = "",
-    smartWhatsAppLabel: String = "واتساب",
+    smartActionLabel: String = "الإيصال",
     onWhatsApp: () -> Unit,
     onCall: () -> Unit,
     onOpenReceipt: () -> Unit
 ) {
+    val studioTheme = LocalStudioTheme.current
     val remaining = booking.remainingAmount()
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
@@ -453,7 +451,7 @@ private fun PriorityBookingFollowUpCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isUpcomingSoon) StudioGold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+            color = if (isUpcomingSoon) studioTheme.accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
         )
     ) {
         Column(
@@ -471,7 +469,7 @@ private fun PriorityBookingFollowUpCard(
                 ) {
                     if (isUpcomingSoon) {
                         Surface(
-                            color = StudioGold.copy(alpha = 0.18f),
+                            color = studioTheme.accent.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Row(
@@ -479,7 +477,7 @@ private fun PriorityBookingFollowUpCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Outlined.Schedule, contentDescription = null, tint = StudioGold, modifier = Modifier.size(13.dp))
+                                Icon(Icons.Outlined.Schedule, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(13.dp))
                                 Text(
                                     text = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
                                         sessionMillis = booking.sessionDateMillis,
@@ -488,7 +486,7 @@ private fun PriorityBookingFollowUpCard(
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = StudioGold
+                                    color = studioTheme.accent
                                 )
                             }
                         }
@@ -548,7 +546,7 @@ private fun PriorityBookingFollowUpCard(
                     Text(
                         text = smartReasonLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioGold,
+                        color = studioTheme.accent,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -562,7 +560,7 @@ private fun PriorityBookingFollowUpCard(
             ) {
                 QuickActionPill(
                     icon = Icons.Outlined.ChatBubbleOutline,
-                    label = smartWhatsAppLabel.ifBlank { "واتساب ذكي" },
+                    label = "واتساب ذكي",
                     tint = emerald,
                     onClick = onWhatsApp,
                     tag = "prio_whatsapp_${booking.id}"
@@ -576,10 +574,15 @@ private fun PriorityBookingFollowUpCard(
                         tag = "prio_call_${booking.id}"
                     )
                 }
+                val receiptButtonLabel = if (smartActionLabel.isBlank() || smartActionLabel == "رسالة ذكية") {
+                    "الإيصال"
+                } else {
+                    smartActionLabel
+                }
                 QuickActionPill(
                     icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                    label = "الإيصال",
-                    tint = StudioGold,
+                    label = receiptButtonLabel,
+                    tint = studioTheme.accent,
                     onClick = onOpenReceipt,
                     tag = "prio_receipt_${booking.id}"
                 )
@@ -756,7 +759,7 @@ private fun FollowUpTaskCard(
                         QuickActionPill(
                             icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                             label = "الحجز",
-                            tint = StudioGold,
+                            tint = LocalStudioTheme.current.accent,
                             onClick = onOpenLinkedBooking,
                             tag = "followup_open_booking_${task.id}"
                         )
@@ -775,6 +778,7 @@ private fun FollowUpEditorSheet(
     onDismiss: () -> Unit,
     onSave: (FollowUpTask) -> Unit
 ) {
+    val studioTheme = LocalStudioTheme.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val defaultCal = remember(initial?.id) {
         Calendar.getInstance().apply {
@@ -848,8 +852,8 @@ private fun FollowUpEditorSheet(
                             },
                             label = { Text("${booking.clientName} (#${booking.receiptNumber})") },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = StudioGold,
-                                selectedLabelColor = StudioObsidian
+                                selectedContainerColor = studioTheme.accent,
+                                selectedLabelColor = studioTheme.onAccent
                             )
                         )
                     }
@@ -882,8 +886,8 @@ private fun FollowUpEditorSheet(
                         onClick = { stage = candidate },
                         label = { Text(candidate.arabicLabel) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = StudioGold,
-                            selectedLabelColor = StudioObsidian
+                            selectedContainerColor = studioTheme.accent,
+                            selectedLabelColor = studioTheme.onAccent
                         )
                     )
                 }
@@ -897,8 +901,8 @@ private fun FollowUpEditorSheet(
                         onClick = { priority = candidate },
                         label = { Text(candidate.arabicLabel) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = StudioGold,
-                            selectedLabelColor = StudioObsidian
+                            selectedContainerColor = studioTheme.accent,
+                            selectedLabelColor = studioTheme.onAccent
                         )
                     )
                 }
@@ -959,8 +963,8 @@ private fun FollowUpEditorSheet(
                 enabled = clientName.isNotBlank(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = StudioGold,
-                    contentColor = StudioObsidian
+                    containerColor = studioTheme.accent,
+                    contentColor = studioTheme.onAccent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

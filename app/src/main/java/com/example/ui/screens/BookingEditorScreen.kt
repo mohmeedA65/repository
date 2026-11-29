@@ -103,9 +103,8 @@ import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioAmber
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.roundToInt
@@ -132,6 +131,7 @@ fun BookingEditorScreen(
         BackHandler { onCancel() }
     }
 
+    val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
@@ -184,7 +184,12 @@ fun BookingEditorScreen(
     var location by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.location ?: "") }
     var deliveryDate by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.deliveryDate ?: "") }
     var selectedPackageDeliveryDays by rememberSaveable(editorKey) { mutableIntStateOf(0) }
-    var selectedPackageDurationHours by rememberSaveable(editorKey) { mutableStateOf(2.0) }
+    var selectedPackageDurationHours by rememberSaveable(editorKey) {
+        val matchedPkgDuration = existingBooking?.packageName?.trim()?.let { pkgName ->
+            packages.firstOrNull { it.name.equals(pkgName, ignoreCase = true) }?.durationHours
+        }
+        mutableStateOf(matchedPkgDuration?.takeIf { it > 0.0 } ?: 2.0)
+    }
     var lastPresetPrintCost by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastPresetNotes by rememberSaveable(editorKey) { mutableStateOf("") }
 
@@ -288,7 +293,15 @@ fun BookingEditorScreen(
             conflictWindowMillis = conflictWindowMillis
         )
     }
-    val suggestedFreeSlots = remember(combinedSessionMillis, conflicts, photographerConflicts, selectedPackageDurationHours, existingBookings, existingBooking?.id) {
+    val suggestedFreeSlots = remember(
+        combinedSessionMillis,
+        conflicts,
+        photographerConflicts,
+        selectedPackageDurationHours,
+        photographerName,
+        existingBookings,
+        existingBooking?.id
+    ) {
         if (conflicts.isEmpty() && photographerConflicts.isEmpty()) {
             emptyList()
         } else {
@@ -297,7 +310,8 @@ fun BookingEditorScreen(
                 existingBookings = existingBookings,
                 excludeBookingId = existingBooking?.id.orEmpty(),
                 slotDurationHours = selectedPackageDurationHours.roundToInt().coerceIn(1, 8),
-                maxSuggestions = 4
+                maxSuggestions = 4,
+                photographerName = photographerName
             )
         }
     }
@@ -380,7 +394,31 @@ fun BookingEditorScreen(
         )
     }
 
-    val draftBooking = buildBookingForSave()
+    val draftBooking = remember(
+        existingBooking,
+        receiptNumber,
+        generatedSerial,
+        clientName,
+        clientPhone,
+        clientPhone2,
+        occasionType,
+        packageName,
+        combinedSessionMillis,
+        hasExplicitTime,
+        deliveryDate,
+        location,
+        parsedBase,
+        parsedDeposit,
+        parsedPrintCost,
+        parsedPhotoFee,
+        liveExtras,
+        photographerName,
+        paymentMethod,
+        reminderMinutes,
+        notes
+    ) {
+        buildBookingForSave()
+    }
 
     Column(
         modifier = modifier
@@ -416,7 +454,7 @@ fun BookingEditorScreen(
                         text = "إيصال #${draftBooking.receiptNumber}",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 12.sp,
-                        color = StudioGold
+                        color = studioTheme.accent
                     )
                 }
             }
@@ -444,8 +482,8 @@ fun BookingEditorScreen(
                         onClick = { previewTheme = themeOpt },
                         label = { Text(themeOpt.arabicLabel) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = StudioGold,
-                            selectedLabelColor = StudioObsidian
+                            selectedContainerColor = studioTheme.accent,
+                            selectedLabelColor = studioTheme.onAccent
                         ),
                         modifier = Modifier.testTag("preview_theme_${themeOpt.name.lowercase()}")
                     )
@@ -569,7 +607,7 @@ fun BookingEditorScreen(
                         Text(
                             text = "عملاء مسجلون سابقاً (اضغط للتعبئة السريعة):",
                             style = MaterialTheme.typography.labelSmall,
-                            color = StudioGold
+                            color = studioTheme.accent
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(clientSuggestions, key = { it.key }) { suggestion ->
@@ -604,14 +642,14 @@ fun BookingEditorScreen(
                 if (matchedExistingClient != null && matchedExistingClient.bookingCount > 0) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = StudioGold.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.45f)),
+                        color = studioTheme.accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "عميل عائد (${matchedExistingClient.bookingCount} حجوزات سابقة • إجمالي مدفوع ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})",
                             style = MaterialTheme.typography.labelSmall,
-                            color = StudioGold,
+                            color = studioTheme.accent,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                         )
@@ -634,7 +672,7 @@ fun BookingEditorScreen(
                             color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isPicked) StudioGold else MaterialTheme.colorScheme.outline
+                                if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
@@ -683,7 +721,7 @@ fun BookingEditorScreen(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
-                                    color = StudioGold
+                                    color = studioTheme.accent
                                 )
                             }
                         }
@@ -759,7 +797,7 @@ fun BookingEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = StudioGold, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(16.dp))
                 Text(
                     text = "التذكير قبل السيشن:",
                     style = MaterialTheme.typography.labelMedium,
@@ -773,8 +811,8 @@ fun BookingEditorScreen(
                         onClick = { reminderMinutes = option.minutes },
                         label = { Text(option.arabicLabel) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = StudioGold,
-                            selectedLabelColor = StudioObsidian
+                            selectedContainerColor = studioTheme.accent,
+                            selectedLabelColor = studioTheme.onAccent
                         ),
                         modifier = Modifier.testTag("reminder_option_${option.minutes}")
                     )
@@ -903,8 +941,8 @@ fun BookingEditorScreen(
                         onClick = { paymentMethod = method },
                         label = { Text(method.arabicLabel) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = StudioGold,
-                            selectedLabelColor = StudioObsidian
+                            selectedContainerColor = studioTheme.accent,
+                            selectedLabelColor = studioTheme.onAccent
                         ),
                         modifier = Modifier.testTag("payment_method_${method.name.lowercase()}")
                     )
@@ -944,7 +982,7 @@ fun BookingEditorScreen(
                     Icon(
                         imageVector = if (showAdvancedOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                         contentDescription = "عرض الخيارات الإضافية",
-                        tint = StudioGold
+                        tint = studioTheme.accent
                     )
                 }
 
@@ -962,8 +1000,8 @@ fun BookingEditorScreen(
                                     onClick = { occasionType = preset },
                                     label = { Text(preset) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = StudioGold,
-                                        selectedLabelColor = StudioObsidian
+                                        selectedContainerColor = studioTheme.accent,
+                                        selectedLabelColor = studioTheme.onAccent
                                     )
                                 )
                             }
@@ -1079,7 +1117,7 @@ fun BookingEditorScreen(
                                 },
                                 modifier = Modifier.testTag("add_extra_button")
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = "إضافة بند", tint = StudioGold)
+                                Icon(Icons.Filled.Add, contentDescription = "إضافة بند", tint = studioTheme.accent)
                             }
                         }
 
@@ -1088,7 +1126,7 @@ fun BookingEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Outlined.Lock, contentDescription = null, tint = StudioGold, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.Lock, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(15.dp))
                             Text(
                                 text = "تكاليف الإدارة والأرباح (لا تظهر في إيصال العميل)",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1172,7 +1210,7 @@ fun BookingEditorScreen(
                                 Checkbox(
                                     checked = autoCreateFollowUp,
                                     onCheckedChange = { autoCreateFollowUp = it },
-                                    colors = CheckboxDefaults.colors(checkedColor = StudioGold),
+                                    colors = CheckboxDefaults.colors(checkedColor = studioTheme.accent),
                                     modifier = Modifier.testTag("auto_followup_checkbox")
                                 )
                                 Text(
@@ -1230,8 +1268,8 @@ fun BookingEditorScreen(
             enabled = !isSaving,
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = StudioGold,
-                contentColor = StudioObsidian
+                containerColor = studioTheme.accent,
+                contentColor = studioTheme.onAccent
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1241,7 +1279,7 @@ fun BookingEditorScreen(
             if (isSaving) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
-                    color = StudioObsidian,
+                    color = studioTheme.onAccent,
                     strokeWidth = 2.5.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1368,7 +1406,7 @@ fun BookingEditorScreen(
     if (showDeliveryDatePicker) {
         val initialDeliveryMillis = remember(deliveryDate, combinedSessionMillis) {
             val parsedExisting = ExpenseAndTeamAnalytics.parseDeliveryDateMillis(deliveryDate)
-            val baseMillis = parsedExisting ?: (combinedSessionMillis + 14L * 86_400_000L)
+            val baseMillis = parsedExisting ?: BookingAutoLifecycleLogic.addLocalDays(combinedSessionMillis, 14)
             localMillisToUtcMidnight(baseMillis)
         }
         val state = rememberDatePickerState(initialSelectedDateMillis = initialDeliveryMillis)

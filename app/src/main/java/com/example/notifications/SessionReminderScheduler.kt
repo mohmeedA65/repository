@@ -231,6 +231,19 @@ object SessionReminderScheduler {
         WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(bookingId))
     }
 
+    fun cancelAllScheduledReminders(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val scheduled = prefs.getStringSet(KEY_SCHEDULED_IDS, emptySet()).orEmpty()
+        val wm = WorkManager.getInstance(context)
+        scheduled.forEach { bookingId ->
+            if (bookingId.isNotBlank()) {
+                wm.cancelUniqueWork(uniqueWorkName(bookingId))
+            }
+        }
+        wm.cancelAllWorkByTag(WORK_TAG_PREFIX)
+        prefs.edit().clear().apply()
+    }
+
     fun sendTestNotification(context: Context, studioName: String): Boolean {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return false

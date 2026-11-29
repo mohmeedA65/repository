@@ -20,8 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -32,7 +35,6 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -87,10 +90,11 @@ import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
+import com.example.ui.theme.StudioDarkCrimson
+import com.example.ui.theme.StudioDarkEmerald
 import com.example.ui.theme.StudioEmerald
-import com.example.ui.theme.StudioGold
-import com.example.ui.theme.StudioObsidian
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -109,6 +113,7 @@ internal fun AnalyticsExpensesSubScreen(
     bookings: List<Booking>,
     expenses: List<StudioExpense>,
     profile: StudioProfile,
+    clockMillis: Long = System.currentTimeMillis(),
     autoOpenAddExpense: Boolean = false,
     onConsumeAutoOpenExpense: () -> Unit = {},
     onSaveExpense: (StudioExpense) -> Unit,
@@ -121,11 +126,14 @@ internal fun AnalyticsExpensesSubScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currency = profile.currency.ifBlank { "ج.م" }
+    val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
 
-    val nowCal = remember { Calendar.getInstance() }
+    val nowCal = remember(clockMillis) {
+        Calendar.getInstance().apply { timeInMillis = clockMillis }
+    }
     var periodMode by rememberSaveable { mutableStateOf(ReportPeriodMode.MONTH) }
     var selectedYear by rememberSaveable { mutableIntStateOf(nowCal.get(Calendar.YEAR)) }
     var selectedMonth by rememberSaveable { mutableIntStateOf(nowCal.get(Calendar.MONTH)) }
@@ -176,9 +184,9 @@ internal fun AnalyticsExpensesSubScreen(
     }
 
     // 6-Month Revenue Bar Chart Data
-    val monthlyBars = remember(bookings) {
+    val monthlyBars = remember(bookings, clockMillis) {
         val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
-        val cal = Calendar.getInstance()
+        val cal = Calendar.getInstance().apply { timeInMillis = clockMillis }
         val monthFmt = SimpleDateFormat("MMM", Locale.forLanguageTag("ar"))
         (5 downTo 0).map { back ->
             val mCal = (cal.clone() as Calendar).apply {
@@ -229,8 +237,8 @@ internal fun AnalyticsExpensesSubScreen(
                                 onClick = { periodMode = mode },
                                 label = { Text(mode.arabicLabel, maxLines = 1) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = StudioGold,
-                                    selectedLabelColor = StudioObsidian
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
                                 ),
                                 modifier = Modifier.weight(1f).testTag("report_period_${mode.name.lowercase()}")
                             )
@@ -305,10 +313,10 @@ internal fun AnalyticsExpensesSubScreen(
                         },
                         enabled = !isExportingCsv,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, StudioGold),
+                        border = BorderStroke(1.dp, studioTheme.accent),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_csv_report_button")
                     ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, tint = StudioGold, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Download, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isExportingCsv) "جاري تجهيز ملف Excel / CSV..." else "تصدير تقرير ($periodLabel) — CSV / Excel",
@@ -325,11 +333,14 @@ internal fun AnalyticsExpensesSubScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                color = StudioObsidian,
-                border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.5f))
+                color = studioTheme.heroStart,
+                border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.5f))
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -344,14 +355,14 @@ internal fun AnalyticsExpensesSubScreen(
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = StudioGold.copy(alpha = 0.2f)
+                            color = studioTheme.heroAccent.copy(alpha = 0.2f)
                         ) {
                             Text(
                                 text = "تحصيل ${report.collectionRatePercent}%",
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = StudioGold,
+                                color = studioTheme.heroAccent,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -362,7 +373,7 @@ internal fun AnalyticsExpensesSubScreen(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 26.sp,
-                        color = if (report.realNetProfit >= 0.0) emerald else crimson
+                        color = if (report.realNetProfit >= 0.0) StudioDarkEmerald else StudioDarkCrimson
                     )
 
                     Text(
@@ -381,7 +392,7 @@ internal fun AnalyticsExpensesSubScreen(
                     AnalyticsStatCard(
                         title = "الإيرادات (${report.bookingsCount} حجز)",
                         value = ReceiptGenerator.formatMoney(report.revenue, currency),
-                        accent = StudioGold,
+                        accent = studioTheme.accent,
                         modifier = Modifier.weight(1f)
                     )
                     AnalyticsStatCard(
@@ -414,8 +425,8 @@ internal fun AnalyticsExpensesSubScreen(
         // Smart Business Insights & Month-over-Month Trend Card
         if (bookings.isNotEmpty()) {
             item {
-                val insights = remember(bookings, expenses, currency) {
-                    StudioIntelligenceEngine.detectInsights(bookings, expenses, currency)
+                val insights = remember(bookings, expenses, currency, clockMillis) {
+                    StudioIntelligenceEngine.detectInsights(bookings, expenses, currency, clockMillis)
                 }
                 val currentMonthRev = monthlyBars.lastOrNull()?.second ?: 0.0
                 val prevMonthRev = monthlyBars.dropLast(1).lastOrNull()?.second ?: 0.0
@@ -431,7 +442,7 @@ internal fun AnalyticsExpensesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -458,7 +469,7 @@ internal fun AnalyticsExpensesSubScreen(
                             val iColor = when (insight.severity) {
                                 InsightSeverity.CRITICAL -> crimson
                                 InsightSeverity.WARNING -> amber
-                                InsightSeverity.OPPORTUNITY -> StudioGold
+                                InsightSeverity.OPPORTUNITY -> studioTheme.accent
                                 InsightSeverity.POSITIVE -> emerald
                             }
                             Surface(
@@ -530,7 +541,7 @@ internal fun AnalyticsExpensesSubScreen(
                                         .fillMaxWidth(0.65f)
                                         .height((76f * frac).dp)
                                         .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-                                        .background(if (amount > 0.0) StudioGold else MaterialTheme.colorScheme.surfaceVariant)
+                                        .background(if (amount > 0.0) studioTheme.accent else MaterialTheme.colorScheme.surfaceVariant)
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
@@ -557,7 +568,7 @@ internal fun AnalyticsExpensesSubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = StudioGold, modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                     Text(
                         text = "المصروفات التشغيلية (${periodExpenses.size})",
                         style = MaterialTheme.typography.titleMedium,
@@ -570,7 +581,7 @@ internal fun AnalyticsExpensesSubScreen(
                         showAddExpenseDialog = true
                     },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian),
+                    colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("add_expense_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -593,7 +604,7 @@ internal fun AnalyticsExpensesSubScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = StudioGold)
+                        Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = studioTheme.accent)
                         Text(
                             text = "لا توجد مصروفات مسجلة في $periodLabel. أضف الإيجار أو الإعلانات أو المعدات لحساب صافي الربح الحقيقي.",
                             style = MaterialTheme.typography.bodySmall,
@@ -683,7 +694,7 @@ internal fun AnalyticsExpensesSubScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 6.dp)
             ) {
-                Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = StudioGold, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                 Text(
                     text = "حسابات المصورين والفريق (${photographerPayouts.size})",
                     style = MaterialTheme.typography.titleMedium,
@@ -906,6 +917,7 @@ private fun ExpenseEditorDialog(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var note by rememberSaveable(initial?.id) { mutableStateOf(initial?.note.orEmpty()) }
 
+    val studioTheme = LocalStudioTheme.current
     val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
     val parsedAmount = StudioDigits.parseNumberOrZero(amountText)
     val canSave = title.trim().isNotEmpty() && parsedAmount > 0.0
@@ -914,7 +926,10 @@ private fun ExpenseEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "تسجيل مصروف جديد" else "تعديل المصروف") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(160) },
@@ -938,7 +953,7 @@ private fun ExpenseEditorDialog(
                     Icon(
                         imageVector = Icons.Outlined.CalendarMonth,
                         contentDescription = "تاريخ المصروف",
-                        tint = StudioGold,
+                        tint = studioTheme.accent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -957,8 +972,8 @@ private fun ExpenseEditorDialog(
                             onClick = { category = cat },
                             label = { Text(cat.arabicLabel) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = StudioGold,
-                                selectedLabelColor = StudioObsidian
+                                selectedContainerColor = studioTheme.accent,
+                                selectedLabelColor = studioTheme.onAccent
                             )
                         )
                     }
@@ -988,7 +1003,7 @@ private fun ExpenseEditorDialog(
                     )
                 },
                 enabled = canSave,
-                colors = ButtonDefaults.buttonColors(containerColor = StudioGold, contentColor = StudioObsidian),
+                colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
                 modifier = Modifier.testTag("expense_save_button")
             ) {
                 Text("حفظ", fontWeight = FontWeight.Bold)

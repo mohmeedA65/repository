@@ -57,6 +57,18 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon
 
+      - name: Run Android Lint
+        continue-on-error: true
+        run: gradle lintDebug --no-daemon
+
+      - name: Upload Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: farouk-studio-lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 

@@ -72,6 +72,8 @@ import com.example.data.YearCalendarSummary
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
+import com.example.ui.theme.StudioDarkAmber
+import com.example.ui.theme.StudioDarkEmerald
 
 enum class CalendarZoomMode(val arabicLabel: String) {
     MONTHLY("شهري"),
@@ -723,7 +725,7 @@ private fun SelectedDayDetailsCard(
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
-                            .border(1.dp, studioTheme.accent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+                            .border(1.dp, studioTheme.heroAccent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -733,7 +735,7 @@ private fun SelectedDayDetailsCard(
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 19.sp,
                                 lineHeight = 20.sp,
-                                color = studioTheme.accent
+                                color = studioTheme.heroAccent
                             )
                             Text(
                                 text = BookingCalendarLogic.arabicMonthName(dayCell.monthZeroBased),
@@ -758,25 +760,28 @@ private fun SelectedDayDetailsCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val hasCancelledOnly = dayCell.activeBookingsCount == 0 && visibleBookings.isNotEmpty()
                             val statusLabel = when {
                                 visibleBookings.isEmpty() && confirmedOnly -> "لا توجد حجوزات مؤكدة"
+                                hasCancelledOnly -> "حجوزات ملغاة فقط"
                                 dayCell.activeBookingsCount == 0 -> "متاح بالكامل"
                                 dayCell.activeBookingsCount == 1 -> "جلسة واحدة"
                                 else -> "${dayCell.activeBookingsCount} جلسات"
                             }
+                            val badgeColor = when {
+                                hasCancelledOnly -> crimson
+                                dayCell.activeBookingsCount > 0 -> studioTheme.accent
+                                else -> emerald
+                            }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (dayCell.activeBookingsCount > 0) {
-                                    studioTheme.accent.copy(alpha = 0.16f)
-                                } else {
-                                    emerald.copy(alpha = 0.14f)
-                                }
+                                color = badgeColor.copy(alpha = 0.15f)
                             ) {
                                 Text(
                                     text = statusLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (dayCell.activeBookingsCount > 0) studioTheme.accent else emerald,
+                                    color = badgeColor,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -1203,7 +1208,7 @@ private fun YearlyOverviewSection(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             color = studioTheme.heroStart,
-            border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
+            border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.45f))
         ) {
             Column(
                 modifier = Modifier
@@ -1221,7 +1226,7 @@ private fun YearlyOverviewSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = studioTheme.heroAccent, modifier = Modifier.size(20.dp))
                         Text(
                             text = "ملخص سنة ${summary.year}",
                             style = MaterialTheme.typography.titleMedium,
@@ -1231,14 +1236,14 @@ private fun YearlyOverviewSection(
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = studioTheme.accent.copy(alpha = 0.18f)
+                        color = studioTheme.heroAccent.copy(alpha = 0.18f)
                     ) {
                         Text(
                             text = "${summary.totalUniqueBookedDays}/${summary.totalDaysInYear} يوم",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = studioTheme.accent,
+                            color = studioTheme.heroAccent,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -1249,8 +1254,8 @@ private fun YearlyOverviewSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     YearHeroMetric("الحجوزات", "${summary.totalBookings}", Color.White, Modifier.weight(1f))
-                    YearHeroMetric("الإيرادات", BookingCalendarLogic.formatCompactAmount(summary.totalRevenue) + " $currency", studioTheme.accent, Modifier.weight(1.2f))
-                    YearHeroMetric("المتبقي", BookingCalendarLogic.formatCompactAmount(summary.totalRemaining) + " $currency", if (summary.totalRemaining > 0.0) amber else emerald, Modifier.weight(1.2f))
+                    YearHeroMetric("الإيرادات", BookingCalendarLogic.formatCompactAmount(summary.totalRevenue) + " $currency", studioTheme.heroAccent, Modifier.weight(1.2f))
+                    YearHeroMetric("المتبقي", BookingCalendarLogic.formatCompactAmount(summary.totalRemaining) + " $currency", if (summary.totalRemaining > 0.0) StudioDarkAmber else StudioDarkEmerald, Modifier.weight(1.2f))
                 }
             }
         }

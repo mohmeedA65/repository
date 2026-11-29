@@ -698,7 +698,8 @@ object BookingConflictDetector {
     }
 
     /**
-     * Suggests free time slots on the same calendar day as [dayMillis] that have zero studio conflicts.
+     * Suggests free time slots on the same calendar day as [dayMillis] that have zero studio
+     * conflicts (and zero photographer conflicts when [photographerName] is provided).
      */
     fun suggestAvailableSlotsOnDay(
         dayMillis: Long,
@@ -706,10 +707,12 @@ object BookingConflictDetector {
         excludeBookingId: String = "",
         slotDurationHours: Int = 2,
         preferredHours: List<Int> = listOf(10, 12, 14, 16, 18, 20, 22),
-        maxSuggestions: Int = 4
+        maxSuggestions: Int = 4,
+        photographerName: String = ""
     ): List<Long> {
         if (dayMillis <= 0L || maxSuggestions <= 0) return emptyList()
         val windowMillis = slotDurationHours.coerceIn(1, 12) * 60L * 60L * 1000L
+        val hasPhotographer = photographerName.isNotBlank()
         val results = mutableListOf<Long>()
         for (hour in preferredHours) {
             val candidate = Calendar.getInstance().apply {
@@ -726,7 +729,19 @@ object BookingConflictDetector {
                 targetHasExplicitTime = true,
                 conflictWindowMillis = windowMillis
             )
-            if (conflicts.isEmpty()) {
+            val photoConflicts = if (hasPhotographer) {
+                findPhotographerConflicts(
+                    targetSessionMillis = candidate,
+                    photographerName = photographerName,
+                    existingBookings = existingBookings,
+                    excludeBookingId = excludeBookingId,
+                    targetHasExplicitTime = true,
+                    conflictWindowMillis = windowMillis
+                )
+            } else {
+                emptyList()
+            }
+            if (conflicts.isEmpty() && photoConflicts.isEmpty()) {
                 results.add(candidate)
                 if (results.size >= maxSuggestions) break
             }

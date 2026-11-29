@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,13 +20,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.FormatListBulleted
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +70,7 @@ import com.example.ui.components.CalendarZoomMode
 import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 
-private enum class BookingsViewMode(val arabicLabel: String) {
+enum class BookingsViewMode(val arabicLabel: String) {
     CALENDAR("التقويم"),
     LIST("القائمة والبحث")
 }
@@ -84,6 +84,8 @@ fun BookingsClientsScreen(
     selectedFilter: BookingFilter,
     clockMillis: Long = System.currentTimeMillis(),
     isRefreshing: Boolean = false,
+    requestedViewMode: BookingsViewMode? = null,
+    onConsumeRequestedViewMode: () -> Unit = {},
     onRefreshFromSheet: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (BookingFilter) -> Unit,
@@ -97,7 +99,9 @@ fun BookingsClientsScreen(
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val confirmedCount = remember(bookings) { bookings.count { it.statusEnum() == BookingStatus.CONFIRMED } }
 
-    val todayCal = remember { Calendar.getInstance() }
+    val todayCal = remember(clockMillis) {
+        Calendar.getInstance().apply { timeInMillis = clockMillis }
+    }
     var viewMode by rememberSaveable { mutableStateOf(BookingsViewMode.CALENDAR) }
     var zoomMode by rememberSaveable { mutableStateOf(CalendarZoomMode.MONTHLY) }
     var displayedYear by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.YEAR)) }
@@ -105,6 +109,13 @@ fun BookingsClientsScreen(
     var selectedDay by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.DAY_OF_MONTH)) }
     var filterListByCalendarMonth by rememberSaveable { mutableStateOf(false) }
     var calendarConfirmedOnly by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(requestedViewMode) {
+        if (requestedViewMode != null) {
+            viewMode = requestedViewMode
+            onConsumeRequestedViewMode()
+        }
+    }
 
     val todayStartMillis = remember(clockMillis) {
         BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
@@ -221,7 +232,7 @@ fun BookingsClientsScreen(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = StudioGold)
+                            CircularProgressIndicator(color = studioTheme.accent)
                         }
                     }
                 }
@@ -344,7 +355,7 @@ fun BookingsClientsScreen(
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.ReceiptLong,
+                                            imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
                                             contentDescription = null,
                                             tint = studioTheme.accent,
                                             modifier = Modifier.size(44.dp)

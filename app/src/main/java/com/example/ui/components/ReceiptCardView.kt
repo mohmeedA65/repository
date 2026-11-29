@@ -54,7 +54,6 @@ import com.example.data.ReceiptTheme
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.StudioEmerald
 
 private data class ComposeReceiptColors(
     val bg: Color,

@@ -77,6 +77,7 @@ data class StudioThemeExtras(
     val onAccentContainer: Color,
     val heroStart: Color,
     val heroEnd: Color,
+    val heroAccent: Color,
     val isDark: Boolean
 )
 
@@ -88,6 +89,7 @@ val LocalStudioTheme = staticCompositionLocalOf {
         onAccentContainer = StudioOnGoldContainer,
         heroStart = StudioObsidian,
         heroEnd = StudioCharcoal,
+        heroAccent = StudioGold,
         isDark = false
     )
 }
@@ -220,6 +222,7 @@ private fun resolvePalette(
             onAccentContainer = StudioDarkOnGoldContainer,
             heroStart = StudioObsidian,
             heroEnd = StudioCharcoal,
+            heroAccent = StudioGold,
             isDark = true
         )
     } else {
@@ -239,6 +242,7 @@ private fun resolvePalette(
             onAccentContainer = StudioOnGoldContainer,
             heroStart = StudioObsidian,
             heroEnd = StudioCharcoal,
+            heroAccent = StudioGold,
             isDark = false
         )
     }
@@ -260,6 +264,7 @@ private fun resolvePalette(
             onAccentContainer = SapphireOnAccentContainerDark,
             heroStart = SapphireHeroStart,
             heroEnd = SapphireHeroEnd,
+            heroAccent = SapphireAccentDark,
             isDark = true
         )
     } else {
@@ -279,6 +284,7 @@ private fun resolvePalette(
             onAccentContainer = SapphireOnAccentContainerLight,
             heroStart = SapphireHeroStart,
             heroEnd = SapphireHeroEnd,
+            heroAccent = SapphireAccentDark,
             isDark = false
         )
     }
@@ -300,6 +306,7 @@ private fun resolvePalette(
             onAccentContainer = VelvetOnAccentContainerDark,
             heroStart = VelvetHeroStart,
             heroEnd = VelvetHeroEnd,
+            heroAccent = VelvetAccentDark,
             isDark = true
         )
     } else {
@@ -319,6 +326,7 @@ private fun resolvePalette(
             onAccentContainer = VelvetOnAccentContainerLight,
             heroStart = VelvetHeroStart,
             heroEnd = VelvetHeroEnd,
+            heroAccent = VelvetAccentDark,
             isDark = false
         )
     }
@@ -340,6 +348,7 @@ private fun resolvePalette(
             onAccentContainer = RoseOnAccentContainerDark,
             heroStart = RoseHeroStart,
             heroEnd = RoseHeroEnd,
+            heroAccent = RoseAccentDark,
             isDark = true
         )
     } else {
@@ -359,6 +368,7 @@ private fun resolvePalette(
             onAccentContainer = RoseOnAccentContainerLight,
             heroStart = RoseHeroStart,
             heroEnd = RoseHeroEnd,
+            heroAccent = RoseAccentDark,
             isDark = false
         )
     }
@@ -380,6 +390,7 @@ private fun resolvePalette(
             onAccentContainer = AmethystOnAccentContainerDark,
             heroStart = AmethystHeroStart,
             heroEnd = AmethystHeroEnd,
+            heroAccent = AmethystAccentDark,
             isDark = true
         )
     } else {
@@ -399,6 +410,7 @@ private fun resolvePalette(
             onAccentContainer = AmethystOnAccentContainerLight,
             heroStart = AmethystHeroStart,
             heroEnd = AmethystHeroEnd,
+            heroAccent = AmethystAccentDark,
             isDark = false
         )
     }
