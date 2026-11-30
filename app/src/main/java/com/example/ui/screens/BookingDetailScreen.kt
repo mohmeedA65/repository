@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,6 +90,7 @@ import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.PaymentHistoryCard
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.WhatsAppTemplatesSheet
 import com.example.ui.components.WhatsAppVariantPickerDialog
 import com.example.ui.components.addBookingToPhoneCalendar
@@ -188,7 +190,7 @@ fun BookingDetailScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Top Action Bar
         Row(
@@ -196,7 +198,10 @@ fun BookingDetailScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier.testTag("detail_back_button")
@@ -206,7 +211,9 @@ fun BookingDetailScreen(
                 Text(
                     text = tr("إيصال ومتابعة العميل", "Receipt & Client Details"),
                     style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row {
@@ -289,85 +296,22 @@ fun BookingDetailScreen(
             }
         )
 
-        // Quick Client Tools Row: WhatsApp Templates + Add to Phone Calendar (zero permissions)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = { showWhatsAppTemplates = true },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, emerald),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("detail_wa_templates_button")
-            ) {
-                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(tr("قوالب واتساب", "WhatsApp Templates"), color = emerald, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = {
-                    val ok = addBookingToPhoneCalendar(context, booking, profile)
-                    if (!ok) {
-                        onShareFeedback(
-                            AppLocalization.tr("لم يتم العثور على تطبيق تقويم على الهاتف", "No calendar app found on this device")
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, studioTheme.accent),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("detail_add_phone_calendar_button")
-            ) {
-                Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(tr("تقويم الهاتف", "Phone Calendar"), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-
-        if (booking.location.isNotBlank()) {
-            OutlinedButton(
-                onClick = {
-                    val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
-                    if (!ok) {
-                        onShareFeedback(
-                            AppLocalization.tr("تعذر فتح الموقع على خرائط جوجل", "Could not open location in Google Maps")
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, indigo),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("detail_open_maps_button")
-            ) {
-                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Google Sheets Sync Status Strip (shown when Sheets is configured or booking has synced history)
+        // Google Sheets Sync Status Strip (paired cleanly right below the receipt)
         if (profile.googleSheetsUrl.isNotBlank() || booking.syncedToSheet) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 color = if (booking.syncedToSheet && !booking.pendingSync) {
-                    emerald.copy(alpha = 0.12f)
+                    emerald.copy(alpha = 0.10f)
                 } else {
-                    amber.copy(alpha = 0.14f)
+                    amber.copy(alpha = 0.12f)
                 },
                 border = BorderStroke(
                     1.dp,
                     if (booking.syncedToSheet && !booking.pendingSync) {
-                        emerald.copy(alpha = 0.4f)
+                        emerald.copy(alpha = 0.35f)
                     } else {
-                        amber.copy(alpha = 0.45f)
+                        amber.copy(alpha = 0.4f)
                     }
                 )
             ) {
@@ -421,19 +365,110 @@ fun BookingDetailScreen(
             }
         }
 
+        // Section: Quick Client Tools
+        StudioSectionHeader(
+            title = tr("إجراءات العميل السريعة", "Quick Client Actions"),
+            modifier = Modifier.padding(top = 4.dp)
+        )
+
+        // Quick Client Tools Row: WhatsApp Templates + Add to Phone Calendar (zero permissions)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = { showWhatsAppTemplates = true },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier.weight(1f).height(46.dp).testTag("detail_wa_templates_button")
+            ) {
+                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = tr("قوالب واتساب", "WhatsApp Templates"),
+                    color = emerald,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    val ok = addBookingToPhoneCalendar(context, booking, profile)
+                    if (!ok) {
+                        onShareFeedback(
+                            AppLocalization.tr("لم يتم العثور على تطبيق تقويم على الهاتف", "No calendar app found on this device")
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier.weight(1f).height(46.dp).testTag("detail_add_phone_calendar_button")
+            ) {
+                Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = tr("تقويم الهاتف", "Phone Calendar"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (booking.location.isNotBlank()) {
+            OutlinedButton(
+                onClick = {
+                    val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
+                    if (!ok) {
+                        onShareFeedback(
+                            AppLocalization.tr("تعذر فتح الموقع على خرائط جوجل", "Could not open location in Google Maps")
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, indigo.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("detail_open_maps_button")
+            ) {
+                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Section: Payments & Balance
+        StudioSectionHeader(
+            title = tr("المدفوعات والتحصيل", "Payments & Balance"),
+            modifier = Modifier.padding(top = 4.dp)
+        )
+
         // Quick Financial Settlement Card (Available for BOTH active AND COMPLETED bookings with balance due)
         if (canCollectPayment) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                color = amber.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, amber.copy(alpha = 0.45f))
+                color = amber.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, amber.copy(alpha = 0.42f))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -457,9 +492,9 @@ fun BookingDetailScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
                         modifier = Modifier.testTag("record_payment_button")
                     ) {
-                        Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("تسجيل دفع", "Record Payment"), color = Color.White)
+                        Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(17.dp), tint = Color.White)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(tr("تسجيل دفع", "Pay"), color = Color.White, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -467,6 +502,12 @@ fun BookingDetailScreen(
 
         // Payment History Card
         PaymentHistoryCard(booking = booking, currency = currency)
+
+        // Section: Delivery, Reminders & Booking Status
+        StudioSectionHeader(
+            title = tr("التسليم والمتابعة وحالة السيشن", "Delivery, Reminders & Status"),
+            modifier = Modifier.padding(top = 4.dp)
+        )
 
         // Post-Production Editing & Delivery Workflow Stepper Card
         if (status != BookingStatus.CANCELLED) {
@@ -492,7 +533,7 @@ fun BookingDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier
@@ -538,7 +579,7 @@ fun BookingDetailScreen(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
         ) {
             Column(
                 modifier = Modifier
@@ -672,7 +713,7 @@ fun BookingDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier
@@ -733,7 +774,7 @@ fun BookingDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),

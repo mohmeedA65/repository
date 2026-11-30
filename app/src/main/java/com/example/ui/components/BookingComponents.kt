@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -179,6 +181,47 @@ fun semanticCrimsonColor(darkTheme: Boolean = LocalStudioTheme.current.isDark): 
     if (darkTheme) StudioDarkCrimson else StudioCrimson
 
 @Composable
+fun StudioSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    actionTag: String? = null
+) {
+    val accent = LocalStudioTheme.current.accent
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .then(if (actionTag != null) Modifier.testTag(actionTag) else Modifier)
+            )
+        }
+    }
+}
+
+@Composable
 fun BookingStatusBadge(
     status: BookingStatus,
     modifier: Modifier = Modifier
@@ -187,15 +230,17 @@ fun BookingStatusBadge(
     val appLanguage = LocalAppLanguage.current
     Surface(
         color = bg,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         modifier = modifier
     ) {
         Text(
             text = status.displayLabel(appLanguage),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = fg,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -236,17 +281,17 @@ fun BookingListCard(
         border = BorderStroke(
             width = 1.dp,
             color = if (status == BookingStatus.CANCELLED) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
             } else {
-                MaterialTheme.colorScheme.outline
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
             }
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -344,11 +389,12 @@ fun BookingListCard(
             }
 
             if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 LinearProgressIndicator(
                     progress = { booking.paymentProgress() },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
+                        .height(4.dp)
                         .clip(RoundedCornerShape(50)),
                     color = if (remaining <= 0.0) emerald else accent,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -365,7 +411,9 @@ fun BookingListCard(
                         ),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (remaining <= 0.0) {
@@ -379,7 +427,9 @@ fun BookingListCard(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
-                        color = if (remaining <= 0.0) emerald else amber
+                        color = if (remaining <= 0.0) emerald else amber,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -395,21 +445,25 @@ fun QuickActionPill(
     onClick: () -> Unit,
     tag: String,
     modifier: Modifier = Modifier,
-    horizontalPadding: Dp = 10.dp
+    horizontalPadding: Dp = 8.dp
 ) {
-    val bgAlpha = if (LocalStudioTheme.current.isDark) 0.20f else 0.11f
+    val isDark = LocalStudioTheme.current.isDark
+    val bgAlpha = if (isDark) 0.16f else 0.10f
+    val borderAlpha = if (isDark) 0.28f else 0.22f
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = tint.copy(alpha = bgAlpha),
+        border = BorderStroke(1.dp, tint.copy(alpha = borderAlpha)),
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .testTag(tag)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
         ) {
             Icon(
                 imageVector = icon,
@@ -420,6 +474,7 @@ fun QuickActionPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = tint,
                 maxLines = 1,

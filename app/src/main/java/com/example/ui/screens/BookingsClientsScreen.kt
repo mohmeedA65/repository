@@ -222,7 +222,7 @@ fun BookingsClientsScreen(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -234,7 +234,7 @@ fun BookingsClientsScreen(
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 42.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (selected) studioTheme.accent else Color.Transparent)
                                         .clickable { viewMode = mode }
@@ -257,7 +257,9 @@ fun BookingsClientsScreen(
                                         text = mode.displayLabel(appLanguage),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }

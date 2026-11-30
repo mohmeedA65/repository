@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -318,10 +319,10 @@ private fun CalendarToolbar(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -422,7 +423,9 @@ private fun CalendarToolbar(
                                     text = mode.displayLabel(appLanguage),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -432,10 +435,10 @@ private fun CalendarToolbar(
                 if (onToggleConfirmedOnly != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (confirmedOnly) studioTheme.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (confirmedOnly) studioTheme.accent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             1.dp,
-                            if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.outline
+                            if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                         ),
                         modifier = Modifier
                             .heightIn(min = 44.dp)
@@ -444,7 +447,7 @@ private fun CalendarToolbar(
                             .testTag("calendar_confirmed_only_chip")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -456,9 +459,11 @@ private fun CalendarToolbar(
                             )
                             Text(
                                 text = tr("المؤكدة", "Confirmed"),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (confirmedOnly) FontWeight.Bold else FontWeight.Medium,
-                                color = if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -475,7 +480,7 @@ private fun CalendarToolbar(
                         .testTag("calendar_today_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -487,9 +492,11 @@ private fun CalendarToolbar(
                         )
                         Text(
                             text = tr("اليوم", "Today"),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -549,10 +556,10 @@ private fun CalendarKpiTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.heightIn(min = 76.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -609,7 +616,7 @@ private fun MonthlyGridCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -839,240 +846,240 @@ private fun SelectedDayDetailsCard(
         visibleBookings.filter { it.statusEnum() != BookingStatus.CANCELLED }.sumOf { it.totalAmount }
     }
 
-    Surface(
+    // Flat, uncluttered Day Agenda section (no triple-nested boxes)
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Editorial Day Agenda Header Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Editorial Day Agenda Header
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Editorial Date Number Badge
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
+                        .border(1.dp, studioTheme.heroAccent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "${dayCell.dayOfMonth}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            lineHeight = 19.sp,
+                            color = studioTheme.heroAccent
+                        )
+                        Text(
+                            text = BookingCalendarLogic.monthName(dayCell.monthZeroBased).let {
+                                if (appLanguage.isEnglish) it.take(3) else it
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (dayCell.isToday) {
+                            tr("جدول اليوم • $formattedDate", "Today • $formattedDate")
+                        } else {
+                            formattedDate
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val hasCancelledOnly = dayCell.activeBookingsCount == 0 && visibleBookings.isNotEmpty()
+                        val statusLabel = when {
+                            visibleBookings.isEmpty() && confirmedOnly -> tr("لا توجد حجوزات مؤكدة", "No confirmed bookings")
+                            hasCancelledOnly -> tr("حجوزات ملغاة فقط", "Cancelled only")
+                            dayCell.activeBookingsCount == 0 -> tr("متاح بالكامل", "Fully Available")
+                            dayCell.activeBookingsCount == 1 -> tr("جلسة واحدة", "1 Session")
+                            else -> tr("${dayCell.activeBookingsCount} جلسات", "${dayCell.activeBookingsCount} Sessions")
+                        }
+                        val badgeColor = when {
+                            hasCancelledOnly -> crimson
+                            dayCell.activeBookingsCount > 0 -> studioTheme.accent
+                            else -> emerald
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = badgeColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (dayRevenue > 0.0) {
+                            Text(
+                                text = ReceiptGenerator.formatMoney(dayRevenue, currency),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = emerald,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { onCreateBookingForDate(dayCell.startOfDayMillis) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = studioTheme.accent,
+                        contentColor = studioTheme.onAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 40.dp).testTag("calendar_add_booking_day_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(tr("حجز", "Book"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+
+        if (dayCell.activeBookingsCount > 0) {
+            val freeSlots = remember(dayCell.startOfDayMillis, dayCell.bookings) {
+                BookingConflictDetector.suggestAvailableSlotsOnDay(
+                    dayMillis = dayCell.startOfDayMillis,
+                    existingBookings = dayCell.bookings,
+                    maxSuggestions = 4
+                )
+            }
+            if (freeSlots.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr(
+                            "أوقات متاحة للحجز في هذا اليوم (اضغط لاختيار الموعد):",
+                            "Available slots on this day (tap to book):"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        freeSlots.forEach { slotMillis ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = studioTheme.accent.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCreateBookingForDate(slotMillis) }
+                            ) {
+                                val rawSlot = ReceiptGenerator.formatSessionTime(slotMillis)
+                                Text(
+                                    text = if (appLanguage.isEnglish) rawSlot else rawSlot.replace("AM", "ص").replace("PM", "م"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = studioTheme.accent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (visibleBookings.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Editorial Date Number Badge
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
-                            .border(1.dp, studioTheme.heroAccent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "${dayCell.dayOfMonth}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 19.sp,
-                                lineHeight = 20.sp,
-                                color = studioTheme.heroAccent
+                    Icon(
+                        imageVector = Icons.Outlined.EventAvailable,
+                        contentDescription = null,
+                        tint = studioTheme.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = if (confirmedOnly) {
+                            tr(
+                                "لا توجد حجوزات مؤكدة في هذا اليوم. يمكنك إلغاء فلتر المؤكدة أو إضافة حجز جديد.",
+                                "No confirmed bookings on this day. Clear the Confirmed filter or add a new booking."
                             )
-                            Text(
-                                text = BookingCalendarLogic.monthName(dayCell.monthZeroBased).let {
-                                    if (appLanguage.isEnglish) it.take(3) else it
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
-                                color = Color.White.copy(alpha = 0.85f),
-                                maxLines = 1
+                        } else {
+                            tr(
+                                "لا توجد جلسات مجدولة لهذا اليوم. اضغط «+ حجز» لحجز الموعد مباشرة.",
+                                "No sessions scheduled for this day. Tap \"+ Book\" to schedule one."
                             )
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = if (dayCell.isToday) {
-                                tr("جدول اليوم • $formattedDate", "Today's Schedule • $formattedDate")
-                            } else {
-                                formattedDate
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val hasCancelledOnly = dayCell.activeBookingsCount == 0 && visibleBookings.isNotEmpty()
-                            val statusLabel = when {
-                                visibleBookings.isEmpty() && confirmedOnly -> tr("لا توجد حجوزات مؤكدة", "No confirmed bookings")
-                                hasCancelledOnly -> tr("حجوزات ملغاة فقط", "Cancelled only")
-                                dayCell.activeBookingsCount == 0 -> tr("متاح بالكامل", "Fully Available")
-                                dayCell.activeBookingsCount == 1 -> tr("جلسة واحدة", "1 Session")
-                                else -> tr("${dayCell.activeBookingsCount} جلسات", "${dayCell.activeBookingsCount} Sessions")
-                            }
-                            val badgeColor = when {
-                                hasCancelledOnly -> crimson
-                                dayCell.activeBookingsCount > 0 -> studioTheme.accent
-                                else -> emerald
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = badgeColor.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = badgeColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                            if (dayRevenue > 0.0) {
-                                Text(
-                                    text = ReceiptGenerator.formatMoney(dayRevenue, currency),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = emerald
-                                )
-                            }
-                        }
-                    }
-
-                    Button(
-                        onClick = { onCreateBookingForDate(dayCell.startOfDayMillis) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = studioTheme.accent,
-                            contentColor = studioTheme.onAccent
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 42.dp).testTag("calendar_add_booking_day_button")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(tr("حجز", "Book"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            if (dayCell.activeBookingsCount > 0) {
-                val freeSlots = remember(dayCell.startOfDayMillis, dayCell.bookings) {
-                    BookingConflictDetector.suggestAvailableSlotsOnDay(
-                        dayMillis = dayCell.startOfDayMillis,
-                        existingBookings = dayCell.bookings,
-                        maxSuggestions = 4
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (freeSlots.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = tr(
-                                "أوقات متاحة للحجز في هذا اليوم (اضغط لاختيار الموعد):",
-                                "Available slots on this day (tap to book):"
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            freeSlots.forEach { slotMillis ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = studioTheme.accent.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
-                                    modifier = Modifier.clickable { onCreateBookingForDate(slotMillis) }
-                                ) {
-                                    val rawSlot = ReceiptGenerator.formatSessionTime(slotMillis)
-                                    Text(
-                                        text = if (appLanguage.isEnglish) rawSlot else rawSlot.replace("AM", "ص").replace("PM", "م"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = studioTheme.accent,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
-
-            if (visibleBookings.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.EventAvailable,
-                            contentDescription = null,
-                            tint = studioTheme.accent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text(
-                            text = if (confirmedOnly) {
-                                tr(
-                                    "لا توجد حجوزات مؤكدة في هذا اليوم. يمكنك إلغاء فلتر المؤكدة أو إضافة حجز جديد.",
-                                    "No confirmed bookings on this day. Clear the Confirmed filter or add a new booking."
-                                )
-                            } else {
-                                tr(
-                                    "لا توجد جلسات مجدولة لهذا اليوم. اضغط «+ حجز» لحجز الموعد مباشرة.",
-                                    "No sessions scheduled for this day. Tap \"+ Book\" to schedule one."
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                visibleBookings.forEach { booking ->
+                    val bookingPhones = remember(booking.clientPhone, booking.clientPhone2) {
+                        booking.resolvedPhones()
                     }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    visibleBookings.forEachIndexed { idx, booking ->
-                        val bookingPhones = remember(booking.clientPhone, booking.clientPhone2) {
-                            booking.resolvedPhones()
-                        }
-                        CalendarAgendaBookingCard(
-                            booking = booking,
-                            currency = currency,
-                            hasPhone = bookingPhones.isNotEmpty(),
-                            isLastItem = idx == visibleBookings.lastIndex,
-                            onClick = { onBookingClick(booking.id) },
-                            onWhatsApp = {
-                                dispatchPhoneAction(
-                                    context = context,
-                                    clientName = booking.clientName,
-                                    phones = bookingPhones,
-                                    whatsappMessage = ""
-                                ) { phonePickerRequest = it }
-                            },
-                            onCall = {
-                                dispatchPhoneAction(
-                                    context = context,
-                                    clientName = booking.clientName,
-                                    phones = bookingPhones
-                                ) { phonePickerRequest = it }
-                            },
-                            modifier = Modifier.testTag("calendar_day_booking_${booking.id}")
-                        )
-                    }
+                    CalendarAgendaBookingCard(
+                        booking = booking,
+                        currency = currency,
+                        hasPhone = bookingPhones.isNotEmpty(),
+                        onClick = { onBookingClick(booking.id) },
+                        onWhatsApp = {
+                            dispatchPhoneAction(
+                                context = context,
+                                clientName = booking.clientName,
+                                phones = bookingPhones,
+                                whatsappMessage = ""
+                            ) { phonePickerRequest = it }
+                        },
+                        onCall = {
+                            dispatchPhoneAction(
+                                context = context,
+                                clientName = booking.clientName,
+                                phones = bookingPhones
+                            ) { phonePickerRequest = it }
+                        },
+                        modifier = Modifier.testTag("calendar_day_booking_${booking.id}")
+                    )
                 }
             }
         }
@@ -1100,7 +1107,6 @@ private fun CalendarAgendaBookingCard(
     booking: Booking,
     currency: String,
     hasPhone: Boolean,
-    isLastItem: Boolean,
     onClick: () -> Unit,
     onWhatsApp: () -> Unit,
     onCall: () -> Unit,
@@ -1113,7 +1119,6 @@ private fun CalendarAgendaBookingCard(
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
     val crimson = semanticCrimsonColor()
-    val connectorColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val status = booking.statusEnum()
     val remaining = booking.remainingAmount()
 
@@ -1129,263 +1134,232 @@ private fun CalendarAgendaBookingCard(
             val raw = ReceiptGenerator.formatSessionTime(booking.sessionDateMillis)
             if (appLanguage.isEnglish) raw else raw.replace("AM", "ص").replace("PM", "م")
         } else {
-            AppLocalization.tr("اليوم", "All Day")
+            AppLocalization.tr("طوال اليوم", "All Day")
         }
     }
 
-    Row(
+    // Full-width spacious agenda card with clean accent stripe (fixes narrow button wrapping)
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (!isLastItem) {
-                    Modifier.drawBehind {
-                        val centerX = if (layoutDirection == LayoutDirection.Rtl) {
-                            size.width - 24.dp.toPx()
-                        } else {
-                            24.dp.toPx()
-                        }
-                        val startY = 42.dp.toPx()
-                        if (size.height > startY) {
-                            drawLine(
-                                color = connectorColor,
-                                start = Offset(centerX, startY),
-                                end = Offset(centerX, size.height),
-                                strokeWidth = 2.dp.toPx()
-                            )
-                        }
-                    }
-                } else {
-                    Modifier
-                }
-            ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
     ) {
-        // Right RTL Timeline Column (Time label + Glowing node)
         Column(
             modifier = Modifier
-                .width(48.dp)
-                .padding(top = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxWidth()
+                .drawBehind {
+                    val stripeWidth = 3.5.dp.toPx()
+                    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - stripeWidth else 0f
+                    drawRect(
+                        color = nodeColor,
+                        topLeft = Offset(x, 0f),
+                        size = androidx.compose.ui.geometry.Size(stripeWidth, size.height)
+                    )
+                }
+                .padding(start = 15.dp, end = 15.dp, top = 13.dp, bottom = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Text(
-                text = timeLabel,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                color = nodeColor,
-                textAlign = TextAlign.Center,
-                maxLines = 1
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(nodeColor)
-                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-            )
-        }
-
-        // Pro Agenda Card
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onClick),
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(13.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Top Meta Row: Time Pill + Serial + Status Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Header: Client Name + Serial + Status
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = nodeColor.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = booking.clientName.ifBlank { tr("عميل", "Client") },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Text(
-                            text = "#${booking.receiptNumber}",
+                            text = timeLabel,
                             fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = studioTheme.accent
+                            color = nodeColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                    BookingStatusBadge(status = status)
-                }
-
-                // Package + Location + Photographer metadata
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val defaultSession = tr("جلسة تصوير", "Photo Session")
                     Text(
-                        text = buildString {
-                            append(booking.packageName.ifBlank { booking.occasionType.ifBlank { defaultSession } })
-                            if (booking.occasionType.isNotBlank() && !booking.packageName.contains(booking.occasionType)) {
-                                append(" • ${booking.occasionType}")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "#${booking.receiptNumber}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                BookingStatusBadge(status = status)
+            }
 
-                    if (booking.location.isNotBlank() || booking.photographerName.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (booking.location.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, booking.location) }
-                                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                                        .testTag("calendar_maps_${booking.id}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.LocationOn,
-                                        contentDescription = tr("فتح الموقع على خرائط جوجل", "Open location in Google Maps"),
-                                        tint = studioTheme.accent,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = booking.location,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = studioTheme.accent,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+            // Client Name + Package + Location/Photographer
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = booking.clientName.ifBlank { tr("عميل", "Client") },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val defaultSession = tr("جلسة تصوير", "Photo Session")
+                Text(
+                    text = buildString {
+                        append(booking.packageName.ifBlank { booking.occasionType.ifBlank { defaultSession } })
+                        if (booking.occasionType.isNotBlank() && !booking.packageName.contains(booking.occasionType)) {
+                            append(" • ${booking.occasionType}")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (booking.location.isNotBlank() || booking.photographerName.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (booking.location.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, booking.location) }
+                                    .padding(vertical = 2.dp, horizontal = 2.dp)
+                                    .testTag("calendar_maps_${booking.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocationOn,
+                                    contentDescription = tr("فتح الموقع على خرائط جوجل", "Open location in Google Maps"),
+                                    tint = studioTheme.accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = booking.location,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = studioTheme.accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            if (booking.photographerName.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CameraAlt,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = booking.photographerName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                        }
+                        if (booking.photographerName.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CameraAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = booking.photographerName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                // Financial Progress Strip
-                if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED) {
-                    LinearProgressIndicator(
-                        progress = { booking.paymentProgress() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = if (remaining <= 0.0) emerald else studioTheme.accent,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = tr(
-                                "المدفوع: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}",
-                                "Paid: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}"
-                            ),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = if (remaining <= 0.0) {
-                                tr("مدفوع بالكامل ✓", "Paid in Full ✓")
-                            } else {
-                                tr(
-                                    "المتبقي: ${ReceiptGenerator.formatMoney(remaining, currency)}",
-                                    "Balance: ${ReceiptGenerator.formatMoney(remaining, currency)}"
-                                )
-                            },
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = if (remaining <= 0.0) emerald else amber,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // 1-Tap Agenda Actions Row
+            // Financial Progress Strip
+            if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                LinearProgressIndicator(
+                    progress = { booking.paymentProgress() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = if (remaining <= 0.0) emerald else studioTheme.accent,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    QuickActionPill(
-                        icon = Icons.Outlined.ChatBubbleOutline,
-                        label = tr("واتساب", "WhatsApp"),
-                        tint = emerald,
-                        onClick = onWhatsApp,
-                        tag = "calendar_whatsapp_${booking.id}",
-                        horizontalPadding = 6.dp,
+                    Text(
+                        text = tr(
+                            "المدفوع: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}",
+                            "Paid: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}"
+                        ),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (hasPhone) {
-                        QuickActionPill(
-                            icon = Icons.Filled.Call,
-                            label = tr("اتصال", "Call"),
-                            tint = MaterialTheme.colorScheme.primary,
-                            onClick = onCall,
-                            tag = "calendar_call_${booking.id}",
-                            horizontalPadding = 6.dp,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    Text(
+                        text = if (remaining <= 0.0) {
+                            tr("مدفوع بالكامل ✓", "Paid in Full ✓")
+                        } else {
+                            tr(
+                                "المتبقي: ${ReceiptGenerator.formatMoney(remaining, currency)}",
+                                "Balance: ${ReceiptGenerator.formatMoney(remaining, currency)}"
+                            )
+                        },
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = if (remaining <= 0.0) emerald else amber,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // 1-Tap Spacious Full-Width Actions Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickActionPill(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    label = tr("واتساب", "WhatsApp"),
+                    tint = emerald,
+                    onClick = onWhatsApp,
+                    tag = "calendar_whatsapp_${booking.id}",
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasPhone) {
                     QuickActionPill(
-                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                        label = tr("الإيصال", "Receipt"),
-                        tint = studioTheme.accent,
-                        onClick = onClick,
-                        tag = "calendar_receipt_${booking.id}",
-                        horizontalPadding = 6.dp,
+                        icon = Icons.Filled.Call,
+                        label = tr("اتصال", "Call"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = onCall,
+                        tag = "calendar_call_${booking.id}",
                         modifier = Modifier.weight(1f)
                     )
                 }
+                QuickActionPill(
+                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                    label = tr("الإيصال", "Receipt"),
+                    tint = studioTheme.accent,
+                    onClick = onClick,
+                    tag = "calendar_receipt_${booking.id}",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

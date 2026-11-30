@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
@@ -82,6 +83,8 @@ import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.QuickActionPill
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
@@ -394,6 +397,19 @@ fun HomeDashboardScreen(
                 }
 
                 is UiState.Empty, is UiState.Success -> {
+                    val nextSession = upcomingBookings.firstOrNull()
+
+                    if (nextSession != null) {
+                        item {
+                            NextSessionSpotlightCard(
+                                nextSession = nextSession,
+                                currency = currency,
+                                nowMillis = nowMillis,
+                                onOpenSession = { booking -> onOpenBooking(booking) }
+                            )
+                        }
+                    }
+
                     if (allBookings.isNotEmpty()) {
                         item {
                             SmartStudioPulseCard(
@@ -413,43 +429,17 @@ fun HomeDashboardScreen(
                         }
                     }
 
-                    val nextSession = upcomingBookings.firstOrNull()
-
-                    if (nextSession != null) {
-                        item {
-                            NextSessionSpotlightCard(
-                                nextSession = nextSession,
-                                currency = currency,
-                                nowMillis = nowMillis,
-                                onOpenSession = { booking -> onOpenBooking(booking) }
-                            )
-                        }
-                    }
-
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tr("مواعيد اليوم والقادمة", "Today & Upcoming"),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            if (allBookings.isNotEmpty()) {
-                                Text(
-                                    text = tr("عرض الكل (${allBookings.size})", "View All (${allBookings.size})"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = studioTheme.accent,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onOpenAllBookings() }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        .testTag("view_all_bookings_link")
-                                )
-                            }
-                        }
+                        StudioSectionHeader(
+                            title = tr("مواعيد اليوم والقادمة", "Today & Upcoming"),
+                            actionLabel = if (allBookings.isNotEmpty()) {
+                                tr("عرض الكل (${allBookings.size})", "View All (${allBookings.size})")
+                            } else {
+                                null
+                            },
+                            onAction = if (allBookings.isNotEmpty()) onOpenAllBookings else null,
+                            actionTag = "view_all_bookings_link"
+                        )
                     }
 
                     if (upcomingBookings.isEmpty()) {
@@ -510,15 +500,16 @@ private fun CompactKpiTile(
 ) {
     Surface(
         modifier = modifier
+            .heightIn(min = 108.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -581,15 +572,15 @@ private fun SmartStudioPulseCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggleExpand)
             .testTag("smart_studio_pulse_card")
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -606,7 +597,9 @@ private fun SmartStudioPulseCard(
                         text = tr("المساعد الذكي للاستوديو", "Smart Studio Assistant"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Surface(
@@ -640,11 +633,11 @@ private fun SmartStudioPulseCard(
                             InsightSeverity.POSITIVE -> emerald
                         }
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = iColor.copy(alpha = 0.08f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 Text(
                                     text = insight.title,
                                     style = MaterialTheme.typography.labelMedium,
@@ -663,11 +656,31 @@ private fun SmartStudioPulseCard(
             }
 
             val topPriority: SmartPriorityItem? = pulse.topPriority
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (topPriority != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickActionPill(
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        label = tr("واتساب", "WhatsApp"),
+                        tint = emerald,
+                        onClick = { onQuickWhatsApp(topPriority.booking) },
+                        tag = "pulse_quick_whatsapp",
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionPill(
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        label = topPriority.suggestedActionLabel,
+                        tint = studioTheme.accent,
+                        onClick = { onOpenPriorityBooking(topPriority.booking) },
+                        tag = "pulse_open_priority",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (pulse.insights.isNotEmpty()) {
                 Text(
                     text = if (expanded) {
                         tr("إخفاء التفاصيل ▲", "Hide Details ▲")
@@ -678,26 +691,6 @@ private fun SmartStudioPulseCard(
                     color = studioTheme.accent,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (topPriority != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = { onQuickWhatsApp(topPriority.booking) },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.6f))
-                        ) {
-                            Text(tr("واتساب", "WhatsApp"), style = MaterialTheme.typography.labelSmall, color = emerald, fontWeight = FontWeight.Bold)
-                        }
-                        Button(
-                            onClick = { onOpenPriorityBooking(topPriority.booking) },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent)
-                        ) {
-                            Text(topPriority.suggestedActionLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
             }
         }
     }
@@ -900,20 +893,20 @@ private fun CompactUpcomingSessionRow(
             .testTag("upcoming_booking_card_${booking.id}"),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(13.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.widthIn(min = 74.dp)
+                modifier = Modifier.width(72.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -921,14 +914,15 @@ private fun CompactUpcomingSessionRow(
                         text = timeText,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = countdown,
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -938,38 +932,50 @@ private fun CompactUpcomingSessionRow(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = booking.clientName,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = remainingText,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = if (remaining <= 0.0) emerald else amber,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     BookingStatusBadge(status = booking.statusEnum())
                 }
-                Text(
-                    text = subtitleText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-
-            Text(
-                text = remainingText,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = if (remaining <= 0.0) emerald else amber
-            )
         }
     }
 }

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +48,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,8 +56,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -71,6 +73,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -204,8 +207,8 @@ fun FollowUpQueueScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -227,7 +230,9 @@ fun FollowUpQueueScreen(
                         )
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (overdueCount > 0) crimson else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (overdueCount > 0) crimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Button(
@@ -236,44 +241,80 @@ fun FollowUpQueueScreen(
                     showTaskSheet = true
                 },
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = studioTheme.accent,
                     contentColor = studioTheme.onAccent
                 ),
-                modifier = Modifier.testTag("add_followup_task_button")
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .testTag("add_followup_task_button")
             ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(tr("مهمة جديدة", "New Task"), fontWeight = FontWeight.Bold)
+                Text(
+                    text = tr("مهمة جديدة", "New Task"),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
-        // 2 Clean Sub-Tabs: Priority & My Tasks
-        TabRow(
-            selectedTabIndex = activeSubTab.ordinal,
-            containerColor = MaterialTheme.colorScheme.background,
-            contentColor = studioTheme.accent
+        // Clean 2-Option Segmented Toggle: الأولوية | مهامي (unified with Bookings screen)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
         ) {
-            FollowUpSubTab.entries.forEach { tab ->
-                val count = when (tab) {
-                    FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
-                    FollowUpSubTab.MY_TASKS -> openTasksCount
-                }
-                val tabLabel = tab.displayLabel(appLanguage)
-                Tab(
-                    selected = activeSubTab == tab,
-                    onClick = { activeSubTab = tab },
-                    text = {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FollowUpSubTab.entries.forEach { tab ->
+                    val selected = activeSubTab == tab
+                    val count = when (tab) {
+                        FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
+                        FollowUpSubTab.MY_TASKS -> openTasksCount
+                    }
+                    val tabLabel = tab.displayLabel(appLanguage)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) studioTheme.accent else Color.Transparent)
+                            .clickable { activeSubTab = tab }
+                            .testTag("followup_subtab_${tab.name.lowercase()}"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (tab == FollowUpSubTab.AUTO_PRIORITY) {
+                                Icons.Outlined.Schedule
+                            } else {
+                                Icons.Outlined.TaskAlt
+                            },
+                            contentDescription = null,
+                            tint = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (count > 0) "$tabLabel ($count)" else tabLabel,
-                            fontWeight = if (activeSubTab == tab) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                    },
-                    modifier = Modifier.testTag("followup_subtab_${tab.name.lowercase()}")
-                )
+                    }
+                }
             }
         }
 
@@ -295,7 +336,7 @@ fun FollowUpQueueScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(18.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                                 ) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -404,7 +445,7 @@ fun FollowUpQueueScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(18.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                                 ) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(22.dp),
@@ -550,26 +591,28 @@ private fun PriorityBookingFollowUpCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isUpcomingSoon) studioTheme.accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+            color = if (isUpcomingSoon) studioTheme.accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isUpcomingSoon) {
                         Surface(
-                            color = studioTheme.accent.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(8.dp)
+                            color = studioTheme.accent.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -590,7 +633,7 @@ private fun PriorityBookingFollowUpCard(
                     }
                     if (remaining > 0.0) {
                         Surface(
-                            color = amber.copy(alpha = 0.16f),
+                            color = amber.copy(alpha = 0.15f),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Row(
@@ -607,7 +650,9 @@ private fun PriorityBookingFollowUpCard(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = amber
+                                    color = amber,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -617,11 +662,13 @@ private fun PriorityBookingFollowUpCard(
                     text = "#${booking.receiptNumber}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = booking.clientName,
                     style = MaterialTheme.typography.titleMedium,
@@ -654,6 +701,8 @@ private fun PriorityBookingFollowUpCard(
                 }
             }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -663,7 +712,8 @@ private fun PriorityBookingFollowUpCard(
                     label = tr("واتساب", "WhatsApp"),
                     tint = emerald,
                     onClick = onWhatsApp,
-                    tag = "prio_whatsapp_${booking.id}"
+                    tag = "prio_whatsapp_${booking.id}",
+                    modifier = Modifier.weight(1f)
                 )
                 if (hasPhone) {
                     QuickActionPill(
@@ -671,7 +721,8 @@ private fun PriorityBookingFollowUpCard(
                         label = tr("اتصال", "Call"),
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = onCall,
-                        tag = "prio_call_${booking.id}"
+                        tag = "prio_call_${booking.id}",
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 val receiptButtonLabel = if (
@@ -689,7 +740,8 @@ private fun PriorityBookingFollowUpCard(
                     label = receiptButtonLabel,
                     tint = studioTheme.accent,
                     onClick = onOpenReceipt,
-                    tag = "prio_receipt_${booking.id}"
+                    tag = "prio_receipt_${booking.id}",
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -725,11 +777,11 @@ private fun FollowUpTaskCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (overdue) 1.5.dp else 1.dp,
-            color = if (overdue) crimson.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+            color = if (overdue) crimson.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -762,11 +814,11 @@ private fun FollowUpTaskCard(
                         )
                     }
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.testTag("edit_followup_${task.id}")) {
-                    Icon(Icons.Outlined.Edit, contentDescription = tr("تعديل المهمة", "Edit Task"), modifier = Modifier.size(19.dp))
+                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp).testTag("edit_followup_${task.id}")) {
+                    Icon(Icons.Outlined.Edit, contentDescription = tr("تعديل المهمة", "Edit Task"), modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_followup_${task.id}")) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المهمة", "Delete Task"), tint = crimson, modifier = Modifier.size(19.dp))
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp).testTag("delete_followup_${task.id}")) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المهمة", "Delete Task"), tint = crimson, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -781,7 +833,9 @@ private fun FollowUpTaskCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = stageFg,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
                 Surface(color = prioBg, shape = RoundedCornerShape(8.dp)) {
@@ -790,13 +844,15 @@ private fun FollowUpTaskCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = prioFg,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
                 if (overdue) {
-                    Surface(color = crimson.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
+                    Surface(color = crimson.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
@@ -805,19 +861,27 @@ private fun FollowUpTaskCard(
                                 text = formatOverdueLabel(task.dueDateMillis, nowMillis),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = crimson
+                                color = crimson,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 } else if (task.done) {
-                    Surface(color = emerald.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
+                    Surface(color = emerald.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = tr("تمت", "Done"), tint = emerald, modifier = Modifier.size(13.dp))
-                            Text(text = tr("مكتملة", "Done"), style = MaterialTheme.typography.labelSmall, color = emerald)
+                            Text(
+                                text = tr("مكتملة", "Done"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = emerald,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -825,52 +889,57 @@ private fun FollowUpTaskCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Outlined.CalendarMonth,
-                        contentDescription = null,
-                        tint = if (overdue) crimson else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "${ReceiptGenerator.formatSessionShortDate(task.dueDateMillis)} • ${ReceiptGenerator.formatSessionTime(task.dueDateMillis)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (overdue) crimson else MaterialTheme.colorScheme.onSurfaceVariant
+                Icon(
+                    Icons.Outlined.CalendarMonth,
+                    contentDescription = null,
+                    tint = if (overdue) crimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "${ReceiptGenerator.formatSessionShortDate(task.dueDateMillis)} • ${ReceiptGenerator.formatSessionTime(task.dueDateMillis)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (overdue) crimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickActionPill(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    label = tr("واتساب", "WhatsApp"),
+                    tint = emerald,
+                    onClick = onWhatsApp,
+                    tag = "followup_whatsapp_${task.id}",
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasPhone) {
+                    QuickActionPill(
+                        icon = Icons.Filled.Call,
+                        label = tr("اتصال", "Call"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = onCall,
+                        tag = "followup_call_${task.id}",
+                        modifier = Modifier.weight(1f)
                     )
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (hasPhone) {
-                        QuickActionPill(
-                            icon = Icons.Filled.Call,
-                            label = tr("اتصال", "Call"),
-                            tint = MaterialTheme.colorScheme.primary,
-                            onClick = onCall,
-                            tag = "followup_call_${task.id}"
-                        )
-                    }
+                if (onOpenLinkedBooking != null) {
                     QuickActionPill(
-                        icon = Icons.Outlined.ChatBubbleOutline,
-                        label = tr("واتساب", "WhatsApp"),
-                        tint = emerald,
-                        onClick = onWhatsApp,
-                        tag = "followup_whatsapp_${task.id}"
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        label = tr("الحجز", "Booking"),
+                        tint = LocalStudioTheme.current.accent,
+                        onClick = onOpenLinkedBooking,
+                        tag = "followup_open_booking_${task.id}",
+                        modifier = Modifier.weight(1f)
                     )
-                    if (onOpenLinkedBooking != null) {
-                        QuickActionPill(
-                            icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                            label = tr("الحجز", "Booking"),
-                            tint = LocalStudioTheme.current.accent,
-                            onClick = onOpenLinkedBooking,
-                            tag = "followup_open_booking_${task.id}"
-                        )
-                    }
                 }
             }
         }
