@@ -28,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,12 +57,16 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.PlayfairDisplayFontFamily
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    appLanguage: AppLanguage = AppLanguage.ARABIC,
+    onLanguageChange: (AppLanguage) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -122,7 +127,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.farouk_studio_icon_1795823097112),
-                    contentDescription = stringResource(R.string.app_name),
+                    contentDescription = tr("استوديو فاروق", "Farouk Studio"),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(104.dp)
@@ -133,7 +138,7 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(22.dp))
 
             Text(
-                text = stringResource(R.string.app_name),
+                text = tr("استوديو فاروق", "Farouk Studio"),
                 style = MaterialTheme.typography.displayMedium,
                 color = Color.White,
                 textAlign = TextAlign.Center
@@ -167,13 +172,16 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.auth_title),
+                        text = tr("إدارة الاستوديو الاحترافية", "Professional Studio Management"),
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = stringResource(R.string.auth_subtitle),
+                        text = tr(
+                            "سجّل الدخول بحساب Google لمزامنة الحجوزات والإيصالات بأمان على السحابة",
+                            "Sign in with Google to securely sync your bookings and receipts across devices"
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -185,15 +193,24 @@ fun AuthScreen(
                     ) {
                         AuthFeaturePill(
                             icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                            text = "إصدار إيصالات حجز فاخرة ومشاركتها كصورة وواتساب"
+                            text = tr(
+                                "إصدار إيصالات حجز فاخرة ومشاركتها كصورة وواتساب",
+                                "Create studio-grade booking receipts and share via WhatsApp or PNG"
+                            )
                         )
                         AuthFeaturePill(
                             icon = Icons.Outlined.EventAvailable,
-                            text = "متابعة العملاء والعربون والمبالغ المتبقية لحظياً"
+                            text = tr(
+                                "متابعة العملاء والعربون والمبالغ المتبقية لحظياً",
+                                "Track clients, deposits, and remaining balances in real time"
+                            )
                         )
                         AuthFeaturePill(
                             icon = Icons.Outlined.NotificationsActive,
-                            text = "تنبيهات وإشعارات تلقائية قبل اقتراب موعد كل سيشن"
+                            text = tr(
+                                "تنبيهات وإشعارات تلقائية قبل اقتراب موعد كل سيشن",
+                                "Automatic reminders and notifications ahead of every session"
+                            )
                         )
                     }
 
@@ -255,25 +272,47 @@ fun AuthScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "جاري التحقق من الحساب...",
+                                text = tr("جاري التحقق من الحساب...", "Verifying account..."),
                                 style = MaterialTheme.typography.labelLarge
                             )
                         } else {
                             Text(
-                                text = stringResource(R.string.auth_google_button),
+                                text = tr("تسجيل الدخول بحساب Google", "Continue with Google"),
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
                     }
 
                     Text(
-                        text = stringResource(R.string.auth_sync_note),
+                        text = tr(
+                            "بياناتك محمية ومزامنة تلقائياً عبر السحابة",
+                            "Your data is secured and synced automatically in the cloud"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                onLanguageChange(if (appLanguage.isEnglish) AppLanguage.ARABIC else AppLanguage.ENGLISH)
+            },
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(16.dp)
+                .testTag("auth_language_toggle")
+        ) {
+            Text(
+                text = if (appLanguage.isEnglish) "العربية" else "English",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
         }
     }
 }

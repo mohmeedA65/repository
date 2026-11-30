@@ -98,6 +98,10 @@ import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.components.semanticIndigoColor
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.localizedCurrency
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
@@ -131,11 +135,13 @@ fun BookingDetailScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val status = booking.statusEnum()
     val isEditable = status.isEditable
     val canCollectPayment = status != BookingStatus.CANCELLED && booking.remainingAmount() > 0.0
     val currency = profile.currency.ifBlank { "ج.م" }
+    val displayCurrency = localizedCurrency(currency)
 
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
@@ -168,7 +174,11 @@ fun BookingDetailScreen(
                     targetPackage = targetPkg
                 )
                 isExportingReceipt = false
-                if (!ok) onShareFeedback("تعذر فتح واتساب لمشاركة الإيصال")
+                if (!ok) {
+                    onShareFeedback(
+                        AppLocalization.tr("تعذر فتح واتساب لمشاركة الإيصال", "Could not open WhatsApp to share the receipt")
+                    )
+                }
             }
         }
     }
@@ -191,10 +201,10 @@ fun BookingDetailScreen(
                     onClick = onBack,
                     modifier = Modifier.testTag("detail_back_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
                 }
                 Text(
-                    text = "إيصال ومتابعة العميل",
+                    text = tr("إيصال ومتابعة العميل", "Receipt & Client Details"),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -211,7 +221,7 @@ fun BookingDetailScreen(
                         },
                         modifier = Modifier.testTag("detail_call_button")
                     ) {
-                        Icon(Icons.Filled.Call, contentDescription = "اتصال بالعميل", tint = emerald)
+                        Icon(Icons.Filled.Call, contentDescription = tr("اتصال بالعميل", "Call Client"), tint = emerald)
                     }
                 }
                 if (isEditable) {
@@ -219,14 +229,14 @@ fun BookingDetailScreen(
                         onClick = { onEditBooking(booking) },
                         modifier = Modifier.testTag("detail_edit_button")
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = "تعديل الحجز")
+                        Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الحجز", "Edit Booking"))
                     }
                 }
                 IconButton(
                     onClick = { showDeleteConfirm = true },
                     modifier = Modifier.testTag("detail_delete_button")
                 ) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الحجز", tint = crimson)
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الحجز", "Delete Booking"), tint = crimson)
                 }
             }
         }
@@ -242,7 +252,11 @@ fun BookingDetailScreen(
                     scope.launch {
                         val ok = ReceiptGenerator.shareReceiptImageAsync(context, booking, profile)
                         isExportingReceipt = false
-                        if (!ok) onShareFeedback("تعذر تجهيز صورة الإيصال للمشاركة")
+                        if (!ok) {
+                            onShareFeedback(
+                                AppLocalization.tr("تعذر تجهيز صورة الإيصال للمشاركة", "Could not prepare receipt image for sharing")
+                            )
+                        }
                     }
                 }
             },
@@ -263,7 +277,12 @@ fun BookingDetailScreen(
                         val res = ReceiptGenerator.saveReceiptToGalleryAsync(context, booking, profile)
                         isExportingReceipt = false
                         onShareFeedback(
-                            res.getOrElse { "تعذر حفظ الإيصال: ${it.message ?: "خطأ غير متوقع"}" }
+                            res.getOrElse {
+                                AppLocalization.tr(
+                                    "تعذر حفظ الإيصال: ${it.message ?: "خطأ غير متوقع"}",
+                                    "Could not save receipt: ${it.message ?: "Unexpected error"}"
+                                )
+                            }
                         )
                     }
                 }
@@ -283,12 +302,16 @@ fun BookingDetailScreen(
             ) {
                 Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("قوالب واتساب", color = emerald, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr("قوالب واتساب", "WhatsApp Templates"), color = emerald, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = {
                     val ok = addBookingToPhoneCalendar(context, booking, profile)
-                    if (!ok) onShareFeedback("لم يتم العثور على تطبيق تقويم على الهاتف")
+                    if (!ok) {
+                        onShareFeedback(
+                            AppLocalization.tr("لم يتم العثور على تطبيق تقويم على الهاتف", "No calendar app found on this device")
+                        )
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, studioTheme.accent),
@@ -296,7 +319,7 @@ fun BookingDetailScreen(
             ) {
                 Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("تقويم الهاتف", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr("تقويم الهاتف", "Phone Calendar"), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -304,7 +327,11 @@ fun BookingDetailScreen(
             OutlinedButton(
                 onClick = {
                     val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
-                    if (!ok) onShareFeedback("تعذر فتح الموقع على خرائط جوجل")
+                    if (!ok) {
+                        onShareFeedback(
+                            AppLocalization.tr("تعذر فتح الموقع على خرائط جوجل", "Could not open location in Google Maps")
+                        )
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, indigo),
@@ -316,7 +343,7 @@ fun BookingDetailScreen(
                 Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "خرائط جوجل: ${booking.location.trim()}",
+                    text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -368,9 +395,12 @@ fun BookingDetailScreen(
                         )
                         Text(
                             text = if (booking.syncedToSheet && !booking.pendingSync) {
-                                "متزامن مع Google Sheets ✓"
+                                tr("متزامن مع Google Sheets ✓", "Synced with Google Sheets ✓")
                             } else {
-                                "محفوظ في Firestore • بانتظار المزامنة مع Google Sheets"
+                                tr(
+                                    "محفوظ في Firestore • بانتظار المزامنة مع Google Sheets",
+                                    "Saved to cloud • Pending Google Sheets sync"
+                                )
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber
@@ -384,7 +414,7 @@ fun BookingDetailScreen(
                         ) {
                             Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isSyncingSheets) "جاري..." else "مزامنة الآن")
+                            Text(if (isSyncingSheets) tr("جاري...", "Syncing...") else tr("مزامنة الآن", "Sync Now"))
                         }
                     }
                 }
@@ -408,12 +438,15 @@ fun BookingDetailScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "تحصيل دفعة أو المتبقي",
+                            text = tr("تحصيل دفعة أو المتبقي", "Collect Payment / Balance"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "المتبقي حالياً: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}",
+                            text = tr(
+                                "المتبقي حالياً: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}",
+                                "Balance due: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = amber
                         )
@@ -426,7 +459,7 @@ fun BookingDetailScreen(
                     ) {
                         Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("تسجيل دفع", color = Color.White)
+                        Text(tr("تسجيل دفع", "Record Payment"), color = Color.White)
                     }
                 }
             }
@@ -478,7 +511,7 @@ fun BookingDetailScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "تذكير قبل موعد السيشن",
+                            text = tr("تذكير قبل موعد السيشن", "Session Reminder"),
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -487,7 +520,7 @@ fun BookingDetailScreen(
                             FilterChip(
                                 selected = booking.reminderMinutesBefore == option.minutes,
                                 onClick = { onUpdateReminder(booking.id, option.minutes) },
-                                label = { Text(option.arabicLabel) },
+                                label = { Text(option.displayLabel(appLanguage)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = studioTheme.accent,
                                     selectedLabelColor = studioTheme.onAccent
@@ -519,7 +552,7 @@ fun BookingDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "مهام متابعة هذا الحجز (${linkedTasks.size})",
+                        text = tr("مهام متابعة هذا الحجز (${linkedTasks.size})", "Booking Follow-Up Tasks (${linkedTasks.size})"),
                         style = MaterialTheme.typography.titleMedium
                     )
                     if (status != BookingStatus.CANCELLED) {
@@ -529,7 +562,7 @@ fun BookingDetailScreen(
                         ) {
                             Icon(Icons.Outlined.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("إضافة مهمة")
+                            Text(tr("إضافة مهمة", "Add Task"))
                         }
                     }
                 }
@@ -541,7 +574,7 @@ fun BookingDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "ملاحظة مسجلة: ${booking.followUpNote}",
+                            text = tr("ملاحظة مسجلة: ${booking.followUpNote}", "Saved note: ${booking.followUpNote}"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(10.dp)
@@ -551,13 +584,19 @@ fun BookingDetailScreen(
 
                 if (status == BookingStatus.CANCELLED) {
                     Text(
-                        text = "تم إلغاء هذا الحجز وإغلاقه. يمكنك حذفه أو الاحتفاظ بالإيصال في الأرشيف.",
+                        text = tr(
+                            "تم إلغاء هذا الحجز وإغلاقه. يمكنك حذفه أو الاحتفاظ بالإيصال في الأرشيف.",
+                            "This booking is cancelled and closed. You may delete it or keep the receipt archived."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = crimson
                     )
                 } else if (linkedTasks.isEmpty()) {
                     Text(
-                        text = "لا توجد مهام متابعة مرتبطة بهذا الحجز حالياً. أضف مهمة لتأكيد الموعد أو تسليم الصور.",
+                        text = tr(
+                            "لا توجد مهام متابعة مرتبطة بهذا الحجز حالياً. أضف مهمة لتأكيد الموعد أو تسليم الصور.",
+                            "No follow-up tasks linked yet. Add one to confirm the shoot or track album delivery."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -584,7 +623,7 @@ fun BookingDetailScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = task.note.ifBlank { stage.arabicLabel },
+                                        text = task.note.ifBlank { stage.displayLabel(appLanguage) },
                                         style = MaterialTheme.typography.bodyMedium,
                                         textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
                                         maxLines = 2,
@@ -596,7 +635,7 @@ fun BookingDetailScreen(
                                     ) {
                                         Surface(color = stageBg, shape = RoundedCornerShape(6.dp)) {
                                             Text(
-                                                text = stage.arabicLabel,
+                                                text = stage.displayLabel(appLanguage),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = stageFg,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -615,7 +654,7 @@ fun BookingDetailScreen(
                                 ) {
                                     Icon(
                                         Icons.Filled.DeleteOutline,
-                                        contentDescription = "حذف المهمة",
+                                        contentDescription = tr("حذف المهمة", "Delete Task"),
                                         tint = crimson,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -642,7 +681,7 @@ fun BookingDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "تحديث حالة السيشن",
+                        text = tr("تحديث حالة السيشن", "Update Booking Status"),
                         style = MaterialTheme.typography.titleMedium
                     )
                     if (status != BookingStatus.IN_PROGRESS) {
@@ -657,7 +696,7 @@ fun BookingDetailScreen(
                         ) {
                             Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("بدء تنفيذ السيشن الآن (جاري التنفيذ)", color = indigo)
+                            Text(tr("بدء تنفيذ السيشن الآن (جاري التنفيذ)", "Start Session (In Progress)"), color = indigo)
                         }
                     }
                     Row(
@@ -673,7 +712,7 @@ fun BookingDetailScreen(
                                 .height(48.dp)
                                 .testTag("mark_completed_button")
                         ) {
-                            Text("إكمال السيشن ✓", color = Color.White)
+                            Text(tr("إكمال السيشن ✓", "Complete ✓"), color = Color.White)
                         }
                         OutlinedButton(
                             onClick = { showCancelConfirm = true },
@@ -684,7 +723,7 @@ fun BookingDetailScreen(
                                 .height(48.dp)
                                 .testTag("mark_cancelled_button")
                         ) {
-                            Text("إلغاء الحجز", color = crimson)
+                            Text(tr("إلغاء الحجز", "Cancel"), color = crimson)
                         }
                     }
                 }
@@ -701,12 +740,15 @@ fun BookingDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "الحجز مكتمل ✓",
+                        text = tr("الحجز مكتمل ✓", "Booking Completed ✓"),
                         style = MaterialTheme.typography.titleMedium,
                         color = emerald
                     )
                     Text(
-                        text = "يمكنك تسجيل أي دفعات متبقية أعلاه، أو إعادة فتح الحجز لتعديل بياناته أو موعده.",
+                        text = tr(
+                            "يمكنك تسجيل أي دفعات متبقية أعلاه، أو إعادة فتح الحجز لتعديل بياناته أو موعده.",
+                            "You can still record remaining payments above, or reopen this booking to edit details."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -721,7 +763,7 @@ fun BookingDetailScreen(
                     ) {
                         Icon(Icons.Filled.Replay, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("إعادة فتح الحجز (جاري التنفيذ)", color = studioTheme.accent, fontWeight = FontWeight.Bold)
+                        Text(tr("إعادة فتح الحجز (جاري التنفيذ)", "Reopen Booking (In Progress)"), color = studioTheme.accent, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -742,14 +784,17 @@ fun BookingDetailScreen(
         val isOverpayment = parsedAmount > remainingNow + 0.01 && remainingNow >= 0.0
         AlertDialog(
             onDismissRequest = { showPaymentDialog = false },
-            title = { Text("تسجيل دفعة جديدة") },
+            title = { Text(tr("تسجيل دفعة جديدة", "Record New Payment")) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "المبلغ المتبقي حالياً: ${ReceiptGenerator.formatMoney(remainingNow, currency)}",
+                        text = tr(
+                            "المبلغ المتبقي حالياً: ${ReceiptGenerator.formatMoney(remainingNow, currency)}",
+                            "Current balance due: ${ReceiptGenerator.formatMoney(remainingNow, currency)}"
+                        ),
                         style = MaterialTheme.typography.bodySmall
                     )
                     if (remainingNow > 0.0) {
@@ -766,33 +811,36 @@ fun BookingDetailScreen(
                                 onClick = {
                                     amountInput = GoogleSheetsSyncClient.formatNumericString(remainingNow)
                                 },
-                                label = { Text("سداد كامل المتبقي") }
+                                label = { Text(tr("سداد كامل المتبقي", "Pay Full Balance")) }
                             )
                         }
                     }
                     OutlinedTextField(
                         value = amountInput,
                         onValueChange = { amountInput = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                        label = { Text("المبلغ المدفوع الآن ($currency)") },
+                        label = { Text(tr("المبلغ المدفوع الآن ($displayCurrency)", "Amount Paid Now ($displayCurrency)")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("payment_dialog_amount_input")
                     )
                     if (isOverpayment) {
                         Text(
-                            text = "تنبيه: المبلغ المدخل أكبر من المتبقي المستحق على العميل.",
+                            text = tr(
+                                "تنبيه: المبلغ المدخل أكبر من المتبقي المستحق على العميل.",
+                                "Warning: Entered amount exceeds the client's remaining balance."
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = amber,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Text("طريقة الدفع:", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("طريقة الدفع:", "Payment Method:"), style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(PaymentMethod.entries) { method ->
                             FilterChip(
                                 selected = selectedMethod == method,
                                 onClick = { selectedMethod = method },
-                                label = { Text(method.arabicLabel) },
+                                label = { Text(method.displayLabel(appLanguage)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = studioTheme.accent,
                                     selectedLabelColor = studioTheme.onAccent
@@ -812,10 +860,10 @@ fun BookingDetailScreen(
                     },
                     enabled = parsedAmount > 0.0 && !isSaving,
                     modifier = Modifier.testTag("confirm_payment_dialog_button")
-                ) { Text("تأكيد الدفع") }
+                ) { Text(tr("تأكيد الدفع", "Confirm Payment")) }
             },
             dismissButton = {
-                TextButton(onClick = { showPaymentDialog = false }) { Text("إلغاء") }
+                TextButton(onClick = { showPaymentDialog = false }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }
@@ -856,7 +904,7 @@ fun BookingDetailScreen(
 
         AlertDialog(
             onDismissRequest = { showAddTaskDialog = false },
-            title = { Text("إضافة مهمة متابعة للحجز") },
+            title = { Text(tr("إضافة مهمة متابعة للحجز", "Add Booking Follow-Up Task")) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -867,7 +915,7 @@ fun BookingDetailScreen(
                             FilterChip(
                                 selected = taskStage == stageOpt,
                                 onClick = { taskStage = stageOpt },
-                                label = { Text(stageOpt.arabicLabel) },
+                                label = { Text(stageOpt.displayLabel(appLanguage)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = studioTheme.accent,
                                     selectedLabelColor = studioTheme.onAccent
@@ -883,7 +931,7 @@ fun BookingDetailScreen(
                             FilterChip(
                                 selected = taskPriority == prio,
                                 onClick = { taskPriority = prio },
-                                label = { Text(prio.arabicLabel) },
+                                label = { Text(prio.displayLabel(appLanguage)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = studioTheme.accent,
                                     selectedLabelColor = studioTheme.onAccent
@@ -899,12 +947,24 @@ fun BookingDetailScreen(
                     ) {
                         Icon(Icons.Outlined.Event, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("تاريخ المتابعة: ${ReceiptGenerator.formatSessionDate(taskDueMillis)}")
+                        Text(
+                            tr(
+                                "تاريخ المتابعة: ${ReceiptGenerator.formatSessionDate(taskDueMillis)}",
+                                "Due Date: ${ReceiptGenerator.formatSessionDate(taskDueMillis)}"
+                            )
+                        )
                     }
                     OutlinedTextField(
                         value = taskNote,
                         onValueChange = { taskNote = it.take(400) },
-                        label = { Text("تفاصيل المهمة (مثال: تأكيد اللوكيشن / تسليم الألبوم)") },
+                        label = {
+                            Text(
+                                tr(
+                                    "تفاصيل المهمة (مثال: تأكيد اللوكيشن / تسليم الألبوم)",
+                                    "Task details (e.g. Confirm location / Deliver album)"
+                                )
+                            )
+                        },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth().testTag("detail_add_task_note_input")
                     )
@@ -922,16 +982,21 @@ fun BookingDetailScreen(
                                 stage = taskStage.name,
                                 priority = taskPriority.name,
                                 done = false,
-                                note = taskNote.trim().ifBlank { "متابعة حجز ${booking.packageName} (#${booking.receiptNumber})" }
+                                note = taskNote.trim().ifBlank {
+                                    AppLocalization.tr(
+                                        "متابعة حجز ${booking.packageName} (#${booking.receiptNumber})",
+                                        "Follow up on ${booking.packageName} (#${booking.receiptNumber})"
+                                    )
+                                }
                             )
                         )
                         showAddTaskDialog = false
                     },
                     modifier = Modifier.testTag("detail_add_task_confirm_button")
-                ) { Text("حفظ المهمة") }
+                ) { Text(tr("حفظ المهمة", "Save Task")) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddTaskDialog = false }) { Text("إلغاء") }
+                TextButton(onClick = { showAddTaskDialog = false }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
 
@@ -958,9 +1023,9 @@ fun BookingDetailScreen(
                             }.timeInMillis
                         }
                         showTaskDatePicker = false
-                    }) { Text("تأكيد") }
+                    }) { Text(tr("تأكيد", "Confirm")) }
                 },
-                dismissButton = { TextButton(onClick = { showTaskDatePicker = false }) { Text("إلغاء") } }
+                dismissButton = { TextButton(onClick = { showTaskDatePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
             ) { DatePicker(state = state) }
         }
     }
@@ -969,13 +1034,20 @@ fun BookingDetailScreen(
         val rem = booking.remainingAmount()
         AlertDialog(
             onDismissRequest = { showCompleteConfirm = false },
-            title = { Text("تأكيد إكمال السيشن") },
+            title = { Text(tr("تأكيد إكمال السيشن", "Complete Session")) },
             text = {
                 Text(
                     if (rem > 0.0) {
-                        "تنبيه: ما زال هناك مبلغ متبقي قدره ${ReceiptGenerator.formatMoney(rem, currency)} على هذا الحجز. يمكنك إكمال السيشن الآن وتسجيل الدفع لاحقاً عند الاستلام."
+                        val remStr = ReceiptGenerator.formatMoney(rem, currency)
+                        tr(
+                            "تنبيه: ما زال هناك مبلغ متبقي قدره $remStr على هذا الحجز. يمكنك إكمال السيشن الآن وتسجيل الدفع لاحقاً عند الاستلام.",
+                            "Note: $remStr is still unpaid on this booking. You can mark it completed now and collect the balance later."
+                        )
                     } else {
-                        "هل تريد تحويل حالة حجز ${booking.clientName} إلى مكتمل؟"
+                        tr(
+                            "هل تريد تحويل حالة حجز ${booking.clientName} إلى مكتمل؟",
+                            "Mark ${booking.clientName}'s booking as Completed?"
+                        )
                     }
                 )
             },
@@ -986,10 +1058,10 @@ fun BookingDetailScreen(
                         onUpdateStatus(booking, BookingStatus.COMPLETED)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald)
-                ) { Text("نعم، إكمال السيشن", color = Color.White) }
+                ) { Text(tr("نعم، إكمال السيشن", "Yes, Complete"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { showCompleteConfirm = false }) { Text("تراجع") }
+                TextButton(onClick = { showCompleteConfirm = false }) { Text(tr("تراجع", "Cancel")) }
             }
         )
     }
@@ -997,8 +1069,15 @@ fun BookingDetailScreen(
     if (showReopenConfirm) {
         AlertDialog(
             onDismissRequest = { showReopenConfirm = false },
-            title = { Text("إعادة فتح الحجز") },
-            text = { Text("سيتم تحويل الحجز إلى \"جاري التنفيذ\" لتتمكن من تعديل تفاصيله أو جدوله.") },
+            title = { Text(tr("إعادة فتح الحجز", "Reopen Booking")) },
+            text = {
+                Text(
+                    tr(
+                        "سيتم تحويل الحجز إلى \"جاري التنفيذ\" لتتمكن من تعديل تفاصيله أو جدوله.",
+                        "This booking will be moved back to \"In Progress\" so you can edit its details or schedule."
+                    )
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1006,10 +1085,10 @@ fun BookingDetailScreen(
                         onReopenBooking(booking)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent)
-                ) { Text("إعادة فتح", fontWeight = FontWeight.Bold) }
+                ) { Text(tr("إعادة فتح", "Reopen"), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showReopenConfirm = false }) { Text("إلغاء") }
+                TextButton(onClick = { showReopenConfirm = false }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }
@@ -1017,8 +1096,15 @@ fun BookingDetailScreen(
     if (showCancelConfirm) {
         AlertDialog(
             onDismissRequest = { showCancelConfirm = false },
-            title = { Text("تأكيد إلغاء الحجز") },
-            text = { Text("هل أنت متأكد من إلغاء حجز ${booking.clientName}؟ سيتم إيقاف تنبيه موعد السيشن وإغلاق تعديل الحجز.") },
+            title = { Text(tr("تأكيد إلغاء الحجز", "Cancel Booking")) },
+            text = {
+                Text(
+                    tr(
+                        "هل أنت متأكد من إلغاء حجز ${booking.clientName}؟ سيتم إيقاف تنبيه موعد السيشن وإغلاق تعديل الحجز.",
+                        "Are you sure you want to cancel ${booking.clientName}'s booking? Reminders will be cancelled and editing will be locked."
+                    )
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1026,10 +1112,10 @@ fun BookingDetailScreen(
                         onUpdateStatus(booking, BookingStatus.CANCELLED)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("نعم، إلغاء الحجز", color = Color.White) }
+                ) { Text(tr("نعم، إلغاء الحجز", "Yes, Cancel Booking"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { showCancelConfirm = false }) { Text("تراجع") }
+                TextButton(onClick = { showCancelConfirm = false }) { Text(tr("تراجع", "Back")) }
             }
         )
     }
@@ -1037,8 +1123,15 @@ fun BookingDetailScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("حذف الحجز نهائياً") },
-            text = { Text("هل تريد حذف سجل الحجز والإيصال #${booking.receiptNumber} وجميع مهام المتابعة المرتبطة به نهائياً؟") },
+            title = { Text(tr("حذف الحجز نهائياً", "Delete Booking Permanently")) },
+            text = {
+                Text(
+                    tr(
+                        "هل تريد حذف سجل الحجز والإيصال #${booking.receiptNumber} وجميع مهام المتابعة المرتبطة به نهائياً؟",
+                        "Permanently delete booking & receipt #${booking.receiptNumber} along with all linked follow-up tasks?"
+                    )
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1046,10 +1139,10 @@ fun BookingDetailScreen(
                         onDeleteBooking(booking)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("حذف نهائي", color = Color.White) }
+                ) { Text(tr("حذف نهائي", "Delete Permanently"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }

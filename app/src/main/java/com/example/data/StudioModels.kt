@@ -3,6 +3,8 @@ package com.example.data
 import androidx.annotation.Keep
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -210,9 +212,12 @@ object StudioPhoneUtils {
     }
 }
 
-enum class ReceiptTheme(val arabicLabel: String) {
-    CLASSIC("كلاسيكي (رسمي)"),
-    EDITORIAL("تحريري (دافئ)");
+enum class ReceiptTheme(val arabicLabel: String, val englishLabel: String) {
+    CLASSIC("كلاسيكي (رسمي)", "Classic (Formal)"),
+    EDITORIAL("تحريري (دافئ)", "Editorial (Warm)");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String): ReceiptTheme =
@@ -220,11 +225,14 @@ enum class ReceiptTheme(val arabicLabel: String) {
     }
 }
 
-enum class PaymentStatus(val arabicLabel: String) {
-    UNPAID("غير مدفوع"),
-    DEPOSIT_PAID("مدفوع عربون"),
-    FULLY_PAID("مدفوع بالكامل"),
-    OVERPAID("مدفوع بزيادة")
+enum class PaymentStatus(val arabicLabel: String, val englishLabel: String) {
+    UNPAID("غير مدفوع", "Unpaid"),
+    DEPOSIT_PAID("مدفوع عربون", "Deposit Paid"),
+    FULLY_PAID("مدفوع بالكامل", "Paid in Full"),
+    OVERPAID("مدفوع بزيادة", "Overpaid");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 }
 
 @Immutable
@@ -363,15 +371,18 @@ object ReceiptPricingCalculator {
     }
 }
 
-enum class BookingStatus(val arabicLabel: String) {
-    PENDING("بانتظار العربون"),
-    CONFIRMED("مؤكد"),
-    IN_PROGRESS("جاري التنفيذ"),
-    COMPLETED("مكتمل"),
-    CANCELLED("ملغي");
+enum class BookingStatus(val arabicLabel: String, val englishLabel: String) {
+    PENDING("بانتظار العربون", "Pending Deposit"),
+    CONFIRMED("مؤكد", "Confirmed"),
+    IN_PROGRESS("جاري التنفيذ", "In Progress"),
+    COMPLETED("مكتمل", "Completed"),
+    CANCELLED("ملغي", "Cancelled");
 
     val isEditable: Boolean
         get() = this == PENDING || this == CONFIRMED || this == IN_PROGRESS
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String): BookingStatus =
@@ -379,12 +390,15 @@ enum class BookingStatus(val arabicLabel: String) {
     }
 }
 
-enum class PaymentMethod(val arabicLabel: String) {
-    CASH("نقدي"),
-    INSTAPAY("انستاباي"),
-    VODAFONE_CASH("فودافون كاش"),
-    BANK_TRANSFER("تحويل بنكي"),
-    CARD("بطاقة بنكية");
+enum class PaymentMethod(val arabicLabel: String, val englishLabel: String) {
+    CASH("نقدي", "Cash"),
+    INSTAPAY("انستاباي", "InstaPay"),
+    VODAFONE_CASH("فودافون كاش", "Vodafone Cash"),
+    BANK_TRANSFER("تحويل بنكي", "Bank Transfer"),
+    CARD("بطاقة بنكية", "Bank Card");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String): PaymentMethod =
@@ -392,13 +406,16 @@ enum class PaymentMethod(val arabicLabel: String) {
     }
 }
 
-enum class ReminderOption(val minutes: Long, val arabicLabel: String) {
-    NONE(0L, "بدون تنبيه"),
-    ONE_HOUR(60L, "قبل ساعة"),
-    THREE_HOURS(180L, "قبل 3 ساعات"),
-    SIX_HOURS(360L, "قبل 6 ساعات"),
-    ONE_DAY(1440L, "قبل 24 ساعة"),
-    TWO_DAYS(2880L, "قبل يومين");
+enum class ReminderOption(val minutes: Long, val arabicLabel: String, val englishLabel: String) {
+    NONE(0L, "بدون تنبيه", "No Reminder"),
+    ONE_HOUR(60L, "قبل ساعة", "1 Hour Before"),
+    THREE_HOURS(180L, "قبل 3 ساعات", "3 Hours Before"),
+    SIX_HOURS(360L, "قبل 6 ساعات", "6 Hours Before"),
+    ONE_DAY(1440L, "قبل 24 ساعة", "24 Hours Before"),
+    TWO_DAYS(2880L, "قبل يومين", "2 Days Before");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromMinutes(minutes: Long): ReminderOption =
@@ -407,11 +424,14 @@ enum class ReminderOption(val minutes: Long, val arabicLabel: String) {
     }
 }
 
-enum class FollowUpStage(val arabicLabel: String) {
-    PRE_BOOKING("ما قبل الحجز"),
-    DEPOSIT_REMINDER("تذكير بالعربون"),
-    BEFORE_EVENT("تأكيد قبل السيشن"),
-    POST_DELIVERY("ما بعد التسليم");
+enum class FollowUpStage(val arabicLabel: String, val englishLabel: String) {
+    PRE_BOOKING("ما قبل الحجز", "Pre-Booking"),
+    DEPOSIT_REMINDER("تذكير بالعربون", "Deposit Reminder"),
+    BEFORE_EVENT("تأكيد قبل السيشن", "Pre-Session Confirmation"),
+    POST_DELIVERY("ما بعد التسليم", "Post-Delivery");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String): FollowUpStage =
@@ -419,10 +439,13 @@ enum class FollowUpStage(val arabicLabel: String) {
     }
 }
 
-enum class FollowUpPriority(val arabicLabel: String) {
-    HIGH("عاجل"),
-    MEDIUM("متوسط"),
-    LOW("عادي");
+enum class FollowUpPriority(val arabicLabel: String, val englishLabel: String) {
+    HIGH("عاجل", "Urgent"),
+    MEDIUM("متوسط", "Medium"),
+    LOW("عادي", "Normal");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String): FollowUpPriority =
@@ -430,12 +453,15 @@ enum class FollowUpPriority(val arabicLabel: String) {
     }
 }
 
-enum class DeliveryStage(val arabicLabel: String, val stepIndex: Int) {
-    NOT_STARTED("لم يبدأ", 0),
-    EDITING("فرز ومونتاج", 1),
-    PRINTING("في المطبعة", 2),
-    READY("جاهز للتسليم", 3),
-    DELIVERED("تم التسليم", 4);
+enum class DeliveryStage(val arabicLabel: String, val englishLabel: String, val stepIndex: Int) {
+    NOT_STARTED("لم يبدأ", "Not Started", 0),
+    EDITING("فرز ومونتاج", "Culling & Editing", 1),
+    PRINTING("في المطبعة", "Printing", 2),
+    READY("جاهز للتسليم", "Ready for Delivery", 3),
+    DELIVERED("تم التسليم", "Delivered", 4);
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     fun nextStage(): DeliveryStage? = when (this) {
         NOT_STARTED -> EDITING
@@ -451,13 +477,16 @@ enum class DeliveryStage(val arabicLabel: String, val stepIndex: Int) {
     }
 }
 
-enum class ExpenseCategory(val arabicLabel: String) {
-    RENT("إيجار"),
-    EQUIPMENT("معدات"),
-    ADS("إعلانات"),
-    PRINTING("طباعة"),
-    TRANSPORT("مواصلات"),
-    OTHER("أخرى");
+enum class ExpenseCategory(val arabicLabel: String, val englishLabel: String) {
+    RENT("إيجار", "Rent"),
+    EQUIPMENT("معدات", "Equipment"),
+    ADS("إعلانات", "Advertising"),
+    PRINTING("طباعة", "Printing"),
+    TRANSPORT("مواصلات", "Transport"),
+    OTHER("أخرى", "Other");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String): ExpenseCategory =
@@ -1002,11 +1031,17 @@ object StudioAccessLinkCodec {
     }
 
     fun buildShareMessage(code: String, studioName: String): String {
-        val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }
+        val cleanStudio = studioName.trim().ifBlank { AppLocalization.tr("استوديو فاروق", "Farouk Studio") }
         return buildString {
-            appendLine("دعوة متابعة وإدارة بيانات: $cleanStudio")
-            appendLine("1) افتح التطبيق وسجّل بحساب Gmail الخاص بك.")
-            appendLine("2) افتح: الإدارة ← صلاحيات الأجهزة والفريق ← الصق الكود بالأسفل واضغط تفعيل.")
+            if (AppLocalization.isEnglish()) {
+                appendLine("Studio Team Access Invite: $cleanStudio")
+                appendLine("1) Open the app and sign in with your Gmail account.")
+                appendLine("2) Go to: Management -> Devices & Team Access -> paste the code below and tap Activate.")
+            } else {
+                appendLine("دعوة متابعة وإدارة بيانات: $cleanStudio")
+                appendLine("1) افتح التطبيق وسجّل بحساب Gmail الخاص بك.")
+                appendLine("2) افتح: الإدارة ← صلاحيات الأجهزة والفريق ← الصق الكود بالأسفل واضغط تفعيل.")
+            }
             appendLine()
             append(code.trim())
         }

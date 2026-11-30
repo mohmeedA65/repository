@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,10 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.GroupAdd
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
@@ -62,6 +65,9 @@ import com.example.ui.StudioKpis
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.components.semanticIndigoColor
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.LocalStudioTheme
@@ -103,6 +109,8 @@ fun StudioManagementScreen(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onThemeStyleChange: (AppThemeStyle) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
+    appLanguage: AppLanguage = AppLanguage.ARABIC,
+    onLanguageChange: (AppLanguage) -> Unit = {},
     requestedSection: SettingsSection? = null,
     autoOpenAddExpense: Boolean = false,
     onConsumeNavigationRequest: () -> Unit = {},
@@ -159,6 +167,8 @@ fun StudioManagementScreen(
                 profile = profile,
                 themeStyle = themeStyle,
                 themeMode = themeMode,
+                appLanguage = appLanguage,
+                onLanguageChange = onLanguageChange,
                 packagesCount = packages.size,
                 clientsCount = clientsCount,
                 vipClientsCount = vipClientsCount,
@@ -181,6 +191,8 @@ fun StudioManagementScreen(
                 themeMode = themeMode,
                 onThemeStyleChange = onThemeStyleChange,
                 onThemeModeChange = onThemeModeChange,
+                appLanguage = appLanguage,
+                onLanguageChange = onLanguageChange,
                 onBack = { activeSection = SettingsSection.HUB },
                 modifier = modifier
             )
@@ -302,6 +314,8 @@ private fun SettingsHubList(
     profile: StudioProfile,
     themeStyle: AppThemeStyle,
     themeMode: AppThemeMode,
+    appLanguage: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit,
     packagesCount: Int,
     clientsCount: Int,
     vipClientsCount: Int,
@@ -318,7 +332,8 @@ private fun SettingsHubList(
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
-    val studioAccent = LocalStudioTheme.current.accent
+    val studioTheme = LocalStudioTheme.current
+    val studioAccent = studioTheme.accent
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -328,15 +343,106 @@ private fun SettingsHubList(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "الإدارة والإعدادات",
+                    text = tr("الإدارة والإعدادات", "Management & Settings"),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = profile.studioName.ifBlank { "استوديو فاروق" },
+                    text = profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") },
                     style = MaterialTheme.typography.bodySmall,
                     color = studioAccent
                 )
+            }
+        }
+
+        // Quick App Language Selector Card (AR / EN)
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth().testTag("settings_hub_language_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(studioAccent.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Language,
+                                contentDescription = tr("لغة التطبيق", "App Language"),
+                                tint = studioAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = tr("لغة التطبيق", "App Language"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = tr(
+                                    "العربية أو الإنجليزية • تبقى صورة الإيصال للعميل بالعربية",
+                                    "Arabic or English • Client receipts stay in Arabic"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AppLanguage.entries.forEach { lang ->
+                                val selected = appLanguage == lang
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) studioAccent else Color.Transparent)
+                                        .clickable { onLanguageChange(lang) }
+                                        .testTag("hub_language_${lang.code}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = lang.nativeLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -344,22 +450,29 @@ private fun SettingsHubList(
             SettingsHubCard(
                 icon = Icons.Outlined.Palette,
                 iconTint = studioAccent,
-                title = "ثيم ومظهر التطبيق",
-                subtitle = "${themeStyle.arabicName} • وضع الإضاءة: ${themeMode.arabicLabel}",
+                title = tr("ثيم ومظهر التطبيق", "Theme & Appearance"),
+                subtitle = "${themeStyle.displayName(appLanguage)} • ${tr("وضع الإضاءة", "Mode")}: ${themeMode.displayLabel(appLanguage)}",
                 tag = "settings_hub_appearance",
                 onClick = { onSelectSection(SettingsSection.APPEARANCE) }
             )
         }
 
         item {
-            val crmSubtitle = buildString {
-                append("$clientsCount عميل مسجل")
-                if (vipClientsCount > 0) append(" • $vipClientsCount عميل VIP متكرر")
+            val crmSubtitle = if (appLanguage.isEnglish) {
+                buildString {
+                    append("$clientsCount registered clients")
+                    if (vipClientsCount > 0) append(" • $vipClientsCount repeat VIP")
+                }
+            } else {
+                buildString {
+                    append("$clientsCount عميل مسجل")
+                    if (vipClientsCount > 0) append(" • $vipClientsCount عميل VIP متكرر")
+                }
             }
             SettingsHubCard(
                 icon = Icons.Outlined.PeopleOutline,
                 iconTint = indigo,
-                title = "دليل العملاء (CRM)",
+                title = tr("دليل العملاء (CRM)", "Clients Directory (CRM)"),
                 subtitle = crmSubtitle,
                 tag = "settings_hub_clients",
                 onClick = { onSelectSection(SettingsSection.CLIENTS) }
@@ -367,14 +480,21 @@ private fun SettingsHubList(
         }
 
         item {
-            val reportSubtitle = buildString {
-                append("صافي الربح الحقيقي: ${ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)}")
-                if (expensesCount > 0) append(" • $expensesCount مصروف تشغيلي")
+            val reportSubtitle = if (appLanguage.isEnglish) {
+                buildString {
+                    append("Real net profit: ${ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)}")
+                    if (expensesCount > 0) append(" • $expensesCount operating expenses")
+                }
+            } else {
+                buildString {
+                    append("صافي الربح الحقيقي: ${ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)}")
+                    if (expensesCount > 0) append(" • $expensesCount مصروف تشغيلي")
+                }
             }
             SettingsHubCard(
                 icon = Icons.Outlined.BarChart,
                 iconTint = emerald,
-                title = "التقارير والمصروفات",
+                title = tr("التقارير والمصروفات", "Analytics & Expenses"),
                 subtitle = reportSubtitle,
                 tag = "settings_hub_analytics",
                 onClick = { onSelectSection(SettingsSection.ANALYTICS) }
@@ -385,8 +505,12 @@ private fun SettingsHubList(
             SettingsHubCard(
                 icon = Icons.Outlined.CameraAlt,
                 iconTint = studioAccent,
-                title = "باقات التصوير والأسعار",
-                subtitle = if (packagesCount > 0) "$packagesCount باقة جاهزة لإصدار الإيصالات سريعاً" else "أضف باقاتك الخاصة أو استخدم الباقات الجاهزة",
+                title = tr("باقات التصوير والأسعار", "Photography Packages & Pricing"),
+                subtitle = if (packagesCount > 0) {
+                    tr("$packagesCount باقة جاهزة لإصدار الإيصالات سريعاً", "$packagesCount packages ready for quick receipts")
+                } else {
+                    tr("أضف باقاتك الخاصة أو استخدم الباقات الجاهزة", "Add custom packages or load starter presets")
+                },
                 tag = "settings_hub_packages",
                 onClick = { onSelectSection(SettingsSection.PACKAGES) }
             )
@@ -396,8 +520,11 @@ private fun SettingsHubList(
             SettingsHubCard(
                 icon = Icons.Outlined.Storefront,
                 iconTint = studioAccent,
-                title = "هوية الاستوديو وتصميم الإيصال",
-                subtitle = "التصميم: ${profile.receiptThemeEnum().arabicLabel} • معاينة حية للإيصال والشروط",
+                title = tr("هوية الاستوديو وتصميم الإيصال", "Studio Identity & Receipt Design"),
+                subtitle = tr(
+                    "التصميم: ${profile.receiptThemeEnum().displayLabel(appLanguage)} • معاينة حية للإيصال والشروط",
+                    "Style: ${profile.receiptThemeEnum().displayLabel(appLanguage)} • Live receipt preview & terms"
+                ),
                 tag = "settings_hub_branding",
                 onClick = { onSelectSection(SettingsSection.BRANDING) }
             )
@@ -405,14 +532,20 @@ private fun SettingsHubList(
 
         item {
             val teamSubtitle = when {
-                isSharedWorkspace -> "متصل باستوديو مشترك بصلاحية كاملة ✓"
-                studioMembersCount > 0 -> "$studioMembersCount حساب مصرح له • أو اربط بكود فوري"
-                else -> "اسمح لهاتف آخر بمتابعة وإدارة الاستوديو بحسابه الشخصي"
+                isSharedWorkspace -> tr("متصل باستوديو مشترك بصلاحية كاملة ✓", "Connected to shared studio with full access ✓")
+                studioMembersCount > 0 -> tr(
+                    "$studioMembersCount حساب مصرح له • أو اربط بكود فوري",
+                    "$studioMembersCount authorized accounts • or link with instant code"
+                )
+                else -> tr(
+                    "اسمح لهاتف آخر بمتابعة وإدارة الاستوديو بحسابه الشخصي",
+                    "Allow another phone to manage the studio using its own account"
+                )
             }
             SettingsHubCard(
                 icon = Icons.Outlined.GroupAdd,
                 iconTint = if (isSharedWorkspace || studioMembersCount > 0) emerald else indigo,
-                title = "صلاحيات الأجهزة والفريق",
+                title = tr("صلاحيات الأجهزة والفريق", "Devices & Team Access"),
                 subtitle = teamSubtitle,
                 tag = "settings_hub_team_access",
                 onClick = { onSelectSection(SettingsSection.TEAM_ACCESS) }
@@ -421,14 +554,17 @@ private fun SettingsHubList(
 
         item {
             val sheetsSummary = when {
-                profile.googleSheetsUrl.isBlank() -> "غير مربوط — أضف رابط Google Apps Script"
-                kpis.pendingSheetsSyncCount > 0 -> "مربوط • ${kpis.pendingSheetsSyncCount} حجز بانتظار المزامنة"
-                else -> "مربوط ومتزامن مع Google Sheets ✓"
+                profile.googleSheetsUrl.isBlank() -> tr("غير مربوط — أضف رابط Google Apps Script", "Not linked — add Google Apps Script URL")
+                kpis.pendingSheetsSyncCount > 0 -> tr(
+                    "مربوط • ${kpis.pendingSheetsSyncCount} حجز بانتظار المزامنة",
+                    "Connected • ${kpis.pendingSheetsSyncCount} bookings pending sync"
+                )
+                else -> tr("مربوط ومتزامن مع Google Sheets ✓", "Connected & synced with Google Sheets ✓")
             }
             SettingsHubCard(
                 icon = Icons.Outlined.CloudSync,
                 iconTint = if (profile.googleSheetsUrl.isBlank() || kpis.pendingSheetsSyncCount > 0) amber else emerald,
-                title = "مزامنة Google Sheets",
+                title = tr("مزامنة Google Sheets", "Google Sheets Sync"),
                 subtitle = sheetsSummary,
                 tag = "settings_hub_sheets",
                 onClick = { onSelectSection(SettingsSection.SHEETS) }
@@ -437,14 +573,17 @@ private fun SettingsHubList(
 
         item {
             val notifSummary = if (hasNotificationPermission) {
-                "التنبيهات مفعّلة ✓ • ${userEmail ?: "حساب Google"}"
+                tr(
+                    "التنبيهات مفعّلة ✓ • ${userEmail ?: "حساب Google"}",
+                    "Reminders enabled ✓ • ${userEmail ?: "Google Account"}"
+                )
             } else {
-                "إذن الإشعارات غير مفعّل • اضغط للتفعيل"
+                tr("إذن الإشعارات غير مفعّل • اضغط للتفعيل", "Notification permission disabled • Tap to enable")
             }
             SettingsHubCard(
                 icon = Icons.Outlined.NotificationsActive,
                 iconTint = if (hasNotificationPermission) emerald else amber,
-                title = "الإشعارات والحساب",
+                title = tr("الإشعارات والحساب", "Notifications & Account"),
                 subtitle = notifSummary,
                 tag = "settings_hub_notifications",
                 onClick = { onSelectSection(SettingsSection.NOTIFICATIONS_ACCOUNT) }
@@ -464,6 +603,7 @@ private fun SettingsHubCard(
     tag: String,
     onClick: () -> Unit
 ) {
+    val appLanguage = LocalAppLanguage.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -514,8 +654,12 @@ private fun SettingsHubCard(
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = "فتح",
+                imageVector = if (appLanguage.isEnglish) {
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight
+                } else {
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                },
+                contentDescription = tr("فتح", "Open"),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

@@ -14,6 +14,8 @@ import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -223,5 +225,21 @@ class ExampleRobolectricTest {
     assertNull(StudioLocalSnapshotCache.load(context, ownerId))
     assertNull(StudioLocalSnapshotCache.loadSharedWorkspace(context, "team_uid"))
     assertEquals(0L, StudioLocalSnapshotCache.getLastSheetSyncMillis(context, ownerId, sheetsUrl))
+  }
+
+  @Test
+  fun `app localization persists selected language in SharedPreferences`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    try {
+      AppLocalization.save(context, AppLanguage.ENGLISH)
+      assertEquals(AppLanguage.ENGLISH, AppLocalization.load(context))
+      assertTrue(AppLocalization.isEnglish())
+
+      AppLocalization.save(context, AppLanguage.ARABIC)
+      assertEquals(AppLanguage.ARABIC, AppLocalization.load(context))
+      assertFalse(AppLocalization.isEnglish())
+    } finally {
+      AppLocalization.save(context, AppLanguage.ARABIC)
+    }
   }
 }

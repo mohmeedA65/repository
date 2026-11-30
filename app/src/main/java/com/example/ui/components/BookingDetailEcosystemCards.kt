@@ -64,6 +64,9 @@ import com.example.data.StudioProfile
 import com.example.data.WhatsAppTemplateItem
 import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import java.text.SimpleDateFormat
@@ -77,6 +80,7 @@ fun DeliveryWorkflowCard(
     onSendGalleryWhatsApp: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val appLanguage = LocalAppLanguage.current
     val currentStage = booking.deliveryStageEnum()
     val nextStage = currentStage.nextStage()
     val studioTheme = LocalStudioTheme.current
@@ -108,7 +112,7 @@ fun DeliveryWorkflowCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
-                    Text("مراحل المونتاج والتسليم", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(tr("مراحل المونتاج والتسليم", "Editing & Delivery Workflow"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 DeliveryStageBadge(stage = currentStage)
             }
@@ -151,7 +155,7 @@ fun DeliveryWorkflowCard(
                             if ((reached && !isCurrent) || (stage == DeliveryStage.DELIVERED && reached)) {
                                 Icon(
                                     imageVector = Icons.Filled.Check,
-                                    contentDescription = stage.arabicLabel,
+                                    contentDescription = stage.displayLabel(appLanguage),
                                     tint = Color.White,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -166,7 +170,7 @@ fun DeliveryWorkflowCard(
                             }
                         }
                         Text(
-                            text = stage.arabicLabel,
+                            text = stage.displayLabel(appLanguage),
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
@@ -181,7 +185,7 @@ fun DeliveryWorkflowCard(
 
             if (booking.deliveryDate.isNotBlank()) {
                 Text(
-                    text = "موعد التسليم المتفق عليه: ${booking.deliveryDate}",
+                    text = tr("موعد التسليم المتفق عليه: ${booking.deliveryDate}", "Agreed delivery date: ${booking.deliveryDate}"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -198,7 +202,10 @@ fun DeliveryWorkflowCard(
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("advance_delivery_stage_button")
                 ) {
                     Text(
-                        text = "نقل للمرحلة التالية: ${nextStage.arabicLabel}",
+                        text = tr(
+                            "نقل للمرحلة التالية: ${nextStage.arabicLabel}",
+                            "Advance to: ${nextStage.englishLabel}"
+                        ),
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -208,7 +215,7 @@ fun DeliveryWorkflowCard(
                 value = galleryLinkInput,
                 onValueChange = { galleryLinkInput = it.take(500) },
                 enabled = canEditDelivery,
-                label = { Text("رابط الصور (Google Drive / جاليري)") },
+                label = { Text(tr("رابط الصور (Google Drive / جاليري)", "Gallery Link (Google Drive / Album)")) },
                 placeholder = { Text("https://drive.google.com/...") },
                 leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
                 singleLine = true,
@@ -228,7 +235,7 @@ fun DeliveryWorkflowCard(
                     ) {
                         Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("حفظ الرابط", fontWeight = FontWeight.Bold)
+                        Text(tr("حفظ الرابط", "Save Link"), fontWeight = FontWeight.Bold)
                     }
                 }
                 if (galleryLinkInput.isNotBlank()) {
@@ -245,7 +252,7 @@ fun DeliveryWorkflowCard(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("إرسال الرابط واتساب", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tr("إرسال الرابط واتساب", "Send Link on WhatsApp"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -259,13 +266,14 @@ fun DeliveryStageBadge(
     modifier: Modifier = Modifier
 ) {
     val (bg, fg) = deliveryStageColors(stage)
+    val appLanguage = LocalAppLanguage.current
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
         color = bg
     ) {
         Text(
-            text = stage.arabicLabel,
+            text = stage.displayLabel(appLanguage),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = fg,
@@ -280,7 +288,8 @@ fun PaymentHistoryCard(
     currency: String,
     modifier: Modifier = Modifier
 ) {
-    val records = remember(booking.paymentHistory, booking.depositAmount, booking.paymentMethod) {
+    val appLanguage = LocalAppLanguage.current
+    val records = remember(booking.paymentHistory, booking.depositAmount, booking.paymentMethod, appLanguage) {
         val parsed = booking.paymentRecords()
         if (parsed.isNotEmpty()) {
             parsed.sortedByDescending { it.dateMillis }
@@ -290,7 +299,7 @@ fun PaymentHistoryCard(
                     amount = booking.depositAmount,
                     method = booking.paymentMethod,
                     dateMillis = booking.createdAt?.toDate()?.time ?: booking.sessionDateMillis,
-                    note = "الدفعة المسجلة"
+                    note = AppLocalization.tr("الدفعة المسجلة", "Recorded Payment")
                 )
             )
         } else {
@@ -318,7 +327,7 @@ fun PaymentHistoryCard(
             ) {
                 Icon(Icons.Outlined.Payments, contentDescription = null, tint = emerald, modifier = Modifier.size(20.dp))
                 Text(
-                    text = "سجل الدفعات (${records.size})",
+                    text = tr("سجل الدفعات (${records.size})", "Payment History (${records.size})"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -335,7 +344,7 @@ fun PaymentHistoryCard(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = rec.note.ifBlank { "دفعة" } + " · " + rec.methodEnum().arabicLabel,
+                            text = rec.note.ifBlank { tr("دفعة", "Payment") } + " · " + rec.methodEnum().displayLabel(appLanguage),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -370,8 +379,9 @@ fun WhatsAppTemplatesSheet(
     onDismiss: () -> Unit,
     onSelectTemplate: (WhatsAppTemplateItem) -> Unit
 ) {
+    val appLanguage = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val templates = remember(booking, profile) {
+    val templates = remember(booking, profile, appLanguage) {
         WhatsAppTemplates.buildSmartOrderedForBooking(booking, profile)
     }
     val recommendedId = templates.firstOrNull()?.id
@@ -395,13 +405,16 @@ fun WhatsAppTemplatesSheet(
             ) {
                 Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald)
                 Text(
-                    text = "قوالب واتساب السريعة",
+                    text = tr("قوالب واتساب السريعة", "Quick WhatsApp Templates"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
             }
             Text(
-                text = "اختر الرسالة الجاهزة لإرسالها مباشرة إلى ${booking.clientName} عبر واتساب",
+                text = tr(
+                    "اختر الرسالة الجاهزة لإرسالها مباشرة إلى ${booking.clientName} عبر واتساب",
+                    "Choose a ready-made message to send to ${booking.clientName} on WhatsApp"
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -440,7 +453,7 @@ fun WhatsAppTemplatesSheet(
                                         color = emerald.copy(alpha = 0.16f)
                                     ) {
                                         Text(
-                                            text = "مقترح الآن ✨",
+                                            text = tr("مقترح الآن ✨", "Suggested ✨"),
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = emerald,
@@ -484,22 +497,28 @@ fun addBookingToPhoneCalendar(
     return try {
         val startMillis = if (booking.sessionDateMillis > 0L) booking.sessionDateMillis else System.currentTimeMillis()
         val endMillis = startMillis + 2L * 60L * 60L * 1000L
-        val studio = profile.studioName.ifBlank { "استوديو فاروق" }
+        val studio = profile.studioName.ifBlank { AppLocalization.tr("استوديو فاروق", "Farouk Studio") }
         val currency = profile.currency.ifBlank { "ج.م" }
         val description = buildString {
-            appendLine("العميل: ${booking.clientName}")
-            if (booking.clientPhone.isNotBlank()) appendLine("الهاتف: ${booking.clientPhone}")
-            appendLine("الباقة: ${booking.packageName}")
-            appendLine("رقم الإيصال: #${booking.receiptNumber}")
-            appendLine("المتبقي: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}")
-            if (booking.photographerName.isNotBlank()) appendLine("المصور: ${booking.photographerName}")
-            if (booking.notes.isNotBlank()) appendLine("ملاحظات: ${booking.notes}")
+            appendLine("${AppLocalization.tr("العميل", "Client")}: ${booking.clientName}")
+            if (booking.clientPhone.isNotBlank()) appendLine("${AppLocalization.tr("الهاتف", "Phone")}: ${booking.clientPhone}")
+            appendLine("${AppLocalization.tr("الباقة", "Package")}: ${booking.packageName}")
+            appendLine("${AppLocalization.tr("رقم الإيصال", "Receipt No.")}: #${booking.receiptNumber}")
+            appendLine("${AppLocalization.tr("المتبقي", "Remaining")}: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}")
+            if (booking.photographerName.isNotBlank()) appendLine("${AppLocalization.tr("المصور", "Photographer")}: ${booking.photographerName}")
+            if (booking.notes.isNotBlank()) appendLine("${AppLocalization.tr("ملاحظات", "Notes")}: ${booking.notes}")
         }
         val intent = Intent(Intent.ACTION_INSERT).apply {
             data = CalendarContract.Events.CONTENT_URI
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
             putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
-            putExtra(CalendarContract.Events.TITLE, "سيشن ${booking.clientName} — ${booking.packageName} ($studio)")
+            putExtra(
+                CalendarContract.Events.TITLE,
+                AppLocalization.tr(
+                    "سيشن ${booking.clientName} — ${booking.packageName} ($studio)",
+                    "${booking.clientName} Session — ${booking.packageName} ($studio)"
+                )
+            )
             putExtra(CalendarContract.Events.EVENT_LOCATION, booking.location)
             putExtra(CalendarContract.Events.DESCRIPTION, description)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

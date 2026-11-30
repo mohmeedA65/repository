@@ -16,6 +16,7 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.notifications.SessionReminderScheduler
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.AppLocalization
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
@@ -74,7 +75,9 @@ object NextSessionWidgetLogic {
             bookingId = next.id,
             studioName = cleanStudio,
             clientName = next.clientName.trim(),
-            packageName = next.packageName.trim().ifBlank { next.occasionType.trim().ifBlank { "جلسة تصوير" } },
+            packageName = next.packageName.trim().ifBlank {
+                next.occasionType.trim().ifBlank { AppLocalization.tr("جلسة تصوير", "Photo Session") }
+            },
             sessionDateMillis = next.sessionDateMillis,
             hasExplicitTime = next.hasExplicitTime,
             location = next.location.trim(),
@@ -92,24 +95,26 @@ object NextSessionWidgetLogic {
         nowMillis: Long = System.currentTimeMillis()
     ): String {
         if (!snapshot.hasActiveBooking) {
-            return snapshot.studioName.ifBlank { "استوديو فاروق" }
+            return snapshot.studioName.ifBlank { AppLocalization.tr("استوديو فاروق", "Farouk Studio") }
         }
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val sessionDayStart = BookingAutoLifecycleLogic.startOfTodayMillis(snapshot.sessionDateMillis)
         return if (sessionDayStart == todayStart) {
             if (!snapshot.hasExplicitTime) {
-                "السيشن القادم اليوم"
+                AppLocalization.tr("السيشن القادم اليوم", "Next Session Today")
             } else {
                 val diffMins = ((snapshot.sessionDateMillis - nowMillis) / 60_000L).toInt()
                 when {
-                    diffMins <= 0 -> "السيشن القادم اليوم • في موعده"
-                    diffMins < 60 -> "السيشن القادم اليوم • بعد $diffMins دقيقة"
+                    diffMins <= 0 -> AppLocalization.tr("السيشن القادم اليوم • في موعده", "Next Session Today • Now")
+                    diffMins < 60 -> AppLocalization.tr(
+                        "السيشن القادم اليوم • بعد $diffMins دقيقة",
+                        "Next Session Today • In $diffMins min"
+                    )
                     else -> {
-                        val timeText = SimpleDateFormat("hh:mm a", Locale.US)
+                        val rawTime = SimpleDateFormat("hh:mm a", Locale.US)
                             .format(Date(snapshot.sessionDateMillis))
-                            .replace("AM", "ص")
-                            .replace("PM", "م")
-                        "السيشن القادم اليوم • $timeText"
+                        val timeText = if (AppLocalization.isEnglish()) rawTime else rawTime.replace("AM", "ص").replace("PM", "م")
+                        AppLocalization.tr("السيشن القادم اليوم • $timeText", "Next Session Today • $timeText")
                     }
                 }
             }
@@ -118,8 +123,8 @@ object NextSessionWidgetLogic {
                 sessionMillis = snapshot.sessionDateMillis,
                 hasExplicitTime = snapshot.hasExplicitTime,
                 nowMillis = nowMillis
-            ).replace("AM", "ص").replace("PM", "م")
-            "السيشن القادم • $countdown"
+            ).let { if (AppLocalization.isEnglish()) it else it.replace("AM", "ص").replace("PM", "م") }
+            AppLocalization.tr("السيشن القادم • $countdown", "Next Session • $countdown")
         }
     }
 
@@ -127,10 +132,9 @@ object NextSessionWidgetLogic {
         if (!snapshot.hasActiveBooking) return ""
         val dateText = ReceiptGenerator.formatSessionShortDate(snapshot.sessionDateMillis)
         val timeText = if (snapshot.hasExplicitTime) {
-            SimpleDateFormat("hh:mm a", Locale.US)
+            val rawTime = SimpleDateFormat("hh:mm a", Locale.US)
                 .format(Date(snapshot.sessionDateMillis))
-                .replace("AM", "ص")
-                .replace("PM", "م")
+            if (AppLocalization.isEnglish()) rawTime else rawTime.replace("AM", "ص").replace("PM", "م")
         } else {
             ""
         }
@@ -142,9 +146,10 @@ object NextSessionWidgetLogic {
     fun formatRemainingLabel(snapshot: NextSessionWidgetSnapshot): String {
         if (!snapshot.hasActiveBooking) return ""
         return if (snapshot.remainingAmount <= 0.0) {
-            "مدفوع بالكامل ✓"
+            AppLocalization.tr("مدفوع بالكامل ✓", "Paid in Full ✓")
         } else {
-            "المتبقي: ${ReceiptGenerator.formatMoney(snapshot.remainingAmount, snapshot.currency)}"
+            val money = ReceiptGenerator.formatMoney(snapshot.remainingAmount, snapshot.currency)
+            AppLocalization.tr("المتبقي: $money", "Balance: $money")
         }
     }
 }
@@ -252,6 +257,7 @@ object NextSessionWidgetUpdater {
     }
 
     fun pushUpdates(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+        AppLocalization.load(context)
         val appWidgetManager = AppWidgetManager.getInstance(context)
         val component = ComponentName(context, NextSessionWidgetProvider::class.java)
         val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
@@ -286,8 +292,19 @@ object NextSessionWidgetUpdater {
         snapshot: NextSessionWidgetSnapshot,
         nowMillis: Long = System.currentTimeMillis()
     ): RemoteViews {
+        AppLocalization.load(context)
         val views = RemoteViews(context.packageName, R.layout.widget_next_session)
         views.setTextViewText(R.id.widget_badge, NextSessionWidgetLogic.formatBadgeLabel(snapshot, nowMillis))
+        views.setTextViewText(R.id.widget_btn_call_text, AppLocalization.tr("اتصال", "Call"))
+        views.setTextViewText(R.id.widget_btn_maps_text, AppLocalization.tr("خرائط", "Maps"))
+        views.setTextViewText(
+            R.id.widget_empty_title,
+            AppLocalization.tr("لا توجد جلسات قادمة مسجلة", "No upcoming sessions scheduled")
+        )
+        views.setTextViewText(
+            R.id.widget_empty_subtitle,
+            AppLocalization.tr("اضغط لفتح التطبيق وإضافة حجز جديد", "Tap to open app and add a new booking")
+        )
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -308,8 +325,8 @@ object NextSessionWidgetUpdater {
             views.setViewVisibility(R.id.widget_empty_container, View.GONE)
 
             val countText = when {
-                snapshot.todaySessionsCount > 0 -> "اليوم: ${snapshot.todaySessionsCount}"
-                snapshot.upcomingSessionsCount > 0 -> "القادم: ${snapshot.upcomingSessionsCount}"
+                snapshot.todaySessionsCount > 0 -> AppLocalization.tr("اليوم: ${snapshot.todaySessionsCount}", "Today: ${snapshot.todaySessionsCount}")
+                snapshot.upcomingSessionsCount > 0 -> AppLocalization.tr("القادم: ${snapshot.upcomingSessionsCount}", "Upcoming: ${snapshot.upcomingSessionsCount}")
                 else -> ""
             }
             views.setTextViewText(R.id.widget_today_count, countText)

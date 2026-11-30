@@ -73,9 +73,12 @@ import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
 import com.example.data.StudioPulseSummary
 import com.example.data.UiState
-import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.StudioKpis
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.localizedCurrency
+import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
@@ -116,7 +119,9 @@ fun HomeDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val currency = profile.currency.ifBlank { "ج.م" }
+    val displayCurrency = localizedCurrency(currency)
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
@@ -137,7 +142,7 @@ fun HomeDashboardScreen(
             }
             .sortedBy { it.sessionDateMillis }
     }
-    val studioPulse = precomputedPulse ?: remember(allBookings, allExpenses, currency, todayStartMillis) {
+    val studioPulse = precomputedPulse ?: remember(allBookings, allExpenses, currency, todayStartMillis, appLanguage) {
         StudioIntelligenceEngine.computePulse(allBookings, allExpenses, currency, nowMillis)
     }
     var showSmartInsightsDetails by rememberSaveable { mutableStateOf(false) }
@@ -162,7 +167,11 @@ fun HomeDashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = profile.studioName.ifBlank { "استوديو فاروق" },
+                            text = if (appLanguage.isEnglish && (profile.studioName.isBlank() || profile.studioName == "استوديو فاروق")) {
+                                "Farouk Studio"
+                            } else {
+                                profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") }
+                            },
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
@@ -187,7 +196,7 @@ fun HomeDashboardScreen(
                                 color = studioTheme.accent
                             )
                             Text(
-                                text = "تحديث...",
+                                text = tr("تحديث...", "Syncing..."),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -205,7 +214,7 @@ fun HomeDashboardScreen(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.Palette,
-                                    contentDescription = "تغيير ثيم التطبيق",
+                                    contentDescription = tr("تغيير ثيم التطبيق", "Theme & Language"),
                                     tint = studioTheme.accent,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -237,13 +246,13 @@ fun HomeDashboardScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "تفعيل تنبيهات السيشن",
+                                    text = tr("تفعيل تنبيهات السيشن", "Enable Session Reminders"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "ليصلك تذكير تلقائي قبل كل موعد.",
+                                    text = tr("ليصلك تذكير تلقائي قبل كل موعد.", "Get automatic alerts before every shoot."),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -254,7 +263,7 @@ fun HomeDashboardScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = StudioAmber),
                                 modifier = Modifier.testTag("enable_notifications_button")
                             ) {
-                                Text("تفعيل", color = Color.White)
+                                Text(tr("تفعيل", "Enable"), color = Color.White)
                             }
                         }
                     }
@@ -268,27 +277,31 @@ fun HomeDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CompactKpiTile(
-                        title = "حجوزات الشهر",
+                        title = tr("حجوزات الشهر", "This Month"),
                         value = "${kpis.monthlyBookingsCount}",
-                        subtitle = "${kpis.upcomingCount} قادم",
+                        subtitle = tr("${kpis.upcomingCount} قادم", "${kpis.upcomingCount} upcoming"),
                         icon = Icons.Outlined.EventAvailable,
                         accentColor = studioTheme.accent,
                         onClick = onOpenCalendarTab,
                         modifier = Modifier.weight(1f)
                     )
                     CompactKpiTile(
-                        title = "المتبقي",
+                        title = tr("المتبقي", "Balance Due"),
                         value = BookingCalendarLogic.formatCompactAmount(kpis.totalRemaining),
-                        subtitle = if (kpis.totalRemaining <= 0.0) "خالص ✓" else currency,
+                        subtitle = if (kpis.totalRemaining <= 0.0) tr("خالص ✓", "Settled ✓") else displayCurrency,
                         icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                         accentColor = if (kpis.totalRemaining <= 0.0) emerald else amber,
                         onClick = onOpenBalanceDueBookings,
                         modifier = Modifier.weight(1f)
                     )
                     CompactKpiTile(
-                        title = "المتابعة",
+                        title = tr("المتابعة", "Follow-Ups"),
                         value = "${kpis.pendingFollowUps}",
-                        subtitle = if (kpis.overdueFollowUps > 0) "${kpis.overdueFollowUps} متأخرة" else "مفتوحة ✓",
+                        subtitle = if (kpis.overdueFollowUps > 0) {
+                            tr("${kpis.overdueFollowUps} متأخرة", "${kpis.overdueFollowUps} overdue")
+                        } else {
+                            tr("مفتوحة ✓", "Open ✓")
+                        },
                         icon = Icons.Outlined.TaskAlt,
                         accentColor = if (kpis.overdueFollowUps > 0) crimson else indigo,
                         onClick = onOpenFollowUpsTab,
@@ -318,7 +331,7 @@ fun HomeDashboardScreen(
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "حجز جديد",
+                            text = tr("حجز جديد", "New Booking"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -341,7 +354,7 @@ fun HomeDashboardScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "+ مصروف",
+                            text = tr("+ مصروف", "+ Expense"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -389,12 +402,11 @@ fun HomeDashboardScreen(
                                 onToggleExpand = { showSmartInsightsDetails = !showSmartInsightsDetails },
                                 onOpenPriorityBooking = { booking -> onOpenBooking(booking) },
                                 onQuickWhatsApp = { booking ->
-                                    val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
                                     dispatchPhoneAction(
                                         context = context,
                                         clientName = booking.clientName,
                                         phones = booking.resolvedPhones(),
-                                        whatsappMessage = smartMsg.message
+                                        whatsappMessage = ""
                                     ) { phonePickerRequest = it }
                                 }
                             )
@@ -421,13 +433,13 @@ fun HomeDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "مواعيد اليوم والقادمة",
+                                text = tr("مواعيد اليوم والقادمة", "Today & Upcoming"),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             if (allBookings.isNotEmpty()) {
                                 Text(
-                                    text = "عرض الكل (${allBookings.size})",
+                                    text = tr("عرض الكل (${allBookings.size})", "View All (${allBookings.size})"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = studioTheme.accent,
                                     modifier = Modifier
@@ -591,7 +603,7 @@ private fun SmartStudioPulseCard(
                 ) {
                     Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "المساعد الذكي للاستوديو",
+                        text = tr("المساعد الذكي للاستوديو", "Smart Studio Assistant"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -602,7 +614,7 @@ private fun SmartStudioPulseCard(
                     color = accent.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = "جاهزية ${pulse.readinessPercent}%",
+                        text = tr("جاهزية ${pulse.readinessPercent}%", "Readiness ${pulse.readinessPercent}%"),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -657,7 +669,11 @@ private fun SmartStudioPulseCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (expanded) "إخفاء التفاصيل ▲" else "عرض ${pulse.insights.size} تنبيهات ذكية ▼",
+                    text = if (expanded) {
+                        tr("إخفاء التفاصيل ▲", "Hide Details ▲")
+                    } else {
+                        tr("عرض ${pulse.insights.size} تنبيهات ذكية ▼", "View ${pulse.insights.size} Smart Insights ▼")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = studioTheme.accent,
                     fontWeight = FontWeight.SemiBold
@@ -670,7 +686,7 @@ private fun SmartStudioPulseCard(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             border = BorderStroke(1.dp, emerald.copy(alpha = 0.6f))
                         ) {
-                            Text("واتساب ذكي", style = MaterialTheme.typography.labelSmall, color = emerald, fontWeight = FontWeight.Bold)
+                            Text(tr("واتساب", "WhatsApp"), style = MaterialTheme.typography.labelSmall, color = emerald, fontWeight = FontWeight.Bold)
                         }
                         Button(
                             onClick = { onOpenPriorityBooking(topPriority.booking) },
@@ -695,15 +711,16 @@ private fun NextSessionSpotlightCard(
     onOpenSession: (Booking) -> Unit
 ) {
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val studioTheme = LocalStudioTheme.current
-    val countdownLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, nowMillis) {
+    val countdownLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, nowMillis, appLanguage) {
         BookingAutoLifecycleLogic.formatSmartCountdownArabic(
             sessionMillis = nextSession.sessionDateMillis,
             hasExplicitTime = nextSession.hasExplicitTime,
             nowMillis = nowMillis
         )
     }
-    val dateLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime) {
+    val dateLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, appLanguage) {
         if (nextSession.hasExplicitTime) {
             "${ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)} • ${formatArabicCompactTime(nextSession.sessionDateMillis)}"
         } else {
@@ -744,7 +761,7 @@ private fun NextSessionSpotlightCard(
                         ) {
                             Icon(Icons.Outlined.Schedule, contentDescription = null, tint = studioTheme.heroAccent, modifier = Modifier.size(14.dp))
                             Text(
-                                text = "السيشن القادم • $countdownLabel",
+                                text = tr("السيشن القادم • $countdownLabel", "Next Session • $countdownLabel"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = studioTheme.heroAccent
                             )
@@ -802,7 +819,7 @@ private fun NextSessionSpotlightCard(
                                 .padding(vertical = 2.dp, horizontal = 4.dp)
                                 .testTag("spotlight_open_maps_button")
                         ) {
-                            Icon(Icons.Outlined.LocationOn, contentDescription = "فتح الموقع على خرائط جوجل", tint = studioTheme.heroAccent, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.LocationOn, contentDescription = tr("فتح الموقع على خرائط جوجل", "Open location in Google Maps"), tint = studioTheme.heroAccent, modifier = Modifier.size(15.dp))
                             Text(
                                 text = nextSession.location,
                                 style = MaterialTheme.typography.labelMedium,
@@ -821,13 +838,13 @@ private fun NextSessionSpotlightCard(
                 ) {
                     Column {
                         Text(
-                            text = "المتبقي عند التصوير",
+                            text = tr("المتبقي عند التصوير", "Balance Due on Shoot Day"),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.65f)
                         )
                         Text(
                             text = if (nextSession.remainingAmount() <= 0.0) {
-                                "خالص الدفع"
+                                tr("خالص الدفع", "Paid in Full")
                             } else {
                                 ReceiptGenerator.formatMoney(nextSession.remainingAmount(), currency)
                             },
@@ -843,7 +860,7 @@ private fun NextSessionSpotlightCard(
                         border = BorderStroke(1.dp, studioTheme.heroAccent),
                         modifier = Modifier.height(44.dp).testTag("spotlight_open_receipt_button")
                     ) {
-                        Text("عرض الإيصال HD", color = studioTheme.heroAccent)
+                        Text(tr("عرض الإيصال HD", "View HD Receipt"), color = studioTheme.heroAccent)
                     }
                 }
             }
@@ -858,20 +875,21 @@ private fun CompactUpcomingSessionRow(
     nowMillis: Long,
     onClick: () -> Unit
 ) {
+    val appLanguage = LocalAppLanguage.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
-    val countdown = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis) {
+    val countdown = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis, appLanguage) {
         formatCountdownArabic(booking.sessionDateMillis, nowMillis, booking.hasExplicitTime)
     }
-    val timeText = remember(booking.sessionDateMillis, booking.hasExplicitTime) {
-        if (booking.hasExplicitTime) formatArabicCompactTime(booking.sessionDateMillis) else "طوال اليوم"
+    val timeText = remember(booking.sessionDateMillis, booking.hasExplicitTime, appLanguage) {
+        if (booking.hasExplicitTime) formatArabicCompactTime(booking.sessionDateMillis) else AppLocalization.tr("طوال اليوم", "All Day")
     }
-    val subtitleText = remember(booking.packageName, booking.sessionDateMillis) {
+    val subtitleText = remember(booking.packageName, booking.sessionDateMillis, appLanguage) {
         "${booking.packageName} • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}"
     }
     val remaining = booking.remainingAmount()
-    val remainingText = remember(remaining, currency) {
-        if (remaining <= 0.0) "مدفوع" else ReceiptGenerator.formatMoney(remaining, currency)
+    val remainingText = remember(remaining, currency, appLanguage) {
+        if (remaining <= 0.0) AppLocalization.tr("مدفوع", "Paid") else ReceiptGenerator.formatMoney(remaining, currency)
     }
 
     Surface(
@@ -976,15 +994,21 @@ private fun EmptyUpcomingCallout(
         ) {
             Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(34.dp))
             Text(
-                text = "لا توجد جلسات قادمة حالياً",
+                text = tr("لا توجد جلسات قادمة حالياً", "No Upcoming Sessions"),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = if (hasSheetUrl) {
-                    "اسحب لأسفل لتحديث الحجوزات من Google Sheets أو أضف حجزاً جديداً."
+                    tr(
+                        "اسحب لأسفل لتحديث الحجوزات من Google Sheets أو أضف حجزاً جديداً.",
+                        "Pull down to refresh bookings from Google Sheets or create a new booking."
+                    )
                 } else {
-                    "أضف حجزاً جديداً، أو اربط رابط Google Sheets من الإعدادات لجلب حجوزاتك المسجلة تلقائياً."
+                    tr(
+                        "أضف حجزاً جديداً، أو اربط رابط Google Sheets من الإعدادات لجلب حجوزاتك المسجلة تلقائياً.",
+                        "Create a new booking, or link Google Sheets in Settings to import your schedule automatically."
+                    )
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -996,7 +1020,10 @@ private fun EmptyUpcomingCallout(
             ) {
                 Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (hasSheetUrl) "تحديث من Google Sheets" else "ربط Google Sheets في الإعدادات")
+                Text(
+                    if (hasSheetUrl) tr("تحديث من Google Sheets", "Refresh from Google Sheets")
+                    else tr("ربط Google Sheets في الإعدادات", "Connect Google Sheets in Settings")
+                )
             }
         }
     }
@@ -1004,7 +1031,7 @@ private fun EmptyUpcomingCallout(
 
 private fun formatArabicCompactTime(sessionMillis: Long): String {
     val raw = ReceiptGenerator.formatSessionTime(sessionMillis)
-    return raw.replace("AM", "ص").replace("PM", "م")
+    return if (AppLocalization.isEnglish()) raw else raw.replace("AM", "ص").replace("PM", "م")
 }
 
 fun formatCountdownArabic(

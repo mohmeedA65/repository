@@ -88,6 +88,11 @@ import com.example.receipt.ReceiptGenerator
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.localizedCurrency
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
@@ -101,10 +106,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-private enum class ReportPeriodMode(val arabicLabel: String) {
-    MONTH("شهري"),
-    YEAR("سنوي"),
-    ALL("الكل")
+private enum class ReportPeriodMode(val arabicLabel: String, val englishLabel: String) {
+    MONTH("شهري", "Monthly"),
+    YEAR("سنوي", "Yearly"),
+    ALL("الكل", "All");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 }
 
 @Composable
@@ -123,6 +131,7 @@ internal fun AnalyticsExpensesSubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val currency = profile.currency.ifBlank { "ج.م" }
     val studioTheme = LocalStudioTheme.current
@@ -161,9 +170,9 @@ internal fun AnalyticsExpensesSubScreen(
     val filterYear = if (periodMode == ReportPeriodMode.ALL) null else selectedYear
     val filterMonth = if (periodMode == ReportPeriodMode.MONTH) selectedMonth else null
     val periodLabel = when (periodMode) {
-        ReportPeriodMode.MONTH -> "${BookingCalendarLogic.arabicMonthName(selectedMonth)} $selectedYear"
-        ReportPeriodMode.YEAR -> "سنة $selectedYear"
-        ReportPeriodMode.ALL -> "جميع الفترات"
+        ReportPeriodMode.MONTH -> "${BookingCalendarLogic.monthName(selectedMonth, appLanguage)} $selectedYear"
+        ReportPeriodMode.YEAR -> tr("سنة $selectedYear", "Year $selectedYear")
+        ReportPeriodMode.ALL -> tr("جميع الفترات", "All Time")
     }
 
     val periodBookings = remember(bookings, filterYear, filterMonth) {
@@ -183,10 +192,10 @@ internal fun AnalyticsExpensesSubScreen(
     }
 
     // 6-Month Revenue Bar Chart Data
-    val monthlyBars = remember(bookings, clockMillis) {
+    val monthlyBars = remember(bookings, clockMillis, appLanguage) {
         val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
         val cal = Calendar.getInstance().apply { timeInMillis = clockMillis }
-        val monthFmt = SimpleDateFormat("MMM", Locale.forLanguageTag("ar"))
+        val monthFmt = SimpleDateFormat("MMM", if (appLanguage.isEnglish) Locale.US else Locale.forLanguageTag("ar"))
         (5 downTo 0).map { back ->
             val mCal = (cal.clone() as Calendar).apply {
                 set(Calendar.DAY_OF_MONTH, 1)
@@ -210,7 +219,7 @@ internal fun AnalyticsExpensesSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = "التقارير والمصروفات", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("التقارير والمصروفات", "Analytics & Expenses"), onBack = onBack) }
 
         // Period Filter + CSV Export Card
         item {
@@ -232,7 +241,7 @@ internal fun AnalyticsExpensesSubScreen(
                             FilterChip(
                                 selected = periodMode == mode,
                                 onClick = { periodMode = mode },
-                                label = { Text(mode.arabicLabel, maxLines = 1) },
+                                label = { Text(mode.displayLabel(appLanguage), maxLines = 1) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = studioTheme.accent,
                                     selectedLabelColor = studioTheme.onAccent
@@ -263,7 +272,10 @@ internal fun AnalyticsExpensesSubScreen(
                                 },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Filled.ChevronRight, contentDescription = "الفترة السابقة")
+                                Icon(
+                                    imageVector = if (appLanguage.isEnglish) Icons.Filled.ChevronLeft else Icons.Filled.ChevronRight,
+                                    contentDescription = tr("الفترة السابقة", "Previous period")
+                                )
                             }
                             Text(
                                 text = periodLabel,
@@ -285,7 +297,10 @@ internal fun AnalyticsExpensesSubScreen(
                                 },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Filled.ChevronLeft, contentDescription = "الفترة التالية")
+                                Icon(
+                                    imageVector = if (appLanguage.isEnglish) Icons.Filled.ChevronRight else Icons.Filled.ChevronLeft,
+                                    contentDescription = tr("الفترة التالية", "Next period")
+                                )
                             }
                         }
                     }
@@ -304,7 +319,7 @@ internal fun AnalyticsExpensesSubScreen(
                                         studioName = profile.studioName
                                     )
                                     isExportingCsv = false
-                                    if (!ok) onFeedback("تعذر تصدير ملف التقرير CSV")
+                                    if (!ok) onFeedback(AppLocalization.tr("تعذر تصدير ملف التقرير CSV", "Failed to export CSV report"))
                                 }
                             }
                         },
@@ -316,7 +331,11 @@ internal fun AnalyticsExpensesSubScreen(
                         Icon(Icons.Outlined.Download, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isExportingCsv) "جاري تجهيز ملف Excel / CSV..." else "تصدير تقرير ($periodLabel) — CSV / Excel",
+                            text = if (isExportingCsv) {
+                                tr("جاري تجهيز ملف Excel / CSV...", "Preparing Excel / CSV file...")
+                            } else {
+                                tr("تصدير تقرير ($periodLabel) — CSV / Excel", "Export Report ($periodLabel) — CSV / Excel")
+                            },
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
@@ -346,7 +365,7 @@ internal fun AnalyticsExpensesSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "صافي الربح الحقيقي ($periodLabel)",
+                            text = tr("صافي الربح الحقيقي ($periodLabel)", "Real Net Profit ($periodLabel)"),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color(0xFFD1CCC2)
                         )
@@ -355,7 +374,7 @@ internal fun AnalyticsExpensesSubScreen(
                             color = studioTheme.heroAccent.copy(alpha = 0.2f)
                         ) {
                             Text(
-                                text = "تحصيل ${report.collectionRatePercent}%",
+                                text = tr("تحصيل ${report.collectionRatePercent}%", "Collected ${report.collectionRatePercent}%"),
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -374,7 +393,10 @@ internal fun AnalyticsExpensesSubScreen(
                     )
 
                     Text(
-                        text = "الإيرادات − (الطباعة + أجور المصورين + المصروفات التشغيلية)",
+                        text = tr(
+                            "الإيرادات − (الطباعة + أجور المصورين + المصروفات التشغيلية)",
+                            "Revenue − (Printing + Photographer Fees + Operating Expenses)"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFA8A296)
                     )
@@ -387,13 +409,13 @@ internal fun AnalyticsExpensesSubScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AnalyticsStatCard(
-                        title = "الإيرادات (${report.bookingsCount} حجز)",
+                        title = tr("الإيرادات (${report.bookingsCount} حجز)", "Revenue (${report.bookingsCount} bookings)"),
                         value = ReceiptGenerator.formatMoney(report.revenue, currency),
                         accent = studioTheme.accent,
                         modifier = Modifier.weight(1f)
                     )
                     AnalyticsStatCard(
-                        title = "المحصّل فعلياً",
+                        title = tr("المحصّل فعلياً", "Collected"),
                         value = ReceiptGenerator.formatMoney(report.collected, currency),
                         accent = emerald,
                         modifier = Modifier.weight(1f)
@@ -401,13 +423,13 @@ internal fun AnalyticsExpensesSubScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AnalyticsStatCard(
-                        title = "المتبقي تحصيله",
+                        title = tr("المتبقي تحصيله", "Outstanding"),
                         value = ReceiptGenerator.formatMoney(report.remaining, currency),
                         accent = amber,
                         modifier = Modifier.weight(1f)
                     )
                     AnalyticsStatCard(
-                        title = "مصروفات + طباعة وفريق",
+                        title = tr("مصروفات + طباعة وفريق", "Expenses + Print & Team"),
                         value = ReceiptGenerator.formatMoney(
                             report.operatingExpenses + report.printCosts + report.photographerFees,
                             currency
@@ -422,7 +444,7 @@ internal fun AnalyticsExpensesSubScreen(
         // Smart Business Insights & Month-over-Month Trend Card
         if (bookings.isNotEmpty()) {
             item {
-                val insights = remember(bookings, expenses, currency, clockMillis) {
+                val insights = remember(bookings, expenses, currency, clockMillis, appLanguage) {
                     StudioIntelligenceEngine.detectInsights(bookings, expenses, currency, clockMillis)
                 }
                 val currentMonthRev = monthlyBars.lastOrNull()?.second ?: 0.0
@@ -430,10 +452,17 @@ internal fun AnalyticsExpensesSubScreen(
                 val growthText = when {
                     prevMonthRev > 0.0 -> {
                         val deltaPct = (((currentMonthRev - prevMonthRev) / prevMonthRev) * 100.0).toInt()
-                        if (deltaPct >= 0) "نمو +$deltaPct% مقارنة بالشهر الماضي" else "تغير $deltaPct% مقارنة بالشهر الماضي"
+                        if (deltaPct >= 0) {
+                            tr("نمو +$deltaPct% مقارنة بالشهر الماضي", "Up +$deltaPct% vs last month")
+                        } else {
+                            tr("تغير $deltaPct% مقارنة بالشهر الماضي", "Down $deltaPct% vs last month")
+                        }
                     }
-                    currentMonthRev > 0.0 -> "إيرادات الشهر الحالي: ${ReceiptGenerator.formatMoney(currentMonthRev, currency)}"
-                    else -> "تحليل ذكي للأداء المالي والتشغيلي"
+                    currentMonthRev > 0.0 -> tr(
+                        "إيرادات الشهر الحالي: ${ReceiptGenerator.formatMoney(currentMonthRev, currency)}",
+                        "This month revenue: ${ReceiptGenerator.formatMoney(currentMonthRev, currency)}"
+                    )
+                    else -> tr("تحليل ذكي للأداء المالي والتشغيلي", "Smart financial & operational insights")
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -451,7 +480,7 @@ internal fun AnalyticsExpensesSubScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "تحليلات ذكية للاستوديو",
+                                text = tr("تحليلات ذكية للاستوديو", "Smart Studio Insights"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -507,7 +536,7 @@ internal fun AnalyticsExpensesSubScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "الإيرادات خلال آخر 6 أشهر",
+                        text = tr("الإيرادات خلال آخر 6 أشهر", "Revenue Over Last 6 Months"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -567,7 +596,7 @@ internal fun AnalyticsExpensesSubScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                     Text(
-                        text = "المصروفات التشغيلية (${periodExpenses.size})",
+                        text = tr("المصروفات التشغيلية (${periodExpenses.size})", "Operating Expenses (${periodExpenses.size})"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -583,7 +612,7 @@ internal fun AnalyticsExpensesSubScreen(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("مصروف", fontWeight = FontWeight.Bold)
+                    Text(tr("مصروف", "Expense"), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -603,7 +632,10 @@ internal fun AnalyticsExpensesSubScreen(
                     ) {
                         Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = studioTheme.accent)
                         Text(
-                            text = "لا توجد مصروفات مسجلة في $periodLabel. أضف الإيجار أو الإعلانات أو المعدات لحساب صافي الربح الحقيقي.",
+                            text = tr(
+                                "لا توجد مصروفات مسجلة في $periodLabel. أضف الإيجار أو الإعلانات أو المعدات لحساب صافي الربح الحقيقي.",
+                                "No expenses recorded for $periodLabel. Add rent, ads, or gear costs to calculate real net profit."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -640,7 +672,7 @@ internal fun AnalyticsExpensesSubScreen(
                                     color = MaterialTheme.colorScheme.surfaceVariant
                                 ) {
                                     Text(
-                                        text = exp.categoryEnum().arabicLabel,
+                                        text = exp.categoryEnum().displayLabel(appLanguage),
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
@@ -670,13 +702,13 @@ internal fun AnalyticsExpensesSubScreen(
                                 },
                                 modifier = Modifier.size(40.dp)
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = "تعديل المصروف", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل المصروف", "Edit expense"), modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = { deletingExpenseId = exp.id },
                                 modifier = Modifier.size(40.dp)
                             ) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف المصروف", tint = crimson, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المصروف", "Delete expense"), tint = crimson, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -693,7 +725,7 @@ internal fun AnalyticsExpensesSubScreen(
             ) {
                 Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                 Text(
-                    text = "حسابات المصورين والفريق (${photographerPayouts.size})",
+                    text = tr("حسابات المصورين والفريق (${photographerPayouts.size})", "Photographers & Team Payouts (${photographerPayouts.size})"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -709,7 +741,10 @@ internal fun AnalyticsExpensesSubScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Text(
-                        text = "لا توجد أجور مصورين مسجلة في $periodLabel. أضف اسم المصور وأجره داخل أي حجز لتتبع مستحقاته هنا.",
+                        text = tr(
+                            "لا توجد أجور مصورين مسجلة في $periodLabel. أضف اسم المصور وأجره داخل أي حجز لتتبع مستحقاته هنا.",
+                            "No photographer fees recorded for $periodLabel. Assign a photographer and fee inside any booking to track payouts here."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -743,7 +778,10 @@ internal fun AnalyticsExpensesSubScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${payout.bookingCount} سيشن • الإجمالي: ${ReceiptGenerator.formatMoney(payout.totalFees, currency)}",
+                                    text = tr(
+                                        "${payout.bookingCount} سيشن • الإجمالي: ${ReceiptGenerator.formatMoney(payout.totalFees, currency)}",
+                                        "${payout.bookingCount} sessions • Total: ${ReceiptGenerator.formatMoney(payout.totalFees, currency)}"
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -755,7 +793,7 @@ internal fun AnalyticsExpensesSubScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
                                     modifier = Modifier.heightIn(min = 48.dp).testTag("settle_photographer_${payout.photographerName}")
                                 ) {
-                                    Text("تسديد المستحق", fontWeight = FontWeight.Bold)
+                                    Text(tr("تسديد المستحق", "Settle Due"), fontWeight = FontWeight.Bold)
                                 }
                             } else {
                                 Row(
@@ -763,7 +801,7 @@ internal fun AnalyticsExpensesSubScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
-                                    Text("مسدد بالكامل", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = emerald)
+                                    Text(tr("مسدد بالكامل", "Fully Settled"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = emerald)
                                 }
                             }
                         }
@@ -773,12 +811,18 @@ internal fun AnalyticsExpensesSubScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "مدفوع: ${ReceiptGenerator.formatMoney(payout.paidFees, currency)}",
+                                text = tr(
+                                    "مدفوع: ${ReceiptGenerator.formatMoney(payout.paidFees, currency)}",
+                                    "Paid: ${ReceiptGenerator.formatMoney(payout.paidFees, currency)}"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = emerald
                             )
                             Text(
-                                text = "مستحق: ${ReceiptGenerator.formatMoney(payout.unpaidFees, currency)}",
+                                text = tr(
+                                    "مستحق: ${ReceiptGenerator.formatMoney(payout.unpaidFees, currency)}",
+                                    "Due: ${ReceiptGenerator.formatMoney(payout.unpaidFees, currency)}"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (payout.unpaidFees > 0.0) amber else emerald
@@ -811,8 +855,8 @@ internal fun AnalyticsExpensesSubScreen(
     if (deletingExpense != null) {
         AlertDialog(
             onDismissRequest = { deletingExpenseId = null },
-            title = { Text("حذف المصروف") },
-            text = { Text("هل تريد حذف المصروف \"${deletingExpense.title}\"؟") },
+            title = { Text(tr("حذف المصروف", "Delete Expense")) },
+            text = { Text(tr("هل تريد حذف المصروف \"${deletingExpense.title}\"؟", "Delete expense \"${deletingExpense.title}\"?")) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -820,10 +864,10 @@ internal fun AnalyticsExpensesSubScreen(
                         deletingExpenseId = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("حذف", color = Color.White) }
+                ) { Text(tr("حذف", "Delete"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { deletingExpenseId = null }) { Text("إلغاء") }
+                TextButton(onClick = { deletingExpenseId = null }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }
@@ -831,10 +875,13 @@ internal fun AnalyticsExpensesSubScreen(
     if (settlingPayout != null) {
         AlertDialog(
             onDismissRequest = { settlingPhotographerName = null },
-            title = { Text("تأكيد تسديد مستحقات المصور") },
+            title = { Text(tr("تأكيد تسديد مستحقات المصور", "Confirm Photographer Payout")) },
             text = {
                 Text(
-                    "هل تريد تأكيد تسديد مستحقات المصور \"${settlingPayout.photographerName}\" لعدد ${settlingPayout.unpaidBookingIds.size} سيشن بإجمالي ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}؟"
+                    tr(
+                        "هل تريد تأكيد تسديد مستحقات المصور \"${settlingPayout.photographerName}\" لعدد ${settlingPayout.unpaidBookingIds.size} سيشن بإجمالي ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}؟",
+                        "Mark payout for \"${settlingPayout.photographerName}\" (${settlingPayout.unpaidBookingIds.size} sessions, total ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}) as settled?"
+                    )
                 )
             },
             confirmButton = {
@@ -845,10 +892,10 @@ internal fun AnalyticsExpensesSubScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
                     modifier = Modifier.testTag("confirm_settle_photographer_button")
-                ) { Text("تأكيد التسديد", fontWeight = FontWeight.Bold) }
+                ) { Text(tr("تأكيد التسديد", "Confirm Payout"), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { settlingPhotographerName = null }) { Text("إلغاء") }
+                TextButton(onClick = { settlingPhotographerName = null }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }
@@ -915,13 +962,15 @@ private fun ExpenseEditorDialog(
     var note by rememberSaveable(initial?.id) { mutableStateOf(initial?.note.orEmpty()) }
 
     val studioTheme = LocalStudioTheme.current
+    val appLanguage = LocalAppLanguage.current
+    val displayCurrency = localizedCurrency(currency)
     val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
     val parsedAmount = StudioDigits.parseNumberOrZero(amountText)
     val canSave = title.trim().isNotEmpty() && parsedAmount > 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "تسجيل مصروف جديد" else "تعديل المصروف") },
+        title = { Text(if (initial == null) tr("تسجيل مصروف جديد", "Add New Expense") else tr("تعديل المصروف", "Edit Expense")) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -930,14 +979,14 @@ private fun ExpenseEditorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(160) },
-                    label = { Text("البيان (مثال: إيجار الاستوديو / إعلان فيسبوك)") },
+                    label = { Text(tr("البيان (مثال: إيجار الاستوديو / إعلان فيسبوك)", "Description (e.g. Studio rent / Facebook ads)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("expense_title_input")
                 )
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                    label = { Text("المبلغ ($currency)") },
+                    label = { Text(tr("المبلغ ($displayCurrency)", "Amount ($displayCurrency)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("expense_amount_input")
@@ -949,25 +998,25 @@ private fun ExpenseEditorDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.CalendarMonth,
-                        contentDescription = "تاريخ المصروف",
+                        contentDescription = tr("تاريخ المصروف", "Expense date"),
                         tint = studioTheme.accent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "التاريخ: ${dateFmt.format(Date(dateMillis))}",
+                        text = tr("التاريخ: ${dateFmt.format(Date(dateMillis))}", "Date: ${dateFmt.format(Date(dateMillis))}"),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Text("التصنيف:", style = MaterialTheme.typography.labelMedium)
+                Text(tr("التصنيف:", "Category:"), style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(ExpenseCategory.entries) { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
-                            label = { Text(cat.arabicLabel) },
+                            label = { Text(cat.displayLabel(appLanguage)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = studioTheme.accent,
                                 selectedLabelColor = studioTheme.onAccent
@@ -978,7 +1027,7 @@ private fun ExpenseEditorDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it.take(500) },
-                    label = { Text("ملاحظات (اختياري)") },
+                    label = { Text(tr("ملاحظات (اختياري)", "Notes (optional)")) },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1003,11 +1052,11 @@ private fun ExpenseEditorDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
                 modifier = Modifier.testTag("expense_save_button")
             ) {
-                Text("حفظ", fontWeight = FontWeight.Bold)
+                Text(tr("حفظ", "Save"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء", "Cancel")) }
         }
     )
 
@@ -1034,9 +1083,9 @@ private fun ExpenseEditorDialog(
                         }.timeInMillis
                     }
                     showDatePicker = false
-                }) { Text("تأكيد") }
+                }) { Text(tr("تأكيد", "Confirm")) }
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         ) { DatePicker(state = pickerState) }
     }
 }

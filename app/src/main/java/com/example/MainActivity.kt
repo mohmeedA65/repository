@@ -87,6 +87,10 @@ import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.BookingFilter
 import com.example.ui.StudioViewModel
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.widget.NextSessionWidgetUpdater
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookingDetailScreen
@@ -117,13 +121,17 @@ import kotlinx.coroutines.withContext
 
 private enum class StudioTab(
     val label: String,
+    val englishLabel: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    HOME("الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
-    BOOKINGS("الحجوزات", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-    FOLLOW_UPS("المتابعة", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt),
-    SETTINGS("الإدارة", Icons.Filled.Settings, Icons.Outlined.Settings)
+    HOME("الرئيسية", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    BOOKINGS("الحجوزات", "Bookings", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    FOLLOW_UPS("المتابعة", "Follow-Up", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt),
+    SETTINGS("الإدارة", "Studio", Icons.Filled.Settings, Icons.Outlined.Settings);
+
+    fun displayLabel(language: AppLanguage): String =
+        if (language.isEnglish) englishLabel else label
 }
 
 class MainActivity : ComponentActivity() {
@@ -132,12 +140,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AppLocalization.load(this)
         SessionReminderScheduler.ensureChannel(this)
         handleIncomingIntent(intent)
 
         setContent {
             var themeStyle by remember { mutableStateOf(StudioThemePrefs.loadStyle(this)) }
             var themeMode by remember { mutableStateOf(StudioThemePrefs.loadMode(this)) }
+            var appLanguage by remember { mutableStateOf(AppLocalization.load(this)) }
             val isSystemDark = isSystemInDarkTheme()
             val useDarkTheme = when (themeMode) {
                 AppThemeMode.DARK -> true
@@ -166,12 +176,17 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             FaroukStudioTheme(themeStyle = themeStyle, themeMode = themeMode) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                val layoutDir = if (appLanguage.isEnglish) LayoutDirection.Ltr else LayoutDirection.Rtl
+                CompositionLocalProvider(
+                    LocalAppLanguage provides appLanguage,
+                    LocalLayoutDirection provides layoutDir
+                ) {
                     AppContent(
                         pendingNotificationBookingIdFlow = notificationBookingIdFlow.asStateFlow(),
                         onConsumeNotificationBookingId = { notificationBookingIdFlow.value = null },
                         themeStyle = themeStyle,
                         themeMode = themeMode,
+                        appLanguage = appLanguage,
                         onThemeStyleChange = { updated ->
                             themeStyle = updated
                             StudioThemePrefs.saveStyle(this, updated)
@@ -179,6 +194,11 @@ class MainActivity : ComponentActivity() {
                         onThemeModeChange = { updated ->
                             themeMode = updated
                             StudioThemePrefs.saveMode(this, updated)
+                        },
+                        onLanguageChange = { updated ->
+                            appLanguage = updated
+                            AppLocalization.save(this, updated)
+                            NextSessionWidgetUpdater.pushUpdates(this)
                         }
                     )
                 }
@@ -206,8 +226,10 @@ fun AppContent(
     onConsumeNotificationBookingId: () -> Unit = {},
     themeStyle: AppThemeStyle = AppThemeStyle.OBSIDIAN_GOLD,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    appLanguage: AppLanguage = AppLanguage.ARABIC,
     onThemeStyleChange: (AppThemeStyle) -> Unit = {},
-    onThemeModeChange: (AppThemeMode) -> Unit = {}
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+    onLanguageChange: (AppLanguage) -> Unit = {}
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -221,7 +243,11 @@ fun AppContent(
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+            appLanguage = appLanguage,
+            onLanguageChange = onLanguageChange
+        )
     } else {
         val uid = user.uid
         val userEmail = user.email
@@ -255,8 +281,10 @@ fun AppContent(
                 onConsumeNotificationBookingId = onConsumeNotificationBookingId,
                 themeStyle = themeStyle,
                 themeMode = themeMode,
+                appLanguage = appLanguage,
                 onThemeStyleChange = onThemeStyleChange,
-                onThemeModeChange = onThemeModeChange
+                onThemeModeChange = onThemeModeChange,
+                onLanguageChange = onLanguageChange
             )
         }
     }
@@ -274,8 +302,10 @@ private fun AuthenticatedStudioShell(
     onConsumeNotificationBookingId: () -> Unit,
     themeStyle: AppThemeStyle,
     themeMode: AppThemeMode,
+    appLanguage: AppLanguage,
     onThemeStyleChange: (AppThemeStyle) -> Unit,
-    onThemeModeChange: (AppThemeMode) -> Unit
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -351,8 +381,14 @@ private fun AuthenticatedStudioShell(
     ) { granted ->
         hasNotifPermission = granted || SessionReminderScheduler.hasNotificationPermission(context)
         viewModel.emitMessage(
-            if (hasNotifPermission) "تم تفعيل تنبيهات مواعيد السيشن بنجاح ✓"
-            else "تم رفض إذن الإشعارات؛ يمكنك تفعيله لاحقاً من إعدادات الهاتف."
+            if (hasNotifPermission) {
+                AppLocalization.tr("تم تفعيل تنبيهات مواعيد السيشن بنجاح ✓", "Session reminders enabled ✓")
+            } else {
+                AppLocalization.tr(
+                    "تم رفض إذن الإشعارات؛ يمكنك تفعيله لاحقاً من إعدادات الهاتف.",
+                    "Notification permission denied. You can enable it later in phone settings."
+                )
+            }
         )
     }
 
@@ -361,8 +397,12 @@ private fun AuthenticatedStudioShell(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             hasNotifPermission = SessionReminderScheduler.hasNotificationPermission(context)
-            viewModel.emitMessage("تنبيهات مواعيد السيشن مفعّلة ✓")
+            viewModel.emitMessage(AppLocalization.tr("تنبيهات مواعيد السيشن مفعّلة ✓", "Session reminders are enabled ✓"))
         }
+    }
+
+    LaunchedEffect(appLanguage) {
+        viewModel.onLanguageChanged()
     }
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
@@ -371,7 +411,7 @@ private fun AuthenticatedStudioShell(
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
 
     // Keep local WorkManager reminders and Home Screen Widget synchronized off the UI thread
-    LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency) {
+    LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency, appLanguage) {
         delay(350L)
         withContext(Dispatchers.IO) {
             SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
@@ -619,10 +659,11 @@ private fun AuthenticatedStudioShell(
                             modifier = constrainedModifier
                         )
                         val studioTheme = LocalStudioTheme.current
+                        val newBookingLabel = tr("حجز جديد", "New Booking")
                         ExtendedFloatingActionButton(
                             onClick = openNewBookingEditor,
-                            icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
-                            text = { Text("حجز جديد") },
+                            icon = { Icon(Icons.Filled.Add, contentDescription = newBookingLabel) },
+                            text = { Text(newBookingLabel) },
                             containerColor = studioTheme.accent,
                             contentColor = studioTheme.onAccent,
                             modifier = Modifier
@@ -693,8 +734,10 @@ private fun AuthenticatedStudioShell(
                             isSaving = isSaving,
                             themeStyle = themeStyle,
                             themeMode = themeMode,
+                            appLanguage = appLanguage,
                             onThemeStyleChange = onThemeStyleChange,
                             onThemeModeChange = onThemeModeChange,
+                            onLanguageChange = onLanguageChange,
                             requestedSection = requestedManagementSection,
                             autoOpenAddExpense = autoOpenAddExpense,
                             onConsumeNavigationRequest = {
@@ -739,8 +782,8 @@ private fun AuthenticatedStudioShell(
                                         studioProfile.studioName
                                     )
                                     viewModel.emitMessage(
-                                        if (sent) "تم إرسال إشعار تذكير تجريبي ✓"
-                                        else "تعذر إرسال الإشعار التجريبي"
+                                        if (sent) AppLocalization.tr("تم إرسال إشعار تذكير تجريبي ✓", "Test reminder notification sent ✓")
+                                        else AppLocalization.tr("تعذر إرسال الإشعار التجريبي", "Failed to send test notification")
                                     )
                                 }
                             },
@@ -867,12 +910,14 @@ private fun StudioBottomNavigationBar(
     onSelectTab: (StudioTab) -> Unit
 ) {
     val activeTab = currentTabProvider()
+    val appLanguage = LocalAppLanguage.current
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp
     ) {
         StudioTab.entries.forEach { tab ->
             val selected = activeTab == tab
+            val tabLabel = tab.displayLabel(appLanguage)
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
@@ -887,17 +932,17 @@ private fun StudioBottomNavigationBar(
                         ) {
                             Icon(
                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label
+                                contentDescription = tabLabel
                             )
                         }
                     } else {
                         Icon(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label
+                            contentDescription = tabLabel
                         )
                     }
                 },
-                label = { Text(tab.label, maxLines = 1) },
+                label = { Text(tabLabel, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     selectedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -918,9 +963,11 @@ private fun StudioSideNavigationRail(
     onSelectTab: (StudioTab) -> Unit
 ) {
     val activeTab = currentTabProvider()
+    val appLanguage = LocalAppLanguage.current
     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
         StudioTab.entries.forEach { tab ->
             val selected = activeTab == tab
+            val tabLabel = tab.displayLabel(appLanguage)
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
@@ -935,17 +982,17 @@ private fun StudioSideNavigationRail(
                         ) {
                             Icon(
                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label
+                                contentDescription = tabLabel
                             )
                         }
                     } else {
                         Icon(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label
+                            contentDescription = tabLabel
                         )
                     }
                 },
-                label = { Text(tab.label) },
+                label = { Text(tabLabel) },
                 modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
             )
         }

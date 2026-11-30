@@ -64,6 +64,9 @@ import com.example.sync.SheetSyncResult
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
@@ -88,6 +91,7 @@ internal fun TeamAccessSubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
@@ -113,7 +117,7 @@ internal fun TeamAccessSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = "صلاحيات الأجهزة والفريق", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("صلاحيات الأجهزة والفريق", "Devices & Team Access"), onBack = onBack) }
 
         if (isSharedWorkspace) {
             item {
@@ -133,19 +137,29 @@ internal fun TeamAccessSubScreen(
                         ) {
                             Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = emerald)
                             Text(
-                                text = "أنت تتابع استوديو مشترك بصلاحية كاملة",
+                                text = tr("أنت تتابع استوديو مشترك بصلاحية كاملة", "Connected to a shared studio with full access"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = emerald
                             )
                         }
                         Text(
-                            text = buildString {
-                                append("الاستوديو: ${(sharedStudioName ?: profile.studioName).ifBlank { "استوديو فاروق" }}")
-                                if (!sharedOwnerEmail.isNullOrBlank()) {
-                                    append("\nحساب المالك: $sharedOwnerEmail")
+                            text = if (appLanguage.isEnglish) {
+                                buildString {
+                                    append("Studio: ${(sharedStudioName ?: profile.studioName).ifBlank { "Farouk Studio" }}")
+                                    if (!sharedOwnerEmail.isNullOrBlank()) {
+                                        append("\nOwner account: $sharedOwnerEmail")
+                                    }
+                                    append("\nYour current account (${userEmail ?: "Gmail"}) has full access to view, add, edit, and delete.")
                                 }
-                                append("\nحسابك الحالي (${userEmail ?: "Gmail"}) لديه صلاحية كاملة للمتابعة والإضافة والتعديل والحذف.")
+                            } else {
+                                buildString {
+                                    append("الاستوديو: ${(sharedStudioName ?: profile.studioName).ifBlank { "استوديو فاروق" }}")
+                                    if (!sharedOwnerEmail.isNullOrBlank()) {
+                                        append("\nحساب المالك: $sharedOwnerEmail")
+                                    }
+                                    append("\nحسابك الحالي (${userEmail ?: "Gmail"}) لديه صلاحية كاملة للمتابعة والإضافة والتعديل والحذف.")
+                                }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
@@ -157,7 +171,7 @@ internal fun TeamAccessSubScreen(
                             border = BorderStroke(1.dp, crimson),
                             modifier = Modifier.fillMaxWidth().height(44.dp).testTag("leave_shared_workspace_button")
                         ) {
-                            Text("مغادرة الاستوديو المشترك", color = crimson, fontWeight = FontWeight.Bold)
+                            Text(tr("مغادرة الاستوديو المشترك", "Leave Shared Studio"), color = crimson, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -182,12 +196,15 @@ internal fun TeamAccessSubScreen(
                     ) {
                         Icon(Icons.Outlined.Link, contentDescription = null, tint = studioTheme.accent)
                         Text(
-                            text = "ربط هاتف آخر فورياً (بدون مشاركة حسابك)",
+                            text = tr("ربط هاتف آخر فورياً (بدون مشاركة حسابك)", "Link Another Phone Instantly (No Account Sharing)"),
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                     Text(
-                        text = "يسجّل الهاتف الآخر بحساب Gmail الخاص به، ثم ينسخ ويلصق كود الصلاحية لمزامنة ومتابعة بيانات الاستوديو لحظياً بصلاحية كاملة.",
+                        text = tr(
+                            "يسجّل الهاتف الآخر بحساب Gmail الخاص به، ثم ينسخ ويلصق كود الصلاحية لمزامنة ومتابعة بيانات الاستوديو لحظياً بصلاحية كاملة.",
+                            "Sign in on the other phone with its own Gmail account, then paste the access code to sync and manage studio data with full access."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -204,7 +221,10 @@ internal fun TeamAccessSubScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "لإصدار كود ربط فوري لهذا الجهاز، يجب ربط رابط Google Sheets أولاً من الإعدادات.",
+                                    text = tr(
+                                        "لإصدار كود ربط فوري لهذا الجهاز، يجب ربط رابط Google Sheets أولاً من الإعدادات.",
+                                        "To generate an instant linking code, connect your Google Sheets URL in settings first."
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = amber,
                                     fontWeight = FontWeight.SemiBold
@@ -217,7 +237,7 @@ internal fun TeamAccessSubScreen(
                                 ) {
                                     Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = amber, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("فتح إعدادات Google Sheets", color = amber, fontWeight = FontWeight.Bold)
+                                    Text(tr("فتح إعدادات Google Sheets", "Open Google Sheets Settings"), color = amber, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -230,14 +250,14 @@ internal fun TeamAccessSubScreen(
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("Farouk Studio Access Code", shareableAccessCode))
-                                    onFeedback("تم نسخ كود الصلاحية ✓ أرسله للهاتف الآخر")
+                                    onFeedback(AppLocalization.tr("تم نسخ كود الصلاحية ✓ أرسله للهاتف الآخر", "Access code copied ✓ Send it to the other phone"))
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f).height(46.dp).testTag("copy_access_code_button")
                             ) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("نسخ الكود", maxLines = 1, fontWeight = FontWeight.Bold)
+                                Text(tr("نسخ الكود", "Copy Code"), maxLines = 1, fontWeight = FontWeight.Bold)
                             }
                             Button(
                                 onClick = {
@@ -250,9 +270,11 @@ internal fun TeamAccessSubScreen(
                                         putExtra(Intent.EXTRA_TEXT, shareMsg)
                                     }
                                     runCatching {
-                                        context.startActivity(Intent.createChooser(sendIntent, "إرسال دعوة الربط"))
+                                        context.startActivity(
+                                            Intent.createChooser(sendIntent, AppLocalization.tr("إرسال دعوة الربط", "Send Link Invitation"))
+                                        )
                                     }.onFailure {
-                                        onFeedback("تعذر فتح نافذة المشاركة")
+                                        onFeedback(AppLocalization.tr("تعذر فتح نافذة المشاركة", "Unable to open share dialog"))
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -264,7 +286,7 @@ internal fun TeamAccessSubScreen(
                             ) {
                                 Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("إرسال الدعوة", maxLines = 1, fontWeight = FontWeight.Bold)
+                                Text(tr("إرسال الدعوة", "Send Invite"), maxLines = 1, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -272,14 +294,14 @@ internal fun TeamAccessSubScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                     Text(
-                        text = "هل وصلك كود صلاحية على هذا الهاتف؟",
+                        text = tr("هل وصلك كود صلاحية على هذا الهاتف؟", "Received an access code on this phone?"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     OutlinedTextField(
                         value = codeInput,
                         onValueChange = { codeInput = it.take(4000) },
-                        label = { Text("الصق كود الصلاحية أو رابط Google Sheets هنا") },
+                        label = { Text(tr("الصق كود الصلاحية أو رابط Google Sheets هنا", "Paste access code or Google Sheets URL here")) },
                         minLines = 2,
                         maxLines = 4,
                         shape = RoundedCornerShape(14.dp),
@@ -324,7 +346,7 @@ internal fun TeamAccessSubScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Text("تفعيل الربط وجلب البيانات الآن", fontWeight = FontWeight.Bold)
+                        Text(tr("تفعيل الربط وجلب البيانات الآن", "Activate Link & Sync Data Now"), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -349,12 +371,15 @@ internal fun TeamAccessSubScreen(
                         ) {
                             Icon(Icons.Outlined.GroupAdd, contentDescription = null, tint = studioTheme.accent)
                             Text(
-                                text = "منح صلاحية مباشرة عبر Gmail (مزامنة لحظية)",
+                                text = tr("منح صلاحية مباشرة عبر Gmail (مزامنة لحظية)", "Grant Direct Gmail Access (Real-Time Sync)"),
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
                         Text(
-                            text = "أضف إيميل Gmail الشخصي للهاتف الآخر ليفتح نفس حسابات ومصروفات وإعدادات الاستوديو لحظياً دون استخدام حسابك. يمكنك سحب الصلاحية في أي وقت.",
+                            text = tr(
+                                "أضف إيميل Gmail الشخصي للهاتف الآخر ليفتح نفس حسابات ومصروفات وإعدادات الاستوديو لحظياً دون استخدام حسابك. يمكنك سحب الصلاحية في أي وقت.",
+                                "Add the other phone's personal Gmail address to access the same bookings, expenses, and studio settings in real time without sharing your account. You can revoke access anytime."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -362,7 +387,7 @@ internal fun TeamAccessSubScreen(
                         OutlinedTextField(
                             value = memberEmailInput,
                             onValueChange = { memberEmailInput = it.take(160) },
-                            label = { Text("بريد Gmail للهاتف الآخر (example@gmail.com)") },
+                            label = { Text(tr("بريد Gmail للهاتف الآخر (example@gmail.com)", "Other phone's Gmail (example@gmail.com)")) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             shape = RoundedCornerShape(14.dp),
@@ -372,7 +397,7 @@ internal fun TeamAccessSubScreen(
                         OutlinedTextField(
                             value = memberLabelInput,
                             onValueChange = { memberLabelInput = it.take(80) },
-                            label = { Text("الاسم أو الوصف (اختياري — مثال: هاتف المساعد)") },
+                            label = { Text(tr("الاسم أو الوصف (اختياري — مثال: هاتف المساعد)", "Name or label (optional — e.g. Assistant's phone)")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().testTag("member_label_input")
@@ -395,7 +420,7 @@ internal fun TeamAccessSubScreen(
                         ) {
                             Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("منح صلاحية كاملة للحساب", fontWeight = FontWeight.Bold)
+                            Text(tr("منح صلاحية كاملة للحساب", "Grant Full Account Access"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -404,7 +429,7 @@ internal fun TeamAccessSubScreen(
             if (studioMembers.isNotEmpty()) {
                 item {
                     Text(
-                        text = "الحسابات المصرح لها (${studioMembers.size})",
+                        text = tr("الحسابات المصرح لها (${studioMembers.size})", "Authorized Accounts (${studioMembers.size})"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -441,7 +466,7 @@ internal fun TeamAccessSubScreen(
                                     )
                                 }
                                 Text(
-                                    text = "صلاحية كاملة (عرض وإضافة وتعديل وحذف) ✓",
+                                    text = tr("صلاحية كاملة (عرض وإضافة وتعديل وحذف) ✓", "Full access (view, add, edit, delete) ✓"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = emerald,
                                     fontWeight = FontWeight.SemiBold
@@ -453,7 +478,7 @@ internal fun TeamAccessSubScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "إلغاء الصلاحية",
+                                    contentDescription = tr("إلغاء الصلاحية", "Revoke access"),
                                     tint = crimson
                                 )
                             }
@@ -469,9 +494,14 @@ internal fun TeamAccessSubScreen(
     pendingRevokeEmail?.let { targetEmail ->
         AlertDialog(
             onDismissRequest = { pendingRevokeEmail = null },
-            title = { Text("سحب صلاحية الحساب") },
+            title = { Text(tr("سحب صلاحية الحساب", "Revoke Account Access")) },
             text = {
-                Text("هل تريد إلغاء وصول حساب $targetEmail لبيانات الاستوديو؟ سيتم إيقاف صلاحيته في السحابة فوراً.")
+                Text(
+                    tr(
+                        "هل تريد إلغاء وصول حساب $targetEmail لبيانات الاستوديو؟ سيتم إيقاف صلاحيته في السحابة فوراً.",
+                        "Revoke studio data access for $targetEmail? Their cloud permissions will stop immediately."
+                    )
+                )
             },
             confirmButton = {
                 Button(
@@ -480,10 +510,10 @@ internal fun TeamAccessSubScreen(
                         onRevokeMemberAccess(targetEmail)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("إلغاء الصلاحية", color = Color.White) }
+                ) { Text(tr("إلغاء الصلاحية", "Revoke Access"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRevokeEmail = null }) { Text("تراجع") }
+                TextButton(onClick = { pendingRevokeEmail = null }) { Text(tr("تراجع", "Cancel")) }
             }
         )
     }
@@ -491,8 +521,8 @@ internal fun TeamAccessSubScreen(
     if (showLeaveConfirm) {
         AlertDialog(
             onDismissRequest = { showLeaveConfirm = false },
-            title = { Text("مغادرة الاستوديو المشترك") },
-            text = { Text("سيعود التطبيق لعرض بيانات حسابك الشخصي فقط.") },
+            title = { Text(tr("مغادرة الاستوديو المشترك", "Leave Shared Studio")) },
+            text = { Text(tr("سيعود التطبيق لعرض بيانات حسابك الشخصي فقط.", "The app will return to displaying only your personal account data.")) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -500,10 +530,10 @@ internal fun TeamAccessSubScreen(
                         onLeaveSharedWorkspace()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("مغادرة الآن", color = Color.White) }
+                ) { Text(tr("مغادرة الآن", "Leave Now"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { showLeaveConfirm = false }) { Text("تراجع") }
+                TextButton(onClick = { showLeaveConfirm = false }) { Text(tr("تراجع", "Cancel")) }
             }
         )
     }

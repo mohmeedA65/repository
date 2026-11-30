@@ -30,6 +30,8 @@ import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.BookingFilter
 import com.example.ui.BookingListLogic
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -2222,6 +2224,80 @@ class StudioCoreUnitTest {
         val badge = com.example.widget.NextSessionWidgetLogic.formatBadgeLabel(noTimeTodaySnap, now)
         assertEquals("السيشن القادم اليوم", badge)
         assertFalse(badge.contains("بدون وقت"))
+    }
+
+    @Test
+    fun `whatsapp direct url opens blank chat when message is blank and encodes text when provided`() {
+        assertEquals(
+            "https://wa.me/201012345678",
+            ReceiptGenerator.buildWhatsAppDirectUrl("01012345678", "")
+        )
+        assertEquals(
+            "https://wa.me/201012345678",
+            ReceiptGenerator.buildWhatsAppDirectUrl("01012345678", "   ")
+        )
+        assertEquals(
+            "https://wa.me/201012345678",
+            ReceiptGenerator.buildWhatsAppDirectUrl("01012345678 / 01122334455", "")
+        )
+        assertFalse(
+            ReceiptGenerator.buildWhatsAppDirectUrl("01012345678").contains("?text=")
+        )
+
+        val withMessage = ReceiptGenerator.buildWhatsAppDirectUrl("01012345678", "Hello Farouk")
+        assertTrue(withMessage.startsWith("https://wa.me/201012345678?text="))
+        assertTrue(withMessage.contains("Hello"))
+        assertEquals("https://wa.me/", ReceiptGenerator.buildWhatsAppDirectUrl("", ""))
+    }
+
+    @Test
+    fun `app localization switches between Arabic and English while preserving Arabic receipt formatting`() {
+        val original = AppLocalization.currentLanguage
+        try {
+            assertEquals(AppLanguage.ARABIC, original)
+
+            AppLocalization.setLanguage(AppLanguage.ENGLISH)
+            assertTrue(AppLocalization.isEnglish())
+            assertEquals("EGP", AppLocalization.formatCurrencyLabel("ج.م"))
+            assertEquals("1,500 EGP", ReceiptGenerator.formatMoney(1500.0, "ج.م"))
+            assertEquals("1,500 ج.م", ReceiptGenerator.formatMoneyRaw(1500.0, "ج.م"))
+            assertEquals("January", BookingCalendarLogic.monthName(0))
+            assertEquals("Sat", BookingCalendarLogic.weekdaysSatFirst().first())
+            assertEquals("Confirmed", BookingStatus.CONFIRMED.displayLabel())
+            assertEquals("Cash", PaymentMethod.CASH.displayLabel())
+            assertEquals("Rent", ExpenseCategory.RENT.displayLabel())
+
+            val now = Calendar.getInstance().apply {
+                set(2026, Calendar.NOVEMBER, 30, 10, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val inThreeDays = BookingAutoLifecycleLogic.addLocalDays(now, 3)
+            assertEquals(
+                "In 3 days",
+                BookingAutoLifecycleLogic.formatSmartCountdownArabic(inThreeDays, true, now)
+            )
+
+            val todaySnap = com.example.widget.NextSessionWidgetSnapshot(
+                bookingId = "today_en",
+                clientName = "Farah",
+                sessionDateMillis = now + 2L * 60L * 60L * 1000L,
+                hasExplicitTime = false,
+                remainingAmount = 3000.0,
+                currency = "ج.م"
+            )
+            assertEquals(
+                "Next Session Today",
+                com.example.widget.NextSessionWidgetLogic.formatBadgeLabel(todaySnap, now)
+            )
+            assertEquals(
+                "Balance: 3,000 EGP",
+                com.example.widget.NextSessionWidgetLogic.formatRemainingLabel(todaySnap)
+            )
+        } finally {
+            AppLocalization.setLanguage(AppLanguage.ARABIC)
+        }
+        assertFalse(AppLocalization.isEnglish())
+        assertEquals("ج.م", AppLocalization.formatCurrencyLabel("ج.م"))
     }
 }
 

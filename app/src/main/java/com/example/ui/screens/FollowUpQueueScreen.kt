@@ -92,9 +92,12 @@ import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.data.UiState
-import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.FollowUpFilter
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.QuickActionPill
@@ -112,9 +115,12 @@ import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-enum class FollowUpSubTab(val label: String) {
-    AUTO_PRIORITY("الأولوية"),
-    MY_TASKS("مهامي")
+enum class FollowUpSubTab(val label: String, val englishLabel: String) {
+    AUTO_PRIORITY("الأولوية", "Priority"),
+    MY_TASKS("مهامي", "My Tasks");
+
+    fun displayLabel(language: AppLanguage): String =
+        if (language.isEnglish) englishLabel else label
 }
 
 @Composable
@@ -135,6 +141,7 @@ fun FollowUpQueueScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val currency = profile.currency.ifBlank { "ج.م" }
     val crimson = semanticCrimsonColor()
     val studioTheme = LocalStudioTheme.current
@@ -166,7 +173,7 @@ fun FollowUpQueueScreen(
     val overdueCount = remember(allTasks, nowMillis) { allTasks.count { it.isOverdue(nowMillis) } }
     val openTasksCount = remember(allTasks) { allTasks.count { !it.done } }
 
-    val smartPriorityItems = precomputedPriorityItems ?: remember(bookings, todayStartMillis) {
+    val smartPriorityItems = precomputedPriorityItems ?: remember(bookings, todayStartMillis, appLanguage) {
         StudioIntelligenceEngine.prioritizeFollowUps(bookings, nowMillis)
     }
     val prioritizedBookings = remember(smartPriorityItems) {
@@ -203,15 +210,21 @@ fun FollowUpQueueScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "المتابعة",
+                    text = tr("المتابعة", "Follow-Up"),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = if (overdueCount > 0) {
-                        "لديك $overdueCount مهام متأخرة • ${prioritizedBookings.size} حجز يحتاج متابعة"
+                        tr(
+                            "لديك $overdueCount مهام متأخرة • ${prioritizedBookings.size} حجز يحتاج متابعة",
+                            "$overdueCount overdue task(s) • ${prioritizedBookings.size} priority booking(s)"
+                        )
                     } else {
-                        "${prioritizedBookings.size} حجز أولوية • $openTasksCount مهمة مفتوحة"
+                        tr(
+                            "${prioritizedBookings.size} حجز أولوية • $openTasksCount مهمة مفتوحة",
+                            "${prioritizedBookings.size} priority • $openTasksCount open task(s)"
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (overdueCount > 0) crimson else MaterialTheme.colorScheme.onSurfaceVariant
@@ -231,7 +244,7 @@ fun FollowUpQueueScreen(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("مهمة جديدة", fontWeight = FontWeight.Bold)
+                Text(tr("مهمة جديدة", "New Task"), fontWeight = FontWeight.Bold)
             }
         }
 
@@ -246,12 +259,13 @@ fun FollowUpQueueScreen(
                     FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
                     FollowUpSubTab.MY_TASKS -> openTasksCount
                 }
+                val tabLabel = tab.displayLabel(appLanguage)
                 Tab(
                     selected = activeSubTab == tab,
                     onClick = { activeSubTab = tab },
                     text = {
                         Text(
-                            text = if (count > 0) "${tab.label} ($count)" else tab.label,
+                            text = if (count > 0) "$tabLabel ($count)" else tabLabel,
                             fontWeight = if (activeSubTab == tab) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -290,11 +304,17 @@ fun FollowUpQueueScreen(
                                     ) {
                                         Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(36.dp))
                                         Text(
-                                            text = "لا توجد جلسات اليوم أو حجوزات قادمة حالياً ✓",
+                                            text = tr(
+                                                "لا توجد جلسات اليوم أو حجوزات قادمة حالياً ✓",
+                                                "No sessions today or upcoming bookings right now ✓"
+                                            ),
                                             style = MaterialTheme.typography.titleSmall
                                         )
                                         Text(
-                                            text = "ستظهر هنا تلقائياً حجوزات اليوم والأوردرات القادمة مرتّبة حسب الأقرب لمتابعتها بسهولة.",
+                                            text = tr(
+                                                "ستظهر هنا تلقائياً حجوزات اليوم والأوردرات القادمة مرتّبة حسب الأقرب لمتابعتها بسهولة.",
+                                                "Today's sessions and upcoming bookings appear here automatically, sorted by urgency."
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -322,12 +342,11 @@ fun FollowUpQueueScreen(
                                     smartReasonLabel = smartItem.reasonLabel,
                                     smartActionLabel = smartItem.suggestedActionLabel,
                                     onWhatsApp = {
-                                        val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile, nowMillis)
                                         dispatchPhoneAction(
                                             context = context,
                                             clientName = booking.clientName,
                                             phones = bookingPhones,
-                                            whatsappMessage = smartMsg.message
+                                            whatsappMessage = ""
                                         ) { phonePickerRequest = it }
                                     },
                                     onCall = {
@@ -351,10 +370,11 @@ fun FollowUpQueueScreen(
                                     key = { it.name },
                                     contentType = { "followup_filter_chip" }
                                 ) { filter ->
+                                    val baseLabel = filter.displayLabel(appLanguage)
                                     val label = if (filter == FollowUpFilter.OVERDUE && overdueCount > 0) {
-                                        "${filter.arabicLabel} ($overdueCount)"
+                                        "$baseLabel ($overdueCount)"
                                     } else {
-                                        filter.arabicLabel
+                                        baseLabel
                                     }
                                     FilterChip(
                                         selected = filter == selectedFilter,
@@ -394,9 +414,9 @@ fun FollowUpQueueScreen(
                                         Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(34.dp))
                                         Text(
                                             text = when (selectedFilter) {
-                                                FollowUpFilter.OVERDUE -> "ممتاز! لا توجد مهام متأخرة"
-                                                FollowUpFilter.DONE -> "لا توجد مهام مكتملة بعد"
-                                                else -> "لا توجد مهام متابعة مضافة حالياً"
+                                                FollowUpFilter.OVERDUE -> tr("ممتاز! لا توجد مهام متأخرة", "Great! No overdue tasks")
+                                                FollowUpFilter.DONE -> tr("لا توجد مهام مكتملة بعد", "No completed tasks yet")
+                                                else -> tr("لا توجد مهام متابعة مضافة حالياً", "No follow-up tasks added yet")
                                             },
                                             style = MaterialTheme.typography.titleSmall
                                         )
@@ -410,7 +430,7 @@ fun FollowUpQueueScreen(
                                         ) {
                                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("إضافة مهمة متابعة")
+                                            Text(tr("إضافة مهمة متابعة", "Add Follow-Up Task"))
                                         }
                                     }
                                 }
@@ -438,12 +458,11 @@ fun FollowUpQueueScreen(
                                         ) { phonePickerRequest = it }
                                     },
                                     onWhatsApp = {
-                                        val msg = buildFollowUpWhatsAppMessage(task, profile.studioName)
                                         dispatchPhoneAction(
                                             context = context,
                                             clientName = task.clientName,
                                             phones = taskPhones,
-                                            whatsappMessage = msg
+                                            whatsappMessage = ""
                                         ) { phonePickerRequest = it }
                                     },
                                     onEdit = {
@@ -505,21 +524,22 @@ private fun PriorityBookingFollowUpCard(
     isUpcomingSoon: Boolean,
     nowMillis: Long,
     smartReasonLabel: String = "",
-    smartActionLabel: String = "الإيصال",
+    smartActionLabel: String = "",
     onWhatsApp: () -> Unit,
     onCall: () -> Unit,
     onOpenReceipt: () -> Unit
 ) {
     val studioTheme = LocalStudioTheme.current
+    val appLanguage = LocalAppLanguage.current
     val remaining = booking.remainingAmount()
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
-    val countdownText = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis) {
+    val countdownText = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis, appLanguage) {
         BookingAutoLifecycleLogic.formatSmartCountdownArabic(
             sessionMillis = booking.sessionDateMillis,
             hasExplicitTime = booking.hasExplicitTime,
             nowMillis = nowMillis
-        ).replace("AM", "ص").replace("PM", "م")
+        ).let { if (appLanguage.isEnglish) it else it.replace("AM", "ص").replace("PM", "م") }
     }
 
     Surface(
@@ -580,7 +600,10 @@ private fun PriorityBookingFollowUpCard(
                             ) {
                                 Icon(Icons.Outlined.Payments, contentDescription = null, tint = amber, modifier = Modifier.size(13.dp))
                                 Text(
-                                    text = "متبقي ${ReceiptGenerator.formatMoney(remaining, currency)}",
+                                    text = tr(
+                                        "متبقي ${ReceiptGenerator.formatMoney(remaining, currency)}",
+                                        "Due ${ReceiptGenerator.formatMoney(remaining, currency)}"
+                                    ),
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -637,7 +660,7 @@ private fun PriorityBookingFollowUpCard(
             ) {
                 QuickActionPill(
                     icon = Icons.Outlined.ChatBubbleOutline,
-                    label = "واتساب ذكي",
+                    label = tr("واتساب", "WhatsApp"),
                     tint = emerald,
                     onClick = onWhatsApp,
                     tag = "prio_whatsapp_${booking.id}"
@@ -645,14 +668,19 @@ private fun PriorityBookingFollowUpCard(
                 if (hasPhone) {
                     QuickActionPill(
                         icon = Icons.Filled.Call,
-                        label = "اتصال",
+                        label = tr("اتصال", "Call"),
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = onCall,
                         tag = "prio_call_${booking.id}"
                     )
                 }
-                val receiptButtonLabel = if (smartActionLabel.isBlank() || smartActionLabel == "رسالة ذكية") {
-                    "الإيصال"
+                val receiptButtonLabel = if (
+                    smartActionLabel.isBlank() ||
+                    smartActionLabel == "رسالة ذكية" ||
+                    smartActionLabel == "واتساب" ||
+                    smartActionLabel == "WhatsApp"
+                ) {
+                    tr("الإيصال", "Receipt")
                 } else {
                     smartActionLabel
                 }
@@ -680,6 +708,7 @@ private fun FollowUpTaskCard(
     onDelete: () -> Unit,
     onOpenLinkedBooking: (() -> Unit)?
 ) {
+    val appLanguage = LocalAppLanguage.current
     val overdue = task.isOverdue(nowMillis)
     val stage = task.stageEnum()
     val priority = task.priorityEnum()
@@ -734,10 +763,10 @@ private fun FollowUpTaskCard(
                     }
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("edit_followup_${task.id}")) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "تعديل المهمة", modifier = Modifier.size(19.dp))
+                    Icon(Icons.Outlined.Edit, contentDescription = tr("تعديل المهمة", "Edit Task"), modifier = Modifier.size(19.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_followup_${task.id}")) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف المهمة", tint = crimson, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المهمة", "Delete Task"), tint = crimson, modifier = Modifier.size(19.dp))
                 }
             }
 
@@ -748,7 +777,7 @@ private fun FollowUpTaskCard(
             ) {
                 Surface(color = stageBg, shape = RoundedCornerShape(8.dp)) {
                     Text(
-                        text = stage.arabicLabel,
+                        text = stage.displayLabel(appLanguage),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = stageFg,
@@ -757,7 +786,7 @@ private fun FollowUpTaskCard(
                 }
                 Surface(color = prioBg, shape = RoundedCornerShape(8.dp)) {
                     Text(
-                        text = priority.arabicLabel,
+                        text = priority.displayLabel(appLanguage),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = prioFg,
@@ -771,7 +800,7 @@ private fun FollowUpTaskCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Outlined.WarningAmber, contentDescription = "متأخرة", tint = crimson, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Outlined.WarningAmber, contentDescription = tr("متأخرة", "Overdue"), tint = crimson, modifier = Modifier.size(13.dp))
                             Text(
                                 text = formatOverdueLabel(task.dueDateMillis, nowMillis),
                                 style = MaterialTheme.typography.labelSmall,
@@ -787,8 +816,8 @@ private fun FollowUpTaskCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = "تمت", tint = emerald, modifier = Modifier.size(13.dp))
-                            Text(text = "مكتملة", style = MaterialTheme.typography.labelSmall, color = emerald)
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = tr("تمت", "Done"), tint = emerald, modifier = Modifier.size(13.dp))
+                            Text(text = tr("مكتملة", "Done"), style = MaterialTheme.typography.labelSmall, color = emerald)
                         }
                     }
                 }
@@ -820,7 +849,7 @@ private fun FollowUpTaskCard(
                     if (hasPhone) {
                         QuickActionPill(
                             icon = Icons.Filled.Call,
-                            label = "اتصال",
+                            label = tr("اتصال", "Call"),
                             tint = MaterialTheme.colorScheme.primary,
                             onClick = onCall,
                             tag = "followup_call_${task.id}"
@@ -828,7 +857,7 @@ private fun FollowUpTaskCard(
                     }
                     QuickActionPill(
                         icon = Icons.Outlined.ChatBubbleOutline,
-                        label = "واتساب",
+                        label = tr("واتساب", "WhatsApp"),
                         tint = emerald,
                         onClick = onWhatsApp,
                         tag = "followup_whatsapp_${task.id}"
@@ -836,7 +865,7 @@ private fun FollowUpTaskCard(
                     if (onOpenLinkedBooking != null) {
                         QuickActionPill(
                             icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                            label = "الحجز",
+                            label = tr("الحجز", "Booking"),
                             tint = LocalStudioTheme.current.accent,
                             onClick = onOpenLinkedBooking,
                             tag = "followup_open_booking_${task.id}"
@@ -857,6 +886,7 @@ private fun FollowUpEditorSheet(
     onSave: (FollowUpTask) -> Unit
 ) {
     val studioTheme = LocalStudioTheme.current
+    val appLanguage = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val defaultCal = remember(initial?.id) {
         Calendar.getInstance().apply {
@@ -906,13 +936,13 @@ private fun FollowUpEditorSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (initial == null) "إضافة مهمة متابعة عميل" else "تعديل مهمة المتابعة",
+                text = if (initial == null) tr("إضافة مهمة متابعة عميل", "Add Client Follow-Up Task") else tr("تعديل مهمة المتابعة", "Edit Follow-Up Task"),
                 style = MaterialTheme.typography.titleLarge
             )
 
             if (activeBookings.isNotEmpty() && initial == null) {
                 Text(
-                    text = "ربط سريع بحجز حالي (اختياري):",
+                    text = tr("ربط سريع بحجز حالي (اختياري):", "Quick link to an existing booking (optional):"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -939,7 +969,7 @@ private fun FollowUpEditorSheet(
             OutlinedTextField(
                 value = clientName,
                 onValueChange = { clientName = it.take(100) },
-                label = { Text("اسم العميل *") },
+                label = { Text(tr("اسم العميل *", "Client Name *")) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("followup_sheet_client_input")
@@ -947,20 +977,20 @@ private fun FollowUpEditorSheet(
             OutlinedTextField(
                 value = clientPhone,
                 onValueChange = { clientPhone = StudioDigits.normalizeToLatin(it).take(30) },
-                label = { Text("رقم هاتف العميل") },
+                label = { Text(tr("رقم هاتف العميل", "Client Phone")) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Text("مرحلة المتابعة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("مرحلة المتابعة", "Follow-Up Stage"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(FollowUpStage.entries) { candidate ->
                     FilterChip(
                         selected = stage == candidate,
                         onClick = { stage = candidate },
-                        label = { Text(candidate.arabicLabel) },
+                        label = { Text(candidate.displayLabel(appLanguage)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = studioTheme.accent,
                             selectedLabelColor = studioTheme.onAccent
@@ -969,13 +999,13 @@ private fun FollowUpEditorSheet(
                 }
             }
 
-            Text("الأولوية", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("الأولوية", "Priority"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FollowUpPriority.entries.forEach { candidate ->
                     FilterChip(
                         selected = priority == candidate,
                         onClick = { priority = candidate },
-                        label = { Text(candidate.arabicLabel) },
+                        label = { Text(candidate.displayLabel(appLanguage)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = studioTheme.accent,
                             selectedLabelColor = studioTheme.onAccent
@@ -1011,7 +1041,7 @@ private fun FollowUpEditorSheet(
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it.take(500) },
-                label = { Text("ملاحظة المتابعة") },
+                label = { Text(tr("ملاحظة المتابعة", "Follow-Up Note")) },
                 minLines = 2,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("followup_sheet_note_input")
@@ -1047,7 +1077,10 @@ private fun FollowUpEditorSheet(
                     .height(50.dp)
                     .testTag("followup_sheet_save_button")
             ) {
-                Text(if (initial == null) "حفظ مهمة المتابعة" else "تحديث المهمة", fontWeight = FontWeight.Bold)
+                Text(
+                    if (initial == null) tr("حفظ مهمة المتابعة", "Save Follow-Up Task") else tr("تحديث المهمة", "Update Task"),
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -1079,9 +1112,9 @@ private fun FollowUpEditorSheet(
                         }
                         showDatePicker = false
                     }
-                ) { Text("تأكيد") }
+                ) { Text(tr("تأكيد", "Confirm")) }
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         ) { DatePicker(state = state) }
     }
 
@@ -1089,16 +1122,16 @@ private fun FollowUpEditorSheet(
         val state = rememberTimePickerState(initialHour = selectedHour, initialMinute = selectedMinute, is24Hour = false)
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            title = { Text("توقيت المتابعة") },
+            title = { Text(tr("توقيت المتابعة", "Follow-Up Time")) },
             text = { TimePicker(state = state) },
             confirmButton = {
                 TextButton(onClick = {
                     selectedHour = state.hour
                     selectedMinute = state.minute
                     showTimePicker = false
-                }) { Text("تأكيد") }
+                }) { Text(tr("تأكيد", "Confirm")) }
             },
-            dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         )
     }
 }
@@ -1115,22 +1148,11 @@ private fun formatOverdueLabel(dueMillis: Long, nowMillis: Long): String {
     val diffHours = TimeUnit.MILLISECONDS.toHours((nowMillis - dueMillis).coerceAtLeast(0L))
     val diffDays = TimeUnit.MILLISECONDS.toDays((nowMillis - dueMillis).coerceAtLeast(0L)).toInt()
     return when {
-        diffHours < 1L -> "متأخرة الآن"
-        diffHours < 24L -> "متأخرة $diffHours س"
-        else -> "متأخرة ${BookingAutoLifecycleLogic.formatArabicDaysCount(diffDays)}"
-    }
-}
-
-private fun buildFollowUpWhatsAppMessage(task: FollowUpTask, studioName: String): String {
-    val brand = studioName.ifBlank { "استوديو فاروق" }
-    return when (task.stageEnum()) {
-        FollowUpStage.DEPOSIT_REMINDER ->
-            "أهلاً أ/ ${task.clientName} 👋\nمعك $brand — نود تذكيرك بتأكيد الحجز وسداد العربون لتثبيت موعد السيشن الخاص بك. في انتظار ردك ✨"
-        FollowUpStage.BEFORE_EVENT ->
-            "أهلاً أ/ ${task.clientName} 📸\nمعك $brand — نؤكد معك تفاصيل وموعد السيشن القادم، نتمنى لك يوماً رائعاً!"
-        FollowUpStage.POST_DELIVERY ->
-            "أهلاً أ/ ${task.clientName} ✨\nمعك $brand — نطمئن هل وصلتك الصور النهائية وهل كل شيء كما تمنيت؟ يسعدنا رأيك دائماً."
-        FollowUpStage.PRE_BOOKING ->
-            "أهلاً أ/ ${task.clientName} 👋\nمعك $brand — يسعدنا مساعدتك في اختيار باقة التصوير والموعد الأنسب لك."
+        diffHours < 1L -> AppLocalization.tr("متأخرة الآن", "Overdue now")
+        diffHours < 24L -> AppLocalization.tr("متأخرة $diffHours س", "Overdue ${diffHours}h")
+        else -> AppLocalization.tr(
+            "متأخرة ${BookingAutoLifecycleLogic.formatArabicDaysCount(diffDays)}",
+            "Overdue ${BookingAutoLifecycleLogic.formatArabicDaysCount(diffDays)}"
+        )
     }
 }

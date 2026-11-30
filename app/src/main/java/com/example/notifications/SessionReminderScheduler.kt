@@ -20,6 +20,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.Booking
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.AppLocalization
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,18 +138,19 @@ object SessionReminderScheduler {
             nowMillis = nowMillis
         ) ?: return null
 
+        val dateLocale = if (AppLocalization.isEnglish()) Locale.US else Locale.forLanguageTag("ar")
         val sessionTimeText = if (booking.hasExplicitTime) {
-            SimpleDateFormat("EEE d MMM • hh:mm a", Locale.forLanguageTag("ar"))
+            SimpleDateFormat("EEE d MMM • hh:mm a", dateLocale)
                 .format(Date(booking.sessionDateMillis))
         } else {
-            SimpleDateFormat("EEE d MMM", Locale.forLanguageTag("ar"))
+            SimpleDateFormat("EEE d MMM", dateLocale)
                 .format(Date(booking.sessionDateMillis))
         }
         val remaining = booking.remainingAmount()
         val remainingText = if (remaining > 0.0) {
-            "${ReceiptGenerator.formatNumberLatin(remaining)} $currency"
+            ReceiptGenerator.formatMoney(remaining, currency)
         } else {
-            "مدفوع بالكامل"
+            AppLocalization.tr("مدفوع بالكامل", "Paid in full")
         }
 
         val inputData = Data.Builder()
@@ -274,13 +276,23 @@ object SessionReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val studioLabel = studioName.ifBlank { AppLocalization.tr("استوديو فاروق", "Farouk Studio") }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_studio_reminder)
-            .setContentTitle("تذكير تجريبي — ${studioName.ifBlank { "استوديو فاروق" }}")
-            .setContentText("إشعارات مواعيد السيشن مفعّلة بنجاح! ستصلك تنبيهات تلقائية قبل كل جلسة.")
+            .setContentTitle(AppLocalization.tr("تذكير تجريبي — $studioLabel", "Test Reminder — $studioLabel"))
+            .setContentText(
+                AppLocalization.tr(
+                    "إشعارات مواعيد السيشن مفعّلة بنجاح! ستصلك تنبيهات تلقائية قبل كل جلسة.",
+                    "Session reminders are active! You will receive automatic alerts before each shoot."
+                )
+            )
             .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText("إشعارات مواعيد السيشن مفعّلة بنجاح! سيقوم التطبيق بتنبيهك تلقائياً قبل اقتراب موعد كل حجز مع اسم العميل والمكان والمبلغ المتبقي.")
+                NotificationCompat.BigTextStyle().bigText(
+                    AppLocalization.tr(
+                        "إشعارات مواعيد السيشن مفعّلة بنجاح! سيقوم التطبيق بتنبيهك تلقائياً قبل اقتراب موعد كل حجز مع اسم العميل والمكان والمبلغ المتبقي.",
+                        "Session reminders are active! You will automatically be notified before each upcoming session with the client name, venue, and remaining balance."
+                    )
+                )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

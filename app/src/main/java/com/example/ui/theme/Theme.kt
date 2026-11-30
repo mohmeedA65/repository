@@ -14,43 +14,63 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
 
 enum class AppThemeStyle(
     val arabicName: String,
+    val englishName: String,
     val subtitle: String,
+    val englishSubtitle: String,
     val previewPrimary: Color,
     val previewBg: Color
 ) {
     OBSIDIAN_GOLD(
         arabicName = "الفخامة الذهبية",
+        englishName = "Obsidian Gold",
         subtitle = "أوبسيديان وذهب كلاسيكي فاخر",
+        englishSubtitle = "Classic luxury obsidian and gold",
         previewPrimary = StudioGold,
         previewBg = StudioDarkBackground
     ),
     ROYAL_SAPPHIRE(
         arabicName = "الياقوت الملكي",
+        englishName = "Royal Sapphire",
         subtitle = "أزرق ملكي هادئ وعالي الوضوح",
+        englishSubtitle = "Calm, crisp royal blue",
         previewPrimary = SapphireAccentDark,
         previewBg = SapphireDarkBg
     ),
     EMERALD_VELVET(
         arabicName = "المخمل الزمردي",
+        englishName = "Emerald Velvet",
         subtitle = "أخضر زمردي أنيق ومريح للعين",
+        englishSubtitle = "Refined, easy-on-the-eyes emerald",
         previewPrimary = VelvetAccentDark,
         previewBg = VelvetDarkBg
     ),
     ROSE_CHAMPAGNE(
         arabicName = "الورد الشامبانيا",
+        englishName = "Rose Champagne",
         subtitle = "لمسة دافئة مثالية لحفلات الزفاف",
+        englishSubtitle = "Warm editorial tone ideal for weddings",
         previewPrimary = RoseAccentDark,
         previewBg = RoseDarkBg
     ),
     AMETHYST_LUXE(
         arabicName = "الجمشت الفاخر",
+        englishName = "Amethyst Luxe",
         subtitle = "بنفسجي عصري أنيق للتصوير الفني",
+        englishSubtitle = "Modern purple for artistic photography",
         previewPrimary = AmethystAccentDark,
         previewBg = AmethystDarkBg
     );
+
+    fun displayName(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishName else arabicName
+
+    fun displaySubtitle(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishSubtitle else subtitle
 
     companion object {
         fun fromRaw(raw: String?): AppThemeStyle =
@@ -58,10 +78,13 @@ enum class AppThemeStyle(
     }
 }
 
-enum class AppThemeMode(val arabicLabel: String) {
-    SYSTEM("تلقائي"),
-    DARK("داكن"),
-    LIGHT("فاتح");
+enum class AppThemeMode(val arabicLabel: String, val englishLabel: String) {
+    SYSTEM("تلقائي", "System"),
+    DARK("داكن", "Dark"),
+    LIGHT("فاتح", "Light");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 
     companion object {
         fun fromRaw(raw: String?): AppThemeMode =

@@ -35,6 +35,8 @@ import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.SheetSyncResult
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.AppLocalization
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,22 +65,28 @@ import java.util.Calendar
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
-enum class BookingFilter(val arabicLabel: String) {
-    ALL("الكل"),
-    CONFIRMED("المؤكدة"),
-    UPCOMING("قادم"),
-    PENDING("بانتظار العربون"),
-    IN_PROGRESS("جاري التنفيذ"),
-    BALANCE_DUE("عليه متبقي"),
-    COMPLETED("مكتمل"),
-    CANCELLED("ملغي")
+enum class BookingFilter(val arabicLabel: String, val englishLabel: String) {
+    ALL("الكل", "All"),
+    CONFIRMED("المؤكدة", "Confirmed"),
+    UPCOMING("قادم", "Upcoming"),
+    PENDING("بانتظار العربون", "Pending"),
+    IN_PROGRESS("جاري التنفيذ", "In Progress"),
+    BALANCE_DUE("عليه متبقي", "Balance Due"),
+    COMPLETED("مكتمل", "Completed"),
+    CANCELLED("ملغي", "Cancelled");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 }
 
-enum class FollowUpFilter(val arabicLabel: String) {
-    OPEN("قيد المتابعة"),
-    OVERDUE("متأخرة"),
-    ALL("الكل"),
-    DONE("مكتملة")
+enum class FollowUpFilter(val arabicLabel: String, val englishLabel: String) {
+    OPEN("قيد المتابعة", "Open"),
+    OVERDUE("متأخرة", "Overdue"),
+    ALL("الكل", "All"),
+    DONE("مكتملة", "Done");
+
+    fun displayLabel(language: AppLanguage = AppLocalization.currentLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 }
 
 object BookingListLogic {
@@ -190,7 +198,7 @@ class StudioViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing bookings", rootError)
-            emit(UiState.Error(rootError.message ?: "تعذر تحميل الحجوزات"))
+            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل الحجوزات", "Failed to load bookings")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -211,7 +219,7 @@ class StudioViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing follow-up tasks", rootError)
-            emit(UiState.Error(rootError.message ?: "تعذر تحميل مهام المتابعة"))
+            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل مهام المتابعة", "Failed to load follow-up tasks")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -232,7 +240,7 @@ class StudioViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing packages", rootError)
-            emit(UiState.Error(rootError.message ?: "تعذر تحميل الباقات"))
+            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل الباقات", "Failed to load packages")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -253,7 +261,7 @@ class StudioViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing expenses", rootError)
-            emit(UiState.Error(rootError.message ?: "تعذر تحميل المصروفات"))
+            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل المصروفات", "Failed to load expenses")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -331,6 +339,12 @@ class StudioViewModel(
     private val _clockMillis = MutableStateFlow(System.currentTimeMillis())
     val clockMillis: StateFlow<Long> = _clockMillis.asStateFlow()
 
+    private val _languageVersion = MutableStateFlow(0)
+
+    fun onLanguageChanged() {
+        _languageVersion.value += 1
+    }
+
     private val allBookingsFlow: Flow<List<Booking>> = bookingsState
         .map { (it as? UiState.Success)?.data.orEmpty() }
         .distinctUntilChanged()
@@ -398,8 +412,9 @@ class StudioViewModel(
 
     val smartPriorityItemsState: StateFlow<List<SmartPriorityItem>> = combine(
         allBookingsFlow,
-        dayAnchorMillisFlow
-    ) { bookings, dayStart ->
+        dayAnchorMillisFlow,
+        _languageVersion
+    ) { bookings, dayStart, _ ->
         val now = maxOf(dayStart, _clockMillis.value)
         StudioIntelligenceEngine.prioritizeFollowUps(bookings, now)
     }
@@ -410,10 +425,11 @@ class StudioViewModel(
             initialValue = emptyList()
         )
 
-    private val dayAndCurrencyFlow: Flow<Pair<Long, String>> = combine(
+    private val dayAndCurrencyFlow: Flow<Triple<Long, String, Int>> = combine(
         dayAnchorMillisFlow,
-        currencyFlow
-    ) { dayStart, currency -> dayStart to currency }
+        currencyFlow,
+        _languageVersion
+    ) { dayStart, currency, langVersion -> Triple(dayStart, currency, langVersion) }
         .distinctUntilChanged()
 
     val studioPulseState: StateFlow<StudioPulseSummary> = combine(
@@ -422,7 +438,7 @@ class StudioViewModel(
         dayAndCurrencyFlow,
         smartPriorityItemsState,
         aggregatedClientsState
-    ) { bookings, expenses, (dayStart, currency), priorities, clients ->
+    ) { bookings, expenses, (dayStart, currency, _), priorities, clients ->
         val now = maxOf(dayStart, _clockMillis.value)
         StudioIntelligenceEngine.computePulse(
             bookings = bookings,
@@ -445,7 +461,10 @@ class StudioViewModel(
                 unpaidBalanceCount = 0,
                 totalOverdueReceivables = 0.0,
                 readinessPercent = 100,
-                dailyGoalText = "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى",
+                dailyGoalText = AppLocalization.tr(
+                    "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى",
+                    "Schedule is clear right now — great time to reconnect with past clients"
+                ),
                 topPriority = null,
                 insights = emptyList()
             )
@@ -648,9 +667,12 @@ class StudioViewModel(
                         }
                         if (updatedCount > 0) {
                             val msg = if (updatedCount == 1) {
-                                "تم إنهاء حجز واحد انتهى موعده تلقائياً ✓"
+                                AppLocalization.tr("تم إنهاء حجز واحد انتهى موعده تلقائياً ✓", "1 past booking was auto-completed ✓")
                             } else {
-                                "تم إنهاء $updatedCount حجز انتهى موعده تلقائياً ✓"
+                                AppLocalization.tr(
+                                    "تم إنهاء $updatedCount حجز انتهى موعده تلقائياً ✓",
+                                    "$updatedCount past bookings were auto-completed ✓"
+                                )
                             }
                             emitMessage(msg)
                         }
@@ -820,7 +842,10 @@ class StudioViewModel(
         val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
         if (!isOnline) {
             repository.updateBookingSyncState(booking.id, pendingSync = true, syncedToSheet = false)
-            return SheetSyncResult(false, "لا يوجد إنترنت — سيتم المزامنة عند عودة الاتصال")
+            return SheetSyncResult(
+                false,
+                AppLocalization.tr("لا يوجد إنترنت — سيتم المزامنة عند عودة الاتصال", "No internet — will sync once back online")
+            )
         }
         return syncMutex.withLock {
             val result = sheetsSyncClient.syncBooking(sheetsUrl, booking, profile)
@@ -844,7 +869,12 @@ class StudioViewModel(
         val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
         if (!isOnline) {
             if (manualTrigger) {
-                emitMessage("لا يوجد اتصال بالإنترنت حالياً لتحديث البيانات من Google Sheets")
+                emitMessage(
+                    AppLocalization.tr(
+                        "لا يوجد اتصال بالإنترنت حالياً لتحديث البيانات من Google Sheets",
+                        "No internet connection to refresh from Google Sheets"
+                    )
+                )
             }
             return false
         }
@@ -862,10 +892,10 @@ class StudioViewModel(
                 val mergeRes = repository.importSheetBookings(fetchResult.bookings, currentList, deleted)
                 if (mergeRes.isFailure) {
                     val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
-                        ?: "تعذر حفظ بيانات Google Sheets في السحابة"
+                        ?: AppLocalization.tr("تعذر حفظ بيانات Google Sheets في السحابة", "Failed to save Google Sheets data to cloud")
                     if (manualTrigger) {
                         _sheetsTestResult.value = SheetSyncResult(false, errMsg, fetchResult.httpCode)
-                        emitMessage("تعذر استيراد الحجوزات: $errMsg")
+                        emitMessage(AppLocalization.tr("تعذر استيراد الحجوزات: $errMsg", "Failed to import bookings: $errMsg"))
                     }
                     return false
                 }
@@ -877,18 +907,39 @@ class StudioViewModel(
                     _sheetsTestResult.value = SheetSyncResult(true, fetchResult.message, fetchResult.httpCode)
                     val msg = when {
                         importedCount > 0 && updatedCount > 0 ->
-                            "تم جلب $importedCount حجز وتحديث $updatedCount حجز من Google Sheets ✓"
-                        importedCount > 0 -> "تم جلب $importedCount حجز جديد من Google Sheets ✓"
-                        updatedCount > 0 -> "تم تحديث $updatedCount حجز من Google Sheets ✓"
-                        else -> "البيانات محدثة بالكامل مع Google Sheets (${fetchResult.rowCount} حجز) ✓"
+                            AppLocalization.tr(
+                                "تم جلب $importedCount حجز وتحديث $updatedCount حجز من Google Sheets ✓",
+                                "Imported $importedCount and updated $updatedCount booking(s) from Google Sheets ✓"
+                            )
+                        importedCount > 0 -> AppLocalization.tr(
+                            "تم جلب $importedCount حجز جديد من Google Sheets ✓",
+                            "Imported $importedCount new booking(s) from Google Sheets ✓"
+                        )
+                        updatedCount > 0 -> AppLocalization.tr(
+                            "تم تحديث $updatedCount حجز من Google Sheets ✓",
+                            "Updated $updatedCount booking(s) from Google Sheets ✓"
+                        )
+                        else -> AppLocalization.tr(
+                            "البيانات محدثة بالكامل مع Google Sheets (${fetchResult.rowCount} حجز) ✓",
+                            "Fully synced with Google Sheets (${fetchResult.rowCount} bookings) ✓"
+                        )
                     }
                     emitMessage(msg)
                 } else if (importedCount > 0 || updatedCount > 0) {
-                    val parts = buildList {
-                        if (importedCount > 0) add("استيراد $importedCount")
-                        if (updatedCount > 0) add("تحديث $updatedCount")
-                    }.joinToString(" و")
-                    emitMessage("تم $parts حجز من Google Sheets ✓")
+                    val msg = if (AppLocalization.isEnglish()) {
+                        val parts = buildList {
+                            if (importedCount > 0) add("imported $importedCount")
+                            if (updatedCount > 0) add("updated $updatedCount")
+                        }.joinToString(" and ")
+                        "Google Sheets sync: $parts booking(s) ✓"
+                    } else {
+                        val parts = buildList {
+                            if (importedCount > 0) add("استيراد $importedCount")
+                            if (updatedCount > 0) add("تحديث $updatedCount")
+                        }.joinToString(" و")
+                        "تم $parts حجز من Google Sheets ✓"
+                    }
+                    emitMessage(msg)
                 }
                 true
             } else {
@@ -911,14 +962,24 @@ class StudioViewModel(
             val sheetsUrl = profile.googleSheetsUrl.trim()
             if (sheetsUrl.isBlank()) {
                 if (manualTrigger) {
-                    emitMessage("أدخل رابط Google Sheets من تبويب الإعدادات لتفعيل المزامنة التلقائية")
+                    emitMessage(
+                        AppLocalization.tr(
+                            "أدخل رابط Google Sheets من تبويب الإعدادات لتفعيل المزامنة التلقائية",
+                            "Add your Google Sheets URL in Settings to enable auto-sync"
+                        )
+                    )
                 }
                 return@launch
             }
             val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
             if (!isOnline) {
                 if (manualTrigger) {
-                    emitMessage("لا يوجد اتصال بالإنترنت حالياً. بياناتك محفوظة محلياً بأمان.")
+                    emitMessage(
+                        AppLocalization.tr(
+                            "لا يوجد اتصال بالإنترنت حالياً. بياناتك محفوظة محلياً بأمان.",
+                            "No internet connection right now. Your data is safely saved locally."
+                        )
+                    )
                 }
                 return@launch
             }
@@ -971,7 +1032,7 @@ class StudioViewModel(
                         )
                         if (mergeRes.isFailure) {
                             importError = mergeRes.exceptionOrNull()?.localizedMessage
-                                ?: "تعذر حفظ الحجوزات المستوردة في Firestore"
+                                ?: AppLocalization.tr("تعذر حفظ الحجوزات المستوردة في Firestore", "Failed to save imported bookings to Firestore")
                         } else {
                             val summary = mergeRes.getOrThrow()
                             pulledNew = summary.importedCount
@@ -988,18 +1049,43 @@ class StudioViewModel(
                         if (manualTrigger) emitMessage(importError)
                     } else if (pushError != null) {
                         _sheetsTestResult.value = SheetSyncResult(false, pushError)
-                        if (manualTrigger) emitMessage("تم الجلب من الشيت، وتعذر إرسال بعض السجلات: $pushError")
+                        if (manualTrigger) {
+                            emitMessage(
+                                AppLocalization.tr(
+                                    "تم الجلب من الشيت، وتعذر إرسال بعض السجلات: $pushError",
+                                    "Pulled from Sheet, but some records failed to push: $pushError"
+                                )
+                            )
+                        }
                     } else {
                         recordSheetSyncNow(sheetsUrl)
                         val summaryText = when {
                             pushedOk > 0 && (pulledNew > 0 || pulledUpdated > 0) ->
-                                "تم رفع $pushedOk حجز وجلب/تحديث ${pulledNew + pulledUpdated} حجز من Google Sheets ✓"
-                            pushedOk > 0 -> "تمت مزامنة $pushedOk حجز مع Google Sheets ✓"
+                                AppLocalization.tr(
+                                    "تم رفع $pushedOk حجز وجلب/تحديث ${pulledNew + pulledUpdated} حجز من Google Sheets ✓",
+                                    "Pushed $pushedOk and synced ${pulledNew + pulledUpdated} booking(s) with Google Sheets ✓"
+                                )
+                            pushedOk > 0 -> AppLocalization.tr(
+                                "تمت مزامنة $pushedOk حجز مع Google Sheets ✓",
+                                "Synced $pushedOk booking(s) to Google Sheets ✓"
+                            )
                             pulledNew > 0 && pulledUpdated > 0 ->
-                                "تم جلب $pulledNew حجز وتحديث $pulledUpdated حجز من Google Sheets ✓"
-                            pulledNew > 0 -> "تم جلب $pulledNew حجز جديد من Google Sheets ✓"
-                            pulledUpdated > 0 -> "تم تحديث $pulledUpdated حجز من Google Sheets ✓"
-                            else -> "البيانات محدثة بالكامل (${fetchResult.rowCount} حجز في الشيت) ✓"
+                                AppLocalization.tr(
+                                    "تم جلب $pulledNew حجز وتحديث $pulledUpdated حجز من Google Sheets ✓",
+                                    "Imported $pulledNew and updated $pulledUpdated booking(s) from Google Sheets ✓"
+                                )
+                            pulledNew > 0 -> AppLocalization.tr(
+                                "تم جلب $pulledNew حجز جديد من Google Sheets ✓",
+                                "Imported $pulledNew new booking(s) from Google Sheets ✓"
+                            )
+                            pulledUpdated > 0 -> AppLocalization.tr(
+                                "تم تحديث $pulledUpdated حجز من Google Sheets ✓",
+                                "Updated $pulledUpdated booking(s) from Google Sheets ✓"
+                            )
+                            else -> AppLocalization.tr(
+                                "البيانات محدثة بالكامل (${fetchResult.rowCount} حجز في الشيت) ✓",
+                                "Up to date (${fetchResult.rowCount} bookings in Sheet) ✓"
+                            )
                         }
                         _sheetsTestResult.value = SheetSyncResult(true, summaryText, fetchResult.httpCode)
                         if (manualTrigger) emitMessage(summaryText)
@@ -1031,7 +1117,8 @@ class StudioViewModel(
             )
             if (saveRes.isFailure) {
                 skipAutoFetchForConfig = null
-                val errMsg = saveRes.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ إعدادات Google Sheets"
+                val errMsg = saveRes.exceptionOrNull()?.localizedMessage
+                    ?: AppLocalization.tr("تعذر حفظ إعدادات Google Sheets", "Failed to save Google Sheets settings")
                 _sheetsTestResult.value = SheetSyncResult(false, errMsg)
                 emitMessage(errMsg)
                 return@launch
@@ -1039,7 +1126,10 @@ class StudioViewModel(
 
             if (trimmedUrl.isBlank()) {
                 lastSyncedSheetConfig = null
-                val cleared = SheetSyncResult(true, "تم حفظ الإعدادات وإيقاف ربط Google Sheets")
+                val cleared = SheetSyncResult(
+                    true,
+                    AppLocalization.tr("تم حفظ الإعدادات وإيقاف ربط Google Sheets", "Settings saved and Google Sheets disconnected")
+                )
                 _sheetsTestResult.value = cleared
                 emitMessage(cleared.message)
                 return@launch
@@ -1047,7 +1137,13 @@ class StudioViewModel(
 
             val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
             if (!isOnline) {
-                val offlineRes = SheetSyncResult(false, "تم حفظ الرابط، ولا يوجد اتصال بالإنترنت لاختباره الآن")
+                val offlineRes = SheetSyncResult(
+                    false,
+                    AppLocalization.tr(
+                        "تم حفظ الرابط، ولا يوجد اتصال بالإنترنت لاختباره الآن",
+                        "URL saved, but no internet connection to test it right now"
+                    )
+                )
                 _sheetsTestResult.value = offlineRes
                 emitMessage(offlineRes.message)
                 return@launch
@@ -1070,7 +1166,10 @@ class StudioViewModel(
                             )
                             if (mergeRes.isFailure) {
                                 val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
-                                    ?: "تم الاتصال بالشيت، ولكن تعذر حفظ الحجوزات في Firestore"
+                                    ?: AppLocalization.tr(
+                                        "تم الاتصال بالشيت، ولكن تعذر حفظ الحجوزات في Firestore",
+                                        "Connected to Sheet, but failed to save bookings to Firestore"
+                                    )
                                 val res = SheetSyncResult(false, errMsg, fetchRes.httpCode)
                                 _sheetsTestResult.value = res
                                 emitMessage(errMsg)
@@ -1105,9 +1204,9 @@ class StudioViewModel(
                             method = booking.paymentMethod,
                             dateMillis = System.currentTimeMillis(),
                             note = if (booking.depositAmount >= booking.totalAmount && booking.totalAmount > 0.0) {
-                                "سداد كامل عند الحجز"
+                                AppLocalization.tr("سداد كامل عند الحجز", "Full payment on booking")
                             } else {
-                                "عربون الحجز"
+                                AppLocalization.tr("عربون الحجز", "Booking deposit")
                             }
                         )
                     )
@@ -1134,9 +1233,15 @@ class StudioViewModel(
                                 .coerceAtLeast(System.currentTimeMillis() + 3_600_000L)
                         }
                         val note = if (isDepositPending) {
-                            "متابعة سداد العربون لتأكيد حجز ${booking.packageName}"
+                            AppLocalization.tr(
+                                "متابعة سداد العربون لتأكيد حجز ${booking.packageName}",
+                                "Follow up on deposit to confirm ${booking.packageName}"
+                            )
                         } else {
-                            "تأكيد توقيت ومكان سيشن ${booking.packageName} قبل الموعد بـ 24 ساعة"
+                            AppLocalization.tr(
+                                "تأكيد توقيت ومكان سيشن ${booking.packageName} قبل الموعد بـ 24 ساعة",
+                                "Confirm time & location for ${booking.packageName} 24h before session"
+                            )
                         }
                         repository.saveFollowUpTask(
                             FollowUpTask(
@@ -1163,8 +1268,14 @@ class StudioViewModel(
             }
             result.onSuccess { newId ->
                 emitMessage(
-                    if (hasSheets) "تم حفظ الإيصال #${booking.receiptNumber} — جاري المزامنة مع Google Sheets..."
-                    else "تم حفظ الإيصال #${booking.receiptNumber} ✓"
+                    if (hasSheets) {
+                        AppLocalization.tr(
+                            "تم حفظ الإيصال #${booking.receiptNumber} — جاري المزامنة مع Google Sheets...",
+                            "Receipt #${booking.receiptNumber} saved — syncing with Google Sheets..."
+                        )
+                    } else {
+                        AppLocalization.tr("تم حفظ الإيصال #${booking.receiptNumber} ✓", "Receipt #${booking.receiptNumber} saved ✓")
+                    }
                 )
                 onCreated(newId)
                 if (hasSheets) {
@@ -1173,14 +1284,23 @@ class StudioViewModel(
                         val syncRes = syncBookingToSheetIfConfigured(savedWithId)
                         if (syncRes != null) {
                             emitMessage(
-                                if (syncRes.success) "تمت مزامنة الإيصال #${booking.receiptNumber} مع Google Sheets ✓"
-                                else "تم الحفظ في التطبيق، وتعذر إرساله لـ Sheets: ${syncRes.message}"
+                                if (syncRes.success) {
+                                    AppLocalization.tr(
+                                        "تمت مزامنة الإيصال #${booking.receiptNumber} مع Google Sheets ✓",
+                                        "Receipt #${booking.receiptNumber} synced to Google Sheets ✓"
+                                    )
+                                } else {
+                                    AppLocalization.tr(
+                                        "تم الحفظ في التطبيق، وتعذر إرساله لـ Sheets: ${syncRes.message}",
+                                        "Saved in app, but failed to sync to Sheets: ${syncRes.message}"
+                                    )
+                                }
                             )
                         }
                     }
                 }
             }.onFailure { err ->
-                emitMessage(err.message ?: "حدث خطأ أثناء حفظ الحجز")
+                emitMessage(err.message ?: AppLocalization.tr("حدث خطأ أثناء حفظ الحجز", "Failed to save booking"))
             }
         }
     }
@@ -1227,8 +1347,14 @@ class StudioViewModel(
             }
             result.onSuccess {
                 emitMessage(
-                    if (hasSheets) "تم تحديث بيانات الحجز — جاري تحديث Google Sheets..."
-                    else "تم تحديث بيانات الحجز بنجاح ✓"
+                    if (hasSheets) {
+                        AppLocalization.tr(
+                            "تم تحديث بيانات الحجز — جاري تحديث Google Sheets...",
+                            "Booking updated — syncing with Google Sheets..."
+                        )
+                    } else {
+                        AppLocalization.tr("تم تحديث بيانات الحجز بنجاح ✓", "Booking updated ✓")
+                    }
                 )
                 onUpdated()
                 if (hasSheets) {
@@ -1236,14 +1362,20 @@ class StudioViewModel(
                         val syncRes = syncBookingToSheetIfConfigured(pendingBooking)
                         if (syncRes != null) {
                             emitMessage(
-                                if (syncRes.success) "تم تحديث Google Sheets بنجاح ✓"
-                                else "تم التحديث محلياً، وتعذر تحديث Sheets: ${syncRes.message}"
+                                if (syncRes.success) {
+                                    AppLocalization.tr("تم تحديث Google Sheets بنجاح ✓", "Google Sheets updated ✓")
+                                } else {
+                                    AppLocalization.tr(
+                                        "تم التحديث محلياً، وتعذر تحديث Sheets: ${syncRes.message}",
+                                        "Updated locally, but Sheets sync failed: ${syncRes.message}"
+                                    )
+                                }
                             )
                         }
                     }
                 }
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر تحديث الحجز")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث الحجز", "Failed to update booking"))
             }
         }
     }
@@ -1266,7 +1398,11 @@ class StudioViewModel(
             }
             val effectiveMethod = paymentMethod ?: booking.paymentMethodEnum()
             val entryNote = note.trim().ifBlank {
-                if (updatedDeposit >= booking.totalAmount && booking.totalAmount > 0.0) "سداد المتبقي" else "دفعة جديدة"
+                if (updatedDeposit >= booking.totalAmount && booking.totalAmount > 0.0) {
+                    AppLocalization.tr("سداد المتبقي", "Remaining balance paid")
+                } else {
+                    AppLocalization.tr("دفعة جديدة", "New payment")
+                }
             }
             val baseHistory = if (booking.paymentHistory.isBlank() && booking.depositAmount > 0.0) {
                 PaymentHistoryCodec.serialize(
@@ -1275,7 +1411,7 @@ class StudioViewModel(
                             amount = booking.depositAmount,
                             method = booking.paymentMethod,
                             dateMillis = booking.createdAt?.toDate()?.time ?: booking.sessionDateMillis,
-                            note = "دفعة سابقة"
+                            note = AppLocalization.tr("دفعة سابقة", "Previous payment")
                         )
                     )
                 )
@@ -1318,14 +1454,14 @@ class StudioViewModel(
                         balanceCleared = true
                     )
                 }
-                emitMessage("تم تسجيل الدفعة وتحديث الإيصال ✓")
+                emitMessage(AppLocalization.tr("تم تسجيل الدفعة وتحديث الإيصال ✓", "Payment recorded and receipt updated ✓"))
                 if (hasSheets) {
                     viewModelScope.launch {
                         syncBookingToSheetIfConfigured(updated, notifyError = false)
                     }
                 }
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر تسجيل الدفعة")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تسجيل الدفعة", "Failed to record payment"))
             }
         }
     }
@@ -1338,9 +1474,14 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = repository.updateBookingDelivery(booking.id, stage, galleryLink)
             result.onSuccess {
-                emitMessage("تم تحديث مرحلة التسليم إلى: ${stage.arabicLabel} ✓")
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم تحديث مرحلة التسليم إلى: ${stage.arabicLabel} ✓",
+                        "Delivery stage updated to: ${stage.englishLabel} ✓"
+                    )
+                )
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر تحديث حالة التسليم")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث حالة التسليم", "Failed to update delivery status"))
             }
         }
     }
@@ -1355,11 +1496,20 @@ class StudioViewModel(
             val result = repository.markPhotographerPaid(bookingIds, paid)
             result.onSuccess {
                 emitMessage(
-                    if (paid) "تم تسديد مستحقات المصور $photographerName ✓"
-                    else "تم إعادة فتح مستحقات المصور $photographerName"
+                    if (paid) {
+                        AppLocalization.tr(
+                            "تم تسديد مستحقات المصور $photographerName ✓",
+                            "Marked $photographerName payouts as paid ✓"
+                        )
+                    } else {
+                        AppLocalization.tr(
+                            "تم إعادة فتح مستحقات المصور $photographerName",
+                            "Reopened $photographerName payouts"
+                        )
+                    }
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر تحديث حساب المصور")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث حساب المصور", "Failed to update photographer payout"))
             }
         }
     }
@@ -1368,10 +1518,16 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = withSavingState { repository.saveExpense(expense) }
             result.onSuccess {
-                emitMessage(if (expense.id.isBlank()) "تم تسجيل المصروف بنجاح ✓" else "تم تحديث المصروف ✓")
+                emitMessage(
+                    if (expense.id.isBlank()) {
+                        AppLocalization.tr("تم تسجيل المصروف بنجاح ✓", "Expense added ✓")
+                    } else {
+                        AppLocalization.tr("تم تحديث المصروف ✓", "Expense updated ✓")
+                    }
+                )
                 onSaved()
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حفظ المصروف")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ المصروف", "Failed to save expense"))
             }
         }
     }
@@ -1382,8 +1538,8 @@ class StudioViewModel(
             result.onSuccess {
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
-                        message = "تم حذف المصروف \"${expense.title}\"",
-                        actionLabel = "تراجع",
+                        message = AppLocalization.tr("تم حذف المصروف \"${expense.title}\"", "Deleted expense \"${expense.title}\""),
+                        actionLabel = AppLocalization.tr("تراجع", "Undo"),
                         onAction = {
                             viewModelScope.launch {
                                 repository.saveExpense(expense.copy(id = ""))
@@ -1392,7 +1548,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حذف المصروف")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف المصروف", "Failed to delete expense"))
             }
         }
     }
@@ -1431,8 +1587,11 @@ class StudioViewModel(
                 val canUndo = newStatus.isEditable || (previousStatus == BookingStatus.COMPLETED && newStatus == BookingStatus.IN_PROGRESS)
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
-                        message = "تم تغيير حالة ${booking.clientName} إلى: ${newStatus.arabicLabel}",
-                        actionLabel = if (canUndo) "تراجع" else null,
+                        message = AppLocalization.tr(
+                            "تم تغيير حالة ${booking.clientName} إلى: ${newStatus.arabicLabel}",
+                            "Changed ${booking.clientName} status to: ${newStatus.englishLabel}"
+                        ),
+                        actionLabel = if (canUndo) AppLocalization.tr("تراجع", "Undo") else null,
                         onAction = if (canUndo) {
                             {
                                 viewModelScope.launch {
@@ -1455,7 +1614,7 @@ class StudioViewModel(
                 if (booking.id.isNotBlank() && previousStatus == BookingStatus.COMPLETED && newStatus.isEditable) {
                     markManuallyReopened(booking.id, false)
                 }
-                emitMessage(err.message ?: "تعذر تغيير حالة الحجز")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تغيير حالة الحجز", "Failed to change booking status"))
             }
         }
     }
@@ -1474,10 +1633,14 @@ class StudioViewModel(
             val result = repository.updateBookingReminder(bookingId, reminderMinutes)
             result.onSuccess {
                 emitMessage(
-                    if (reminderMinutes > 0L) "تم جدولة تنبيه موعد السيشن ✓" else "تم إيقاف تنبيه هذا الحجز"
+                    if (reminderMinutes > 0L) {
+                        AppLocalization.tr("تم جدولة تنبيه موعد السيشن ✓", "Session reminder scheduled ✓")
+                    } else {
+                        AppLocalization.tr("تم إيقاف تنبيه هذا الحجز", "Reminder disabled for this booking")
+                    }
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر تحديث التنبيه")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث التنبيه", "Failed to update reminder"))
             }
         }
     }
@@ -1497,10 +1660,10 @@ class StudioViewModel(
                 if (booking.receiptNumber.isNotBlank()) {
                     repository.recordDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
                 }
-                emitMessage("تم حذف الحجز #${booking.receiptNumber}")
+                emitMessage(AppLocalization.tr("تم حذف الحجز #${booking.receiptNumber}", "Deleted booking #${booking.receiptNumber}"))
                 onDeleted()
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حذف الحجز")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف الحجز", "Failed to delete booking"))
             }
         }
     }
@@ -1511,10 +1674,16 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = withSavingState { repository.saveFollowUpTask(task) }
             result.onSuccess {
-                emitMessage(if (task.id.isBlank()) "تمت إضافة مهمة المتابعة ✓" else "تم تحديث مهمة المتابعة")
+                emitMessage(
+                    if (task.id.isBlank()) {
+                        AppLocalization.tr("تمت إضافة مهمة المتابعة ✓", "Follow-up task added ✓")
+                    } else {
+                        AppLocalization.tr("تم تحديث مهمة المتابعة", "Follow-up task updated")
+                    }
+                )
                 onSaved()
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حفظ مهمة المتابعة")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ مهمة المتابعة", "Failed to save follow-up task"))
             }
         }
     }
@@ -1525,8 +1694,12 @@ class StudioViewModel(
             result.onSuccess {
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
-                        message = if (newDone) "تم إنجاز متابعة ${task.clientName} ✓" else "تمت إعادة فتح مهمة المتابعة",
-                        actionLabel = "تراجع",
+                        message = if (newDone) {
+                            AppLocalization.tr("تم إنجاز متابعة ${task.clientName} ✓", "Completed follow-up for ${task.clientName} ✓")
+                        } else {
+                            AppLocalization.tr("تمت إعادة فتح مهمة المتابعة", "Follow-up task reopened")
+                        },
+                        actionLabel = AppLocalization.tr("تراجع", "Undo"),
                         onAction = {
                             viewModelScope.launch {
                                 repository.toggleFollowUpTaskDone(task.id, !newDone)
@@ -1535,7 +1708,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر تحديث حالة المتابعة")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث حالة المتابعة", "Failed to update follow-up status"))
             }
         }
     }
@@ -1546,8 +1719,8 @@ class StudioViewModel(
             result.onSuccess {
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
-                        message = "تم حذف مهمة متابعة ${task.clientName}",
-                        actionLabel = "تراجع",
+                        message = AppLocalization.tr("تم حذف مهمة متابعة ${task.clientName}", "Deleted follow-up for ${task.clientName}"),
+                        actionLabel = AppLocalization.tr("تراجع", "Undo"),
                         onAction = {
                             viewModelScope.launch {
                                 repository.saveFollowUpTask(task.copy(id = ""))
@@ -1556,7 +1729,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حذف المهمة")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف المهمة", "Failed to delete task"))
             }
         }
     }
@@ -1567,10 +1740,10 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = withSavingState { repository.savePackage(pkg) }
             result.onSuccess {
-                emitMessage("تم حفظ باقة \"${pkg.name}\"")
+                emitMessage(AppLocalization.tr("تم حفظ باقة \"${pkg.name}\"", "Saved package \"${pkg.name}\""))
                 onSaved()
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حفظ الباقة")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ الباقة", "Failed to save package"))
             }
         }
     }
@@ -1579,9 +1752,9 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = repository.deletePackage(packageId)
             result.onSuccess {
-                emitMessage("تم حذف الباقة")
+                emitMessage(AppLocalization.tr("تم حذف الباقة", "Package deleted"))
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حذف الباقة")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف الباقة", "Failed to delete package"))
             }
         }
     }
@@ -1590,9 +1763,9 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = withSavingState { repository.addStarterPackages() }
             result.onSuccess {
-                emitMessage("تم إضافة 4 باقات تصوير افتراضية بنجاح")
+                emitMessage(AppLocalization.tr("تم إضافة 4 باقات تصوير افتراضية بنجاح", "Added 4 starter packages ✓"))
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر إضافة الباقات")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر إضافة الباقات", "Failed to add packages"))
             }
         }
     }
@@ -1601,9 +1774,9 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = withSavingState { repository.saveStudioProfile(profile) }
             result.onSuccess {
-                emitMessage("تم حفظ الإعدادات بنجاح ✓")
+                emitMessage(AppLocalization.tr("تم حفظ الإعدادات بنجاح ✓", "Settings saved ✓"))
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حفظ الإعدادات")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ الإعدادات", "Failed to save settings"))
             }
         }
     }
@@ -1612,7 +1785,10 @@ class StudioViewModel(
         _accessCodeStatus.value = null
         val payload = StudioAccessLinkCodec.decode(rawInput)
         if (payload == null || !GoogleSheetsSyncClient.isValidAppsScriptUrl(payload.googleSheetsUrl)) {
-            val msg = "كود الصلاحية غير صالح أو غير مكتمل؛ تأكد من نسخ الكود بالكامل."
+            val msg = AppLocalization.tr(
+                "كود الصلاحية غير صالح أو غير مكتمل؛ تأكد من نسخ الكود بالكامل.",
+                "Invalid or incomplete access code. Make sure you copied the full code."
+            )
             _accessCodeStatus.value = SheetSyncResult(false, msg)
             emitMessage(msg)
             return
@@ -1640,8 +1816,9 @@ class StudioViewModel(
                 if (skipAutoFetchForConfig == targetConfig) {
                     skipAutoFetchForConfig = null
                 }
-                val errMsg = saveRes.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ إعدادات الربط"
-                val fullMsg = "تعذر حفظ إعدادات الربط: $errMsg"
+                val errMsg = saveRes.exceptionOrNull()?.localizedMessage
+                    ?: AppLocalization.tr("تعذر حفظ إعدادات الربط", "Failed to save connection settings")
+                val fullMsg = AppLocalization.tr("تعذر حفظ إعدادات الربط: $errMsg", "Failed to save connection settings: $errMsg")
                 _accessCodeStatus.value = SheetSyncResult(false, fullMsg)
                 emitMessage(fullMsg)
                 return@launch
@@ -1657,14 +1834,17 @@ class StudioViewModel(
             if (pullOk) {
                 _accessCodeStatus.value = SheetSyncResult(
                     success = true,
-                    message = sheetRes?.message ?: "تم تفعيل الربط وجلب البيانات بنجاح ✓",
+                    message = sheetRes?.message ?: AppLocalization.tr("تم تفعيل الربط وجلب البيانات بنجاح ✓", "Connected and synced data ✓"),
                     httpCode = sheetRes?.httpCode ?: 200
                 )
                 onLinked()
             } else {
                 _accessCodeStatus.value = SheetSyncResult(
                     success = false,
-                    message = sheetRes?.message ?: "تم حفظ الرابط لكن تعذر جلب البيانات من Google Sheets (تحقق من الإنترنت)",
+                    message = sheetRes?.message ?: AppLocalization.tr(
+                        "تم حفظ الرابط لكن تعذر جلب البيانات من Google Sheets (تحقق من الإنترنت)",
+                        "Link saved, but could not fetch data from Google Sheets (check internet)"
+                    ),
                     httpCode = sheetRes?.httpCode ?: 0
                 )
             }
@@ -1686,10 +1866,12 @@ class StudioViewModel(
             }
             result.onSuccess {
                 val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
-                emitMessage("تم منح الصلاحية الكاملة لحساب $cleanEmail ✓")
+                emitMessage(
+                    AppLocalization.tr("تم منح الصلاحية الكاملة لحساب $cleanEmail ✓", "Granted full access to $cleanEmail ✓")
+                )
                 onGranted()
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر منح الصلاحية")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر منح الصلاحية", "Failed to grant access"))
             }
         }
     }
@@ -1699,9 +1881,9 @@ class StudioViewModel(
             val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
             val result = withSavingState { repository.revokeStudioMemberAccess(cleanEmail) }
             result.onSuccess {
-                emitMessage("تم إلغاء صلاحية $cleanEmail")
+                emitMessage(AppLocalization.tr("تم إلغاء صلاحية $cleanEmail", "Revoked access for $cleanEmail"))
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر إلغاء الصلاحية")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر إلغاء الصلاحية", "Failed to revoke access"))
             }
         }
     }
@@ -1710,10 +1892,15 @@ class StudioViewModel(
         viewModelScope.launch {
             val result = withSavingState { repository.leaveSharedWorkspace() }
             result.onSuccess {
-                emitMessage("تمت مغادرة الاستوديو المشترك والعودة لحسابك الشخصي")
+                emitMessage(
+                    AppLocalization.tr(
+                        "تمت مغادرة الاستوديو المشترك والعودة لحسابك الشخصي",
+                        "Left shared studio and returned to your personal workspace"
+                    )
+                )
                 onLeft()
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر مغادرة الاستوديو المشترك")
+                emitMessage(err.message ?: AppLocalization.tr("تعذر مغادرة الاستوديو المشترك", "Failed to leave shared studio"))
             }
         }
     }

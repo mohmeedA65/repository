@@ -49,6 +49,8 @@ import com.example.data.DeliveryStage
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioAmber
@@ -182,13 +184,14 @@ fun BookingStatusBadge(
     modifier: Modifier = Modifier
 ) {
     val (bg, fg) = bookingStatusColors(status)
+    val appLanguage = LocalAppLanguage.current
     Surface(
         color = bg,
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
         Text(
-            text = status.arabicLabel,
+            text = status.displayLabel(appLanguage),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = fg,
@@ -205,12 +208,13 @@ fun BookingListCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appLanguage = LocalAppLanguage.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val accent = LocalStudioTheme.current.accent
     val status = booking.statusEnum()
     val remaining = booking.remainingAmount()
-    val dateLabel = remember(booking.sessionDateMillis, booking.hasExplicitTime) {
+    val dateLabel = remember(booking.sessionDateMillis, booking.hasExplicitTime, appLanguage) {
         if (booking.sessionDateMillis > 0L) {
             if (booking.hasExplicitTime) {
                 "${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)} • ${ReceiptGenerator.formatSessionTime(booking.sessionDateMillis)}"
@@ -218,7 +222,7 @@ fun BookingListCard(
                 ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)
             }
         } else {
-            "بدون تاريخ محدد"
+            if (appLanguage.isEnglish) "No date set" else "بدون تاريخ محدد"
         }
     }
 
@@ -255,7 +259,7 @@ fun BookingListCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = booking.clientName.ifBlank { "عميل" },
+                        text = booking.clientName.ifBlank { tr("عميل", "Client") },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -273,9 +277,10 @@ fun BookingListCard(
                 BookingStatusBadge(status = status)
             }
 
+            val defaultSessionLabel = tr("حجز تصوير", "Photo Session")
             Text(
                 text = buildString {
-                    append(booking.packageName.ifBlank { booking.occasionType.ifBlank { "حجز تصوير" } })
+                    append(booking.packageName.ifBlank { booking.occasionType.ifBlank { defaultSessionLabel } })
                     if (booking.occasionType.isNotBlank() && !booking.packageName.contains(booking.occasionType)) {
                         append(" • ${booking.occasionType}")
                     }
@@ -322,7 +327,7 @@ fun BookingListCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.LocationOn,
-                            contentDescription = "فتح الموقع على خرائط جوجل",
+                            contentDescription = tr("فتح الموقع على خرائط جوجل", "Open location in Google Maps"),
                             tint = accent,
                             modifier = Modifier.size(14.dp)
                         )
@@ -354,16 +359,22 @@ fun BookingListCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "الإجمالي: ${ReceiptGenerator.formatMoney(booking.totalAmount, currency)}",
+                        text = tr(
+                            "الإجمالي: ${ReceiptGenerator.formatMoney(booking.totalAmount, currency)}",
+                            "Total: ${ReceiptGenerator.formatMoney(booking.totalAmount, currency)}"
+                        ),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = if (remaining <= 0.0) {
-                            "مدفوع بالكامل ✓"
+                            tr("مدفوع بالكامل ✓", "Paid in Full ✓")
                         } else {
-                            "متبقي: ${ReceiptGenerator.formatMoney(remaining, currency)}"
+                            tr(
+                                "متبقي: ${ReceiptGenerator.formatMoney(remaining, currency)}",
+                                "Balance: ${ReceiptGenerator.formatMoney(remaining, currency)}"
+                            )
                         },
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -464,7 +475,7 @@ fun PhoneActionPickerDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isWhatsApp) "اختر رقم للواتساب" else "اختر رقم للاتصال",
+                text = if (isWhatsApp) tr("اختر رقم للواتساب", "Choose Number for WhatsApp") else tr("اختر رقم للاتصال", "Choose Number to Call"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -505,7 +516,7 @@ fun PhoneActionPickerDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "هاتف ${idx + 1}",
+                                    text = tr("هاتف ${idx + 1}", "Phone ${idx + 1}"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -527,7 +538,7 @@ fun PhoneActionPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء", "Cancel")) }
         }
     )
 }

@@ -66,6 +66,7 @@ import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioDarkAmber
@@ -117,12 +118,11 @@ internal fun ClientsCrmSubScreen(
                 ) { phonePickerRequest = it }
             },
             onWhatsApp = {
-                val msg = "أهلاً أ/ ${selectedClient.name} 👋\nمعك ${profile.studioName.ifBlank { "استوديو فاروق" }} ✨"
                 dispatchPhoneAction(
                     context = context,
                     clientName = selectedClient.name,
                     phones = clientPhones,
-                    whatsappMessage = msg
+                    whatsappMessage = ""
                 ) { phonePickerRequest = it }
             },
             onCreateBooking = {
@@ -171,7 +171,7 @@ internal fun ClientsCrmSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = "دليل العملاء (CRM)", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("دليل العملاء (CRM)", "Clients Directory (CRM)"), onBack = onBack) }
 
         item {
             Row(
@@ -185,7 +185,7 @@ internal fun ClientsCrmSubScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("إجمالي العملاء", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("إجمالي العملاء", "Total Clients"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             text = "${allClients.size}",
                             fontFamily = JetBrainsMonoFontFamily,
@@ -202,7 +202,7 @@ internal fun ClientsCrmSubScreen(
                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("عملاء VIP (أكثر من حجز)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("عملاء VIP (أكثر من حجز)", "VIP Clients (2+ bookings)"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             text = "$vipCount",
                             fontFamily = JetBrainsMonoFontFamily,
@@ -219,12 +219,12 @@ internal fun ClientsCrmSubScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it.take(60) },
-                placeholder = { Text("ابحث باسم العميل أو رقم الهاتف...") },
+                placeholder = { Text(tr("ابحث باسم العميل أو رقم الهاتف...", "Search by client name or phone...")) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
+                            Icon(Icons.Filled.Clear, contentDescription = tr("مسح البحث", "Clear search"))
                         }
                     }
                 },
@@ -248,9 +248,12 @@ internal fun ClientsCrmSubScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(40.dp))
-                        Text("لا يوجد عملاء مطابقون", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(tr("لا يوجد عملاء مطابقون", "No matching clients"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "يتم تجميع دليل العملاء تلقائياً من حجوزاتك المسجلة مع تمييز العملاء الدائمين (VIP).",
+                            text = tr(
+                                "يتم تجميع دليل العملاء تلقائياً من حجوزاتك المسجلة مع تمييز العملاء الدائمين (VIP).",
+                                "Your clients directory is built automatically from your bookings, highlighting repeat VIP clients."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -332,7 +335,10 @@ internal fun ClientsCrmSubScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
-                                    text = "${client.bookingCount} حجز",
+                                    text = tr(
+                                        "${client.bookingCount} حجز",
+                                        if (client.bookingCount == 1) "1 booking" else "${client.bookingCount} bookings"
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -345,16 +351,22 @@ internal fun ClientsCrmSubScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "المدفوع: ${ReceiptGenerator.formatMoney(client.totalPaid, currency)}",
+                                text = tr(
+                                    "المدفوع: ${ReceiptGenerator.formatMoney(client.totalPaid, currency)}",
+                                    "Paid: ${ReceiptGenerator.formatMoney(client.totalPaid, currency)}"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = emerald
                             )
                             Text(
                                 text = if (client.totalRemaining > 0.0) {
-                                    "المتبقي: ${ReceiptGenerator.formatMoney(client.totalRemaining, currency)}"
+                                    tr(
+                                        "المتبقي: ${ReceiptGenerator.formatMoney(client.totalRemaining, currency)}",
+                                        "Due: ${ReceiptGenerator.formatMoney(client.totalRemaining, currency)}"
+                                    )
                                 } else {
-                                    "خالص ✓"
+                                    tr("خالص ✓", "Paid ✓")
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
@@ -388,7 +400,7 @@ private fun ClientDetailView(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = "ملف العميل", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("ملف العميل", "Client Profile"), onBack = onBack) }
 
         item {
             Surface(
@@ -438,7 +450,7 @@ private fun ClientDetailView(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Icon(Icons.Filled.Star, contentDescription = null, tint = studioTheme.onAccent, modifier = Modifier.size(14.dp))
-                                    Text("عميل VIP", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = studioTheme.onAccent)
+                                    Text(tr("عميل VIP", "VIP Client"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = studioTheme.onAccent)
                                 }
                             }
                         }
@@ -449,15 +461,15 @@ private fun ClientDetailView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("الحجوزات", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
+                            Text(tr("الحجوزات", "Bookings"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
                             Text("${client.bookingCount}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
                         }
                         Column(modifier = Modifier.weight(1.3f)) {
-                            Text("إجمالي المدفوع", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
+                            Text(tr("إجمالي المدفوع", "Total Paid"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
                             Text(ReceiptGenerator.formatMoney(client.totalPaid, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StudioDarkEmerald)
                         }
                         Column(modifier = Modifier.weight(1.3f)) {
-                            Text("المتبقي", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
+                            Text(tr("المتبقي", "Remaining"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
                             Text(ReceiptGenerator.formatMoney(client.totalRemaining, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (client.totalRemaining > 0.0) StudioDarkAmber else StudioDarkEmerald)
                         }
                     }
@@ -476,9 +488,9 @@ private fun ClientDetailView(
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Filled.Call, contentDescription = "اتصال", tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Call, contentDescription = tr("اتصال", "Call"), tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("اتصال", color = Color.White)
+                                Text(tr("اتصال", "Call"), color = Color.White)
                             }
                             OutlinedButton(
                                 onClick = onWhatsApp,
@@ -486,9 +498,9 @@ private fun ClientDetailView(
                                 border = BorderStroke(1.dp, StudioDarkEmerald),
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "واتساب", tint = StudioDarkEmerald, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = tr("واتساب", "WhatsApp"), tint = StudioDarkEmerald, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("واتساب", color = StudioDarkEmerald)
+                                Text(tr("واتساب", "WhatsApp"), color = StudioDarkEmerald)
                             }
                         }
                     }
@@ -501,7 +513,7 @@ private fun ClientDetailView(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("حجز جديد لهذا العميل", fontWeight = FontWeight.Bold)
+                        Text(tr("حجز جديد لهذا العميل", "New Booking for Client"), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -509,7 +521,7 @@ private fun ClientDetailView(
 
         item {
             Text(
-                text = "سجل حجوزات العميل (${client.bookings.size})",
+                text = tr("سجل حجوزات العميل (${client.bookings.size})", "Client Booking History (${client.bookings.size})"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )

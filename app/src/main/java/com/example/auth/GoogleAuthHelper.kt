@@ -10,6 +10,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.ui.i18n.AppLocalization
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -90,7 +91,7 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("إعدادات تسجيل الدخول بحساب Google غير مكتملة.")
+        onAuthError(AppLocalization.tr("إعدادات تسجيل الدخول بحساب Google غير مكتملة.", "Google Sign-In configuration is incomplete."))
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -100,7 +101,7 @@ fun onGoogleSignInClicked(
     scope.launch {
         try {
             val activity = context.findActivity() ?: run {
-                onAuthError("تعذر الوصول إلى نافذة تسجيل الدخول.")
+                onAuthError(AppLocalization.tr("تعذر الوصول إلى نافذة تسجيل الدخول.", "Unable to open the sign-in window."))
                 return@launch
             }
             val cred = credentialManager.getCredential(activity, request).credential
@@ -111,14 +112,14 @@ fun onGoogleSignInClicked(
                 ).await()
                 onAuthSuccess()
             } else {
-                onAuthError("نوع بيانات الاعتماد غير مدعوم.")
+                onAuthError(AppLocalization.tr("نوع بيانات الاعتماد غير مدعوم.", "Unsupported credential type."))
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google")
+            onAuthError(e.localizedMessage ?: AppLocalization.tr("فشل تسجيل الدخول بحساب Google", "Google Sign-In failed"))
         }
     }
 }

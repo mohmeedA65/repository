@@ -39,6 +39,7 @@ import com.example.data.ReceiptTheme
 import com.example.data.StudioDigits
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
+import com.example.ui.i18n.AppLocalization
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -159,8 +160,14 @@ object ReceiptGenerator {
     private val fullDateFmtTl = ThreadLocal.withInitial {
         SimpleDateFormat("EEEE d MMMM yyyy", arabicLocale)
     }
+    private val fullDateFmtEnTl = ThreadLocal.withInitial {
+        SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US)
+    }
     private val shortDateFmtTl = ThreadLocal.withInitial {
         SimpleDateFormat("d MMM yyyy", arabicLocale)
+    }
+    private val shortDateFmtEnTl = ThreadLocal.withInitial {
+        SimpleDateFormat("d MMM yyyy", Locale.US)
     }
     private val isoDateFmtTl = ThreadLocal.withInitial {
         SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -176,6 +183,11 @@ object ReceiptGenerator {
     }
 
     fun formatMoney(amount: Double, currency: String): String {
+        val displayCurrency = AppLocalization.formatCurrencyLabel(currency)
+        return "${formatNumberLatin(amount)} $displayCurrency"
+    }
+
+    fun formatMoneyRaw(amount: Double, currency: String): String {
         return "${formatNumberLatin(amount)} $currency"
     }
 
@@ -185,13 +197,15 @@ object ReceiptGenerator {
     }
 
     fun formatSessionDate(millis: Long): String {
-        if (millis <= 0L) return "غير محدد"
-        return fullDateFmtTl.get()!!.format(Date(millis))
+        if (millis <= 0L) return AppLocalization.tr("غير محدد", "Not set")
+        val fmt = if (AppLocalization.isEnglish()) fullDateFmtEnTl else fullDateFmtTl
+        return fmt.get()!!.format(Date(millis))
     }
 
     fun formatSessionShortDate(millis: Long): String {
-        if (millis <= 0L) return "غير محدد"
-        return shortDateFmtTl.get()!!.format(Date(millis))
+        if (millis <= 0L) return AppLocalization.tr("غير محدد", "Not set")
+        val fmt = if (AppLocalization.isEnglish()) shortDateFmtEnTl else shortDateFmtTl
+        return fmt.get()!!.format(Date(millis))
     }
 
     fun formatSessionIsoDate(millis: Long): String {
@@ -328,9 +342,9 @@ object ReceiptGenerator {
                 appendLine("📍 مكان التصوير: ${booking.location}")
             }
             appendLine("━━━━━━━━━━━━━━━━")
-            appendLine("💰 إجمالي المبلغ: ${formatMoney(fin.finalTotal, currency)}")
-            appendLine("✅ العربون: ${formatMoney(fin.depositAmount, currency)} (${booking.paymentMethodEnum().arabicLabel})")
-            appendLine("⏳ المتبقي: ${formatMoney(fin.remaining, currency)}")
+            appendLine("💰 إجمالي المبلغ: ${formatMoneyRaw(fin.finalTotal, currency)}")
+            appendLine("✅ العربون: ${formatMoneyRaw(fin.depositAmount, currency)} (${booking.paymentMethodEnum().arabicLabel})")
+            appendLine("⏳ المتبقي: ${formatMoneyRaw(fin.remaining, currency)}")
             appendLine("📌 الحالة: $statusText")
             if (booking.notes.isNotBlank()) {
                 appendLine("📝 ملاحظات: ${booking.notes}")
@@ -366,24 +380,41 @@ object ReceiptGenerator {
         return intent
     }
 
-    fun openWhatsAppDirect(context: Context, phone: String, message: String) {
+    fun buildWhatsAppDirectUrl(phone: String, message: String = ""): String {
         val normalizedPhone = normalizeWhatsAppPhone(phone)
-        val encoded = URLEncoder.encode(message, "UTF-8")
-        val url = if (normalizedPhone.length >= 8) {
-            "https://wa.me/$normalizedPhone?text=$encoded"
+        val trimmedMessage = message.trim()
+        return if (normalizedPhone.length >= 8) {
+            if (trimmedMessage.isEmpty()) {
+                "https://wa.me/$normalizedPhone"
+            } else {
+                "https://wa.me/$normalizedPhone?text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+            }
         } else {
-            "https://wa.me/?text=$encoded"
+            if (trimmedMessage.isEmpty()) {
+                "https://wa.me/"
+            } else {
+                "https://wa.me/?text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+            }
         }
+    }
+
+    fun openWhatsAppDirect(context: Context, phone: String, message: String = "") {
+        val url = buildWhatsAppDirectUrl(phone, message)
         val waIntent = applySafeActivityFlags(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        val shareFallback = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, message)
-        }
-        val chooser = applySafeActivityFlags(context, Intent.createChooser(shareFallback, "مشاركة عبر واتساب"))
         try {
             context.startActivity(waIntent)
         } catch (_: Exception) {
-            runCatching { context.startActivity(chooser) }
+            if (message.isNotBlank()) {
+                val shareFallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                val chooser = applySafeActivityFlags(
+                    context,
+                    Intent.createChooser(shareFallback, AppLocalization.tr("مشاركة عبر واتساب", "Share via WhatsApp"))
+                )
+                runCatching { context.startActivity(chooser) }
+            }
         }
     }
 
@@ -534,7 +565,10 @@ object ReceiptGenerator {
             val shareIntent = buildImageOnlyReceiptShareIntent(uri)
             withContext(Dispatchers.Main) {
                 context.startActivity(
-                    applySafeActivityFlags(context, Intent.createChooser(shareIntent, "مشاركة إيصال الحجز"))
+                    applySafeActivityFlags(
+                        context,
+                        Intent.createChooser(shareIntent, AppLocalization.tr("مشاركة إيصال الحجز", "Share Booking Receipt"))
+                    )
                 )
             }
             true
@@ -543,10 +577,15 @@ object ReceiptGenerator {
 
     fun resolveWhatsAppApps(installedPackages: Set<String>): List<InstalledWhatsAppApp> = buildList {
         if (WHATSAPP_PACKAGE in installedPackages) {
-            add(InstalledWhatsAppApp(WHATSAPP_PACKAGE, "واتساب (WhatsApp)"))
+            add(InstalledWhatsAppApp(WHATSAPP_PACKAGE, AppLocalization.tr("واتساب (WhatsApp)", "WhatsApp")))
         }
         if (WHATSAPP_BUSINESS_PACKAGE in installedPackages) {
-            add(InstalledWhatsAppApp(WHATSAPP_BUSINESS_PACKAGE, "واتساب للأعمال (WhatsApp Business)"))
+            add(
+                InstalledWhatsAppApp(
+                    WHATSAPP_BUSINESS_PACKAGE,
+                    AppLocalization.tr("واتساب للأعمال (WhatsApp Business)", "WhatsApp Business")
+                )
+            )
         }
     }
 
@@ -586,7 +625,10 @@ object ReceiptGenerator {
                 } else {
                     val fallbackIntent = buildImageOnlyReceiptShareIntent(uri)
                     context.startActivity(
-                        applySafeActivityFlags(context, Intent.createChooser(fallbackIntent, "مشاركة إيصال الحجز"))
+                        applySafeActivityFlags(
+                            context,
+                            Intent.createChooser(fallbackIntent, AppLocalization.tr("مشاركة إيصال الحجز", "Share Booking Receipt"))
+                        )
                     )
                 }
             }
@@ -625,14 +667,14 @@ object ReceiptGenerator {
                         }
                         val resolver = context.contentResolver
                         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                            ?: error("تعذر إنشاء ملف الصورة في المعرض")
+                            ?: error(AppLocalization.tr("تعذر إنشاء ملف الصورة في المعرض", "Could not create image file in Gallery"))
                         try {
                             resolver.openOutputStream(uri)?.use { out ->
                                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                                    "فشل ضغط صورة الإيصال"
+                                    AppLocalization.tr("فشل ضغط صورة الإيصال", "Failed to encode receipt image")
                                 }
                                 out.flush()
-                            } ?: error("تعذر فتح مجرى الكتابة للمعرض")
+                            } ?: error(AppLocalization.tr("تعذر فتح مجرى الكتابة للمعرض", "Could not open Gallery output stream"))
                             val done = ContentValues().apply {
                                 put(MediaStore.Images.Media.IS_PENDING, 0)
                             }
@@ -641,7 +683,7 @@ object ReceiptGenerator {
                             resolver.delete(uri, null, null)
                             throw t
                         }
-                        "تم حفظ الإيصال في معرض الصور (FaroukStudio)"
+                        AppLocalization.tr("تم حفظ الإيصال في معرض الصور (FaroukStudio)", "Receipt saved to Gallery (FaroukStudio)")
                     } else {
                         val dir = File(
                             context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
@@ -650,7 +692,7 @@ object ReceiptGenerator {
                         val file = File(dir, fileName)
                         FileOutputStream(file).use { out ->
                             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                                "فشل ضغط صورة الإيصال"
+                                AppLocalization.tr("فشل ضغط صورة الإيصال", "Failed to encode receipt image")
                             }
                             out.flush()
                         }
@@ -660,7 +702,7 @@ object ReceiptGenerator {
                             arrayOf("image/png"),
                             null
                         )
-                        "تم حفظ الإيصال بنجاح"
+                        AppLocalization.tr("تم حفظ الإيصال بنجاح", "Receipt saved successfully")
                     }
                 } finally {
                     bitmap.recycle()

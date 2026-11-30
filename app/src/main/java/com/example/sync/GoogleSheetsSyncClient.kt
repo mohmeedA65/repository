@@ -12,6 +12,7 @@ import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioDigits
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
+import com.example.ui.i18n.AppLocalization
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -317,7 +318,7 @@ class GoogleSheetsSyncClient(
             if (trimmed.equals("Success", ignoreCase = true)) {
                 return SheetSyncResult(
                     success = true,
-                    message = "تم الحفظ في Google Sheets بنجاح ✓",
+                    message = AppLocalization.tr("تم الحفظ في Google Sheets بنجاح ✓", "Saved to Google Sheets ✓"),
                     httpCode = httpCode
                 )
             }
@@ -338,7 +339,9 @@ class GoogleSheetsSyncClient(
             }
             return SheetSyncResult(
                 success = false,
-                message = trimmed.ifBlank { "لم يرد Google Sheets بتأكيد Success (HTTP $httpCode)" }.take(240),
+                message = trimmed.ifBlank {
+                    AppLocalization.tr("لم يرد Google Sheets بتأكيد Success (HTTP $httpCode)", "Google Sheets did not return Success (HTTP $httpCode)")
+                }.take(240),
                 httpCode = httpCode
             )
         }
@@ -353,11 +356,17 @@ class GoogleSheetsSyncClient(
             val lower = trimmed.lowercase(Locale.US)
 
             if (lower.contains("accounts.google.com") || lower.contains("servicelogin")) {
-                return "رابط Google Apps Script يتطلب صلاحية وصول عامة (اجعل النشر: Anyone)"
+                return AppLocalization.tr(
+                    "رابط Google Apps Script يتطلب صلاحية وصول عامة (اجعل النشر: Anyone)",
+                    "Google Apps Script URL requires public access (Deploy as: Anyone)"
+                )
             }
             if (lower.startsWith("<!doctype html") || lower.startsWith("<html")) {
                 val snippet = trimmed.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim().take(180)
-                return "استجابة غير صالحة من Google Apps Script: $snippet"
+                return AppLocalization.tr(
+                    "استجابة غير صالحة من Google Apps Script: $snippet",
+                    "Invalid response from Google Apps Script: $snippet"
+                )
             }
             if (lower.startsWith("error:") ||
                 lower.startsWith("error ") ||
@@ -422,14 +431,17 @@ class GoogleSheetsSyncClient(
             if (trimmed.isEmpty()) {
                 return SheetFetchResult(
                     success = false,
-                    message = "استجابة فارغة من Google Sheets"
+                    message = AppLocalization.tr("استجابة فارغة من Google Sheets", "Empty response from Google Sheets")
                 )
             }
 
             val parsed = runCatching { MinimalJsonParser(trimmed).parseValue() }.getOrElse { ex ->
                 return SheetFetchResult(
                     success = false,
-                    message = "تعذر قراءة استجابة Google Sheets: ${ex.message ?: trimmed.take(140)}"
+                    message = AppLocalization.tr(
+                        "تعذر قراءة استجابة Google Sheets: ${ex.message ?: trimmed.take(140)}",
+                        "Could not parse Google Sheets response: ${ex.message ?: trimmed.take(140)}"
+                    )
                 )
             }
 
@@ -452,13 +464,18 @@ class GoogleSheetsSyncClient(
             }
 
             val bookings = rawRows.mapNotNull { row -> mapLiveRowToBooking(row, userId) }
-            val nextSuffix = nextReceiptId?.let { " (رقم الإيصال التالي: #$it)" }.orEmpty()
+            val nextSuffix = nextReceiptId?.let {
+                AppLocalization.tr(" (رقم الإيصال التالي: #$it)", " (Next receipt: #$it)")
+            }.orEmpty()
             return SheetFetchResult(
                 success = true,
                 bookings = bookings,
                 rowCount = bookings.size,
                 nextReceiptId = nextReceiptId,
-                message = "تم الاتصال بـ Google Sheets بنجاح ✓ — تم تحميل ${bookings.size} حجز$nextSuffix"
+                message = AppLocalization.tr(
+                    "تم الاتصال بـ Google Sheets بنجاح ✓ — تم تحميل ${bookings.size} حجز$nextSuffix",
+                    "Connected to Google Sheets ✓ — loaded ${bookings.size} booking(s)$nextSuffix"
+                )
             )
         }
 
@@ -765,20 +782,29 @@ class GoogleSheetsSyncClient(
         if (!isValidAppsScriptUrl(cleanUrl)) {
             return@withContext SheetSyncResult(
                 success = false,
-                message = "رابط Google Apps Script غير صالح (يجب أن يبدأ بـ https://)"
+                message = AppLocalization.tr(
+                    "رابط Google Apps Script غير صالح (يجب أن يبدأ بـ https://)",
+                    "Invalid Google Apps Script URL (must start with https://)"
+                )
             )
         }
         if (booking.clientName.trim().isEmpty()) {
             return@withContext SheetSyncResult(
                 success = false,
-                message = "Error: اسم العميل مطلوب للحفظ في Google Sheets"
+                message = AppLocalization.tr(
+                    "Error: اسم العميل مطلوب للحفظ في Google Sheets",
+                    "Error: Client name is required to save to Google Sheets"
+                )
             )
         }
         val fin = ReceiptPricingCalculator.calculate(booking)
         if (fin.finalTotal <= 0.0) {
             return@withContext SheetSyncResult(
                 success = false,
-                message = "Error: إجمالي المبلغ يجب أن يكون أكبر من صفر للحفظ في Google Sheets"
+                message = AppLocalization.tr(
+                    "Error: إجمالي المبلغ يجب أن يكون أكبر من صفر للحفظ في Google Sheets",
+                    "Error: Total amount must be greater than zero to save to Google Sheets"
+                )
             )
         }
 
@@ -801,7 +827,10 @@ class GoogleSheetsSyncClient(
                     val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
                     return@use SheetSyncResult(
                         success = false,
-                        message = "Error: فشل الحفظ في Google Sheets (${response.code}): $detail",
+                        message = AppLocalization.tr(
+                            "Error: فشل الحفظ في Google Sheets (${response.code}): $detail",
+                            "Error: Failed to save to Google Sheets (${response.code}): $detail"
+                        ),
                         httpCode = response.code
                     )
                 }
@@ -810,7 +839,10 @@ class GoogleSheetsSyncClient(
         }.getOrElse { ex ->
             SheetSyncResult(
                 success = false,
-                message = "Error: تعذر الاتصال بـ Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}"
+                message = AppLocalization.tr(
+                    "Error: تعذر الاتصال بـ Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
+                    "Error: Could not reach Google Sheets — ${ex.localizedMessage ?: "Check internet connection"}"
+                )
             )
         }
     }
@@ -828,7 +860,10 @@ class GoogleSheetsSyncClient(
         if (!isValidAppsScriptUrl(cleanBase)) {
             return@withContext SheetFetchResult(
                 success = false,
-                message = "يرجى إدخال رابط Google Apps Script صالح في الإعدادات أولاً"
+                message = AppLocalization.tr(
+                    "يرجى إدخال رابط Google Apps Script صالح في الإعدادات أولاً",
+                    "Please enter a valid Google Apps Script URL in Settings first"
+                )
             )
         }
 
@@ -851,7 +886,10 @@ class GoogleSheetsSyncClient(
                     val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
                     return@use SheetFetchResult(
                         success = false,
-                        message = "Error: فشل جلب البيانات من Google Sheets (HTTP ${response.code}): $detail",
+                        message = AppLocalization.tr(
+                            "Error: فشل جلب البيانات من Google Sheets (HTTP ${response.code}): $detail",
+                            "Error: Failed to fetch data from Google Sheets (HTTP ${response.code}): $detail"
+                        ),
                         httpCode = response.code
                     )
                 }
@@ -860,7 +898,10 @@ class GoogleSheetsSyncClient(
         }.getOrElse { ex ->
             SheetFetchResult(
                 success = false,
-                message = "Error: تعذر الوصول إلى Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}"
+                message = AppLocalization.tr(
+                    "Error: تعذر الوصول إلى Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
+                    "Error: Could not reach Google Sheets — ${ex.localizedMessage ?: "Check internet connection"}"
+                )
             )
         }
     }

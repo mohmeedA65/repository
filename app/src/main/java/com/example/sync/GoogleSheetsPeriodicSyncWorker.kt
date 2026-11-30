@@ -19,6 +19,7 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.notifications.SessionReminderScheduler
+import com.example.ui.i18n.AppLocalization
 import com.example.widget.NextSessionWidgetUpdater
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -158,6 +159,7 @@ class GoogleSheetsPeriodicSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        AppLocalization.load(applicationContext)
         val signedInUser = Firebase.auth.currentUser ?: return Result.success()
         if (!GoogleSheetsSyncScheduler.isBackgroundSyncEnabled(applicationContext)) {
             return Result.success()
@@ -274,10 +276,13 @@ class GoogleSheetsPeriodicSyncWorker(
 
             val summaryText = when {
                 !fetchRes.success -> fetchRes.message
-                pushedOk > 0 && pulledCount > 0 -> "تم رفع $pushedOk وجلب/تحديث $pulledCount حجز"
-                pushedOk > 0 -> "تم رفع $pushedOk حجز معلق"
-                pulledCount > 0 -> "تم جلب/تحديث $pulledCount حجز"
-                else -> "البيانات محدّثة (${fetchRes.rowCount} حجز)"
+                pushedOk > 0 && pulledCount > 0 -> AppLocalization.tr(
+                    "تم رفع $pushedOk وجلب/تحديث $pulledCount حجز",
+                    "Pushed $pushedOk and pulled/updated $pulledCount booking(s)"
+                )
+                pushedOk > 0 -> AppLocalization.tr("تم رفع $pushedOk حجز معلق", "Pushed $pushedOk pending booking(s)")
+                pulledCount > 0 -> AppLocalization.tr("تم جلب/تحديث $pulledCount حجز", "Pulled/updated $pulledCount booking(s)")
+                else -> AppLocalization.tr("البيانات محدّثة (${fetchRes.rowCount} حجز)", "Up to date (${fetchRes.rowCount} bookings)")
             }
             GoogleSheetsSyncScheduler.recordSyncResult(
                 context = applicationContext,
@@ -293,7 +298,7 @@ class GoogleSheetsPeriodicSyncWorker(
             GoogleSheetsSyncScheduler.recordSyncResult(
                 context = applicationContext,
                 success = false,
-                summary = e.localizedMessage ?: "تعذرت المزامنة الخلفية"
+                summary = e.localizedMessage ?: AppLocalization.tr("تعذرت المزامنة الخلفية", "Background sync failed")
             )
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }

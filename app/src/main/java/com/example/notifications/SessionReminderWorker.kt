@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.AppLocalization
 
 class SessionReminderWorker(
     appContext: Context,
@@ -49,6 +50,7 @@ class SessionReminderWorker(
     }
 
     override suspend fun doWork(): Result {
+        AppLocalization.load(applicationContext)
         SessionReminderScheduler.ensureChannel(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -60,9 +62,11 @@ class SessionReminderWorker(
         }
 
         val bookingId = inputData.getString(SessionReminderScheduler.EXTRA_BOOKING_ID) ?: "session_reminder"
-        val clientName = inputData.getString(SessionReminderScheduler.EXTRA_CLIENT_NAME) ?: "عميل"
+        val clientName = inputData.getString(SessionReminderScheduler.EXTRA_CLIENT_NAME)
+            ?: AppLocalization.tr("عميل", "Client")
         val clientPhone = inputData.getString(SessionReminderScheduler.EXTRA_CLIENT_PHONE).orEmpty()
-        val packageName = inputData.getString(SessionReminderScheduler.EXTRA_PACKAGE_NAME) ?: "سيشن تصوير"
+        val packageName = inputData.getString(SessionReminderScheduler.EXTRA_PACKAGE_NAME)
+            ?: AppLocalization.tr("سيشن تصوير", "Photo Session")
         val sessionTimeText = inputData.getString(SessionReminderScheduler.EXTRA_SESSION_TIME_TEXT).orEmpty()
         val location = inputData.getString(SessionReminderScheduler.EXTRA_LOCATION).orEmpty()
         val remainingText = inputData.getString(SessionReminderScheduler.EXTRA_REMAINING_TEXT).orEmpty()
@@ -79,12 +83,12 @@ class SessionReminderWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = "اقترب موعد سيشن: $clientName"
+        val title = AppLocalization.tr("اقترب موعد سيشن: $clientName", "Upcoming Session: $clientName")
         val bodyParts = buildList {
             add(packageName)
-            if (sessionTimeText.isNotBlank()) add("الموعد: $sessionTimeText")
-            if (location.isNotBlank()) add("المكان: $location")
-            if (remainingText.isNotBlank()) add("المتبقي: $remainingText")
+            if (sessionTimeText.isNotBlank()) add(AppLocalization.tr("الموعد: $sessionTimeText", "Time: $sessionTimeText"))
+            if (location.isNotBlank()) add(AppLocalization.tr("المكان: $location", "Location: $location"))
+            if (remainingText.isNotBlank()) add(AppLocalization.tr("المتبقي: $remainingText", "Balance: $remainingText"))
         }
         val body = bodyParts.joinToString(" • ")
 
@@ -105,7 +109,11 @@ class SessionReminderWorker(
                 callIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(R.drawable.ic_widget_call, "اتصال بالعميل", callPendingIntent)
+            builder.addAction(
+                R.drawable.ic_widget_call,
+                AppLocalization.tr("اتصال بالعميل", "Call Client"),
+                callPendingIntent
+            )
         }
 
         buildNotificationMapsIntent(applicationContext, location)?.let { mapsIntent ->
@@ -115,7 +123,11 @@ class SessionReminderWorker(
                 mapsIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(R.drawable.ic_widget_map, "خرائط جوجل", mapsPendingIntent)
+            builder.addAction(
+                R.drawable.ic_widget_map,
+                AppLocalization.tr("خرائط جوجل", "Google Maps"),
+                mapsPendingIntent
+            )
         }
 
         val notification = builder.build()

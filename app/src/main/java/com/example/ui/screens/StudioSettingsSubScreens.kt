@@ -74,6 +74,9 @@ import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.localizedCurrency
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
@@ -103,7 +106,7 @@ internal fun SubScreenTopBar(
                 onClick = onBack,
                 modifier = Modifier.testTag("settings_subscreen_back_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
             }
             Text(
                 text = title,
@@ -128,6 +131,7 @@ internal fun PackagesSubScreen(
     modifier: Modifier = Modifier
 ) {
     val studioTheme = LocalStudioTheme.current
+    val appLanguage = LocalAppLanguage.current
     val crimson = semanticCrimsonColor()
     var editingPackageId by rememberSaveable { mutableStateOf<String?>(null) }
     var showPackageDialog by rememberSaveable { mutableStateOf(false) }
@@ -147,7 +151,7 @@ internal fun PackagesSubScreen(
     ) {
         item {
             SubScreenTopBar(
-                title = "باقات التصوير",
+                title = tr("باقات التصوير", "Photography Packages"),
                 onBack = onBack,
                 action = {
                     Button(
@@ -164,7 +168,7 @@ internal fun PackagesSubScreen(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("باقة جديدة", fontWeight = FontWeight.Bold)
+                        Text(tr("باقة جديدة", "New Package"), fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -186,7 +190,10 @@ internal fun PackagesSubScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "أضف باقاتك الخاصة لتسريع كتابة إيصالات الحجز وحساب تكلفة الطباعة والتسليم تلقائياً.",
+                            text = tr(
+                                "أضف باقاتك الخاصة لتسريع كتابة إيصالات الحجز وحساب تكلفة الطباعة والتسليم تلقائياً.",
+                                "Add your custom packages to speed up booking creation and auto-fill print costs and delivery dates."
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -197,7 +204,7 @@ internal fun PackagesSubScreen(
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("إضافة 4 باقات تصوير افتراضية")
+                            Text(tr("إضافة 4 باقات تصوير افتراضية", "Add 4 Starter Packages"))
                         }
                     }
                 }
@@ -228,10 +235,22 @@ internal fun PackagesSubScreen(
                                 text = buildString {
                                     append(ReceiptGenerator.formatMoney(pkg.price, currency))
                                     if (pkg.defaultPrintCost > 0.0) {
-                                        append(" • طباعة ${ReceiptGenerator.formatNumberLatin(pkg.defaultPrintCost)}")
+                                        append(
+                                            if (appLanguage.isEnglish) {
+                                                " • Print ${ReceiptGenerator.formatNumberLatin(pkg.defaultPrintCost)}"
+                                            } else {
+                                                " • طباعة ${ReceiptGenerator.formatNumberLatin(pkg.defaultPrintCost)}"
+                                            }
+                                        )
                                     }
                                     if (pkg.deliveryDays > 0) {
-                                        append(" • تسليم ${pkg.deliveryDays} يوم")
+                                        append(
+                                            if (appLanguage.isEnglish) {
+                                                " • Delivery ${pkg.deliveryDays}d"
+                                            } else {
+                                                " • تسليم ${pkg.deliveryDays} يوم"
+                                            }
+                                        )
                                     }
                                 },
                                 fontFamily = JetBrainsMonoFontFamily,
@@ -257,13 +276,13 @@ internal fun PackagesSubScreen(
                                 },
                                 modifier = Modifier.testTag("edit_package_${pkg.id}")
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = "تعديل الباقة")
+                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الباقة", "Edit package"))
                             }
                             IconButton(
                                 onClick = { deletingPackageId = pkg.id },
                                 modifier = Modifier.testTag("delete_package_${pkg.id}")
                             ) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الباقة", tint = crimson)
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الباقة", "Delete package"), tint = crimson)
                             }
                         }
                     }
@@ -291,8 +310,15 @@ internal fun PackagesSubScreen(
     packageToDelete?.let { pkg ->
         AlertDialog(
             onDismissRequest = { deletingPackageId = null },
-            title = { Text("حذف الباقة") },
-            text = { Text("هل تريد حذف باقة \"${pkg.name}\" نهائياً؟ لن تتأثر الحجوزات السابقة المسجلة بها.") },
+            title = { Text(tr("حذف الباقة", "Delete Package")) },
+            text = {
+                Text(
+                    tr(
+                        "هل تريد حذف باقة \"${pkg.name}\" نهائياً؟ لن تتأثر الحجوزات السابقة المسجلة بها.",
+                        "Permanently delete package \"${pkg.name}\"? Existing bookings using it won't be affected."
+                    )
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -300,10 +326,10 @@ internal fun PackagesSubScreen(
                         deletingPackageId = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("حذف", color = Color.White) }
+                ) { Text(tr("حذف", "Delete"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { deletingPackageId = null }) { Text("إلغاء") }
+                TextButton(onClick = { deletingPackageId = null }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }
@@ -316,6 +342,7 @@ private fun PackageEditorDialog(
     onDismiss: () -> Unit,
     onConfirm: (StudioPackage) -> Unit
 ) {
+    val displayCurrency = localizedCurrency(currency)
     var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.name ?: "") }
     var category by rememberSaveable(initial?.id) { mutableStateOf(initial?.category ?: "") }
     var priceText by rememberSaveable(initial?.id) {
@@ -338,7 +365,7 @@ private fun PackageEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "إضافة باقة تصوير جديدة" else "تعديل الباقة") },
+        title = { Text(if (initial == null) tr("إضافة باقة تصوير جديدة", "Add New Package") else tr("تعديل الباقة", "Edit Package")) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -347,14 +374,14 @@ private fun PackageEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(100) },
-                    label = { Text("اسم الباقة *") },
+                    label = { Text(tr("اسم الباقة *", "Package Name *")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("pkg_dialog_name_input")
                 )
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it.take(60) },
-                    label = { Text("نوع المناسبة (زفاف، خطوبة، تخرج...)") },
+                    label = { Text(tr("نوع المناسبة (زفاف، خطوبة، تخرج...)", "Occasion Type (Wedding, Engagement...)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -362,7 +389,7 @@ private fun PackageEditorDialog(
                     OutlinedTextField(
                         value = priceText,
                         onValueChange = { priceText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                        label = { Text("السعر ($currency)") },
+                        label = { Text(tr("السعر ($displayCurrency)", "Price ($displayCurrency)")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("pkg_dialog_price_input")
@@ -370,7 +397,7 @@ private fun PackageEditorDialog(
                     OutlinedTextField(
                         value = printCostText,
                         onValueChange = { printCostText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                        label = { Text("تكلفة الطباعة") },
+                        label = { Text(tr("تكلفة الطباعة", "Print Cost")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -380,7 +407,7 @@ private fun PackageEditorDialog(
                     OutlinedTextField(
                         value = deliveryDaysText,
                         onValueChange = { deliveryDaysText = StudioDigits.normalizeToLatin(it).filter { c -> c.isDigit() }.take(3) },
-                        label = { Text("أيام التسليم") },
+                        label = { Text(tr("أيام التسليم", "Delivery Days")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -388,7 +415,7 @@ private fun PackageEditorDialog(
                     OutlinedTextField(
                         value = hoursText,
                         onValueChange = { hoursText = StudioDigits.sanitizeDecimalInput(it, maxLength = 5) },
-                        label = { Text("الساعات") },
+                        label = { Text(tr("الساعات", "Hours")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -397,7 +424,7 @@ private fun PackageEditorDialog(
                 OutlinedTextField(
                     value = deliverables,
                     onValueChange = { deliverables = it.take(500) },
-                    label = { Text("المشمولات (عدد الصور، الألبوم...)") },
+                    label = { Text(tr("المشمولات (عدد الصور، الألبوم...)", "Deliverables (photos count, album...)")) },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -424,10 +451,10 @@ private fun PackageEditorDialog(
                 },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.testTag("pkg_dialog_save_button")
-            ) { Text("حفظ الباقة") }
+            ) { Text(tr("حفظ الباقة", "Save Package")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء", "Cancel")) }
         }
     )
 }
@@ -440,6 +467,7 @@ internal fun BrandingReceiptSubScreen(
     modifier: Modifier = Modifier
 ) {
     val studioTheme = LocalStudioTheme.current
+    val appLanguage = LocalAppLanguage.current
     var studioName by rememberSaveable(profile.studioName) { mutableStateOf(profile.studioName) }
     var studioEnglishName by rememberSaveable(profile.studioEnglishName) { mutableStateOf(profile.studioEnglishName) }
     var studioPhone by rememberSaveable(profile.studioPhone) { mutableStateOf(profile.studioPhone) }
@@ -481,7 +509,7 @@ internal fun BrandingReceiptSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = "هوية الاستوديو والإيصال", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("هوية الاستوديو والإيصال", "Studio Identity & Receipt"), onBack = onBack) }
 
         item {
             Surface(
@@ -495,7 +523,7 @@ internal fun BrandingReceiptSubScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "تصميم ورقة الإيصال",
+                        text = tr("تصميم ورقة الإيصال", "Receipt Paper Theme"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -504,7 +532,7 @@ internal fun BrandingReceiptSubScreen(
                             FilterChip(
                                 selected = receiptTheme == opt,
                                 onClick = { receiptTheme = opt },
-                                label = { Text(opt.arabicLabel) },
+                                label = { Text(opt.displayLabel(appLanguage)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = studioTheme.accent,
                                     selectedLabelColor = studioTheme.onAccent
@@ -517,7 +545,7 @@ internal fun BrandingReceiptSubScreen(
                     OutlinedTextField(
                         value = studioName,
                         onValueChange = { studioName = it.take(100) },
-                        label = { Text("اسم الاستوديو (بالعربية)") },
+                        label = { Text(tr("اسم الاستوديو (بالعربية)", "Studio Name (Arabic)")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().testTag("studio_name_input")
@@ -525,7 +553,7 @@ internal fun BrandingReceiptSubScreen(
                     OutlinedTextField(
                         value = studioEnglishName,
                         onValueChange = { studioEnglishName = it.take(100) },
-                        label = { Text("الاسم الإنجليزي / الوصف أسفل العنوان") },
+                        label = { Text(tr("الاسم الإنجليزي / الوصف أسفل العنوان", "English Name / Subtitle")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -537,7 +565,7 @@ internal fun BrandingReceiptSubScreen(
                         OutlinedTextField(
                             value = studioPhone,
                             onValueChange = { studioPhone = StudioDigits.normalizeToLatin(it).take(30) },
-                            label = { Text("هاتف 1") },
+                            label = { Text(tr("هاتف 1", "Phone 1")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -546,7 +574,7 @@ internal fun BrandingReceiptSubScreen(
                         OutlinedTextField(
                             value = studioPhone2,
                             onValueChange = { studioPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
-                            label = { Text("هاتف 2") },
+                            label = { Text(tr("هاتف 2", "Phone 2")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -560,7 +588,7 @@ internal fun BrandingReceiptSubScreen(
                         OutlinedTextField(
                             value = studioAddress,
                             onValueChange = { studioAddress = it.take(200) },
-                            label = { Text("عنوان الاستوديو") },
+                            label = { Text(tr("عنوان الاستوديو", "Studio Address")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(2f)
@@ -568,7 +596,7 @@ internal fun BrandingReceiptSubScreen(
                         OutlinedTextField(
                             value = studioCurrency,
                             onValueChange = { studioCurrency = it.take(15) },
-                            label = { Text("العملة") },
+                            label = { Text(tr("العملة", "Currency")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
@@ -577,8 +605,8 @@ internal fun BrandingReceiptSubScreen(
                     OutlinedTextField(
                         value = qrUrl,
                         onValueChange = { qrUrl = it.take(300) },
-                        label = { Text("رابط QR Code الحقيقي (صفحة فيسبوك / موقع)") },
-                        supportingText = { Text("اتركه فارغاً لإخفاء رمز QR من الإيصال.") },
+                        label = { Text(tr("رابط QR Code الحقيقي (صفحة فيسبوك / موقع)", "QR Code URL (Facebook page / Website)")) },
+                        supportingText = { Text(tr("اتركه فارغاً لإخفاء رمز QR من الإيصال.", "Leave empty to hide QR code on receipts.")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -586,7 +614,7 @@ internal fun BrandingReceiptSubScreen(
                     OutlinedTextField(
                         value = receiptTerms,
                         onValueChange = { receiptTerms = it.take(1000) },
-                        label = { Text("ملاحظات هامة وشروط الحجز (كل سطر نقطة)") },
+                        label = { Text(tr("ملاحظات هامة وشروط الحجز (كل سطر نقطة)", "Important Notes & Booking Terms (one per line)")) },
                         minLines = 3,
                         maxLines = 5,
                         shape = RoundedCornerShape(14.dp),
@@ -604,7 +632,7 @@ internal fun BrandingReceiptSubScreen(
                             .height(48.dp)
                             .testTag("save_studio_profile_button")
                     ) {
-                        Text("حفظ إعدادات الاستوديو", fontWeight = FontWeight.Bold)
+                        Text(tr("حفظ إعدادات الاستوديو", "Save Studio Settings"), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -612,7 +640,7 @@ internal fun BrandingReceiptSubScreen(
 
         item {
             Text(
-                text = "معاينة حية لورقة الإيصال",
+                text = tr("معاينة حية لورقة الإيصال", "Live Receipt Preview"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -656,7 +684,7 @@ internal fun GoogleSheetsSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = "مزامنة Google Sheets", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("مزامنة Google Sheets", "Google Sheets Sync"), onBack = onBack) }
 
         item {
             Surface(
@@ -679,7 +707,7 @@ internal fun GoogleSheetsSubScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = studioTheme.accent)
-                            Text("رابط تطبيق Google Apps Script", style = MaterialTheme.typography.titleMedium)
+                            Text(tr("رابط تطبيق Google Apps Script", "Google Apps Script Web App URL"), style = MaterialTheme.typography.titleMedium)
                         }
                         if (pendingSyncCount > 0) {
                             Surface(
@@ -687,7 +715,7 @@ internal fun GoogleSheetsSubScreen(
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
-                                    text = "$pendingSyncCount بانتظار الرفع",
+                                    text = tr("$pendingSyncCount بانتظار الرفع", "$pendingSyncCount pending upload"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = amber,
@@ -698,7 +726,10 @@ internal fun GoogleSheetsSubScreen(
                     }
 
                     Text(
-                        text = "أدخل رابط Web App المنشور من Google Apps Script لجلب حجوزاتك المسجلة ومزامنة أي حجز أو تعديل جديد تلقائياً بدون تكرار صفوف.",
+                        text = tr(
+                            "أدخل رابط Web App المنشور من Google Apps Script لجلب حجوزاتك المسجلة ومزامنة أي حجز أو تعديل جديد تلقائياً بدون تكرار صفوف.",
+                            "Enter your deployed Google Apps Script Web App URL to import existing bookings and automatically sync changes without duplicate rows."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -706,7 +737,7 @@ internal fun GoogleSheetsSubScreen(
                     OutlinedTextField(
                         value = googleSheetsUrl,
                         onValueChange = { googleSheetsUrl = it.take(500) },
-                        label = { Text("رابط Web App (https://script.google.com/.../exec)") },
+                        label = { Text(tr("رابط Web App (https://script.google.com/.../exec)", "Web App URL (https://script.google.com/.../exec)")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().testTag("google_sheets_url_input")
@@ -715,8 +746,15 @@ internal fun GoogleSheetsSubScreen(
                     OutlinedTextField(
                         value = googleSheetsSecret,
                         onValueChange = { googleSheetsSecret = it.take(200) },
-                        label = { Text("رمز الحماية السري (اختياري — Token)") },
-                        supportingText = { Text("يُرسل تلقائياً في الترويسة والرابط إذا كان السكربت يتحقق منه.") },
+                        label = { Text(tr("رمز الحماية السري (اختياري — Token)", "Secret Access Token (optional)")) },
+                        supportingText = {
+                            Text(
+                                tr(
+                                    "يُرسل تلقائياً في الترويسة والرابط إذا كان السكربت يتحقق منه.",
+                                    "Sent automatically in headers and query params if your script validates it."
+                                )
+                            )
+                        },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -763,7 +801,7 @@ internal fun GoogleSheetsSubScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Text("حفظ واختبار الاتصال", fontWeight = FontWeight.Bold)
+                        Text(tr("حفظ واختبار الاتصال", "Save & Test Connection"), fontWeight = FontWeight.Bold)
                     }
 
                     OutlinedButton(
@@ -778,7 +816,7 @@ internal fun GoogleSheetsSubScreen(
                     ) {
                         Icon(Icons.Outlined.Sync, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("مزامنة الآن (جلب ورفع)", color = emerald, fontWeight = FontWeight.Bold)
+                        Text(tr("مزامنة الآن (جلب ورفع)", "Sync Now (Pull & Push)"), color = emerald, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -805,15 +843,21 @@ internal fun GoogleSheetsSubScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "المزامنة التلقائية في الخلفية",
+                                text = tr("المزامنة التلقائية في الخلفية", "Automatic Background Sync"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (syncStatus.enabled) {
-                                    "تُحدّث الحجوزات المعلقة والويدجت تلقائياً كل ${syncStatus.intervalHours} ساعات عند توفر الإنترنت ✓"
+                                    tr(
+                                        "تُحدّث الحجوزات المعلقة والويدجت تلقائياً كل ${syncStatus.intervalHours} ساعات عند توفر الإنترنت ✓",
+                                        "Automatically syncs pending bookings & widget every ${syncStatus.intervalHours} hours when online ✓"
+                                    )
                                 } else {
-                                    "معطّلة — تتم المزامنة فقط عند فتح التطبيق أو الضغط على مزامنة الآن"
+                                    tr(
+                                        "معطّلة — تتم المزامنة فقط عند فتح التطبيق أو الضغط على مزامنة الآن",
+                                        "Off — syncs only when opening the app or tapping Sync Now"
+                                    )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (syncStatus.enabled) emerald else MaterialTheme.colorScheme.onSurfaceVariant
@@ -858,7 +902,7 @@ internal fun GoogleSheetsSubScreen(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "آخر مزامنة خلفية: $lastTimeText",
+                                    text = tr("آخر مزامنة خلفية: $lastTimeText", "Last background sync: $lastTimeText"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = statusColor
@@ -898,7 +942,7 @@ internal fun NotificationsAccountSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = "الإشعارات والحساب", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("الإشعارات والحساب", "Notifications & Account"), onBack = onBack) }
 
         item {
             Surface(
@@ -916,13 +960,19 @@ internal fun NotificationsAccountSubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent)
-                        Text("تذكيرات مواعيد السيشن", style = MaterialTheme.typography.titleMedium)
+                        Text(tr("تذكيرات مواعيد السيشن", "Session Reminders"), style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
                         text = if (hasNotificationPermission) {
-                            "التنبيهات المحلية مفعّلة ✓. يتم إرسال تذكير واحد دقيق قبل موعد كل سيشن نشط حسب التوقيت المختار."
+                            tr(
+                                "التنبيهات المحلية مفعّلة ✓. يتم إرسال تذكير واحد دقيق قبل موعد كل سيشن نشط حسب التوقيت المختار.",
+                                "Local reminders enabled ✓. One timely alert is scheduled before each active session based on your chosen lead time."
+                            )
                         } else {
-                            "يرجى منح إذن الإشعارات ليصلك تنبيه تلقائي قبل اقتراب موعد كل سيشن."
+                            tr(
+                                "يرجى منح إذن الإشعارات ليصلك تنبيه تلقائي قبل اقتراب موعد كل سيشن.",
+                                "Please grant notification permission to receive automatic reminders before upcoming sessions."
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -937,7 +987,7 @@ internal fun NotificationsAccountSubScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("settings_enable_notif_button")
                             ) {
-                                Text("منح الإذن")
+                                Text(tr("منح الإذن", "Grant Permission"))
                             }
                         }
                         OutlinedButton(
@@ -945,7 +995,7 @@ internal fun NotificationsAccountSubScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).height(48.dp).testTag("send_test_notification_button")
                         ) {
-                            Text("تجربة إشعار الآن")
+                            Text(tr("تجربة إشعار الآن", "Send Test Alert"))
                         }
                     }
                 }
@@ -966,12 +1016,12 @@ internal fun NotificationsAccountSubScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "حساب المزامنة السحابية",
+                            text = tr("حساب المزامنة السحابية", "Cloud Sync Account"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = userEmail ?: "متصل بحساب Google",
+                            text = userEmail ?: tr("متصل بحساب Google", "Connected to Google Account"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -986,12 +1036,12 @@ internal fun NotificationsAccountSubScreen(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "تسجيل الخروج",
+                            contentDescription = tr("تسجيل الخروج", "Sign out"),
                             tint = crimson,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("خروج", color = crimson)
+                        Text(tr("خروج", "Sign Out"), color = crimson)
                     }
                 }
             }
@@ -1001,8 +1051,15 @@ internal fun NotificationsAccountSubScreen(
     if (showSignOutConfirm) {
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
-            title = { Text("تأكيد تسجيل الخروج") },
-            text = { Text("هل أنت متأكد من تسجيل الخروج من حساب الاستوديو؟ ستبقى جميع بياناتك محفوظة بأمان في السحابة.") },
+            title = { Text(tr("تأكيد تسجيل الخروج", "Confirm Sign Out")) },
+            text = {
+                Text(
+                    tr(
+                        "هل أنت متأكد من تسجيل الخروج من حساب الاستوديو؟ ستبقى جميع بياناتك محفوظة بأمان في السحابة.",
+                        "Are you sure you want to sign out? All your studio data stays safely backed up in the cloud."
+                    )
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1010,10 +1067,10 @@ internal fun NotificationsAccountSubScreen(
                         onSignOut()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioCrimson)
-                ) { Text("تسجيل الخروج", color = Color.White) }
+                ) { Text(tr("تسجيل الخروج", "Sign Out"), color = Color.White) }
             },
             dismissButton = {
-                TextButton(onClick = { showSignOutConfirm = false }) { Text("تراجع") }
+                TextButton(onClick = { showSignOutConfirm = false }) { Text(tr("تراجع", "Cancel")) }
             }
         )
     }

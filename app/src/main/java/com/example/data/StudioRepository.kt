@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.i18n.AppLocalization
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -72,7 +73,7 @@ class StudioRepository(
 
     private fun requireSignedInUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+            ?: throw IllegalStateException(AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first."))
     }
 
     private fun requireUserId(): String {
@@ -119,7 +120,7 @@ class StudioRepository(
 
     fun observeBookings(userId: String): Flow<List<Booking>> = callbackFlow {
         val uid = requireUserId()
-        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/bookings"
         val registration = db.collection("users").document(uid).collection("bookings")
             .addSnapshotListener { snapshot, error ->
@@ -141,7 +142,7 @@ class StudioRepository(
 
     fun observeFollowUpTasks(userId: String): Flow<List<FollowUpTask>> = callbackFlow {
         val uid = requireUserId()
-        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/followups"
         val registration = db.collection("users").document(uid).collection("followups")
             .addSnapshotListener { snapshot, error ->
@@ -166,7 +167,7 @@ class StudioRepository(
 
     fun observePackages(userId: String): Flow<List<StudioPackage>> = callbackFlow {
         val uid = requireUserId()
-        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/packages"
         val registration = db.collection("users").document(uid).collection("packages")
             .addSnapshotListener { snapshot, error ->
@@ -188,7 +189,7 @@ class StudioRepository(
 
     fun observeExpenses(userId: String): Flow<List<StudioExpense>> = callbackFlow {
         val uid = requireUserId()
-        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/expenses"
         val registration = db.collection("users").document(uid).collection("expenses")
             .addSnapshotListener { snapshot, error ->
@@ -210,7 +211,7 @@ class StudioRepository(
 
     fun observeStudioProfile(userId: String): Flow<StudioProfile> = callbackFlow {
         val uid = requireUserId()
-        check(uid == userId) { "عدم تطابق هوية المستخدم." }
+        check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/settings/studio"
         val registration = db.collection("users").document(uid)
             .collection("settings").document("studio")
@@ -247,8 +248,8 @@ class StudioRepository(
             val uid = requireUserId()
             val cleanClientName = booking.clientName.trim().take(100)
             val cleanPackageName = booking.packageName.trim().take(120)
-            require(cleanClientName.isNotEmpty()) { "يرجى إدخال اسم العميل" }
-            require(cleanPackageName.isNotEmpty()) { "يرجى إدخال نوع السيشن أو الباقة" }
+            require(cleanClientName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال اسم العميل", "Please enter the client name") }
+            require(cleanPackageName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال نوع السيشن أو الباقة", "Please enter the session type or package") }
 
             val receiptNo = booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40)
             val total = booking.totalAmount.coerceIn(0.0, 100_000_000.0)
@@ -315,11 +316,11 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
         return try {
             val uid = requireUserId()
-            require(booking.id.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(booking.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val cleanClientName = booking.clientName.trim().take(100)
             val cleanPackageName = booking.packageName.trim().take(120)
-            require(cleanClientName.isNotEmpty()) { "يرجى إدخال اسم العميل" }
-            require(cleanPackageName.isNotEmpty()) { "يرجى إدخال نوع السيشن أو الباقة" }
+            require(cleanClientName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال اسم العميل", "Please enter the client name") }
+            require(cleanPackageName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال نوع السيشن أو الباقة", "Please enter the session type or package") }
 
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(booking.id)
@@ -612,7 +613,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
@@ -644,7 +645,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
@@ -681,7 +682,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
@@ -783,7 +784,7 @@ class StudioRepository(
         return try {
             val uid = requireUserId()
             val cleanTitle = expense.title.trim().take(160)
-            require(cleanTitle.isNotEmpty()) { "يرجى إدخال عنوان المصروف" }
+            require(cleanTitle.isNotEmpty()) { AppLocalization.tr("يرجى إدخال عنوان المصروف", "Please enter the expense title") }
             val safeAmount = expense.amount.coerceIn(0.0, 100_000_000.0)
             val safeDate = if (expense.dateMillis > 0L) expense.dateMillis else System.currentTimeMillis()
             val safeCategory = ExpenseCategory.fromRaw(expense.category).name
@@ -832,7 +833,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses/$expenseId"
         return try {
             val uid = requireUserId()
-            require(expenseId.isNotBlank()) { "معرف المصروف غير صالح" }
+            require(expenseId.isNotBlank()) { AppLocalization.tr("معرف المصروف غير صالح", "Invalid expense ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("expenses").document(expenseId)
             docPath = docRef.path
@@ -854,7 +855,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
@@ -884,7 +885,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
@@ -915,7 +916,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(bookingId)
             docPath = docRef.path
@@ -941,7 +942,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
         return try {
             val uid = requireUserId()
-            require(bookingId.isNotBlank()) { "معرف الحجز غير صالح" }
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
             val userDoc = db.collection("users").document(uid)
             val bookingRef = userDoc.collection("bookings").document(bookingId)
             docPath = bookingRef.path
@@ -968,7 +969,7 @@ class StudioRepository(
         return try {
             val uid = requireUserId()
             val cleanClientName = task.clientName.trim().take(100)
-            require(cleanClientName.isNotEmpty()) { "يرجى إدخال اسم العميل للمتابعة" }
+            require(cleanClientName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال اسم العميل للمتابعة", "Please enter the client name for follow-up") }
 
             val colRef = db.collection("users").document(uid).collection("followups")
             val stage = FollowUpStage.fromRaw(task.stage).name
@@ -1023,7 +1024,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/followups/$taskId"
         return try {
             val uid = requireUserId()
-            require(taskId.isNotBlank()) { "معرف مهمة المتابعة غير صالح" }
+            require(taskId.isNotBlank()) { AppLocalization.tr("معرف مهمة المتابعة غير صالح", "Invalid follow-up task ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("followups").document(taskId)
             docPath = docRef.path
@@ -1082,7 +1083,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/followups/$taskId"
         return try {
             val uid = requireUserId()
-            require(taskId.isNotBlank()) { "معرف مهمة المتابعة غير صالح" }
+            require(taskId.isNotBlank()) { AppLocalization.tr("معرف مهمة المتابعة غير صالح", "Invalid follow-up task ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("followups").document(taskId)
             docPath = docRef.path
@@ -1103,7 +1104,7 @@ class StudioRepository(
         return try {
             val uid = requireUserId()
             val cleanName = pkg.name.trim().take(100)
-            require(cleanName.isNotEmpty()) { "يرجى إدخال اسم الباقة" }
+            require(cleanName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال اسم الباقة", "Please enter the package name") }
 
             val colRef = db.collection("users").document(uid).collection("packages")
             if (pkg.id.isBlank()) {
@@ -1152,7 +1153,7 @@ class StudioRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/packages/$packageId"
         return try {
             val uid = requireUserId()
-            require(packageId.isNotBlank()) { "معرف الباقة غير صالح" }
+            require(packageId.isNotBlank()) { AppLocalization.tr("معرف الباقة غير صالح", "Invalid package ID") }
             val docRef = db.collection("users").document(uid)
                 .collection("packages").document(packageId)
             docPath = docRef.path
@@ -1440,18 +1441,24 @@ class StudioRepository(
     ): Result<Unit> {
         return try {
             val signedInUser = auth.currentUser
-                ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+                ?: throw IllegalStateException(AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first."))
             val ownerUid = signedInUser.uid
             if (requireUserId() != ownerUid) {
-                return Result.failure(IllegalStateException("فقط صاحب الحساب الأساسي يمكنه إدارة صلاحيات الأعضاء."))
+                return Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr("فقط صاحب الحساب الأساسي يمكنه إدارة صلاحيات الأعضاء.", "Only the primary account owner can manage team access.")
+                    )
+                )
             }
             val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmailRaw)
             require(StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
-                "يرجى إدخال بريد Gmail صحيح."
+                AppLocalization.tr("يرجى إدخال بريد Gmail صحيح.", "Please enter a valid Gmail address.")
             }
             val ownerEmail = StudioAccessLinkCodec.normalizeEmail(signedInUser.email.orEmpty())
             if (cleanEmail == ownerEmail) {
-                return Result.failure(IllegalStateException("هذا هو حسابك الحالي بالفعل."))
+                return Result.failure(
+                    IllegalStateException(AppLocalization.tr("هذا هو حسابك الحالي بالفعل.", "This is already your current account."))
+                )
             }
             val cleanLabel = label.trim().take(80)
             val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }.take(100)
@@ -1502,7 +1509,10 @@ class StudioRepository(
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                 Result.failure(
                     IllegalStateException(
-                        "لتفعيل المشاركة اللحظية المباشرة عبر Gmail يرجى نشر ملف firestore.rules المحدّث في Firebase Console. ويمكنك استخدام كود الربط الفوري أعلاه الآن بدون أي إعدادات."
+                        AppLocalization.tr(
+                            "لتفعيل المشاركة اللحظية المباشرة عبر Gmail يرجى نشر ملف firestore.rules المحدّث في Firebase Console. ويمكنك استخدام كود الربط الفوري أعلاه الآن بدون أي إعدادات.",
+                            "To enable live Gmail sharing, deploy the updated firestore.rules in Firebase Console. You can use the instant access code above right now with no setup."
+                        )
                     )
                 )
             } else {
@@ -1517,11 +1527,15 @@ class StudioRepository(
         return try {
             val ownerUid = requireSignedInUserId()
             if (requireUserId() != ownerUid) {
-                return Result.failure(IllegalStateException("فقط صاحب الحساب الأساسي يمكنه إلغاء صلاحيات الأعضاء."))
+                return Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr("فقط صاحب الحساب الأساسي يمكنه إلغاء صلاحيات الأعضاء.", "Only the primary account owner can revoke member access.")
+                    )
+                )
             }
             val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmailRaw)
             require(StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
-                "البريد الإلكتروني غير صالح."
+                AppLocalization.tr("البريد الإلكتروني غير صالح.", "Invalid email address.")
             }
             val memberRef = db.collection("users").document(ownerUid)
                 .collection("members").document(cleanEmail)
@@ -1543,7 +1557,7 @@ class StudioRepository(
         return try {
             val signedInEmail = StudioAccessLinkCodec.normalizeEmail(auth.currentUser?.email.orEmpty())
             require(StudioAccessLinkCodec.isValidEmail(signedInEmail)) {
-                "تعذر تحديد البريد الإلكتروني للحساب الحالي."
+                AppLocalization.tr("تعذر تحديد البريد الإلكتروني للحساب الحالي.", "Unable to determine current account email.")
             }
             db.collection("studio_access").document(signedInEmail).delete().await()
             Result.success(Unit)

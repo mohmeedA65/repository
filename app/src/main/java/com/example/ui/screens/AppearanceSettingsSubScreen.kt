@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.Button
@@ -44,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.StudioProfile
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -56,6 +59,8 @@ internal fun AppearanceThemeSubScreen(
     themeMode: AppThemeMode,
     onThemeStyleChange: (AppThemeStyle) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    appLanguage: AppLanguage = AppLanguage.ARABIC,
+    onLanguageChange: (AppLanguage) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -66,7 +71,7 @@ internal fun AppearanceThemeSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = "ثيم ومظهر التطبيق", onBack = onBack) }
+        item { SubScreenTopBar(title = tr("ثيم ومظهر التطبيق", "Theme & Appearance"), onBack = onBack) }
 
         // Live Preview Hero Card
         item {
@@ -99,7 +104,7 @@ internal fun AppearanceThemeSubScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = profile.studioName.ifBlank { "استوديو فاروق" },
+                                    text = profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -111,7 +116,7 @@ internal fun AppearanceThemeSubScreen(
                                 border = BorderStroke(1.dp, themeExtras.heroAccent.copy(alpha = 0.6f))
                             ) {
                                 Text(
-                                    text = themeStyle.arabicName,
+                                    text = themeStyle.displayName(appLanguage),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = themeExtras.heroAccent,
@@ -121,7 +126,10 @@ internal fun AppearanceThemeSubScreen(
                         }
 
                         Text(
-                            text = "معاينة حية للألوان والتباين في الواجهة، الأزرار، وبطاقات الحجوزات.",
+                            text = tr(
+                                "معاينة حية للألوان والتباين في الواجهة، الأزرار، وبطاقات الحجوزات.",
+                                "Live preview of UI colors, contrast, buttons, and booking cards."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.8f)
                         )
@@ -132,7 +140,7 @@ internal fun AppearanceThemeSubScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "الوضع: ${themeMode.arabicLabel}",
+                                text = tr("الوضع: ${themeMode.displayLabel(appLanguage)}", "Mode: ${themeMode.displayLabel(appLanguage)}"),
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.72f)
@@ -147,7 +155,7 @@ internal fun AppearanceThemeSubScreen(
                                 ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                             ) {
-                                Text("حجز جديد", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text(tr("حجز جديد", "New Booking"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -155,11 +163,76 @@ internal fun AppearanceThemeSubScreen(
             }
         }
 
+        // App Language Selector (AR / EN)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Language,
+                        contentDescription = null,
+                        tint = themeExtras.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = tr("لغة التطبيق", "App Language"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = appLanguage == lang
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) themeExtras.accent else Color.Transparent)
+                                    .clickable { onLanguageChange(lang) }
+                                    .testTag("language_option_${lang.code}"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = lang.nativeLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) themeExtras.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = tr(
+                        "تبقى صورة الإيصال المرسلة للعميل بالعربية / ثنائية اللغة للحفاظ على تناسق الإيصالات.",
+                        "Client receipt images remain in Arabic / bilingual format for consistent delivery."
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         // Brightness Mode Segmented Selector
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "وضع الإضاءة",
+                    text = tr("وضع الإضاءة", "Appearance Mode"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -194,13 +267,13 @@ internal fun AppearanceThemeSubScreen(
                             ) {
                                 Icon(
                                     imageVector = modeIcon,
-                                    contentDescription = mode.arabicLabel,
+                                    contentDescription = mode.displayLabel(appLanguage),
                                     tint = if (selected) themeExtras.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.size(5.dp))
                                 Text(
-                                    text = mode.arabicLabel,
+                                    text = mode.displayLabel(appLanguage),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) themeExtras.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -216,7 +289,10 @@ internal fun AppearanceThemeSubScreen(
         // 5 Luxury Theme Palettes
         item {
             Text(
-                text = "اختر طابع الألوان (${AppThemeStyle.entries.size} ثيمات فاخرة)",
+                text = tr(
+                    "اختر طابع الألوان (${AppThemeStyle.entries.size} ثيمات فاخرة)",
+                    "Choose Color Palette (${AppThemeStyle.entries.size} luxury themes)"
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
@@ -266,7 +342,7 @@ internal fun AppearanceThemeSubScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = style.arabicName,
+                            text = style.displayName(appLanguage),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -274,7 +350,7 @@ internal fun AppearanceThemeSubScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = style.subtitle,
+                            text = style.displaySubtitle(appLanguage),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -292,7 +368,7 @@ internal fun AppearanceThemeSubScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
-                                contentDescription = "مفعّل",
+                                contentDescription = tr("مفعّل", "Active"),
                                 tint = themeExtras.onAccent,
                                 modifier = Modifier.size(16.dp)
                             )

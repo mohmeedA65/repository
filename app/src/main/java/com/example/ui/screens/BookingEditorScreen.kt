@@ -99,12 +99,17 @@ import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.i18n.AppLocalization
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.localizedCurrency
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 import java.util.TimeZone
 
-private val OCCASION_PRESETS = listOf("زفاف", "خطوبة", "كتب كتاب", "تخرج", "بورتريه", "منتجات")
+private val OCCASION_PRESETS_AR = listOf("زفاف", "خطوبة", "كتب كتاب", "تخرج", "بورتريه", "منتجات")
+private val OCCASION_PRESETS_EN = listOf("Wedding", "Engagement", "Katb Ketab", "Graduation", "Portrait", "Products")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +132,7 @@ fun BookingEditorScreen(
     }
 
     val studioTheme = LocalStudioTheme.current
+    val appLanguage = LocalAppLanguage.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
@@ -293,6 +299,8 @@ fun BookingEditorScreen(
     )
     val isOverpaid = financials.finalTotal > 0.0 && parsedDeposit > financials.finalTotal
     val currency = profile.currency.ifBlank { "ج.م" }
+    val displayCurrency = localizedCurrency(currency)
+    val occasionPresets = if (appLanguage.isEnglish) OCCASION_PRESETS_EN else OCCASION_PRESETS_AR
 
     fun buildBookingForSave(): Booking {
         val pendingLabel = newExtraLabel.trim()
@@ -400,17 +408,17 @@ fun BookingEditorScreen(
                         onClick = onCancel,
                         modifier = Modifier.testTag("editor_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
                     }
                 }
                 Column {
                     Text(
-                        text = if (isEdit) "تعديل الحجز" else "حجز جديد",
+                        text = if (isEdit) tr("تعديل الحجز", "Edit Booking") else tr("حجز جديد", "New Booking"),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "إيصال #${draftBooking.receiptNumber}",
+                        text = tr("إيصال #${draftBooking.receiptNumber}", "Receipt #${draftBooking.receiptNumber}"),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 12.sp,
                         color = studioTheme.accent
@@ -423,9 +431,9 @@ fun BookingEditorScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.testTag("toggle_receipt_preview_button")
             ) {
-                Icon(Icons.Outlined.Visibility, contentDescription = "معاينة الإيصال", modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.Visibility, contentDescription = tr("معاينة الإيصال", "Preview receipt"), modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (showLivePreview) "إخفاء" else "معاينة")
+                Text(if (showLivePreview) tr("إخفاء", "Hide") else tr("معاينة", "Preview"))
             }
         }
 
@@ -439,7 +447,7 @@ fun BookingEditorScreen(
                     FilterChip(
                         selected = previewTheme == themeOpt,
                         onClick = { previewTheme = themeOpt },
-                        label = { Text(themeOpt.arabicLabel) },
+                        label = { Text(themeOpt.displayLabel(appLanguage)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = studioTheme.accent,
                             selectedLabelColor = studioTheme.onAccent
@@ -459,11 +467,11 @@ fun BookingEditorScreen(
         }
 
         // SECTION 1: بيانات العميل
-        SectionFormCard(title = "1. بيانات العميل") {
+        SectionFormCard(title = tr("1. بيانات العميل", "1. Client Details")) {
             OutlinedTextField(
                 value = clientName,
                 onValueChange = { clientName = it.take(100); validationError = null },
-                label = { Text("اسم العميل *") },
+                label = { Text(tr("اسم العميل *", "Client Name *")) },
                 leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -483,7 +491,7 @@ fun BookingEditorScreen(
                     }
                     clientPhone = normalized.take(30)
                 },
-                label = { Text("رقم الهاتف 1 / واتساب") },
+                label = { Text(tr("رقم الهاتف 1 / واتساب", "Phone 1 / WhatsApp")) },
                 leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
@@ -493,7 +501,7 @@ fun BookingEditorScreen(
             OutlinedTextField(
                 value = clientPhone2,
                 onValueChange = { clientPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
-                label = { Text("رقم هاتف بديل (هاتف 2)") },
+                label = { Text(tr("رقم هاتف بديل (هاتف 2)", "Alternate Phone (Phone 2)")) },
                 leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
@@ -513,7 +521,7 @@ fun BookingEditorScreen(
                 if (clientSuggestions.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "عملاء مسجلون سابقاً (اضغط للتعبئة السريعة):",
+                            text = tr("عملاء مسجلون سابقاً (اضغط للتعبئة السريعة):", "Previous clients (tap to autofill):"),
                             style = MaterialTheme.typography.labelSmall,
                             color = studioTheme.accent
                         )
@@ -555,7 +563,10 @@ fun BookingEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "عميل عائد (${matchedExistingClient.bookingCount} حجوزات سابقة • إجمالي مدفوع ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})",
+                            text = tr(
+                                "عميل عائد (${matchedExistingClient.bookingCount} حجوزات سابقة • إجمالي مدفوع ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})",
+                                "Returning client (${matchedExistingClient.bookingCount} previous bookings • Total paid ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = studioTheme.accent,
                             fontWeight = FontWeight.SemiBold,
@@ -567,7 +578,7 @@ fun BookingEditorScreen(
         }
 
         // SECTION 2: تفاصيل الباقة والموعد
-        SectionFormCard(title = "2. تفاصيل الباقة والموعد") {
+        SectionFormCard(title = tr("2. تفاصيل الباقة والموعد", "2. Package & Schedule")) {
             if (packages.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -639,7 +650,7 @@ fun BookingEditorScreen(
             OutlinedTextField(
                 value = packageName,
                 onValueChange = { packageName = it.take(120); validationError = null },
-                label = { Text("اسم الباقة / تفاصيل العرض *") },
+                label = { Text(tr("اسم الباقة / تفاصيل العرض *", "Package Name / Offer Details *")) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -667,7 +678,7 @@ fun BookingEditorScreen(
                     Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (hasExplicitTime) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else "تحديد وقت",
+                        text = if (hasExplicitTime) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else tr("تحديد وقت", "Set Time"),
                         maxLines = 1
                     )
                 }
@@ -676,7 +687,7 @@ fun BookingEditorScreen(
             OutlinedTextField(
                 value = location,
                 onValueChange = { location = it.take(200) },
-                label = { Text("مكان التصوير / القاعة") },
+                label = { Text(tr("مكان التصوير / القاعة", "Location / Venue")) },
                 leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -706,7 +717,7 @@ fun BookingEditorScreen(
             ) {
                 Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(16.dp))
                 Text(
-                    text = "التذكير قبل السيشن:",
+                    text = tr("التذكير قبل السيشن:", "Reminder before session:"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -716,7 +727,7 @@ fun BookingEditorScreen(
                     FilterChip(
                         selected = reminderMinutes == option.minutes,
                         onClick = { reminderMinutes = option.minutes },
-                        label = { Text(option.arabicLabel) },
+                        label = { Text(option.displayLabel(appLanguage)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = studioTheme.accent,
                             selectedLabelColor = studioTheme.onAccent
@@ -728,7 +739,7 @@ fun BookingEditorScreen(
         }
 
         // SECTION 3: الدفع والعربون
-        SectionFormCard(title = "3. الدفع والعربون") {
+        SectionFormCard(title = tr("3. الدفع والعربون", "3. Payment & Deposit")) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -738,7 +749,7 @@ fun BookingEditorScreen(
                     onValueChange = { input ->
                         baseAmountText = StudioDigits.sanitizeDecimalInput(input, maxLength = 10)
                     },
-                    label = { Text("السعر ($currency)") },
+                    label = { Text(tr("السعر ($displayCurrency)", "Price ($displayCurrency)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -749,7 +760,7 @@ fun BookingEditorScreen(
                     onValueChange = { input ->
                         depositText = StudioDigits.sanitizeDecimalInput(input, maxLength = 10)
                     },
-                    label = { Text("العربون ($currency)") },
+                    label = { Text(tr("العربون ($displayCurrency)", "Deposit ($displayCurrency)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -771,7 +782,10 @@ fun BookingEditorScreen(
                     ) {
                         Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "تنبيه: مبلغ العربون (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) أكبر من إجمالي الحجز (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)}).",
+                            text = tr(
+                                "تنبيه: مبلغ العربون (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) أكبر من إجمالي الحجز (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)}).",
+                                "Warning: Deposit (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) exceeds booking total (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)})."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = amber
                         )
@@ -788,12 +802,12 @@ fun BookingEditorScreen(
                         onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal * 0.5) },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).testTag("quick_deposit_50_button")
-                    ) { Text("عربون 50%") }
+                    ) { Text(tr("عربون 50%", "50% Deposit")) }
                     OutlinedButton(
                         onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal) },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).testTag("quick_deposit_100_button")
-                    ) { Text("مدفوع 100%") }
+                    ) { Text(tr("مدفوع 100%", "100% Paid")) }
                 }
             }
 
@@ -811,7 +825,7 @@ fun BookingEditorScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("الإجمالي النهائي (شامل الإضافات):", style = MaterialTheme.typography.labelSmall)
+                            Text(tr("الإجمالي النهائي (شامل الإضافات):", "Final Total (incl. extras):"), style = MaterialTheme.typography.labelSmall)
                             Text(
                                 text = ReceiptGenerator.formatMoney(financials.finalTotal, currency),
                                 fontFamily = JetBrainsMonoFontFamily,
@@ -826,7 +840,7 @@ fun BookingEditorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "المبلغ المتبقي:",
+                            text = tr("المبلغ المتبقي:", "Remaining Balance:"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -846,7 +860,7 @@ fun BookingEditorScreen(
                     FilterChip(
                         selected = paymentMethod == method,
                         onClick = { paymentMethod = method },
-                        label = { Text(method.arabicLabel) },
+                        label = { Text(method.displayLabel(appLanguage)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = studioTheme.accent,
                             selectedLabelColor = studioTheme.onAccent
@@ -876,19 +890,22 @@ fun BookingEditorScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "خيارات إضافية (اختياري)",
+                            text = tr("خيارات إضافية (اختياري)", "Additional Options (Optional)"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "تاريخ التسليم، إضافات، ملاحظات الإيصال، هاتف بديل، تكاليف الإدارة",
+                            text = tr(
+                                "تاريخ التسليم، إضافات، ملاحظات الإيصال، تكاليف الإدارة",
+                                "Delivery date, extras, receipt notes, internal costs"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Icon(
                         imageVector = if (showAdvancedOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = "عرض الخيارات الإضافية",
+                        contentDescription = tr("عرض الخيارات الإضافية", "Toggle additional options"),
                         tint = studioTheme.accent
                     )
                 }
@@ -901,7 +918,7 @@ fun BookingEditorScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(OCCASION_PRESETS) { preset ->
+                            items(occasionPresets) { preset ->
                                 FilterChip(
                                     selected = occasionType == preset,
                                     onClick = { occasionType = preset },
@@ -928,7 +945,7 @@ fun BookingEditorScreen(
                                 Icon(Icons.Outlined.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (deliveryDate.isBlank()) "اختيار تاريخ التسليم" else "التسليم: $deliveryDate",
+                                    text = if (deliveryDate.isBlank()) tr("اختيار تاريخ التسليم", "Select Delivery Date") else tr("التسليم: $deliveryDate", "Delivery: $deliveryDate"),
                                     maxLines = 1
                                 )
                             }
@@ -940,14 +957,14 @@ fun BookingEditorScreen(
                                     },
                                     modifier = Modifier.testTag("clear_delivery_date_button")
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "مسح تاريخ التسليم")
+                                    Icon(Icons.Filled.Close, contentDescription = tr("مسح تاريخ التسليم", "Clear delivery date"))
                                 }
                             }
                         }
 
                         // Extras Builder
                         Text(
-                            text = "إضافات على الباقة (ألبوم، فيديو ريلز...)",
+                            text = tr("إضافات على الباقة (ألبوم، فيديو ريلز...)", "Package Add-ons (Album, Reels video...)"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -975,7 +992,7 @@ fun BookingEditorScreen(
                                         },
                                         modifier = Modifier.size(32.dp)
                                     ) {
-                                        Icon(Icons.Filled.Close, contentDescription = "حذف الإضافة", modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.Close, contentDescription = tr("حذف الإضافة", "Remove add-on"), modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -988,7 +1005,7 @@ fun BookingEditorScreen(
                             OutlinedTextField(
                                 value = newExtraLabel,
                                 onValueChange = { newExtraLabel = it.take(60) },
-                                label = { Text("الإضافة") },
+                                label = { Text(tr("الإضافة", "Add-on")) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1.4f)
@@ -996,7 +1013,7 @@ fun BookingEditorScreen(
                             OutlinedTextField(
                                 value = newExtraPriceText,
                                 onValueChange = { newExtraPriceText = StudioDigits.sanitizeDecimalInput(it, maxLength = 8) },
-                                label = { Text("السعر") },
+                                label = { Text(tr("السعر", "Price")) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -1014,7 +1031,7 @@ fun BookingEditorScreen(
                                 },
                                 modifier = Modifier.testTag("add_extra_button")
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = "إضافة بند", tint = studioTheme.accent)
+                                Icon(Icons.Filled.Add, contentDescription = tr("إضافة بند", "Add item"), tint = studioTheme.accent)
                             }
                         }
 
@@ -1025,7 +1042,7 @@ fun BookingEditorScreen(
                         ) {
                             Icon(Icons.Outlined.Lock, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(15.dp))
                             Text(
-                                text = "تكاليف الإدارة والأرباح (لا تظهر في إيصال العميل)",
+                                text = tr("تكاليف الإدارة والأرباح (لا تظهر في إيصال العميل)", "Internal Costs & Profit (Hidden from client receipt)"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1033,7 +1050,7 @@ fun BookingEditorScreen(
                         OutlinedTextField(
                             value = photographerName,
                             onValueChange = { photographerName = it.take(100) },
-                            label = { Text("اسم المصور المسؤول") },
+                            label = { Text(tr("اسم المصور المسؤول", "Assigned Photographer")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -1062,7 +1079,7 @@ fun BookingEditorScreen(
                             OutlinedTextField(
                                 value = printCostText,
                                 onValueChange = { printCostText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                                label = { Text("الطباعة ($currency)") },
+                                label = { Text(tr("الطباعة ($displayCurrency)", "Printing ($displayCurrency)")) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
@@ -1071,7 +1088,7 @@ fun BookingEditorScreen(
                             OutlinedTextField(
                                 value = photographerFeeText,
                                 onValueChange = { photographerFeeText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                                label = { Text("أجر المصور ($currency)") },
+                                label = { Text(tr("أجر المصور ($displayCurrency)", "Photographer Fee ($displayCurrency)")) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
@@ -1088,7 +1105,7 @@ fun BookingEditorScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("صافي الربح (${financials.profitMarginPercent}%):", style = MaterialTheme.typography.labelMedium)
+                                Text(tr("صافي الربح (${financials.profitMarginPercent}%):", "Net Profit (${financials.profitMarginPercent}%):"), style = MaterialTheme.typography.labelMedium)
                                 Text(
                                     text = ReceiptGenerator.formatMoney(financials.netProfit, currency),
                                     fontFamily = JetBrainsMonoFontFamily,
@@ -1111,7 +1128,7 @@ fun BookingEditorScreen(
                                     modifier = Modifier.testTag("auto_followup_checkbox")
                                 )
                                 Text(
-                                    text = "إضافة مهمة متابعة تلقائية في تبويب المتابعة",
+                                    text = tr("إضافة مهمة متابعة تلقائية في تبويب المتابعة", "Auto-add a follow-up task in the Follow-Up tab"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1121,7 +1138,7 @@ fun BookingEditorScreen(
                         OutlinedTextField(
                             value = notes,
                             onValueChange = { notes = it.take(1000) },
-                            label = { Text("ملاحظات تظهر في الإيصال") },
+                            label = { Text(tr("ملاحظات تظهر في الإيصال", "Notes shown on receipt")) },
                             minLines = 2,
                             maxLines = 4,
                             shape = RoundedCornerShape(14.dp),
@@ -1152,9 +1169,9 @@ fun BookingEditorScreen(
             onClick = {
                 val bookingToSave = buildBookingForSave()
                 when {
-                    clientName.isBlank() -> validationError = "يرجى إدخال اسم العميل"
-                    packageName.isBlank() -> validationError = "يرجى إدخال اسم الباقة أو تفاصيل العرض"
-                    bookingToSave.totalAmount <= 0.0 -> validationError = "يرجى إدخال السعر الإجمالي (أكبر من صفر)"
+                    clientName.isBlank() -> validationError = AppLocalization.tr("يرجى إدخال اسم العميل", "Please enter the client name")
+                    packageName.isBlank() -> validationError = AppLocalization.tr("يرجى إدخال اسم الباقة أو تفاصيل العرض", "Please enter the package name or offer details")
+                    bookingToSave.totalAmount <= 0.0 -> validationError = AppLocalization.tr("يرجى إدخال السعر الإجمالي (أكبر من صفر)", "Please enter a total price greater than zero")
                     else -> {
                         validationError = null
                         onSave(bookingToSave, autoCreateFollowUp)
@@ -1179,12 +1196,12 @@ fun BookingEditorScreen(
                     strokeWidth = 2.5.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("جاري الحفظ...", fontWeight = FontWeight.Bold)
+                Text(tr("جاري الحفظ...", "Saving..."), fontWeight = FontWeight.Bold)
             } else {
                 Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isEdit) "حفظ التعديلات" else "حفظ الحجز وإصدار الإيصال",
+                    text = if (isEdit) tr("حفظ التعديلات", "Save Changes") else tr("حفظ الحجز وإصدار الإيصال", "Save Booking & Issue Receipt"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1233,9 +1250,9 @@ fun BookingEditorScreen(
                         }
                         showDatePicker = false
                     }
-                ) { Text("تأكيد") }
+                ) { Text(tr("تأكيد", "Confirm")) }
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         ) { DatePicker(state = datePickerState) }
     }
 
@@ -1247,7 +1264,7 @@ fun BookingEditorScreen(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            title = { Text("اختيار توقيت السيشن") },
+            title = { Text(tr("اختيار توقيت السيشن", "Select Session Time")) },
             text = { TimePicker(state = timePickerState) },
             confirmButton = {
                 TextButton(
@@ -1257,9 +1274,9 @@ fun BookingEditorScreen(
                         hasExplicitTime = true
                         showTimePicker = false
                     }
-                ) { Text("تأكيد") }
+                ) { Text(tr("تأكيد", "Confirm")) }
             },
-            dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         )
     }
 
@@ -1293,9 +1310,9 @@ fun BookingEditorScreen(
                         }
                         showDeliveryDatePicker = false
                     }
-                ) { Text("تأكيد") }
+                ) { Text(tr("تأكيد", "Confirm")) }
             },
-            dismissButton = { TextButton(onClick = { showDeliveryDatePicker = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showDeliveryDatePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         ) { DatePicker(state = state) }
     }
 }

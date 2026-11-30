@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.i18n.AppLocalization
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -90,13 +91,32 @@ object BookingCalendarLogic {
         "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
     )
 
-    // Saturday-first Arabic week headers (RTL visual order: سبت -> جمعة)
+    val ENGLISH_MONTHS: List<String> = listOf(
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    )
+
+    // Saturday-first week headers (Sat -> Fri)
     val ARABIC_WEEKDAYS_SAT_FIRST: List<String> = listOf(
         "سبت", "أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة"
     )
 
+    val ENGLISH_WEEKDAYS_SAT_FIRST: List<String> = listOf(
+        "Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"
+    )
+
     fun arabicMonthName(monthZeroBased: Int): String =
         ARABIC_MONTHS.getOrElse(monthZeroBased.coerceIn(0, 11)) { "" }
+
+    fun monthName(monthZeroBased: Int): String =
+        if (AppLocalization.isEnglish()) {
+            ENGLISH_MONTHS.getOrElse(monthZeroBased.coerceIn(0, 11)) { "" }
+        } else {
+            arabicMonthName(monthZeroBased)
+        }
+
+    fun weekdaysSatFirst(): List<String> =
+        if (AppLocalization.isEnglish()) ENGLISH_WEEKDAYS_SAT_FIRST else ARABIC_WEEKDAYS_SAT_FIRST
 
     fun daysInMonth(year: Int, monthZeroBased: Int): Int {
         val cal = Calendar.getInstance().apply {
@@ -290,7 +310,7 @@ object BookingCalendarLogic {
             MonthOverviewTile(
                 year = year,
                 monthZeroBased = m,
-                arabicName = arabicMonthName(m),
+                arabicName = monthName(m),
                 activeBookingsCount = list.size,
                 uniqueBookedDays = daysSet.size,
                 totalDaysInMonth = daysInMonth(year, m),
@@ -782,8 +802,8 @@ object WhatsAppTemplates {
         val items = mutableListOf(
             WhatsAppTemplateItem(
                 id = "confirm_receipt",
-                title = "تأكيد الحجز وتفاصيل الإيصال",
-                subtitle = "إرسال ملخص الحجز والباقة والمبالغ للعميل",
+                title = AppLocalization.tr("تأكيد الحجز وتفاصيل الإيصال", "Booking Confirmation & Receipt Details"),
+                subtitle = AppLocalization.tr("إرسال ملخص الحجز والباقة والمبالغ للعميل", "Send booking, package, and payment summary to client"),
                 message = buildString {
                     appendLine("أهلاً أ/ ${booking.clientName} ✨")
                     appendLine("يسعدنا تأكيد حجزك مع $studio 📸")
@@ -797,8 +817,8 @@ object WhatsAppTemplates {
             ),
             WhatsAppTemplateItem(
                 id = "reminder_24h",
-                title = "تذكير قبل الموعد بـ 24 ساعة + اللوكيشن",
-                subtitle = "تأكيد موعد الغد وطلب إرسال الموقع",
+                title = AppLocalization.tr("تذكير قبل الموعد بـ 24 ساعة + اللوكيشن", "24h Session Reminder + Location"),
+                subtitle = AppLocalization.tr("تأكيد موعد الغد وطلب إرسال الموقع", "Confirm tomorrow's session and request GPS location"),
                 message = buildString {
                     appendLine("أهلاً أ/ ${booking.clientName} 👋")
                     appendLine("معك $studio — نذكرك بأن موعد السيشن الخاص بك غداً بإذن الله ($dateTimeStr) 📸")
@@ -810,8 +830,12 @@ object WhatsAppTemplates {
             ),
             WhatsAppTemplateItem(
                 id = "remaining_balance",
-                title = "تذكير بسداد المتبقي",
-                subtitle = if (booking.remainingAmount() > 0.0) "المتبقي حالياً: $remainingStr" else "الرصيد مسدد بالكامل",
+                title = AppLocalization.tr("تذكير بسداد المتبقي", "Remaining Balance Reminder"),
+                subtitle = if (booking.remainingAmount() > 0.0) {
+                    AppLocalization.tr("المتبقي حالياً: $remainingStr", "Current balance: $remainingStr")
+                } else {
+                    AppLocalization.tr("الرصيد مسدد بالكامل", "Paid in full")
+                },
                 message = buildString {
                     appendLine("أهلاً أ/ ${booking.clientName} 🌷")
                     appendLine("معك $studio بخصوص حجز رقم #${booking.receiptNumber} (${booking.packageName}).")
@@ -825,8 +849,12 @@ object WhatsAppTemplates {
             ),
             WhatsAppTemplateItem(
                 id = "gallery_ready",
-                title = "صورك جاهزة للتحميل + الرابط",
-                subtitle = if (booking.galleryLink.isNotBlank()) "يتضمن رابط الجاليري المحفوظ" else "أضف الرابط أو أرسله لاحقاً",
+                title = AppLocalization.tr("صورك جاهزة للتحميل + الرابط", "Gallery Ready + Download Link"),
+                subtitle = if (booking.galleryLink.isNotBlank()) {
+                    AppLocalization.tr("يتضمن رابط الجاليري المحفوظ", "Includes saved gallery link")
+                } else {
+                    AppLocalization.tr("أضف الرابط أو أرسله لاحقاً", "Add or send the link later")
+                },
                 message = buildString {
                     appendLine("أهلاً أ/ ${booking.clientName} 🎉📸")
                     appendLine("بشرى سارة من $studio! صورك أصبحت جاهزة الآن بعد الفرز والمونتاج بأعلى جودة.")
@@ -836,8 +864,8 @@ object WhatsAppTemplates {
             ),
             WhatsAppTemplateItem(
                 id = "post_delivery_thanks",
-                title = "شكر وطلب تقييم بعد التسليم",
-                subtitle = "متابعة لطيفة لتعزيز ثقة العملاء",
+                title = AppLocalization.tr("شكر وطلب تقييم بعد التسليم", "Post-Delivery Thank You & Review"),
+                subtitle = AppLocalization.tr("متابعة لطيفة لتعزيز ثقة العملاء", "Warm follow-up to request a client review"),
                 message = buildString {
                     appendLine("أهلاً أ/ ${booking.clientName} 🌟")
                     appendLine("تشرّفنا جداً بتصويرك في $studio ونتمنى تكون الصور نالت إعجابك الكامل 📸✨")
@@ -850,8 +878,8 @@ object WhatsAppTemplates {
                 1,
                 WhatsAppTemplateItem(
                     id = "deposit_reminder",
-                    title = "طلب عربون لتثبيت الموعد",
-                    subtitle = "لم يتم تحصيل عربون بعد — تثبيت الموعد نهائياً",
+                    title = AppLocalization.tr("طلب عربون لتثبيت الموعد", "Deposit Request to Confirm Date"),
+                    subtitle = AppLocalization.tr("لم يتم تحصيل عربون بعد — تثبيت الموعد نهائياً", "No deposit collected yet — secure booking date"),
                     message = buildString {
                         appendLine("أهلاً أ/ ${booking.clientName} ✨")
                         appendLine("معك $studio بخصوص حجز #${booking.receiptNumber} بتاريخ $dateTimeStr 📸")
@@ -1045,10 +1073,16 @@ object StudioCsvExporter {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/csv"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, "تقرير $effectiveStudioName — $periodLabel")
+                    putExtra(
+                        Intent.EXTRA_SUBJECT,
+                        AppLocalization.tr("تقرير $effectiveStudioName — $periodLabel", "$effectiveStudioName Report — $periodLabel")
+                    )
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                val chooser = Intent.createChooser(shareIntent, "مشاركة أو فتح التقرير (CSV / Excel)").apply {
+                val chooser = Intent.createChooser(
+                    shareIntent,
+                    AppLocalization.tr("مشاركة أو فتح التقرير (CSV / Excel)", "Share or Open Report (CSV / Excel)")
+                ).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(chooser)
@@ -1128,12 +1162,20 @@ object BookingAutoLifecycleLogic {
         return cal.get(Calendar.YEAR) == y1 && cal.get(Calendar.DAY_OF_YEAR) == d1
     }
 
-    fun formatArabicDaysCount(days: Int): String = when {
-        days <= 0 -> "اليوم"
-        days == 1 -> "يوم واحد"
-        days == 2 -> "يومان"
-        days in 3..10 -> "$days أيام"
-        else -> "$days يوم"
+    fun formatArabicDaysCount(days: Int): String = if (AppLocalization.isEnglish()) {
+        when {
+            days <= 0 -> "Today"
+            days == 1 -> "1 day"
+            else -> "$days days"
+        }
+    } else {
+        when {
+            days <= 0 -> "اليوم"
+            days == 1 -> "يوم واحد"
+            days == 2 -> "يومان"
+            days in 3..10 -> "$days أيام"
+            else -> "$days يوم"
+        }
     }
 
     fun formatSmartCountdownArabic(
@@ -1141,26 +1183,46 @@ object BookingAutoLifecycleLogic {
         hasExplicitTime: Boolean = true,
         nowMillis: Long = System.currentTimeMillis()
     ): String {
-        if (sessionMillis <= 0L) return "غير محدد"
+        if (sessionMillis <= 0L) return AppLocalization.tr("غير محدد", "Not set")
         val todayStart = startOfTodayMillis(nowMillis)
         val sessionDayStart = startOfTodayMillis(sessionMillis)
         val dayDiff = kotlin.math.round((sessionDayStart - todayStart) / 86_400_000.0).toInt()
-        return when {
-            dayDiff < 0 -> "انتهى الموعد"
-            dayDiff == 0 -> {
-                if (!hasExplicitTime) {
-                    "اليوم (بدون وقت)"
-                } else {
-                    val diffMins = ((sessionMillis - nowMillis) / 60_000L).toInt()
-                    when {
-                        diffMins <= 0 -> "اليوم (في موعده)"
-                        diffMins < 60 -> "بعد $diffMins دقيقة"
-                        else -> "اليوم • ${ReceiptGenerator.formatSessionTime(sessionMillis)}"
+        return if (AppLocalization.isEnglish()) {
+            when {
+                dayDiff < 0 -> "Ended"
+                dayDiff == 0 -> {
+                    if (!hasExplicitTime) {
+                        "Today (All day)"
+                    } else {
+                        val diffMins = ((sessionMillis - nowMillis) / 60_000L).toInt()
+                        when {
+                            diffMins <= 0 -> "Today (Now)"
+                            diffMins < 60 -> "In $diffMins min"
+                            else -> "Today • ${ReceiptGenerator.formatSessionTime(sessionMillis)}"
+                        }
                     }
                 }
+                dayDiff == 1 -> if (hasExplicitTime) "Tomorrow • ${ReceiptGenerator.formatSessionTime(sessionMillis)}" else "Tomorrow"
+                else -> "In ${formatArabicDaysCount(dayDiff)}"
             }
-            dayDiff == 1 -> if (hasExplicitTime) "غداً • ${ReceiptGenerator.formatSessionTime(sessionMillis)}" else "غداً"
-            else -> "بعد ${formatArabicDaysCount(dayDiff)}"
+        } else {
+            when {
+                dayDiff < 0 -> "انتهى الموعد"
+                dayDiff == 0 -> {
+                    if (!hasExplicitTime) {
+                        "اليوم (بدون وقت)"
+                    } else {
+                        val diffMins = ((sessionMillis - nowMillis) / 60_000L).toInt()
+                        when {
+                            diffMins <= 0 -> "اليوم (في موعده)"
+                            diffMins < 60 -> "بعد $diffMins دقيقة"
+                            else -> "اليوم • ${ReceiptGenerator.formatSessionTime(sessionMillis)}"
+                        }
+                    }
+                }
+                dayDiff == 1 -> if (hasExplicitTime) "غداً • ${ReceiptGenerator.formatSessionTime(sessionMillis)}" else "غداً"
+                else -> "بعد ${formatArabicDaysCount(dayDiff)}"
+            }
         }
     }
 }
@@ -1245,51 +1307,51 @@ object StudioIntelligenceEngine {
             val reasons = mutableListOf<String>()
             var score = 0
             var ctaType = SmartCtaType.WHATSAPP
-            var ctaLabel = "رسالة ذكية"
+            var ctaLabel = AppLocalization.tr("واتساب", "WhatsApp")
 
             when {
                 isToday -> {
                     score += 100
-                    reasons += "سيشن اليوم"
+                    reasons += AppLocalization.tr("سيشن اليوم", "Today's Session")
                 }
                 isTomorrow -> {
                     score += 85
-                    reasons += "سيشن غداً"
+                    reasons += AppLocalization.tr("سيشن غداً", "Tomorrow's Session")
                 }
                 isApproaching48h -> {
                     score += 80
-                    reasons += "سيشن خلال يومين"
+                    reasons += AppLocalization.tr("سيشن خلال يومين", "Within 2 Days")
                 }
                 isUpcoming7Days -> {
                     score += 55
-                    reasons += "سيشن خلال 7 أيام"
+                    reasons += AppLocalization.tr("سيشن خلال 7 أيام", "Within 7 Days")
                 }
                 isLaterFuture -> {
                     score += 25
-                    reasons += "حجز قادم"
+                    reasons += AppLocalization.tr("حجز قادم", "Upcoming Booking")
                 }
             }
 
             if (isUnconfirmedDeposit) {
                 score += 10
-                reasons += "بدون عربون"
+                reasons += AppLocalization.tr("بدون عربون", "No Deposit")
                 ctaType = SmartCtaType.CONFIRM_DEPOSIT
-                ctaLabel = "تحصيل عربون"
+                ctaLabel = AppLocalization.tr("تحصيل عربون", "Collect Deposit")
             } else if (remaining > 0.0 && isApproaching48h) {
                 score += 5
-                reasons += "تحصيل عند التصوير"
+                reasons += AppLocalization.tr("تحصيل عند التصوير", "Collect on Shoot Day")
             } else if (remaining > 0.0 && isTodayOrFuture) {
                 score += 5
-                reasons += "عليه مبلغ متبقي"
+                reasons += AppLocalization.tr("عليه مبلغ متبقي", "Balance Due")
                 if (isLaterFuture) {
                     ctaType = SmartCtaType.COLLECT_PAYMENT
-                    ctaLabel = "تسجيل دفعة"
+                    ctaLabel = AppLocalization.tr("تسجيل دفعة", "Record Payment")
                 }
             } else if (isPastDueBalance) {
                 score += 15 + (remaining / 1000.0).toInt().coerceAtMost(10)
-                reasons += "متبقي تحصيل بعد السيشن"
+                reasons += AppLocalization.tr("متبقي تحصيل بعد السيشن", "Past-Due Balance")
                 ctaType = SmartCtaType.COLLECT_PAYMENT
-                ctaLabel = "تسجيل دفعة"
+                ctaLabel = AppLocalization.tr("تسجيل دفعة", "Record Payment")
             }
 
             if (score <= 0) return@mapNotNull null
@@ -1328,10 +1390,14 @@ object StudioIntelligenceEngine {
         }
         if (pastUnpaid.isNotEmpty()) {
             val sumDue = pastUnpaid.sumOf { it.remainingAmount() }
+            val sumStr = ReceiptGenerator.formatMoney(sumDue, currency)
             insights += SmartInsight(
                 id = "past_receivables",
-                title = "مستحقات منتهية بانتظار التحصيل",
-                detail = "${pastUnpaid.size} حجوزات انتهى موعدها وبها متبقي ${ReceiptGenerator.formatMoney(sumDue, currency)}.",
+                title = AppLocalization.tr("مستحقات منتهية بانتظار التحصيل", "Past-Due Balances Pending"),
+                detail = AppLocalization.tr(
+                    "${pastUnpaid.size} حجوزات انتهى موعدها وبها متبقي $sumStr.",
+                    "${pastUnpaid.size} past bookings still have $sumStr unpaid."
+                ),
                 severity = InsightSeverity.WARNING
             )
         }
@@ -1347,8 +1413,14 @@ object StudioIntelligenceEngine {
         if (unconfirmedSoon.isNotEmpty()) {
             insights += SmartInsight(
                 id = "unconfirmed_deposit",
-                title = "${unconfirmedSoon.size} حجوزات خلال أسبوع بدون عربون",
-                detail = "أرسل طلب عربون عبر واتساب لتأكيد الجدية وتجنب الإلغاء المفاجئ.",
+                title = AppLocalization.tr(
+                    "${unconfirmedSoon.size} حجوزات خلال أسبوع بدون عربون",
+                    "${unconfirmedSoon.size} Bookings This Week Without Deposit"
+                ),
+                detail = AppLocalization.tr(
+                    "أرسل طلب عربون عبر واتساب لتأكيد الجدية وتجنب الإلغاء المفاجئ.",
+                    "Follow up via WhatsApp to confirm deposits and prevent last-minute cancellations."
+                ),
                 severity = InsightSeverity.WARNING
             )
         }
@@ -1358,10 +1430,14 @@ object StudioIntelligenceEngine {
         val unpaidTotal = payouts.sumOf { it.unpaidFees }
         if (unpaidTotal > 0.0) {
             val countPhotogs = payouts.count { it.unpaidFees > 0.0 }
+            val unpaidStr = ReceiptGenerator.formatMoney(unpaidTotal, currency)
             insights += SmartInsight(
                 id = "photographer_payouts",
-                title = "مستحقات مصورين غير مسددة",
-                detail = "${ReceiptGenerator.formatMoney(unpaidTotal, currency)} مستحقة لـ $countPhotogs مصور — يمكن تسويتها من التقارير.",
+                title = AppLocalization.tr("مستحقات مصورين غير مسددة", "Unpaid Photographer Payouts"),
+                detail = AppLocalization.tr(
+                    "$unpaidStr مستحقة لـ $countPhotogs مصور — يمكن تسويتها من التقارير.",
+                    "$unpaidStr owed to $countPhotogs photographer(s) — settle from Analytics."
+                ),
                 severity = InsightSeverity.OPPORTUNITY
             )
         }
@@ -1372,8 +1448,11 @@ object StudioIntelligenceEngine {
         if (vipCount > 0 && insights.none { it.severity == InsightSeverity.CRITICAL }) {
             insights += SmartInsight(
                 id = "vip_retention",
-                title = "نمو ولاء العملاء ($vipCount عملاء VIP)",
-                detail = "لديك عملاء متكررون! إرسال تهنئة أو عرض خصم للولاء يرفع حجوزات الشهر القادم.",
+                title = AppLocalization.tr("نمو ولاء العملاء ($vipCount عملاء VIP)", "Strong Client Loyalty ($vipCount VIPs)"),
+                detail = AppLocalization.tr(
+                    "لديك عملاء متكررون! إرسال تهنئة أو عرض خصم للولاء يرفع حجوزات الشهر القادم.",
+                    "You have repeat clients! Offering a loyalty perk helps boost next month's bookings."
+                ),
                 severity = InsightSeverity.POSITIVE
             )
         }
@@ -1381,10 +1460,14 @@ object StudioIntelligenceEngine {
         // Fallback if totally clear
         if (insights.isEmpty() && bookings.isNotEmpty()) {
             val net = ExpenseAndTeamAnalytics.computeFinancialReport(bookings, expenses, null, null).realNetProfit
+            val netStr = ReceiptGenerator.formatMoney(net, currency)
             insights += SmartInsight(
                 id = "all_clear",
-                title = "الاستوديو يعمل بسلاسة ممتازة",
-                detail = "جميع المواعيد والمستحقات مستقرة حالياً • صافي الربح التراكمي: ${ReceiptGenerator.formatMoney(net, currency)}.",
+                title = AppLocalization.tr("الاستوديو يعمل بسلاسة ممتازة", "Studio Running Smoothly"),
+                detail = AppLocalization.tr(
+                    "جميع المواعيد والمستحقات مستقرة حالياً • صافي الربح التراكمي: $netStr.",
+                    "All schedules and balances are on track • Cumulative net profit: $netStr."
+                ),
                 severity = InsightSeverity.POSITIVE
             )
         }
@@ -1431,10 +1514,22 @@ object StudioIntelligenceEngine {
         val readinessPercent = if (active.isEmpty()) 100 else (100 - deductions).coerceIn(25, 100)
 
         val dailyGoalText = when {
-            todayCount > 0 -> "لديك $todayCount سيشن اليوم — راجع اللوكيشن والأرصدة قبل الانطلاق"
-            topPriorityItem != null -> "أولوية الآن: ${topPriorityItem.reasonLabel} مع أ/ ${topPriorityItem.booking.clientName}"
-            upcoming7 > 0 -> "لديك $upcoming7 حجوزات خلال 7 أيام والجدول مستقر"
-            else -> "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى"
+            todayCount > 0 -> AppLocalization.tr(
+                "لديك $todayCount سيشن اليوم — راجع اللوكيشن والأرصدة قبل الانطلاق",
+                "You have $todayCount session(s) today — verify venues and balances before heading out"
+            )
+            topPriorityItem != null -> AppLocalization.tr(
+                "أولوية الآن: ${topPriorityItem.reasonLabel} مع أ/ ${topPriorityItem.booking.clientName}",
+                "Top priority: ${topPriorityItem.reasonLabel} — ${topPriorityItem.booking.clientName}"
+            )
+            upcoming7 > 0 -> AppLocalization.tr(
+                "لديك $upcoming7 حجوزات خلال 7 أيام والجدول مستقر",
+                "You have $upcoming7 booking(s) over the next 7 days — schedule is on track"
+            )
+            else -> AppLocalization.tr(
+                "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى",
+                "Schedule is clear right now — great time to reconnect with past clients"
+            )
         }
 
         return StudioPulseSummary(

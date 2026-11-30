@@ -85,6 +85,7 @@ import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -193,7 +194,8 @@ fun EditorialReceiptCard(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Exact official Mohamed Farouk Photography paper sheet
+        // Exact official Mohamed Farouk Photography paper sheet (always RTL Arabic/bilingual for clients)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -535,6 +537,7 @@ fun EditorialReceiptCard(
                 }
             }
         }
+        }
 
         if (enableFullScreenPreview) {
             Row(
@@ -549,13 +552,13 @@ fun EditorialReceiptCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomIn,
-                    contentDescription = "عرض بملء الشاشة",
+                    contentDescription = tr("عرض بملء الشاشة", "Full-Screen Preview"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "اضغط على الإيصال للعرض بملء الشاشة والتكبير HD",
+                    text = tr("اضغط على الإيصال للعرض بملء الشاشة والتكبير HD", "Tap receipt for HD full-screen preview & zoom"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -591,12 +594,12 @@ fun EditorialReceiptCard(
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.Share,
-                                contentDescription = "مشاركة كصورة",
+                                contentDescription = tr("مشاركة كصورة", "Share Image"),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("مشاركة كصورة", maxLines = 1)
+                        Text(tr("مشاركة كصورة", "Share Image"), maxLines = 1)
                     }
                     val waEmerald = semanticEmeraldColor()
                     OutlinedButton(
@@ -611,12 +614,12 @@ fun EditorialReceiptCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = "إرسال واتساب",
+                            contentDescription = tr("إرسال واتساب", "Send via WhatsApp"),
                             tint = waEmerald,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("مشاركة واتساب", color = waEmerald, maxLines = 1)
+                        Text(tr("مشاركة واتساب", "WhatsApp"), color = waEmerald, maxLines = 1)
                     }
                 }
                 if (onSaveToGallery != null) {
@@ -631,12 +634,13 @@ fun EditorialReceiptCard(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Download,
-                            contentDescription = "حفظ الإيصال في المعرض",
+                            contentDescription = tr("حفظ الإيصال في المعرض", "Save Receipt to Gallery"),
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            if (isExporting) "جاري تجهيز الإيصال..." else "حفظ الإيصال في المعرض",
+                            if (isExporting) tr("جاري تجهيز الإيصال...", "Preparing receipt...")
+                            else tr("حفظ الإيصال في المعرض", "Save Receipt to Gallery"),
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -759,12 +763,12 @@ fun FullScreenReceiptViewerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "إغلاق المعاينة",
+                                contentDescription = tr("إغلاق المعاينة", "Close Preview"),
                                 tint = Color.White
                             )
                         }
                         Text(
-                            text = "معاينة الإيصال HD",
+                            text = tr("معاينة الإيصال HD", "HD Receipt Preview"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -785,7 +789,7 @@ fun FullScreenReceiptViewerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ZoomOut,
-                                contentDescription = "تصغير",
+                                contentDescription = tr("تصغير", "Zoom Out"),
                                 tint = Color.White
                             )
                         }
@@ -817,7 +821,7 @@ fun FullScreenReceiptViewerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ZoomIn,
-                                contentDescription = "تكبير",
+                                contentDescription = tr("تكبير", "Zoom In"),
                                 tint = Color.White
                             )
                         }
@@ -864,7 +868,7 @@ fun FullScreenReceiptViewerDialog(
                             val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
                             Image(
                                 bitmap = imageBitmap,
-                                contentDescription = "إيصال الحجز HD",
+                                contentDescription = tr("إيصال الحجز HD", "HD Booking Receipt"),
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -878,7 +882,7 @@ fun FullScreenReceiptViewerDialog(
                         }
                         renderFailed -> {
                             Text(
-                                text = "تعذر تجهيز معاينة الإيصال HD",
+                                text = tr("تعذر تجهيز معاينة الإيصال HD", "Failed to render HD receipt preview"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.8f)
                             )
@@ -914,7 +918,7 @@ fun FullScreenReceiptViewerDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("واتساب", color = waEmerald, maxLines = 1)
+                            Text(tr("واتساب", "WhatsApp"), color = waEmerald, maxLines = 1)
                         }
                         Button(
                             onClick = onShareImage,
@@ -928,7 +932,7 @@ fun FullScreenReceiptViewerDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("مشاركة", maxLines = 1)
+                            Text(tr("مشاركة", "Share"), maxLines = 1)
                         }
                         if (onSaveToGallery != null) {
                             FilledTonalButton(
@@ -943,7 +947,7 @@ fun FullScreenReceiptViewerDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("حفظ", maxLines = 1)
+                                Text(tr("حفظ", "Save"), maxLines = 1)
                             }
                         }
                     }
@@ -962,11 +966,14 @@ fun WhatsAppVariantPickerDialog(
     val waEmerald = semanticEmeraldColor()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("اختر نسخة واتساب") },
+        title = { Text(tr("اختر نسخة واتساب", "Choose WhatsApp App")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "تم العثور على نسختين من واتساب على الهاتف؛ اختر النسخة لإرسال صورة الإيصال HD:",
+                    text = tr(
+                        "تم العثور على نسختين من واتساب على الهاتف؛ اختر النسخة لإرسال صورة الإيصال HD:",
+                        "Two WhatsApp apps were detected. Choose which one to send the HD receipt image:"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -998,7 +1005,7 @@ fun WhatsAppVariantPickerDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء", "Cancel")) }
         }
     )
 }

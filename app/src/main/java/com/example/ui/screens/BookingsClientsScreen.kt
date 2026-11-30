@@ -67,12 +67,18 @@ import com.example.ui.BookingListLogic
 import com.example.ui.components.BookingListCard
 import com.example.ui.components.CalendarZoomMode
 import com.example.ui.components.bookingCalendarItems
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 
-enum class BookingsViewMode(val arabicLabel: String) {
-    CALENDAR("التقويم"),
-    LIST("القائمة والبحث")
+enum class BookingsViewMode(val arabicLabel: String, val englishLabel: String) {
+    CALENDAR("التقويم", "Calendar"),
+    LIST("القائمة والبحث", "List & Search");
+
+    fun displayLabel(language: AppLanguage): String =
+        if (language.isEnglish) englishLabel else arabicLabel
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,6 +100,7 @@ fun BookingsClientsScreen(
     onCreateBookingForDate: (Long) -> Unit = { onCreateBooking() },
     modifier: Modifier = Modifier
 ) {
+    val appLanguage = LocalAppLanguage.current
     val currency = profile.currency.ifBlank { "ج.م" }
     val studioTheme = LocalStudioTheme.current
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
@@ -129,7 +136,7 @@ fun BookingsClientsScreen(
             bookings
         }
     }
-    val monthCalendarData = remember(calendarBookings, displayedYear, displayedMonth, todayStartMillis, viewMode, zoomMode) {
+    val monthCalendarData = remember(calendarBookings, displayedYear, displayedMonth, todayStartMillis, viewMode, zoomMode, appLanguage) {
         if (viewMode == BookingsViewMode.CALENDAR && zoomMode == CalendarZoomMode.MONTHLY) {
             BookingCalendarLogic.buildMonthGrid(
                 year = displayedYear,
@@ -141,7 +148,7 @@ fun BookingsClientsScreen(
             null
         }
     }
-    val yearCalendarSummary = remember(calendarBookings, displayedYear, viewMode, zoomMode) {
+    val yearCalendarSummary = remember(calendarBookings, displayedYear, viewMode, zoomMode, appLanguage) {
         if (viewMode == BookingsViewMode.CALENDAR && zoomMode == CalendarZoomMode.YEARLY) {
             BookingCalendarLogic.buildYearlySummary(displayedYear, calendarBookings)
         } else {
@@ -183,12 +190,15 @@ fun BookingsClientsScreen(
                     ) {
                         Column {
                             Text(
-                                text = "الحجوزات والتقويم",
+                                text = tr("الحجوزات والتقويم", "Bookings & Calendar"),
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "$confirmedCount مؤكد من إجمالي ${bookings.size} حجز",
+                                text = tr(
+                                    "$confirmedCount مؤكد من إجمالي ${bookings.size} حجز",
+                                    "$confirmedCount confirmed of ${bookings.size} bookings"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -201,7 +211,7 @@ fun BookingsClientsScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.CloudSync,
-                                    contentDescription = "مزامنة Google Sheets",
+                                    contentDescription = tr("مزامنة Google Sheets", "Sync Google Sheets"),
                                     tint = studioTheme.accent
                                 )
                             }
@@ -244,7 +254,7 @@ fun BookingsClientsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = mode.arabicLabel,
+                                        text = mode.displayLabel(appLanguage),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant
@@ -324,12 +334,19 @@ fun BookingsClientsScreen(
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = onSearchQueryChange,
-                                    placeholder = { Text("ابحث بالاسم، الهاتف، رقم الإيصال، أو المكان...") },
+                                    placeholder = {
+                                        Text(
+                                            tr(
+                                                "ابحث بالاسم، الهاتف، رقم الإيصال، أو المكان...",
+                                                "Search by name, phone, receipt #, or venue..."
+                                            )
+                                        )
+                                    },
                                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
                                             IconButton(onClick = { onSearchQueryChange("") }) {
-                                                Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
+                                                Icon(Icons.Filled.Clear, contentDescription = tr("مسح البحث", "Clear search"))
                                             }
                                         }
                                     },
@@ -347,7 +364,7 @@ fun BookingsClientsScreen(
                                         FilterChip(
                                             selected = selectedFilter == filter,
                                             onClick = { onFilterChange(filter) },
-                                            label = { Text(filter.arabicLabel) },
+                                            label = { Text(filter.displayLabel(appLanguage)) },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = studioTheme.accent,
                                                 selectedLabelColor = studioTheme.onAccent
@@ -361,7 +378,7 @@ fun BookingsClientsScreen(
                                             onClick = { filterListByCalendarMonth = !filterListByCalendarMonth },
                                             label = {
                                                 Text(
-                                                    "${BookingCalendarLogic.arabicMonthName(displayedMonth)} $displayedYear"
+                                                    "${BookingCalendarLogic.monthName(displayedMonth)} $displayedYear"
                                                 )
                                             },
                                             colors = FilterChipDefaults.filterChipColors(
@@ -396,9 +413,10 @@ fun BookingsClientsScreen(
                                         )
                                         Text(
                                             text = when {
-                                                bookings.isEmpty() -> "لا توجد حجوزات مسجلة بعد"
-                                                selectedFilter == BookingFilter.CONFIRMED && searchQuery.isBlank() -> "لا توجد حجوزات مؤكدة حالياً"
-                                                else -> "لا توجد نتائج مطابقة للبحث"
+                                                bookings.isEmpty() -> tr("لا توجد حجوزات مسجلة بعد", "No bookings recorded yet")
+                                                selectedFilter == BookingFilter.CONFIRMED && searchQuery.isBlank() ->
+                                                    tr("لا توجد حجوزات مؤكدة حالياً", "No confirmed bookings right now")
+                                                else -> tr("لا توجد نتائج مطابقة للبحث", "No matching bookings found")
                                             },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold
@@ -408,7 +426,7 @@ fun BookingsClientsScreen(
                                                 onClick = { onFilterChange(BookingFilter.ALL) },
                                                 shape = RoundedCornerShape(12.dp)
                                             ) {
-                                                Text("عرض جميع الحجوزات (${bookings.size})")
+                                                Text(tr("عرض جميع الحجوزات (${bookings.size})", "Show All Bookings (${bookings.size})"))
                                             }
                                         }
                                         if (filterListByCalendarMonth) {
@@ -416,7 +434,7 @@ fun BookingsClientsScreen(
                                                 onClick = { filterListByCalendarMonth = false },
                                                 shape = RoundedCornerShape(12.dp)
                                             ) {
-                                                Text("عرض جميع الشهور")
+                                                Text(tr("عرض جميع الشهور", "Show All Months"))
                                             }
                                         }
                                         Button(
@@ -429,7 +447,7 @@ fun BookingsClientsScreen(
                                         ) {
                                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("إنشاء حجز جديد", fontWeight = FontWeight.Bold)
+                                            Text(tr("إنشاء حجز جديد", "Create New Booking"), fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
