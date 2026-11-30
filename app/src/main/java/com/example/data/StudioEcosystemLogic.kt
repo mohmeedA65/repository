@@ -14,6 +14,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -1065,12 +1066,23 @@ object StudioCsvExporter {
 
 object BookingAutoLifecycleLogic {
 
+    private val localCalTl: ThreadLocal<Calendar> = ThreadLocal.withInitial { Calendar.getInstance() }
+
+    private fun threadCalendar(millis: Long): Calendar {
+        val cal = localCalTl.get()!!
+        val defaultTz = TimeZone.getDefault()
+        if (cal.timeZone.id != defaultTz.id) {
+            cal.timeZone = defaultTz
+        }
+        cal.timeInMillis = millis
+        return cal
+    }
+
     /**
      * Returns local midnight (00:00:00.000) of the day containing [nowMillis].
      */
     fun startOfTodayMillis(nowMillis: Long = System.currentTimeMillis()): Long {
-        return Calendar.getInstance().apply {
-            timeInMillis = nowMillis
+        return threadCalendar(nowMillis).apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -1082,8 +1094,7 @@ object BookingAutoLifecycleLogic {
      * Adds [days] local calendar days to [baseMillis] safely across DST transitions.
      */
     fun addLocalDays(baseMillis: Long, days: Int): Long {
-        return Calendar.getInstance().apply {
-            timeInMillis = baseMillis
+        return threadCalendar(baseMillis).apply {
             add(Calendar.DAY_OF_YEAR, days)
         }.timeInMillis
     }
@@ -1110,7 +1121,11 @@ object BookingAutoLifecycleLogic {
 
     fun isSameLocalDay(firstMillis: Long, secondMillis: Long): Boolean {
         if (firstMillis <= 0L || secondMillis <= 0L) return false
-        return startOfTodayMillis(firstMillis) == startOfTodayMillis(secondMillis)
+        val cal = threadCalendar(firstMillis)
+        val y1 = cal.get(Calendar.YEAR)
+        val d1 = cal.get(Calendar.DAY_OF_YEAR)
+        cal.timeInMillis = secondMillis
+        return cal.get(Calendar.YEAR) == y1 && cal.get(Calendar.DAY_OF_YEAR) == d1
     }
 
     fun formatArabicDaysCount(days: Int): String = when {
@@ -1158,6 +1173,7 @@ enum class SmartCtaType { WHATSAPP, COLLECT_PAYMENT, DELIVERY, CONFIRM_DEPOSIT }
 
 enum class InsightSeverity { CRITICAL, WARNING, OPPORTUNITY, POSITIVE }
 
+@Immutable
 data class SmartPriorityItem(
     val booking: Booking,
     val urgencyScore: Int,
@@ -1166,6 +1182,7 @@ data class SmartPriorityItem(
     val ctaType: SmartCtaType
 )
 
+@Immutable
 data class SmartInsight(
     val id: String,
     val title: String,
@@ -1173,6 +1190,7 @@ data class SmartInsight(
     val severity: InsightSeverity
 )
 
+@Immutable
 data class StudioPulseSummary(
     val todayCount: Int,
     val upcoming7DaysCount: Int,
@@ -1193,6 +1211,7 @@ object StudioIntelligenceEngine {
         nowMillis: Long = System.currentTimeMillis()
     ): List<SmartPriorityItem> {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
         val twoDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 2)
         val sevenDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 7)
 
@@ -1218,8 +1237,9 @@ object StudioIntelligenceEngine {
             var ctaLabel = "رسالة ذكية"
 
             if (isApproaching48h) {
-                score += if (BookingAutoLifecycleLogic.isSameLocalDay(b.sessionDateMillis, nowMillis)) 90 else 80
-                reasons += if (BookingAutoLifecycleLogic.isSameLocalDay(b.sessionDateMillis, nowMillis)) "سيشن اليوم" else "سيشن غداً/قريباً"
+                val isToday = b.sessionDateMillis in todayStart until tomorrowStart
+                score += if (isToday) 90 else 80
+                reasons += if (isToday) "سيشن اليوم" else "سيشن غداً/قريباً"
             } else if (isUpcoming7Days) {
                 score += 45
                 reasons += "سيشن خلال 7 أيام"
@@ -1270,7 +1290,8 @@ object StudioIntelligenceEngine {
         bookings: List<Booking>,
         expenses: List<StudioExpense>,
         currency: String = "ج.م",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        precomputedClients: List<ClientProfileSummary>? = null
     ): List<SmartInsight> {
         val insights = mutableListOf<SmartInsight>()
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
@@ -1325,7 +1346,7 @@ object StudioIntelligenceEngine {
         }
 
         // 5. Positive / VIP health if no critical blockers
-        val clients = ClientCrmAggregator.aggregateClients(bookings)
+        val clients = precomputedClients ?: ClientCrmAggregator.aggregateClients(bookings)
         val vipCount = clients.count { it.isVip }
         if (vipCount > 0 && insights.none { it.severity == InsightSeverity.CRITICAL }) {
             insights += SmartInsight(
@@ -1354,7 +1375,9 @@ object StudioIntelligenceEngine {
         bookings: List<Booking>,
         expenses: List<StudioExpense>,
         currency: String = "ج.م",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        precomputedPriorities: List<SmartPriorityItem>? = null,
+        precomputedClients: List<ClientProfileSummary>? = null
     ): StudioPulseSummary {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
@@ -1367,8 +1390,14 @@ object StudioIntelligenceEngine {
         val pastUnpaid = active.filter { it.sessionDateMillis in 1L until todayStart && it.remainingAmount() > 0.0 }
         val totalOverdueReceivables = pastUnpaid.sumOf { it.remainingAmount() }
 
-        val priorities = prioritizeFollowUps(bookings, nowMillis)
-        val insights = detectInsights(bookings, expenses, currency, nowMillis)
+        val priorities = precomputedPriorities ?: prioritizeFollowUps(bookings, nowMillis)
+        val insights = detectInsights(
+            bookings = bookings,
+            expenses = expenses,
+            currency = currency,
+            nowMillis = nowMillis,
+            precomputedClients = precomputedClients
+        )
 
         // Readiness: start at 100%, penalize operational friction proportionally
         val deductions = (unconfirmed * 8 + pastUnpaid.size * 7).coerceAtMost(70)

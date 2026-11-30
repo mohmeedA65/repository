@@ -86,6 +86,7 @@ import com.example.data.BookingStatus
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
+import com.example.data.SmartPriorityItem
 import com.example.data.StudioDigits
 import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioPhoneUtils
@@ -127,6 +128,7 @@ fun FollowUpQueueScreen(
     onSaveTask: (FollowUpTask) -> Unit,
     onDeleteTask: (FollowUpTask) -> Unit,
     onOpenBookingById: (String) -> Unit,
+    precomputedPriorityItems: List<SmartPriorityItem>? = null,
     clockMillis: Long = System.currentTimeMillis(),
     requestedSubTab: FollowUpSubTab? = null,
     onConsumeRequestedSubTab: () -> Unit = {},
@@ -161,8 +163,9 @@ fun FollowUpQueueScreen(
         BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
     }
     val overdueCount = remember(allTasks, nowMillis) { allTasks.count { it.isOverdue(nowMillis) } }
+    val openTasksCount = remember(allTasks) { allTasks.count { !it.done } }
 
-    val smartPriorityItems = remember(bookings, todayStartMillis) {
+    val smartPriorityItems = precomputedPriorityItems ?: remember(bookings, todayStartMillis) {
         StudioIntelligenceEngine.prioritizeFollowUps(bookings, nowMillis)
     }
     val prioritizedBookings = remember(smartPriorityItems) {
@@ -203,7 +206,7 @@ fun FollowUpQueueScreen(
                     text = if (overdueCount > 0) {
                         "لديك $overdueCount مهام متأخرة • ${prioritizedBookings.size} حجز يحتاج متابعة"
                     } else {
-                        "${prioritizedBookings.size} حجز أولوية • ${allTasks.count { !it.done }} مهمة مفتوحة"
+                        "${prioritizedBookings.size} حجز أولوية • $openTasksCount مهمة مفتوحة"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (overdueCount > 0) crimson else MaterialTheme.colorScheme.onSurfaceVariant
@@ -236,7 +239,7 @@ fun FollowUpQueueScreen(
             FollowUpSubTab.entries.forEach { tab ->
                 val count = when (tab) {
                     FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
-                    FollowUpSubTab.MY_TASKS -> allTasks.count { !it.done }
+                    FollowUpSubTab.MY_TASKS -> openTasksCount
                 }
                 Tab(
                     selected = activeSubTab == tab,
@@ -294,7 +297,11 @@ fun FollowUpQueueScreen(
                                 }
                             }
                         } else {
-                            items(smartPriorityItems, key = { "prio_${it.booking.id}" }) { smartItem ->
+                            items(
+                                items = smartPriorityItems,
+                                key = { "prio_${it.booking.id}" },
+                                contentType = { "priority_booking_card" }
+                            ) { smartItem ->
                                 val booking = smartItem.booking
                                 val bookingPhones = booking.resolvedPhones()
                                 val isSoon = booking.statusEnum().isEditable &&
@@ -331,7 +338,11 @@ fun FollowUpQueueScreen(
                     FollowUpSubTab.MY_TASKS -> {
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(FollowUpFilter.entries) { filter ->
+                                items(
+                                    items = FollowUpFilter.entries,
+                                    key = { it.name },
+                                    contentType = { "followup_filter_chip" }
+                                ) { filter ->
                                     val label = if (filter == FollowUpFilter.OVERDUE && overdueCount > 0) {
                                         "${filter.arabicLabel} ($overdueCount)"
                                     } else {
@@ -397,7 +408,11 @@ fun FollowUpQueueScreen(
                                 }
                             }
                         } else {
-                            items(filteredTasks, key = { it.id }) { task ->
+                            items(
+                                items = filteredTasks,
+                                key = { it.id },
+                                contentType = { "followup_task_card" }
+                            ) { task ->
                                 val linkedPhones = bookingsById[task.bookingId]?.resolvedPhones().orEmpty()
                                 val taskPhones = linkedPhones.ifEmpty {
                                     StudioPhoneUtils.extractPhones(task.clientPhone)

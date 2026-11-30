@@ -2,11 +2,14 @@ package com.example.ui
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
+import com.example.data.ClientCrmAggregator
+import com.example.data.ClientProfileSummary
 import com.example.data.DeliveryStage
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.FollowUpPriority
@@ -15,13 +18,16 @@ import com.example.data.FollowUpTask
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
+import com.example.data.SmartPriorityItem
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
+import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
+import com.example.data.StudioPulseSummary
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
@@ -29,7 +35,9 @@ import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.SheetSyncResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +49,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -135,6 +144,7 @@ data class SnackbarEvent(
     val onAction: (() -> Unit)? = null
 )
 
+@Immutable
 data class StudioKpis(
     val totalRevenue: Double = 0.0,
     val totalCollected: Double = 0.0,
@@ -304,6 +314,116 @@ class StudioViewModel(
 
     private val _clockMillis = MutableStateFlow(System.currentTimeMillis())
     val clockMillis: StateFlow<Long> = _clockMillis.asStateFlow()
+
+    private val allBookingsFlow: Flow<List<Booking>> = bookingsState
+        .map { (it as? UiState.Success)?.data.orEmpty() }
+        .distinctUntilChanged()
+
+    private val allTasksFlow: Flow<List<FollowUpTask>> = followUpsState
+        .map { (it as? UiState.Success)?.data.orEmpty() }
+        .distinctUntilChanged()
+
+    private val allExpensesFlow: Flow<List<StudioExpense>> = expensesState
+        .map { (it as? UiState.Success)?.data.orEmpty() }
+        .distinctUntilChanged()
+
+    private val dayAnchorMillisFlow: Flow<Long> = clockMillis
+        .map { BookingAutoLifecycleLogic.startOfTodayMillis(it) }
+        .distinctUntilChanged()
+
+    private val sheetsConfiguredFlow: Flow<Boolean> = studioProfile
+        .map { it.googleSheetsUrl.isNotBlank() }
+        .distinctUntilChanged()
+
+    private val currencyFlow: Flow<String> = studioProfile
+        .map { it.currency.ifBlank { "ج.م" } }
+        .distinctUntilChanged()
+
+    val kpisState: StateFlow<StudioKpis> = combine(
+        allBookingsFlow,
+        allTasksFlow,
+        allExpensesFlow,
+        clockMillis,
+        sheetsConfiguredFlow
+    ) { bookings, tasks, expenses, now, sheetsConfigured ->
+        computeKpis(
+            bookings = bookings,
+            tasks = tasks,
+            expenses = expenses,
+            nowMillis = now,
+            sheetsConfigured = sheetsConfigured
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = StudioKpis()
+        )
+
+    val aggregatedClientsState: StateFlow<List<ClientProfileSummary>> = allBookingsFlow
+        .map { bookings -> ClientCrmAggregator.aggregateClients(bookings) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val smartPriorityItemsState: StateFlow<List<SmartPriorityItem>> = combine(
+        allBookingsFlow,
+        dayAnchorMillisFlow
+    ) { bookings, dayStart ->
+        val now = maxOf(dayStart, _clockMillis.value)
+        StudioIntelligenceEngine.prioritizeFollowUps(bookings, now)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    private val dayAndCurrencyFlow: Flow<Pair<Long, String>> = combine(
+        dayAnchorMillisFlow,
+        currencyFlow
+    ) { dayStart, currency -> dayStart to currency }
+        .distinctUntilChanged()
+
+    val studioPulseState: StateFlow<StudioPulseSummary> = combine(
+        allBookingsFlow,
+        allExpensesFlow,
+        dayAndCurrencyFlow,
+        smartPriorityItemsState,
+        aggregatedClientsState
+    ) { bookings, expenses, (dayStart, currency), priorities, clients ->
+        val now = maxOf(dayStart, _clockMillis.value)
+        StudioIntelligenceEngine.computePulse(
+            bookings = bookings,
+            expenses = expenses,
+            currency = currency,
+            nowMillis = now,
+            precomputedPriorities = priorities,
+            precomputedClients = clients
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = StudioPulseSummary(
+                todayCount = 0,
+                upcoming7DaysCount = 0,
+                unconfirmedCount = 0,
+                overdueDeliveryCount = 0,
+                unpaidBalanceCount = 0,
+                totalOverdueReceivables = 0.0,
+                readinessPercent = 100,
+                dailyGoalText = "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى",
+                topPriority = null,
+                insights = emptyList()
+            )
+        )
 
     private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()

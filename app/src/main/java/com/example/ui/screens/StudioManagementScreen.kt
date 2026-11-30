@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
+import com.example.data.ClientProfileSummary
 import com.example.data.StudioExpense
 import com.example.data.StudioMember
 import com.example.data.StudioPackage
@@ -85,6 +86,8 @@ fun StudioManagementScreen(
     profile: StudioProfile,
     kpis: StudioKpis,
     userEmail: String?,
+    precomputedClients: List<ClientProfileSummary>? = null,
+    isTabActive: Boolean = true,
     clockMillis: Long = System.currentTimeMillis(),
     hasNotificationPermission: Boolean,
     isSyncingSheets: Boolean,
@@ -136,13 +139,13 @@ fun StudioManagementScreen(
         }
     }
 
-    if (activeSection != SettingsSection.HUB) {
-        BackHandler { activeSection = SettingsSection.HUB }
+    BackHandler(enabled = isTabActive && activeSection != SettingsSection.HUB) {
+        activeSection = SettingsSection.HUB
     }
 
     val packages = (packagesState as? UiState.Success)?.data.orEmpty()
     val currency = profile.currency.ifBlank { "ج.م" }
-    val allClients = remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
+    val allClients = precomputedClients ?: remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
     val clientsCount = allClients.size
     val vipClientsCount = remember(allClients) { allClients.count { it.isVip } }
 
@@ -183,6 +186,7 @@ fun StudioManagementScreen(
             ClientsCrmSubScreen(
                 allClients = allClients,
                 profile = profile,
+                isTabActive = isTabActive,
                 onBookingClick = onBookingClick,
                 onCreateBookingForClient = onCreateBookingForClient,
                 onBack = { activeSection = SettingsSection.HUB },

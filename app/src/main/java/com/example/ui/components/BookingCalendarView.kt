@@ -85,6 +85,9 @@ enum class CalendarZoomMode(val arabicLabel: String) {
     YEARLY("سنوي")
 }
 
+private val CalendarDayCellShape = RoundedCornerShape(12.dp)
+private val CalendarPillShape = RoundedCornerShape(999.dp)
+
 @Composable
 fun BookingCalendarSection(
     bookings: List<Booking>,
@@ -523,112 +526,18 @@ private fun MonthlyGridCard(
                         if (cell == null) {
                             Spacer(modifier = Modifier.weight(1f).height(50.dp))
                         } else {
-                            val isSelected = cell.dayOfMonth == selectedDayOfMonth
-                            val hasActive = cell.activeBookingsCount > 0
-                            val isWeekendCol = colIdx == 0 || colIdx == 6
-                            val bgColor = when {
-                                isSelected -> studioTheme.accent
-                                hasActive -> studioTheme.accent.copy(alpha = 0.14f)
-                                isWeekendCol -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                                else -> Color.Transparent
-                            }
-                            val borderColor = when {
-                                isSelected -> studioTheme.accent
-                                cell.isToday -> studioTheme.accent
-                                hasActive -> studioTheme.accent.copy(alpha = 0.38f)
-                                else -> Color.Transparent
-                            }
-                            val textColor = when {
-                                isSelected -> studioTheme.onAccent
-                                cell.isToday -> studioTheme.accent
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(bgColor)
-                                    .then(
-                                        if (borderColor != Color.Transparent) {
-                                            Modifier.border(
-                                                width = if (cell.isToday || isSelected) 1.5.dp else 1.dp,
-                                                color = borderColor,
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    .clickable { onDaySelect(cell.dayOfMonth) }
-                                    .testTag("calendar_day_${cell.dayOfMonth}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (cell.activeBookingsCount > 1) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(3.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(if (isSelected) studioTheme.onAccent.copy(alpha = 0.18f) else studioTheme.accent.copy(alpha = 0.2f))
-                                            .padding(horizontal = 4.dp, vertical = 0.dp)
-                                    ) {
-                                        Text(
-                                            text = "${cell.activeBookingsCount}",
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 8.sp,
-                                            lineHeight = 10.sp,
-                                            color = if (isSelected) studioTheme.onAccent else studioTheme.accent
-                                        )
-                                    }
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = cell.dayOfMonth.toString(),
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = if (isSelected || cell.isToday || hasActive) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                        color = textColor
-                                    )
-                                    if (hasActive) {
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (cell.hasConfirmed) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isSelected) studioTheme.onAccent else emerald)
-                                                )
-                                            }
-                                            if (cell.hasPending) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isSelected) studioTheme.onAccent else amber)
-                                                )
-                                            }
-                                            if (cell.hasCompleted) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isSelected) studioTheme.onAccent else indigo)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            CalendarDayCellTile(
+                                cell = cell,
+                                isSelected = cell.dayOfMonth == selectedDayOfMonth,
+                                isWeekendCol = colIdx == 0 || colIdx == 6,
+                                accent = studioTheme.accent,
+                                onAccent = studioTheme.onAccent,
+                                emerald = emerald,
+                                amber = amber,
+                                indigo = indigo,
+                                onDaySelect = onDaySelect,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -644,6 +553,127 @@ private fun MonthlyGridCard(
                 LegendDot("مؤكد", emerald)
                 LegendDot("عربون", amber)
                 LegendDot("مكتمل", indigo)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarDayCellTile(
+    cell: CalendarDayCell,
+    isSelected: Boolean,
+    isWeekendCol: Boolean,
+    accent: Color,
+    onAccent: Color,
+    emerald: Color,
+    amber: Color,
+    indigo: Color,
+    onDaySelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasActive = cell.activeBookingsCount > 0
+    val bgColor = when {
+        isSelected -> accent
+        hasActive -> accent.copy(alpha = 0.14f)
+        isWeekendCol -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        isSelected -> accent
+        cell.isToday -> accent
+        hasActive -> accent.copy(alpha = 0.38f)
+        else -> Color.Transparent
+    }
+    val textColor = when {
+        isSelected -> onAccent
+        cell.isToday -> accent
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val onSelectThisDay = remember(cell.dayOfMonth, onDaySelect) {
+        { onDaySelect(cell.dayOfMonth) }
+    }
+
+    Box(
+        modifier = modifier
+            .height(50.dp)
+            .clip(CalendarDayCellShape)
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(
+                        width = if (cell.isToday || isSelected) 1.5.dp else 1.dp,
+                        color = borderColor,
+                        shape = CalendarDayCellShape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onSelectThisDay)
+            .testTag("calendar_day_${cell.dayOfMonth}"),
+        contentAlignment = Alignment.Center
+    ) {
+        if (cell.activeBookingsCount > 1) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .clip(CalendarPillShape)
+                    .background(if (isSelected) onAccent.copy(alpha = 0.18f) else accent.copy(alpha = 0.2f))
+                    .padding(horizontal = 4.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = "${cell.activeBookingsCount}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 8.sp,
+                    lineHeight = 10.sp,
+                    color = if (isSelected) onAccent else accent
+                )
+            }
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = cell.dayOfMonth.toString(),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = if (isSelected || cell.isToday || hasActive) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 13.sp,
+                color = textColor
+            )
+            if (hasActive) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (cell.hasConfirmed) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) onAccent else emerald)
+                        )
+                    }
+                    if (cell.hasPending) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) onAccent else amber)
+                        )
+                    }
+                    if (cell.hasCompleted) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) onAccent else indigo)
+                        )
+                    }
+                }
             }
         }
     }

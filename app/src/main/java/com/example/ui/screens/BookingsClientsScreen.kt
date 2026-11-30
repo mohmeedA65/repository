@@ -120,15 +120,19 @@ fun BookingsClientsScreen(
     val todayStartMillis = remember(clockMillis) {
         BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
     }
-    val filteredBookings = remember(bookings, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth, todayStartMillis) {
-        val monthPair = if (filterListByCalendarMonth) displayedYear to displayedMonth else null
-        BookingListLogic.filterAndSort(
-            bookings = bookings,
-            searchQuery = searchQuery,
-            selectedFilter = selectedFilter,
-            nowMillis = clockMillis,
-            monthFilter = monthPair
-        )
+    val filteredBookings = remember(bookings, viewMode, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth, todayStartMillis) {
+        if (viewMode != BookingsViewMode.LIST) {
+            emptyList()
+        } else {
+            val monthPair = if (filterListByCalendarMonth) displayedYear to displayedMonth else null
+            BookingListLogic.filterAndSort(
+                bookings = bookings,
+                searchQuery = searchQuery,
+                selectedFilter = selectedFilter,
+                nowMillis = clockMillis,
+                monthFilter = monthPair
+            )
+        }
     }
 
     PullToRefreshBox(
@@ -309,7 +313,11 @@ fun BookingsClientsScreen(
                                 )
 
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(BookingFilter.entries) { filter ->
+                                    items(
+                                        items = BookingFilter.entries,
+                                        key = { it.name },
+                                        contentType = { "filter_chip" }
+                                    ) { filter ->
                                         FilterChip(
                                             selected = selectedFilter == filter,
                                             onClick = { onFilterChange(filter) },
@@ -401,7 +409,11 @@ fun BookingsClientsScreen(
                                 }
                             }
                         } else {
-                            items(filteredBookings, key = { it.id.ifBlank { it.receiptNumber } }) { booking ->
+                            items(
+                                items = filteredBookings,
+                                key = { it.id.ifBlank { it.receiptNumber } },
+                                contentType = { "booking_card" }
+                            ) { booking ->
                                 BookingListCard(
                                     booking = booking,
                                     currency = currency,

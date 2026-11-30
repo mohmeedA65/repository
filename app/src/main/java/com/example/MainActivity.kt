@@ -10,7 +10,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -60,11 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -272,6 +274,10 @@ private fun AuthenticatedStudioShell(
     val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
     val accessCodeStatus by viewModel.accessCodeStatus.collectAsStateWithLifecycle()
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
+    val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
+    val studioPulse by viewModel.studioPulseState.collectAsStateWithLifecycle()
+    val smartPriorityItems by viewModel.smartPriorityItemsState.collectAsStateWithLifecycle()
+    val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -319,15 +325,6 @@ private fun AuthenticatedStudioShell(
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
     val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
-    val kpis = remember(allBookings, allTasks, allExpenses, clockMillis, studioProfile.googleSheetsUrl) {
-        viewModel.computeKpis(
-            bookings = allBookings,
-            tasks = allTasks,
-            expenses = allExpenses,
-            nowMillis = clockMillis,
-            sheetsConfigured = studioProfile.googleSheetsUrl.isNotBlank()
-        )
-    }
 
     // Keep local WorkManager reminders and Home Screen Widget synchronized off the UI thread
     LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency) {
@@ -356,6 +353,15 @@ private fun AuthenticatedStudioShell(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(StudioTab.HOME) }
+    var visitedTabs by remember { mutableStateOf(setOf(StudioTab.HOME)) }
+    val effectiveVisitedTabs = remember(visitedTabs, currentTab) {
+        if (currentTab in visitedTabs) visitedTabs else visitedTabs + currentTab
+    }
+    LaunchedEffect(currentTab) {
+        if (currentTab !in visitedTabs) {
+            visitedTabs = visitedTabs + currentTab
+        }
+    }
     var activeDetailBookingId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(bookingsState, activeDetailBookingId) {
         val targetId = activeDetailBookingId
@@ -428,403 +434,461 @@ private fun AuthenticatedStudioShell(
         isCreatingBooking = true
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 600.dp
+    val selectTab: (StudioTab) -> Unit = { target ->
+        if (target !in visitedTabs) {
+            visitedTabs = visitedTabs + target
+        }
+        if (target == StudioTab.SETTINGS && currentTab == StudioTab.SETTINGS) {
+            requestedManagementSection = SettingsSection.HUB
+            autoOpenAddExpense = false
+        }
+        currentTab = target
+    }
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
-            floatingActionButton = {
-                if (!isSubScreenOpen && currentTab == StudioTab.BOOKINGS) {
-                    val studioTheme = LocalStudioTheme.current
-                    ExtendedFloatingActionButton(
-                        onClick = openNewBookingEditor,
-                        icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
-                        text = { Text("حجز جديد") },
-                        containerColor = studioTheme.accent,
-                        contentColor = studioTheme.onAccent,
-                        modifier = Modifier.testTag("fab_new_booking")
-                    )
-                }
-            },
-            bottomBar = {
-                if (!useNavigationRail && !isSubScreenOpen) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp
-                    ) {
-                        StudioTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = {
-                                    val followUpBadgeCount = kpis.overdueFollowUps
-                                    if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
-                                                    Text("$followUpBadgeCount")
-                                                }
+    val useNavigationRail = LocalConfiguration.current.screenWidthDp >= 600
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = {
+            if (!isSubScreenOpen && currentTab == StudioTab.BOOKINGS) {
+                val studioTheme = LocalStudioTheme.current
+                ExtendedFloatingActionButton(
+                    onClick = openNewBookingEditor,
+                    icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
+                    text = { Text("حجز جديد") },
+                    containerColor = studioTheme.accent,
+                    contentColor = studioTheme.onAccent,
+                    modifier = Modifier.testTag("fab_new_booking")
+                )
+            }
+        },
+        bottomBar = {
+            if (!useNavigationRail && !isSubScreenOpen) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp
+                ) {
+                    StudioTab.entries.forEach { tab ->
+                        val selected = currentTab == tab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { selectTab(tab) },
+                            icon = {
+                                val followUpBadgeCount = kpis.overdueFollowUps
+                                if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge(containerColor = StudioCrimson, contentColor = Color.White) {
+                                                Text("$followUpBadgeCount")
                                             }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
                                         }
-                                    } else {
+                                    ) {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                             contentDescription = tab.label
                                         )
                                     }
-                                },
-                                label = { Text(tab.label, maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                            )
-                        }
+                                } else {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                }
+                            },
+                            label = { Text(tab.label, maxLines = 1) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                        )
                     }
                 }
             }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .imePadding()
-            ) {
-                if (useNavigationRail && !isSubScreenOpen) {
-                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                        StudioTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = {
-                                    val followUpBadgeCount = kpis.overdueFollowUps
-                                    if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
-                                                    Text("$followUpBadgeCount")
-                                                }
+        }
+    ) { innerPadding ->
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+        ) {
+            if (useNavigationRail && !isSubScreenOpen) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    StudioTab.entries.forEach { tab ->
+                        val selected = currentTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { selectTab(tab) },
+                            icon = {
+                                val followUpBadgeCount = kpis.overdueFollowUps
+                                if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge(containerColor = StudioCrimson, contentColor = Color.White) {
+                                                Text("$followUpBadgeCount")
                                             }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
                                         }
-                                    } else {
+                                    ) {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                             contentDescription = tab.label
                                         )
                                     }
-                                },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
-                            )
-                        }
+                                } else {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                }
+                            },
+                            label = { Text(tab.label) },
+                            modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                val constrainedModifier = Modifier.widthIn(max = 720.dp)
+
+                // Lazy-mounted persistent tabs: mounted on first visit, kept warm via zero-size
+                // layout when hidden so bottom bar tab switching is instantaneous.
+                if (StudioTab.HOME in effectiveVisitedTabs) {
+                    Box(
+                        modifier = Modifier
+                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.HOME)
+                            .fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        HomeDashboardScreen(
+                            bookingsState = bookingsState,
+                            profile = studioProfile,
+                            kpis = kpis,
+                            allExpenses = allExpenses,
+                            precomputedPulse = studioPulse,
+                            clockMillis = clockMillis,
+                            hasNotificationPermission = hasNotifPermission,
+                            isRefreshingFromSheet = isRefreshingFromSheet,
+                            onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
+                            onRequestNotificationPermission = requestNotifications,
+                            onCreateNewBooking = openNewBookingEditor,
+                            onOpenBooking = { booking ->
+                                activeDetailBookingId = booking.id
+                            },
+                            onOpenCalendarTab = {
+                                requestedBookingsViewMode = BookingsViewMode.CALENDAR
+                                currentTab = StudioTab.BOOKINGS
+                            },
+                            onOpenBalanceDueBookings = {
+                                viewModel.setFilter(BookingFilter.BALANCE_DUE)
+                                requestedBookingsViewMode = BookingsViewMode.LIST
+                                currentTab = StudioTab.BOOKINGS
+                            },
+                            onOpenAllBookings = {
+                                viewModel.setFilter(BookingFilter.ALL)
+                                requestedBookingsViewMode = BookingsViewMode.LIST
+                                currentTab = StudioTab.BOOKINGS
+                            },
+                            onOpenSettings = {
+                                requestedManagementSection = SettingsSection.SHEETS
+                                autoOpenAddExpense = false
+                                currentTab = StudioTab.SETTINGS
+                            },
+                            onOpenFollowUpsTab = {
+                                currentTab = StudioTab.FOLLOW_UPS
+                            },
+                            onOpenAppearance = {
+                                requestedManagementSection = SettingsSection.APPEARANCE
+                                autoOpenAddExpense = false
+                                currentTab = StudioTab.SETTINGS
+                            },
+                            onQuickAddExpense = {
+                                requestedManagementSection = SettingsSection.ANALYTICS
+                                autoOpenAddExpense = true
+                                currentTab = StudioTab.SETTINGS
+                            },
+                            modifier = constrainedModifier
+                        )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    val constrainedModifier = Modifier.widthIn(max = 720.dp)
+                if (StudioTab.BOOKINGS in effectiveVisitedTabs) {
+                    Box(
+                        modifier = Modifier
+                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.BOOKINGS)
+                            .fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        BookingsClientsScreen(
+                            bookingsState = bookingsState,
+                            profile = studioProfile,
+                            searchQuery = searchQuery,
+                            selectedFilter = selectedFilter,
+                            clockMillis = clockMillis,
+                            isRefreshing = isRefreshingFromSheet,
+                            requestedViewMode = requestedBookingsViewMode,
+                            onConsumeRequestedViewMode = { requestedBookingsViewMode = null },
+                            onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
+                            onSearchQueryChange = viewModel::setSearchQuery,
+                            onFilterChange = viewModel::setFilter,
+                            onBookingClick = { bookingId ->
+                                activeDetailBookingId = bookingId
+                            },
+                            onCreateBooking = openNewBookingEditor,
+                            onCreateBookingForDate = openNewBookingForDate,
+                            modifier = constrainedModifier
+                        )
+                    }
+                }
 
-                    when {
-                        editingBooking != null -> {
-                            BookingEditorScreen(
-                                existingBooking = editingBooking,
-                                existingBookings = allBookings,
-                                generatedSerial = editingBooking.receiptNumber,
-                                packages = allPackages,
-                                profile = studioProfile,
-                                isSaving = isSaving,
-                                onSave = { updated, _ ->
-                                    viewModel.updateBooking(updated) {
-                                        editingBookingId = null
-                                        activeDetailBookingId = updated.id
-                                    }
-                                },
-                                onCancel = { editingBookingId = null },
-                                modifier = constrainedModifier
-                            )
-                        }
+                if (StudioTab.FOLLOW_UPS in effectiveVisitedTabs) {
+                    Box(
+                        modifier = Modifier
+                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.FOLLOW_UPS)
+                            .fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        FollowUpQueueScreen(
+                            followUpsState = followUpsState,
+                            bookings = allBookings,
+                            profile = studioProfile,
+                            selectedFilter = followUpFilter,
+                            precomputedPriorityItems = smartPriorityItems,
+                            clockMillis = clockMillis,
+                            onFilterSelect = viewModel::setFollowUpFilter,
+                            onToggleDone = { task, done ->
+                                viewModel.toggleFollowUpTaskDone(task, done)
+                            },
+                            onSaveTask = { task ->
+                                viewModel.saveFollowUpTask(task)
+                            },
+                            onDeleteTask = { task ->
+                                viewModel.deleteFollowUpTask(task)
+                            },
+                            onOpenBookingById = { bookingId ->
+                                activeDetailBookingId = bookingId
+                            },
+                            modifier = constrainedModifier
+                        )
+                    }
+                }
 
-                        isCreatingBooking -> {
-                            BookingEditorScreen(
-                                existingBooking = null,
-                                existingBookings = allBookings,
-                                generatedSerial = freshReceiptSerial,
-                                packages = allPackages,
-                                profile = studioProfile,
-                                isSaving = isSaving,
-                                prefillClientName = prefillClientName,
-                                prefillClientPhone = prefillClientPhone,
-                                prefillDateMillis = prefillDateMillis,
-                                onSave = { newBooking, autoFollowUp ->
-                                    viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
-                                        isCreatingBooking = false
-                                        clearEditorPrefills()
-                                        freshReceiptSerial = viewModel.generateReceiptNumber()
-                                        activeDetailBookingId = createdId
-                                        currentTab = StudioTab.BOOKINGS
-                                    }
-                                },
-                                onCancel = {
+                if (StudioTab.SETTINGS in effectiveVisitedTabs) {
+                    Box(
+                        modifier = Modifier
+                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.SETTINGS)
+                            .fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        StudioManagementScreen(
+                            bookings = allBookings,
+                            expenses = allExpenses,
+                            packagesState = packagesState,
+                            profile = studioProfile,
+                            kpis = kpis,
+                            userEmail = userEmail,
+                            precomputedClients = aggregatedClients,
+                            isTabActive = !isSubScreenOpen && currentTab == StudioTab.SETTINGS,
+                            clockMillis = clockMillis,
+                            hasNotificationPermission = hasNotifPermission,
+                            isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
+                            sheetsTestResult = sheetsTestResult,
+                            accessCodeStatus = accessCodeStatus,
+                            studioMembers = studioMembers,
+                            isSharedWorkspace = isSharedWorkspace,
+                            sharedOwnerEmail = sharedOwnerEmail,
+                            sharedStudioName = sharedStudioName,
+                            isSaving = isSaving,
+                            themeStyle = themeStyle,
+                            themeMode = themeMode,
+                            onThemeStyleChange = onThemeStyleChange,
+                            onThemeModeChange = onThemeModeChange,
+                            requestedSection = requestedManagementSection,
+                            autoOpenAddExpense = autoOpenAddExpense,
+                            onConsumeNavigationRequest = {
+                                requestedManagementSection = null
+                                autoOpenAddExpense = false
+                            },
+                            onBookingClick = { bookingId ->
+                                activeDetailBookingId = bookingId
+                            },
+                            onCreateBookingForClient = openNewBookingForClient,
+                            onSaveExpense = { expense -> viewModel.saveExpense(expense) },
+                            onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
+                            onMarkPhotographerPaid = { bookingIds, name ->
+                                viewModel.markPhotographerPaid(bookingIds, name)
+                            },
+                            onFeedback = { msg -> viewModel.emitMessage(msg) },
+                            onSavePackage = { pkg -> viewModel.savePackage(pkg) },
+                            onDeletePackage = { id -> viewModel.deletePackage(id) },
+                            onAddStarterPackages = { viewModel.addStarterPackages() },
+                            onSaveProfile = { updated -> viewModel.saveStudioProfile(updated) },
+                            onSaveAndTestGoogleSheets = { url, secret ->
+                                viewModel.saveAndTestGoogleSheets(url, secret)
+                            },
+                            onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                            onApplyAccessCode = { code, onDone ->
+                                viewModel.applyStudioAccessCode(code, onDone)
+                            },
+                            onGrantMemberAccess = { email, label, onDone ->
+                                viewModel.grantStudioMemberAccess(email, label, onDone)
+                            },
+                            onRevokeMemberAccess = { email ->
+                                viewModel.revokeStudioMemberAccess(email)
+                            },
+                            onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
+                            onRequestNotificationPermission = requestNotifications,
+                            onSendTestNotification = {
+                                if (!hasNotifPermission) {
+                                    requestNotifications()
+                                } else {
+                                    val sent = SessionReminderScheduler.sendTestNotification(
+                                        context,
+                                        studioProfile.studioName
+                                    )
+                                    viewModel.emitMessage(
+                                        if (sent) "تم إرسال إشعار تذكير تجريبي ✓"
+                                        else "تعذر إرسال الإشعار التجريبي"
+                                    )
+                                }
+                            },
+                            onSignOut = {
+                                SessionReminderScheduler.cancelAllScheduledReminders(context)
+                                GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
+                                NextSessionWidgetUpdater.clearOnSignOut(context)
+                                signOutGoogle(credentialManager, scope)
+                            },
+                            modifier = constrainedModifier
+                        )
+                    }
+                }
+
+                // Overlay sub-screens mounted on demand while keeping underlying tabs warm
+                when {
+                    editingBooking != null -> {
+                        BookingEditorScreen(
+                            existingBooking = editingBooking,
+                            existingBookings = allBookings,
+                            generatedSerial = editingBooking.receiptNumber,
+                            packages = allPackages,
+                            profile = studioProfile,
+                            isSaving = isSaving,
+                            onSave = { updated, _ ->
+                                viewModel.updateBooking(updated) {
+                                    editingBookingId = null
+                                    activeDetailBookingId = updated.id
+                                }
+                            },
+                            onCancel = { editingBookingId = null },
+                            modifier = constrainedModifier
+                        )
+                    }
+
+                    isCreatingBooking -> {
+                        BookingEditorScreen(
+                            existingBooking = null,
+                            existingBookings = allBookings,
+                            generatedSerial = freshReceiptSerial,
+                            packages = allPackages,
+                            profile = studioProfile,
+                            isSaving = isSaving,
+                            prefillClientName = prefillClientName,
+                            prefillClientPhone = prefillClientPhone,
+                            prefillDateMillis = prefillDateMillis,
+                            onSave = { newBooking, autoFollowUp ->
+                                viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
                                     isCreatingBooking = false
                                     clearEditorPrefills()
-                                },
-                                modifier = constrainedModifier
-                            )
-                        }
-
-                        activeDetailBooking != null -> {
-                            val linkedTasks = remember(allTasks, activeDetailBooking.id) {
-                                allTasks.filter { it.bookingId == activeDetailBooking.id }
-                            }
-                            BookingDetailScreen(
-                                booking = activeDetailBooking,
-                                linkedTasks = linkedTasks,
-                                profile = studioProfile,
-                                isSyncingSheets = isSyncingSheets,
-                                isSaving = isSaving,
-                                onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
-                                onBack = { activeDetailBookingId = null },
-                                onEditBooking = { bookingToEdit ->
-                                    editingBookingId = bookingToEdit.id
-                                },
-                                onRecordPayment = { booking, added, method ->
-                                    viewModel.recordPayment(booking, added, method)
-                                },
-                                onUpdateDelivery = { booking, stage, link ->
-                                    viewModel.updateBookingDelivery(booking, stage, link)
-                                },
-                                onReopenBooking = { booking ->
-                                    viewModel.reopenCompletedBooking(booking)
-                                },
-                                onAddFollowUpTask = { task ->
-                                    viewModel.saveFollowUpTask(task)
-                                },
-                                onToggleFollowUpTask = { task, done ->
-                                    viewModel.toggleFollowUpTaskDone(task, done)
-                                },
-                                onDeleteFollowUpTask = { task ->
-                                    viewModel.deleteFollowUpTask(task)
-                                },
-                                onUpdateStatus = { booking, status ->
-                                    viewModel.updateBookingStatus(booking, status)
-                                },
-                                onUpdateReminder = { id, minutes ->
-                                    viewModel.updateBookingReminder(id, minutes)
-                                },
-                                onDeleteBooking = { booking ->
-                                    SessionReminderScheduler.cancelReminder(context, booking.id)
-                                    viewModel.deleteBooking(booking) {
-                                        activeDetailBookingId = null
-                                    }
-                                },
-                                onShareFeedback = { msg -> viewModel.emitMessage(msg) },
-                                modifier = constrainedModifier
-                            )
-                        }
-
-                        currentTab == StudioTab.HOME -> {
-                            HomeDashboardScreen(
-                                bookingsState = bookingsState,
-                                profile = studioProfile,
-                                kpis = kpis,
-                                allExpenses = allExpenses,
-                                clockMillis = clockMillis,
-                                hasNotificationPermission = hasNotifPermission,
-                                isRefreshingFromSheet = isRefreshingFromSheet,
-                                onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
-                                onRequestNotificationPermission = requestNotifications,
-                                onCreateNewBooking = openNewBookingEditor,
-                                onOpenBooking = { booking ->
-                                    activeDetailBookingId = booking.id
-                                },
-                                onOpenCalendarTab = {
-                                    requestedBookingsViewMode = BookingsViewMode.CALENDAR
+                                    freshReceiptSerial = viewModel.generateReceiptNumber()
+                                    activeDetailBookingId = createdId
                                     currentTab = StudioTab.BOOKINGS
-                                },
-                                onOpenBalanceDueBookings = {
-                                    viewModel.setFilter(BookingFilter.BALANCE_DUE)
-                                    requestedBookingsViewMode = BookingsViewMode.LIST
-                                    currentTab = StudioTab.BOOKINGS
-                                },
-                                onOpenAllBookings = {
-                                    viewModel.setFilter(BookingFilter.ALL)
-                                    requestedBookingsViewMode = BookingsViewMode.LIST
-                                    currentTab = StudioTab.BOOKINGS
-                                },
-                                onOpenSettings = {
-                                    requestedManagementSection = SettingsSection.SHEETS
-                                    autoOpenAddExpense = false
-                                    currentTab = StudioTab.SETTINGS
-                                },
-                                onOpenFollowUpsTab = {
-                                    currentTab = StudioTab.FOLLOW_UPS
-                                },
-                                onOpenAppearance = {
-                                    requestedManagementSection = SettingsSection.APPEARANCE
-                                    autoOpenAddExpense = false
-                                    currentTab = StudioTab.SETTINGS
-                                },
-                                onQuickAddExpense = {
-                                    requestedManagementSection = SettingsSection.ANALYTICS
-                                    autoOpenAddExpense = true
-                                    currentTab = StudioTab.SETTINGS
-                                },
-                                modifier = constrainedModifier
-                            )
-                        }
+                                }
+                            },
+                            onCancel = {
+                                isCreatingBooking = false
+                                clearEditorPrefills()
+                            },
+                            modifier = constrainedModifier
+                        )
+                    }
 
-                        currentTab == StudioTab.BOOKINGS -> {
-                            BookingsClientsScreen(
-                                bookingsState = bookingsState,
-                                profile = studioProfile,
-                                searchQuery = searchQuery,
-                                selectedFilter = selectedFilter,
-                                clockMillis = clockMillis,
-                                isRefreshing = isRefreshingFromSheet,
-                                requestedViewMode = requestedBookingsViewMode,
-                                onConsumeRequestedViewMode = { requestedBookingsViewMode = null },
-                                onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
-                                onSearchQueryChange = viewModel::setSearchQuery,
-                                onFilterChange = viewModel::setFilter,
-                                onBookingClick = { bookingId ->
-                                    activeDetailBookingId = bookingId
-                                },
-                                onCreateBooking = openNewBookingEditor,
-                                onCreateBookingForDate = openNewBookingForDate,
-                                modifier = constrainedModifier
-                            )
+                    activeDetailBooking != null -> {
+                        val linkedTasks = remember(allTasks, activeDetailBooking.id) {
+                            allTasks.filter { it.bookingId == activeDetailBooking.id }
                         }
-
-                        currentTab == StudioTab.FOLLOW_UPS -> {
-                            FollowUpQueueScreen(
-                                followUpsState = followUpsState,
-                                bookings = allBookings,
-                                profile = studioProfile,
-                                selectedFilter = followUpFilter,
-                                clockMillis = clockMillis,
-                                onFilterSelect = viewModel::setFollowUpFilter,
-                                onToggleDone = { task, done ->
-                                    viewModel.toggleFollowUpTaskDone(task, done)
-                                },
-                                onSaveTask = { task ->
-                                    viewModel.saveFollowUpTask(task)
-                                },
-                                onDeleteTask = { task ->
-                                    viewModel.deleteFollowUpTask(task)
-                                },
-                                onOpenBookingById = { bookingId ->
-                                    activeDetailBookingId = bookingId
-                                },
-                                modifier = constrainedModifier
-                            )
-                        }
-
-                        currentTab == StudioTab.SETTINGS -> {
-                            StudioManagementScreen(
-                                bookings = allBookings,
-                                expenses = allExpenses,
-                                packagesState = packagesState,
-                                profile = studioProfile,
-                                kpis = kpis,
-                                userEmail = userEmail,
-                                clockMillis = clockMillis,
-                                hasNotificationPermission = hasNotifPermission,
-                                isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
-                                sheetsTestResult = sheetsTestResult,
-                                accessCodeStatus = accessCodeStatus,
-                                studioMembers = studioMembers,
-                                isSharedWorkspace = isSharedWorkspace,
-                                sharedOwnerEmail = sharedOwnerEmail,
-                                sharedStudioName = sharedStudioName,
-                                isSaving = isSaving,
-                                themeStyle = themeStyle,
-                                themeMode = themeMode,
-                                onThemeStyleChange = onThemeStyleChange,
-                                onThemeModeChange = onThemeModeChange,
-                                requestedSection = requestedManagementSection,
-                                autoOpenAddExpense = autoOpenAddExpense,
-                                onConsumeNavigationRequest = {
-                                    requestedManagementSection = null
-                                    autoOpenAddExpense = false
-                                },
-                                onBookingClick = { bookingId ->
-                                    activeDetailBookingId = bookingId
-                                },
-                                onCreateBookingForClient = openNewBookingForClient,
-                                onSaveExpense = { expense -> viewModel.saveExpense(expense) },
-                                onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
-                                onMarkPhotographerPaid = { bookingIds, name ->
-                                    viewModel.markPhotographerPaid(bookingIds, name)
-                                },
-                                onFeedback = { msg -> viewModel.emitMessage(msg) },
-                                onSavePackage = { pkg -> viewModel.savePackage(pkg) },
-                                onDeletePackage = { id -> viewModel.deletePackage(id) },
-                                onAddStarterPackages = { viewModel.addStarterPackages() },
-                                onSaveProfile = { updated -> viewModel.saveStudioProfile(updated) },
-                                onSaveAndTestGoogleSheets = { url, secret ->
-                                    viewModel.saveAndTestGoogleSheets(url, secret)
-                                },
-                                onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
-                                onApplyAccessCode = { code, onDone ->
-                                    viewModel.applyStudioAccessCode(code, onDone)
-                                },
-                                onGrantMemberAccess = { email, label, onDone ->
-                                    viewModel.grantStudioMemberAccess(email, label, onDone)
-                                },
-                                onRevokeMemberAccess = { email ->
-                                    viewModel.revokeStudioMemberAccess(email)
-                                },
-                                onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
-                                onRequestNotificationPermission = requestNotifications,
-                                onSendTestNotification = {
-                                    if (!hasNotifPermission) {
-                                        requestNotifications()
-                                    } else {
-                                        val sent = SessionReminderScheduler.sendTestNotification(
-                                            context,
-                                            studioProfile.studioName
-                                        )
-                                        viewModel.emitMessage(
-                                            if (sent) "تم إرسال إشعار تذكير تجريبي ✓"
-                                            else "تعذر إرسال الإشعار التجريبي"
-                                        )
-                                    }
-                                },
-                                onSignOut = {
-                                    SessionReminderScheduler.cancelAllScheduledReminders(context)
-                                    GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
-                                    NextSessionWidgetUpdater.clearOnSignOut(context)
-                                    signOutGoogle(credentialManager, scope)
-                                },
-                                modifier = constrainedModifier
-                            )
-                        }
+                        BookingDetailScreen(
+                            booking = activeDetailBooking,
+                            linkedTasks = linkedTasks,
+                            profile = studioProfile,
+                            isSyncingSheets = isSyncingSheets,
+                            isSaving = isSaving,
+                            onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                            onBack = { activeDetailBookingId = null },
+                            onEditBooking = { bookingToEdit ->
+                                editingBookingId = bookingToEdit.id
+                            },
+                            onRecordPayment = { booking, added, method ->
+                                viewModel.recordPayment(booking, added, method)
+                            },
+                            onUpdateDelivery = { booking, stage, link ->
+                                viewModel.updateBookingDelivery(booking, stage, link)
+                            },
+                            onReopenBooking = { booking ->
+                                viewModel.reopenCompletedBooking(booking)
+                            },
+                            onAddFollowUpTask = { task ->
+                                viewModel.saveFollowUpTask(task)
+                            },
+                            onToggleFollowUpTask = { task, done ->
+                                viewModel.toggleFollowUpTaskDone(task, done)
+                            },
+                            onDeleteFollowUpTask = { task ->
+                                viewModel.deleteFollowUpTask(task)
+                            },
+                            onUpdateStatus = { booking, status ->
+                                viewModel.updateBookingStatus(booking, status)
+                            },
+                            onUpdateReminder = { id, minutes ->
+                                viewModel.updateBookingReminder(id, minutes)
+                            },
+                            onDeleteBooking = { booking ->
+                                SessionReminderScheduler.cancelReminder(context, booking.id)
+                                viewModel.deleteBooking(booking) {
+                                    activeDetailBookingId = null
+                                }
+                            },
+                            onShareFeedback = { msg -> viewModel.emitMessage(msg) },
+                            modifier = constrainedModifier
+                        )
                     }
                 }
             }
         }
     }
 }
+
+private fun Modifier.tabVisibility(visible: Boolean): Modifier =
+    this
+        .zIndex(if (visible) 1f else 0f)
+        .layout { measurable, constraints ->
+            if (!visible) {
+                layout(0, 0) {}
+            } else {
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
+        }

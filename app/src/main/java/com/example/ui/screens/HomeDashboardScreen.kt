@@ -99,6 +99,7 @@ fun HomeDashboardScreen(
     kpis: StudioKpis,
     hasNotificationPermission: Boolean,
     allExpenses: List<StudioExpense> = emptyList(),
+    precomputedPulse: StudioPulseSummary? = null,
     clockMillis: Long = System.currentTimeMillis(),
     isRefreshingFromSheet: Boolean = false,
     onRefreshFromSheets: () -> Unit = {},
@@ -136,7 +137,7 @@ fun HomeDashboardScreen(
             }
             .sortedBy { it.sessionDateMillis }
     }
-    val studioPulse = remember(allBookings, allExpenses, currency, todayStartMillis) {
+    val studioPulse = precomputedPulse ?: remember(allBookings, allExpenses, currency, todayStartMillis) {
         StudioIntelligenceEngine.computePulse(allBookings, allExpenses, currency, nowMillis)
     }
     var showSmartInsightsDetails by rememberSaveable { mutableStateOf(false) }
@@ -448,7 +449,11 @@ fun HomeDashboardScreen(
                             )
                         }
                     } else {
-                        items(upcomingBookings.take(8), key = { it.id }) { booking ->
+                        items(
+                            items = upcomingBookings.take(8),
+                            key = { it.id },
+                            contentType = { "upcoming_session_row" }
+                        ) { booking ->
                             CompactUpcomingSessionRow(
                                 booking = booking,
                                 currency = currency,

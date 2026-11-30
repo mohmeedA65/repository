@@ -79,6 +79,7 @@ internal fun ClientsCrmSubScreen(
     onBookingClick: (String) -> Unit,
     onCreateBookingForClient: (clientName: String, clientPhone: String) -> Unit,
     onBack: () -> Unit,
+    isTabActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -99,7 +100,7 @@ internal fun ClientsCrmSubScreen(
         val clientPhones = remember(selectedClient.phone, selectedClient.phone2) {
             StudioPhoneUtils.extractPhones(selectedClient.phone, selectedClient.phone2)
         }
-        BackHandler { selectedClientKey = null }
+        BackHandler(enabled = isTabActive) { selectedClientKey = null }
         ClientDetailView(
             client = selectedClient,
             currency = currency,
