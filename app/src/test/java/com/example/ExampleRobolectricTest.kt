@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.Booking
 import com.example.data.FollowUpTask
+import com.example.data.PendingSheetDeletion
 import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioCachedSnapshot
 import com.example.data.StudioExpense
@@ -241,5 +242,41 @@ class ExampleRobolectricTest {
     } finally {
       AppLocalization.save(context, AppLanguage.ARABIC)
     }
+  }
+
+  @Test
+  fun `pending sheet deletions queue deduplicates normalizes Arabic digits and clears cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    StudioLocalSnapshotCache.clearAll(context)
+    val ownerId = "owner_del_1"
+
+    StudioLocalSnapshotCache.enqueuePendingSheetDeletion(
+      context,
+      ownerId,
+      PendingSheetDeletion(
+        receiptNumber = "١١٥٠",
+        clientName = "فرح شلبي",
+        occasionType = "زفاف",
+        sessionDateMillis = 1_796_000_000_000L
+      )
+    )
+    StudioLocalSnapshotCache.enqueuePendingSheetDeletion(
+      context,
+      ownerId,
+      PendingSheetDeletion(
+        receiptNumber = "1150",
+        clientName = "فرح شلبي",
+        occasionType = "زفاف",
+        sessionDateMillis = 1_796_000_000_000L
+      )
+    )
+    val queued = StudioLocalSnapshotCache.loadPendingSheetDeletions(context, ownerId)
+    assertEquals(1, queued.size)
+    assertEquals("1150", queued.first().receiptNumber)
+    assertEquals("فرح شلبي", queued.first().clientName)
+
+    StudioLocalSnapshotCache.removePendingSheetDeletion(context, ownerId, "١١٥٠")
+    assertTrue(StudioLocalSnapshotCache.loadPendingSheetDeletions(context, ownerId).isEmpty())
+    StudioLocalSnapshotCache.clearAll(context)
   }
 }

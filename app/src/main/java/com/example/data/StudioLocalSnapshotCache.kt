@@ -17,6 +17,13 @@ data class StudioCachedSnapshot(
     val profile: StudioProfile? = null
 )
 
+data class PendingSheetDeletion(
+    val receiptNumber: String,
+    val clientName: String = "",
+    val occasionType: String = "",
+    val sessionDateMillis: Long = 0L
+)
+
 object StudioLocalSnapshotCache {
     private const val TAG = "StudioSnapshotCache"
     private const val PREFS_NAME = "farouk_studio_instant_cache_prefs"
@@ -24,6 +31,7 @@ object StudioLocalSnapshotCache {
     private const val SNAPSHOT_FILE_SUFFIX = ".json"
 
     private const val KEY_SHEET_SYNC_PREFIX = "sheet_sync_ts_"
+    private const val KEY_PENDING_DELETIONS_PREFIX = "pending_sheet_deletions_"
     private const val KEY_SHARED_UID_PREFIX = "shared_owner_uid_"
     private const val KEY_SHARED_OWNER_EMAIL_PREFIX = "shared_owner_email_"
     private const val KEY_SHARED_MEMBER_EMAIL_PREFIX = "shared_member_email_"
@@ -215,6 +223,99 @@ object StudioLocalSnapshotCache {
             .edit()
             .putLong(sheetSyncKey(workspaceOwnerId, sheetsUrl), nowMillis)
             .apply()
+    }
+
+    private fun pendingDeletionsKey(workspaceOwnerId: String): String =
+        "$KEY_PENDING_DELETIONS_PREFIX${safeKey(workspaceOwnerId)}"
+
+    fun loadPendingSheetDeletions(
+        context: Context,
+        workspaceOwnerId: String
+    ): List<PendingSheetDeletion> {
+        if (workspaceOwnerId.isBlank()) return emptyList()
+        val appCtx = context.applicationContext ?: context
+        return synchronized(ioLock) {
+            runCatching {
+                val raw = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(pendingDeletionsKey(workspaceOwnerId), null)
+                    ?.trim()
+                    .orEmpty()
+                if (raw.isEmpty()) return@synchronized emptyList()
+                val arr = JSONArray(raw)
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val receiptNo = StudioDigits.normalizeToLatin(o.optString("receiptNumber", "")).trim()
+                        if (receiptNo.isNotEmpty()) {
+                            add(
+                                PendingSheetDeletion(
+                                    receiptNumber = receiptNo,
+                                    clientName = o.optString("clientName", "").trim(),
+                                    occasionType = o.optString("occasionType", "").trim(),
+                                    sessionDateMillis = o.optLong("sessionDateMillis", 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    fun enqueuePendingSheetDeletion(
+        context: Context,
+        workspaceOwnerId: String,
+        deletion: PendingSheetDeletion
+    ) {
+        val normReceipt = StudioDigits.normalizeToLatin(deletion.receiptNumber).trim()
+        if (workspaceOwnerId.isBlank() || normReceipt.isEmpty()) return
+        val appCtx = context.applicationContext ?: context
+        synchronized(ioLock) {
+            val current = loadPendingSheetDeletions(appCtx, workspaceOwnerId)
+                .filterNot { StudioDigits.normalizeToLatin(it.receiptNumber).trim() == normReceipt }
+            val updated = (current + deletion.copy(receiptNumber = normReceipt)).takeLast(200)
+            savePendingSheetDeletionsLocked(appCtx, workspaceOwnerId, updated)
+        }
+    }
+
+    fun removePendingSheetDeletion(
+        context: Context,
+        workspaceOwnerId: String,
+        receiptNumber: String
+    ) {
+        val normReceipt = StudioDigits.normalizeToLatin(receiptNumber).trim()
+        if (workspaceOwnerId.isBlank() || normReceipt.isEmpty()) return
+        val appCtx = context.applicationContext ?: context
+        synchronized(ioLock) {
+            val current = loadPendingSheetDeletions(appCtx, workspaceOwnerId)
+            val updated = current.filterNot { StudioDigits.normalizeToLatin(it.receiptNumber).trim() == normReceipt }
+            savePendingSheetDeletionsLocked(appCtx, workspaceOwnerId, updated)
+        }
+    }
+
+    private fun savePendingSheetDeletionsLocked(
+        appCtx: Context,
+        workspaceOwnerId: String,
+        list: List<PendingSheetDeletion>
+    ) {
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (list.isEmpty()) {
+            prefs.edit().remove(pendingDeletionsKey(workspaceOwnerId)).apply()
+            return
+        }
+        val arr = JSONArray().apply {
+            list.forEach { item ->
+                put(
+                    JSONObject().apply {
+                        put("receiptNumber", item.receiptNumber)
+                        put("clientName", item.clientName)
+                        put("occasionType", item.occasionType)
+                        put("sessionDateMillis", item.sessionDateMillis)
+                    }
+                )
+            }
+        }
+        prefs.edit().putString(pendingDeletionsKey(workspaceOwnerId), arr.toString()).apply()
     }
 
     fun clearAll(context: Context) {

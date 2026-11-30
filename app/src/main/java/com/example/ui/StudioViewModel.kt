@@ -18,6 +18,7 @@ import com.example.data.FollowUpTask
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
+import com.example.data.PendingSheetDeletion
 import com.example.data.SmartPriorityItem
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioAccessLinkCodec
@@ -991,7 +992,10 @@ class StudioViewModel(
                         it.totalAmount > 0.0 &&
                         it.clientName.isNotBlank()
                 }
-                val showSyncingState = manualTrigger || toPush.isNotEmpty()
+                val pendingDeletions = appContext?.let {
+                    StudioLocalSnapshotCache.loadPendingSheetDeletions(it, currentUserId)
+                }.orEmpty()
+                val showSyncingState = manualTrigger || toPush.isNotEmpty() || pendingDeletions.isNotEmpty()
                 if (showSyncingState) {
                     _isSyncingSheets.value = true
                 }
@@ -999,6 +1003,32 @@ class StudioViewModel(
                     _isRefreshingFromSheet.value = true
                 }
                 try {
+                    var deletedOk = 0
+                    var deleteError: String? = null
+                    for (pendingDel in pendingDeletions) {
+                        val delRes = sheetsSyncClient.deleteBooking(
+                            endpointUrl = sheetsUrl,
+                            receiptNumber = pendingDel.receiptNumber,
+                            clientName = pendingDel.clientName,
+                            occasionType = pendingDel.occasionType,
+                            sessionDateMillis = pendingDel.sessionDateMillis,
+                            profile = profile
+                        )
+                        if (delRes.success) {
+                            appContext?.let {
+                                StudioLocalSnapshotCache.removePendingSheetDeletion(
+                                    it,
+                                    currentUserId,
+                                    pendingDel.receiptNumber
+                                )
+                            }
+                            repository.removeDeletedReceiptNumber(studioProfile.value, pendingDel.receiptNumber)
+                            deletedOk++
+                        } else {
+                            deleteError = delRes.message
+                        }
+                    }
+
                     var pushedOk = 0
                     var pushError: String? = null
                     for (booking in toPush) {
@@ -1040,26 +1070,32 @@ class StudioViewModel(
                         }
                     }
 
+                    val combinedWriteError = pushError ?: deleteError
                     if (!fetchResult.success) {
-                        val err = pushError ?: fetchResult.message
+                        val err = combinedWriteError ?: fetchResult.message
                         _sheetsTestResult.value = SheetSyncResult(false, err, fetchResult.httpCode)
                         if (manualTrigger) emitMessage(err)
                     } else if (importError != null) {
                         _sheetsTestResult.value = SheetSyncResult(false, importError, fetchResult.httpCode)
                         if (manualTrigger) emitMessage(importError)
-                    } else if (pushError != null) {
-                        _sheetsTestResult.value = SheetSyncResult(false, pushError)
+                    } else if (combinedWriteError != null) {
+                        _sheetsTestResult.value = SheetSyncResult(false, combinedWriteError)
                         if (manualTrigger) {
                             emitMessage(
                                 AppLocalization.tr(
-                                    "تم الجلب من الشيت، وتعذر إرسال بعض السجلات: $pushError",
-                                    "Pulled from Sheet, but some records failed to push: $pushError"
+                                    "تم الجلب من الشيت، وتعذر مزامنة بعض التغييرات: $combinedWriteError",
+                                    "Pulled from Sheet, but some changes failed to sync: $combinedWriteError"
                                 )
                             )
                         }
                     } else {
                         recordSheetSyncNow(sheetsUrl)
                         val summaryText = when {
+                            deletedOk > 0 && pushedOk == 0 && pulledNew == 0 && pulledUpdated == 0 ->
+                                AppLocalization.tr(
+                                    "تم حذف $deletedOk إيصال معلق من Google Sheets والتقويم ✓",
+                                    "Removed $deletedOk pending deleted receipt(s) from Google Sheets & Calendar ✓"
+                                )
                             pushedOk > 0 && (pulledNew > 0 || pulledUpdated > 0) ->
                                 AppLocalization.tr(
                                     "تم رفع $pushedOk حجز وجلب/تحديث ${pulledNew + pulledUpdated} حجز من Google Sheets ✓",
@@ -1657,11 +1693,64 @@ class StudioViewModel(
                 appContext?.let { ctx ->
                     SessionReminderScheduler.cancelReminder(ctx, booking.id)
                 }
-                if (booking.receiptNumber.isNotBlank()) {
-                    repository.recordDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
+                val profile = studioProfile.value
+                val sheetsUrl = profile.googleSheetsUrl.trim()
+                val receiptNo = booking.receiptNumber.trim()
+                if (receiptNo.isNotBlank()) {
+                    repository.recordDeletedReceiptNumber(profile, receiptNo)
                 }
-                emitMessage(AppLocalization.tr("تم حذف الحجز #${booking.receiptNumber}", "Deleted booking #${booking.receiptNumber}"))
                 onDeleted()
+
+                if (sheetsUrl.isNotBlank() && receiptNo.isNotBlank()) {
+                    val pendingDeletion = PendingSheetDeletion(
+                        receiptNumber = receiptNo,
+                        clientName = booking.clientName,
+                        occasionType = booking.occasionType,
+                        sessionDateMillis = booking.sessionDateMillis
+                    )
+                    appContext?.let { ctx ->
+                        StudioLocalSnapshotCache.enqueuePendingSheetDeletion(ctx, currentUserId, pendingDeletion)
+                    }
+                    val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
+                    if (!isOnline) {
+                        emitMessage(
+                            AppLocalization.tr(
+                                "تم حذف الحجز #$receiptNo (سيُحذف من الشيت والتقويم عند عودة الإنترنت)",
+                                "Deleted booking #$receiptNo (will be removed from Sheet & Calendar when online)"
+                            )
+                        )
+                    } else {
+                        viewModelScope.launch {
+                            val delRes = syncMutex.withLock {
+                                sheetsSyncClient.deleteBooking(
+                                    endpointUrl = sheetsUrl,
+                                    receiptNumber = receiptNo,
+                                    clientName = booking.clientName,
+                                    occasionType = booking.occasionType,
+                                    sessionDateMillis = booking.sessionDateMillis,
+                                    profile = profile
+                                )
+                            }
+                            if (delRes.success) {
+                                appContext?.let { ctx ->
+                                    StudioLocalSnapshotCache.removePendingSheetDeletion(ctx, currentUserId, receiptNo)
+                                }
+                                repository.removeDeletedReceiptNumber(studioProfile.value, receiptNo)
+                                emitMessage(
+                                    AppLocalization.tr(
+                                        "تم حذف الحجز #$receiptNo من التطبيق وGoogle Sheets والتقويم ✓",
+                                        "Deleted booking #$receiptNo from app, Google Sheets & Calendar ✓"
+                                    )
+                                )
+                            } else {
+                                _sheetsTestResult.value = delRes
+                                emitMessage(delRes.message)
+                            }
+                        }
+                    }
+                } else {
+                    emitMessage(AppLocalization.tr("تم حذف الحجز #$receiptNo", "Deleted booking #$receiptNo"))
+                }
             }.onFailure { err ->
                 emitMessage(err.message ?: AppLocalization.tr("تعذر حذف الحجز", "Failed to delete booking"))
             }

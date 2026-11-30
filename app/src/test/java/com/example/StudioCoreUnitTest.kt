@@ -2299,6 +2299,39 @@ class StudioCoreUnitTest {
         assertFalse(AppLocalization.isEnglish())
         assertEquals("ج.م", AppLocalization.formatCurrencyLabel("ج.م"))
     }
+
+    @Test
+    fun `google sheets delete payload and response parser handle Deleted NotFound and legacy script`() {
+        val nov30 = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 30, 16, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val payload = GoogleSheetsSyncClient.buildDeletePayloadJson(
+            receiptNumber = "١١٥٠",
+            clientName = "فرح شلبي",
+            occasionType = "زفاف",
+            sessionDateMillis = nov30
+        )
+        assertTrue(payload.contains("\"action\":\"delete\""))
+        assertTrue(payload.contains("\"receiptId\":\"1150\""))
+        assertTrue(payload.contains("\"clientName\":\"فرح شلبي\""))
+        assertTrue(payload.contains("\"occasion\":\"زفاف\""))
+        assertTrue(payload.contains("\"eventDate\":\"30/11/2026\""))
+        assertFalse(payload.contains("\"totalAmount\":"))
+
+        assertTrue(GoogleSheetsSyncClient.parseDeleteResponse("Deleted", 200).success)
+        assertTrue(GoogleSheetsSyncClient.parseDeleteResponse("  NotFound \n", 200).success)
+        assertTrue(GoogleSheetsSyncClient.parseDeleteResponse("Success", 200).success)
+
+        val legacyRes = GoogleSheetsSyncClient.parseDeleteResponse("Error: Missing Data", 200)
+        assertFalse(legacyRes.success)
+        assertTrue(legacyRes.message.contains("Apps Script"))
+
+        val errRes = GoogleSheetsSyncClient.parseDeleteResponse("Error: Sheet not found", 200)
+        assertFalse(errRes.success)
+        assertEquals("Error: Sheet not found", errRes.message)
+    }
 }
 
 

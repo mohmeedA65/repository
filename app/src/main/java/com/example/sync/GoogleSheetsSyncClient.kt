@@ -308,6 +308,105 @@ class GoogleSheetsSyncClient(
         ): JSONObject = JSONObject(buildBookingPayloadJson(booking, nowMillis))
 
         /**
+         * Builds the explicit deletion payload sent to Google Apps Script `doPost(e)`.
+         * Intentionally omits `totalAmount` so older Apps Script deployments safely reject
+         * with `"Error: Missing Data"` instead of appending an invalid row.
+         */
+        fun buildDeleteFieldsMap(
+            receiptNumber: String,
+            clientName: String = "",
+            occasionType: String = "",
+            sessionDateMillis: Long = 0L
+        ): LinkedHashMap<String, String> {
+            val map = LinkedHashMap<String, String>(5)
+            map["action"] = "delete"
+            map["receiptId"] = StudioDigits.normalizeToLatin(receiptNumber).trim()
+            map["clientName"] = clientName.trim()
+            map["occasion"] = occasionType.trim()
+            map["eventDate"] = if (sessionDateMillis > 0L) formatEventDateDdMmYyyy(sessionDateMillis) else ""
+            return map
+        }
+
+        fun buildDeletePayloadJson(
+            receiptNumber: String,
+            clientName: String = "",
+            occasionType: String = "",
+            sessionDateMillis: Long = 0L
+        ): String {
+            val fields = buildDeleteFieldsMap(receiptNumber, clientName, occasionType, sessionDateMillis)
+            return fields.entries.joinToString(prefix = "{", postfix = "}") { (k, v) ->
+                "${escapeJsonString(k)}:${escapeJsonString(v)}"
+            }
+        }
+
+        /**
+         * Evaluates the plain-text response returned by Apps Script `doPost(e)` for `action = "delete"`.
+         */
+        fun parseDeleteResponse(rawBody: String, httpCode: Int = 200): SheetSyncResult {
+            val trimmed = rawBody.trim()
+            if (trimmed.equals("Deleted", ignoreCase = true) ||
+                trimmed.startsWith("Deleted", ignoreCase = true) ||
+                trimmed.equals("Success", ignoreCase = true)
+            ) {
+                return SheetSyncResult(
+                    success = true,
+                    message = AppLocalization.tr(
+                        "تم حذف الإيصال من Google Sheets وتقويم Google ✓",
+                        "Deleted receipt from Google Sheets & Google Calendar ✓"
+                    ),
+                    httpCode = httpCode
+                )
+            }
+            if (trimmed.equals("NotFound", ignoreCase = true) ||
+                trimmed.equals("Not Found", ignoreCase = true)
+            ) {
+                return SheetSyncResult(
+                    success = true,
+                    message = AppLocalization.tr(
+                        "تم الحذف (الإيصال غير موجود مسبقاً في Google Sheets)",
+                        "Deleted (receipt was not present in Google Sheets)"
+                    ),
+                    httpCode = httpCode
+                )
+            }
+            if (trimmed.equals("Error: Missing Data", ignoreCase = true)) {
+                return SheetSyncResult(
+                    success = false,
+                    message = AppLocalization.tr(
+                        "تم الحذف من التطبيق فقط — حدّث كود Google Apps Script ليدعم الحذف من الشيت والتقويم",
+                        "Deleted in app only — update Google Apps Script to support Sheet & Calendar deletion"
+                    ),
+                    httpCode = httpCode
+                )
+            }
+            if (trimmed.startsWith("Error:", ignoreCase = true)) {
+                return SheetSyncResult(
+                    success = false,
+                    message = trimmed,
+                    httpCode = httpCode
+                )
+            }
+            val scriptErr = detectScriptError(trimmed)
+            if (scriptErr != null) {
+                return SheetSyncResult(
+                    success = false,
+                    message = scriptErr,
+                    httpCode = httpCode
+                )
+            }
+            return SheetSyncResult(
+                success = false,
+                message = trimmed.ifBlank {
+                    AppLocalization.tr(
+                        "لم يرد Google Sheets بتأكيد الحذف (HTTP $httpCode)",
+                        "Google Sheets did not confirm deletion (HTTP $httpCode)"
+                    )
+                }.take(240),
+                httpCode = httpCode
+            )
+        }
+
+        /**
          * Evaluates the plain-text response returned by the live Apps Script `doPost(e)`:
          * - Trimmed `"Success"` => synced!
          * - Starts with `"Error:"` => not synced, surface exact raw script error!
@@ -842,6 +941,84 @@ class GoogleSheetsSyncClient(
                 message = AppLocalization.tr(
                     "Error: تعذر الاتصال بـ Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
                     "Error: Could not reach Google Sheets — ${ex.localizedMessage ?: "Check internet connection"}"
+                )
+            )
+        }
+    }
+
+    /**
+     * Permanently deletes the booking row from Google Sheets and its matching event
+     * from Google Calendar via `POST` with `action = "delete"`.
+     */
+    suspend fun deleteBooking(
+        endpointUrl: String,
+        receiptNumber: String,
+        clientName: String = "",
+        occasionType: String = "",
+        sessionDateMillis: Long = 0L,
+        profile: StudioProfile = StudioProfile()
+    ): SheetSyncResult = withContext(Dispatchers.IO) {
+        val secret = profile.googleSheetsSecret.trim()
+        val cleanUrl = buildPostBaseUrl(endpointUrl, secret)
+        if (!isValidAppsScriptUrl(cleanUrl)) {
+            return@withContext SheetSyncResult(
+                success = false,
+                message = AppLocalization.tr(
+                    "رابط Google Apps Script غير صالح (يجب أن يبدأ بـ https://)",
+                    "Invalid Google Apps Script URL (must start with https://)"
+                )
+            )
+        }
+        val cleanReceiptId = StudioDigits.normalizeToLatin(receiptNumber).trim()
+        if (cleanReceiptId.isEmpty()) {
+            return@withContext SheetSyncResult(
+                success = false,
+                message = AppLocalization.tr(
+                    "Error: رقم الإيصال غير متوفر للحذف من Google Sheets",
+                    "Error: Receipt number is missing for Google Sheets deletion"
+                )
+            )
+        }
+
+        val payloadJson = buildDeletePayloadJson(
+            receiptNumber = cleanReceiptId,
+            clientName = clientName,
+            occasionType = occasionType,
+            sessionDateMillis = sessionDateMillis
+        )
+        val requestBody = payloadJson.toRequestBody(JSON_UTF8_MEDIA_TYPE)
+        val reqBuilder = Request.Builder()
+            .url(cleanUrl)
+            .header("Accept", "text/plain, application/json, */*")
+            .header("Accept-Charset", "utf-8")
+            .post(requestBody)
+        if (secret.isNotEmpty()) {
+            reqBuilder.header("X-Studio-Token", secret)
+        }
+        val request = reqBuilder.build()
+
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty().trim()
+                if (!response.isSuccessful) {
+                    val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
+                    return@use SheetSyncResult(
+                        success = false,
+                        message = AppLocalization.tr(
+                            "Error: فشل الحذف من Google Sheets (${response.code}): $detail",
+                            "Error: Failed to delete from Google Sheets (${response.code}): $detail"
+                        ),
+                        httpCode = response.code
+                    )
+                }
+                parseDeleteResponse(bodyText, response.code)
+            }
+        }.getOrElse { ex ->
+            SheetSyncResult(
+                success = false,
+                message = AppLocalization.tr(
+                    "Error: تعذر الاتصال بـ Google Sheets للحذف — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
+                    "Error: Could not reach Google Sheets to delete — ${ex.localizedMessage ?: "Check internet connection"}"
                 )
             )
         }

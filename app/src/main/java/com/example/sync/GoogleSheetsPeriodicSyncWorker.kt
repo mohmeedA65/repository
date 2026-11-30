@@ -208,6 +208,29 @@ class GoogleSheetsPeriodicSyncWorker(
             val initialBookings = bookingsCol.get().await()
                 .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
+            val pendingDeletions = StudioLocalSnapshotCache.loadPendingSheetDeletions(
+                applicationContext,
+                workspaceOwnerId
+            )
+            for (pendingDel in pendingDeletions) {
+                val delRes = syncClient.deleteBooking(
+                    endpointUrl = endpointUrl,
+                    receiptNumber = pendingDel.receiptNumber,
+                    clientName = pendingDel.clientName,
+                    occasionType = pendingDel.occasionType,
+                    sessionDateMillis = pendingDel.sessionDateMillis,
+                    profile = effectiveProfile
+                )
+                if (delRes.success) {
+                    StudioLocalSnapshotCache.removePendingSheetDeletion(
+                        applicationContext,
+                        workspaceOwnerId,
+                        pendingDel.receiptNumber
+                    )
+                    repository.removeDeletedReceiptNumber(effectiveProfile, pendingDel.receiptNumber)
+                }
+            }
+
             var pushedOk = 0
             val pushedIds = HashSet<String>()
             val pendingToPush = initialBookings.filter { booking ->
