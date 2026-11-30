@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,6 +79,7 @@ internal fun ClientsCrmSubScreen(
     onCreateBookingForClient: (clientName: String, clientPhone: String) -> Unit,
     onBack: () -> Unit,
     isTabActive: Boolean = true,
+    isTabActiveProvider: (() -> Boolean)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -100,7 +100,11 @@ internal fun ClientsCrmSubScreen(
         val clientPhones = remember(selectedClient.phone, selectedClient.phone2) {
             StudioPhoneUtils.extractPhones(selectedClient.phone, selectedClient.phone2)
         }
-        BackHandler(enabled = isTabActive) { selectedClientKey = null }
+        ScopedTabBackHandler(
+            isTabActiveProvider = isTabActiveProvider ?: { isTabActive },
+            hasBackTarget = true,
+            onBack = { selectedClientKey = null }
+        )
         ClientDetailView(
             client = selectedClient,
             currency = currency,

@@ -9,17 +9,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
@@ -87,6 +89,98 @@ enum class CalendarZoomMode(val arabicLabel: String) {
 
 private val CalendarDayCellShape = RoundedCornerShape(12.dp)
 private val CalendarPillShape = RoundedCornerShape(999.dp)
+
+fun LazyListScope.bookingCalendarItems(
+    displayedYear: Int,
+    displayedMonthZeroBased: Int,
+    selectedDayOfMonth: Int,
+    zoomMode: CalendarZoomMode,
+    monthData: MonthCalendarData?,
+    yearSummary: YearCalendarSummary?,
+    currency: String,
+    profile: StudioProfile,
+    confirmedOnly: Boolean,
+    onToggleConfirmedOnly: (() -> Unit)?,
+    onZoomModeChange: (CalendarZoomMode) -> Unit,
+    onMonthChange: (year: Int, monthZeroBased: Int) -> Unit,
+    onDaySelect: (dayOfMonth: Int) -> Unit,
+    onJumpToToday: () -> Unit,
+    onBookingClick: (String) -> Unit,
+    onCreateBookingForDate: (Long) -> Unit
+) {
+    item(key = "cal_toolbar", contentType = "cal_toolbar") {
+        CalendarToolbar(
+            displayedYear = displayedYear,
+            displayedMonthZeroBased = displayedMonthZeroBased,
+            zoomMode = zoomMode,
+            confirmedOnly = confirmedOnly,
+            onToggleConfirmedOnly = onToggleConfirmedOnly,
+            onZoomModeChange = onZoomModeChange,
+            onPrev = {
+                if (zoomMode == CalendarZoomMode.MONTHLY) {
+                    if (displayedMonthZeroBased == 0) {
+                        onMonthChange(displayedYear - 1, 11)
+                    } else {
+                        onMonthChange(displayedYear, displayedMonthZeroBased - 1)
+                    }
+                } else {
+                    onMonthChange(displayedYear - 1, displayedMonthZeroBased)
+                }
+            },
+            onNext = {
+                if (zoomMode == CalendarZoomMode.MONTHLY) {
+                    if (displayedMonthZeroBased == 11) {
+                        onMonthChange(displayedYear + 1, 0)
+                    } else {
+                        onMonthChange(displayedYear, displayedMonthZeroBased + 1)
+                    }
+                } else {
+                    onMonthChange(displayedYear + 1, displayedMonthZeroBased)
+                }
+            },
+            onJumpToToday = onJumpToToday
+        )
+    }
+
+    if (zoomMode == CalendarZoomMode.MONTHLY && monthData != null) {
+        item(key = "cal_kpis", contentType = "cal_kpis") {
+            MonthKpisStrip(
+                monthData = monthData,
+                currency = currency
+            )
+        }
+        item(key = "cal_grid", contentType = "cal_grid") {
+            MonthlyGridCard(
+                monthData = monthData,
+                selectedDayOfMonth = selectedDayOfMonth.coerceIn(1, monthData.days.size),
+                onDaySelect = onDaySelect
+            )
+        }
+        item(key = "cal_day_details", contentType = "cal_day_details") {
+            val selectedCell = monthData.days.getOrNull(selectedDayOfMonth - 1) ?: monthData.days.first()
+            SelectedDayDetailsCard(
+                dayCell = selectedCell,
+                currency = currency,
+                profile = profile,
+                confirmedOnly = confirmedOnly,
+                onBookingClick = onBookingClick,
+                onCreateBookingForDate = onCreateBookingForDate
+            )
+        }
+    } else if (yearSummary != null) {
+        item(key = "cal_yearly", contentType = "cal_yearly") {
+            YearlyOverviewSection(
+                summary = yearSummary,
+                currency = currency,
+                currentMonthZeroBased = displayedMonthZeroBased,
+                onSelectMonth = { targetMonth ->
+                    onMonthChange(displayedYear, targetMonth)
+                    onZoomModeChange(CalendarZoomMode.MONTHLY)
+                }
+            )
+        }
+    }
+}
 
 @Composable
 fun BookingCalendarSection(
@@ -915,10 +1009,13 @@ private fun SelectedDayDetailsCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     visibleBookings.forEachIndexed { idx, booking ->
-                        val bookingPhones = booking.resolvedPhones()
+                        val bookingPhones = remember(booking.clientPhone, booking.clientPhone2) {
+                            booking.resolvedPhones()
+                        }
                         CalendarAgendaBookingCard(
                             booking = booking,
                             currency = currency,
+                            hasPhone = bookingPhones.isNotEmpty(),
                             isLastItem = idx == visibleBookings.lastIndex,
                             onClick = { onBookingClick(booking.id) },
                             onWhatsApp = {
@@ -966,6 +1063,7 @@ private fun SelectedDayDetailsCard(
 private fun CalendarAgendaBookingCard(
     booking: Booking,
     currency: String,
+    hasPhone: Boolean,
     isLastItem: Boolean,
     onClick: () -> Unit,
     onWhatsApp: () -> Unit,
@@ -978,6 +1076,7 @@ private fun CalendarAgendaBookingCard(
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
     val crimson = semanticCrimsonColor()
+    val connectorColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val status = booking.statusEnum()
     val remaining = booking.remainingAmount()
 
@@ -1001,14 +1100,34 @@ private fun CalendarAgendaBookingCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min),
+            .then(
+                if (!isLastItem) {
+                    Modifier.drawBehind {
+                        val centerX = if (layoutDirection == LayoutDirection.Rtl) {
+                            size.width - 24.dp.toPx()
+                        } else {
+                            24.dp.toPx()
+                        }
+                        val startY = 42.dp.toPx()
+                        if (size.height > startY) {
+                            drawLine(
+                                color = connectorColor,
+                                start = Offset(centerX, startY),
+                                end = Offset(centerX, size.height),
+                                strokeWidth = 2.dp.toPx()
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Right RTL Timeline Column (Time label + Glowing node + Vertical connector)
+        // Right RTL Timeline Column (Time label + Glowing node)
         Column(
             modifier = Modifier
                 .width(48.dp)
-                .fillMaxHeight()
                 .padding(top = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1029,15 +1148,6 @@ private fun CalendarAgendaBookingCard(
                     .background(nodeColor)
                     .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
             )
-            if (!isLastItem) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .weight(1f)
-                        .padding(top = 4.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-                )
-            }
         }
 
         // Pro Agenda Card
@@ -1212,7 +1322,7 @@ private fun CalendarAgendaBookingCard(
                         horizontalPadding = 6.dp,
                         modifier = Modifier.weight(1f)
                     )
-                    if (booking.resolvedPhones().isNotEmpty()) {
+                    if (hasPhone) {
                         QuickActionPill(
                             icon = Icons.Filled.Call,
                             label = "اتصال",

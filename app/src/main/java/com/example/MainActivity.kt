@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,7 +69,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -396,15 +396,18 @@ private fun AuthenticatedStudioShell(
         }
     }
 
-    var currentTab by rememberSaveable { mutableStateOf(StudioTab.HOME) }
-    var visitedTabs by remember { mutableStateOf(setOf(StudioTab.HOME)) }
-    val effectiveVisitedTabs = remember(visitedTabs, currentTab) {
-        if (currentTab in visitedTabs) visitedTabs else visitedTabs + currentTab
+    val currentTabState = rememberSaveable { mutableStateOf(StudioTab.HOME) }
+    var visitedTabs by remember {
+        val initialTab = Snapshot.withoutReadObservation { currentTabState.value }
+        mutableStateOf(setOf(StudioTab.HOME, initialTab))
     }
-    LaunchedEffect(currentTab) {
-        if (currentTab !in visitedTabs) {
-            visitedTabs = visitedTabs + currentTab
-        }
+    LaunchedEffect(Unit) {
+        delay(300L)
+        if (StudioTab.BOOKINGS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.BOOKINGS
+        delay(300L)
+        if (StudioTab.FOLLOW_UPS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.FOLLOW_UPS
+        delay(300L)
+        if (StudioTab.SETTINGS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.SETTINGS
     }
     var activeDetailBookingId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(bookingsState, activeDetailBookingId) {
@@ -482,11 +485,11 @@ private fun AuthenticatedStudioShell(
         if (target !in visitedTabs) {
             visitedTabs = visitedTabs + target
         }
-        if (target == StudioTab.SETTINGS && currentTab == StudioTab.SETTINGS) {
+        if (target == StudioTab.SETTINGS && currentTabState.value == StudioTab.SETTINGS) {
             requestedManagementSection = SettingsSection.HUB
             autoOpenAddExpense = false
         }
-        currentTab = target
+        currentTabState.value = target
     }
 
     val useNavigationRail = LocalConfiguration.current.screenWidthDp >= 600
@@ -495,64 +498,13 @@ private fun AuthenticatedStudioShell(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            if (!isSubScreenOpen && currentTab == StudioTab.BOOKINGS) {
-                val studioTheme = LocalStudioTheme.current
-                ExtendedFloatingActionButton(
-                    onClick = openNewBookingEditor,
-                    icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
-                    text = { Text("حجز جديد") },
-                    containerColor = studioTheme.accent,
-                    contentColor = studioTheme.onAccent,
-                    modifier = Modifier.testTag("fab_new_booking")
-                )
-            }
-        },
         bottomBar = {
             if (!useNavigationRail && !isSubScreenOpen) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp
-                ) {
-                    StudioTab.entries.forEach { tab ->
-                        val selected = currentTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { selectTab(tab) },
-                            icon = {
-                                val followUpBadgeCount = kpis.overdueFollowUps
-                                if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(containerColor = StudioCrimson, contentColor = Color.White) {
-                                                Text("$followUpBadgeCount")
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    }
-                                } else {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                }
-                            },
-                            label = { Text(tab.label, maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                        )
-                    }
-                }
+                StudioBottomNavigationBar(
+                    currentTabProvider = { currentTabState.value },
+                    overdueFollowUps = kpis.overdueFollowUps,
+                    onSelectTab = selectTab
+                )
             }
         }
     ) { innerPadding ->
@@ -564,39 +516,11 @@ private fun AuthenticatedStudioShell(
                 .imePadding()
         ) {
             if (useNavigationRail && !isSubScreenOpen) {
-                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                    StudioTab.entries.forEach { tab ->
-                        val selected = currentTab == tab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { selectTab(tab) },
-                            icon = {
-                                val followUpBadgeCount = kpis.overdueFollowUps
-                                if (tab == StudioTab.FOLLOW_UPS && followUpBadgeCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(containerColor = StudioCrimson, contentColor = Color.White) {
-                                                Text("$followUpBadgeCount")
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    }
-                                } else {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                }
-                            },
-                            label = { Text(tab.label) },
-                            modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
-                        )
-                    }
-                }
+                StudioSideNavigationRail(
+                    currentTabProvider = { currentTabState.value },
+                    overdueFollowUps = kpis.overdueFollowUps,
+                    onSelectTab = selectTab
+                )
             }
 
             Box(
@@ -607,12 +531,12 @@ private fun AuthenticatedStudioShell(
             ) {
                 val constrainedModifier = Modifier.widthIn(max = 720.dp)
 
-                // Lazy-mounted persistent tabs: mounted on first visit, kept warm via zero-size
-                // layout when hidden so bottom bar tab switching is instantaneous.
-                if (StudioTab.HOME in effectiveVisitedTabs) {
+                // Persistent tabs kept measured in-place and toggled solely in the placement
+                // phase so switching bottom bar tabs triggers zero recomposition or LazyColumn relayout.
+                if (StudioTab.HOME in visitedTabs) {
                     Box(
                         modifier = Modifier
-                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.HOME)
+                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.HOME }
                             .fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
@@ -633,45 +557,45 @@ private fun AuthenticatedStudioShell(
                             },
                             onOpenCalendarTab = {
                                 requestedBookingsViewMode = BookingsViewMode.CALENDAR
-                                currentTab = StudioTab.BOOKINGS
+                                selectTab(StudioTab.BOOKINGS)
                             },
                             onOpenBalanceDueBookings = {
                                 viewModel.setFilter(BookingFilter.BALANCE_DUE)
                                 requestedBookingsViewMode = BookingsViewMode.LIST
-                                currentTab = StudioTab.BOOKINGS
+                                selectTab(StudioTab.BOOKINGS)
                             },
                             onOpenAllBookings = {
                                 viewModel.setFilter(BookingFilter.ALL)
                                 requestedBookingsViewMode = BookingsViewMode.LIST
-                                currentTab = StudioTab.BOOKINGS
+                                selectTab(StudioTab.BOOKINGS)
                             },
                             onOpenSettings = {
                                 requestedManagementSection = SettingsSection.SHEETS
                                 autoOpenAddExpense = false
-                                currentTab = StudioTab.SETTINGS
+                                selectTab(StudioTab.SETTINGS)
                             },
                             onOpenFollowUpsTab = {
-                                currentTab = StudioTab.FOLLOW_UPS
+                                selectTab(StudioTab.FOLLOW_UPS)
                             },
                             onOpenAppearance = {
                                 requestedManagementSection = SettingsSection.APPEARANCE
                                 autoOpenAddExpense = false
-                                currentTab = StudioTab.SETTINGS
+                                selectTab(StudioTab.SETTINGS)
                             },
                             onQuickAddExpense = {
                                 requestedManagementSection = SettingsSection.ANALYTICS
                                 autoOpenAddExpense = true
-                                currentTab = StudioTab.SETTINGS
+                                selectTab(StudioTab.SETTINGS)
                             },
                             modifier = constrainedModifier
                         )
                     }
                 }
 
-                if (StudioTab.BOOKINGS in effectiveVisitedTabs) {
+                if (StudioTab.BOOKINGS in visitedTabs) {
                     Box(
                         modifier = Modifier
-                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.BOOKINGS)
+                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.BOOKINGS }
                             .fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
@@ -694,13 +618,25 @@ private fun AuthenticatedStudioShell(
                             onCreateBookingForDate = openNewBookingForDate,
                             modifier = constrainedModifier
                         )
+                        val studioTheme = LocalStudioTheme.current
+                        ExtendedFloatingActionButton(
+                            onClick = openNewBookingEditor,
+                            icon = { Icon(Icons.Filled.Add, contentDescription = "حجز جديد") },
+                            text = { Text("حجز جديد") },
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp)
+                                .testTag("fab_new_booking")
+                        )
                     }
                 }
 
-                if (StudioTab.FOLLOW_UPS in effectiveVisitedTabs) {
+                if (StudioTab.FOLLOW_UPS in visitedTabs) {
                     Box(
                         modifier = Modifier
-                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.FOLLOW_UPS)
+                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.FOLLOW_UPS }
                             .fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
@@ -729,10 +665,10 @@ private fun AuthenticatedStudioShell(
                     }
                 }
 
-                if (StudioTab.SETTINGS in effectiveVisitedTabs) {
+                if (StudioTab.SETTINGS in visitedTabs) {
                     Box(
                         modifier = Modifier
-                            .tabVisibility(visible = !isSubScreenOpen && currentTab == StudioTab.SETTINGS)
+                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS }
                             .fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
@@ -744,7 +680,7 @@ private fun AuthenticatedStudioShell(
                             kpis = kpis,
                             userEmail = userEmail,
                             precomputedClients = aggregatedClients,
-                            isTabActive = !isSubScreenOpen && currentTab == StudioTab.SETTINGS,
+                            isTabActiveProvider = { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS },
                             clockMillis = clockMillis,
                             hasNotificationPermission = hasNotifPermission,
                             isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
@@ -858,7 +794,7 @@ private fun AuthenticatedStudioShell(
                                     clearEditorPrefills()
                                     freshReceiptSerial = viewModel.generateReceiptNumber()
                                     activeDetailBookingId = createdId
-                                    currentTab = StudioTab.BOOKINGS
+                                    selectTab(StudioTab.BOOKINGS)
                                 }
                             },
                             onCancel = {
@@ -924,16 +860,104 @@ private fun AuthenticatedStudioShell(
     }
 }
 
-private fun Modifier.tabVisibility(visible: Boolean): Modifier =
-    this
-        .zIndex(if (visible) 1f else 0f)
-        .layout { measurable, constraints ->
-            if (!visible) {
-                layout(0, 0) {}
-            } else {
-                val placeable = measurable.measure(constraints)
-                layout(placeable.width, placeable.height) {
-                    placeable.placeRelative(0, 0)
-                }
+@Composable
+private fun StudioBottomNavigationBar(
+    currentTabProvider: () -> StudioTab,
+    overdueFollowUps: Int,
+    onSelectTab: (StudioTab) -> Unit
+) {
+    val activeTab = currentTabProvider()
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 4.dp
+    ) {
+        StudioTab.entries.forEach { tab ->
+            val selected = activeTab == tab
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    if (tab == StudioTab.FOLLOW_UPS && overdueFollowUps > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
+                                    Text("$overdueFollowUps")
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label
+                        )
+                    }
+                },
+                label = { Text(tab.label, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioSideNavigationRail(
+    currentTabProvider: () -> StudioTab,
+    overdueFollowUps: Int,
+    onSelectTab: (StudioTab) -> Unit
+) {
+    val activeTab = currentTabProvider()
+    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+        StudioTab.entries.forEach { tab ->
+            val selected = activeTab == tab
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    if (tab == StudioTab.FOLLOW_UPS && overdueFollowUps > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
+                                    Text("$overdueFollowUps")
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label
+                        )
+                    }
+                },
+                label = { Text(tab.label) },
+                modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
+            )
+        }
+    }
+}
+
+private fun Modifier.tabVisibility(isVisible: () -> Boolean): Modifier =
+    this.layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) {
+            if (isVisible()) {
+                placeable.placeRelative(0, 0, zIndex = 1f)
             }
         }
+    }

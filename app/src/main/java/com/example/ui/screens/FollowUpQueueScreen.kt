@@ -143,7 +143,9 @@ fun FollowUpQueueScreen(
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var showTaskSheet by rememberSaveable { mutableStateOf(false) }
     var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
-    val bookingsById = remember(bookings) { bookings.associateBy { it.id } }
+    val bookingsById = remember(bookings, activeSubTab) {
+        if (activeSubTab == FollowUpSubTab.MY_TASKS) bookings.associateBy { it.id } else emptyMap()
+    }
 
     LaunchedEffect(requestedSubTab) {
         if (requestedSubTab != null) {
@@ -171,19 +173,23 @@ fun FollowUpQueueScreen(
         smartPriorityItems.map { it.booking }
     }
 
-    val filteredTasks = remember(allTasks, selectedFilter, nowMillis) {
-        allTasks.filter { task ->
-            when (selectedFilter) {
-                FollowUpFilter.OPEN -> !task.done
-                FollowUpFilter.OVERDUE -> task.isOverdue(nowMillis)
-                FollowUpFilter.DONE -> task.done
-                FollowUpFilter.ALL -> true
-            }
-        }.sortedWith(
-            compareBy<FollowUpTask> { it.done }
-                .thenByDescending { it.isOverdue(nowMillis) }
-                .thenBy { it.dueDateMillis }
-        )
+    val filteredTasks = remember(allTasks, selectedFilter, nowMillis, activeSubTab) {
+        if (activeSubTab != FollowUpSubTab.MY_TASKS) {
+            emptyList()
+        } else {
+            allTasks.filter { task ->
+                when (selectedFilter) {
+                    FollowUpFilter.OPEN -> !task.done
+                    FollowUpFilter.OVERDUE -> task.isOverdue(nowMillis)
+                    FollowUpFilter.DONE -> task.done
+                    FollowUpFilter.ALL -> true
+                }
+            }.sortedWith(
+                compareBy<FollowUpTask> { it.done }
+                    .thenByDescending { it.isOverdue(nowMillis) }
+                    .thenBy { it.dueDateMillis }
+            )
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -302,12 +308,15 @@ fun FollowUpQueueScreen(
                                 contentType = { "priority_booking_card" }
                             ) { smartItem ->
                                 val booking = smartItem.booking
-                                val bookingPhones = booking.resolvedPhones()
+                                val bookingPhones = remember(booking.clientPhone, booking.clientPhone2) {
+                                    booking.resolvedPhones()
+                                }
                                 val isUpcoming = booking.statusEnum().isEditable &&
                                     booking.sessionDateMillis >= todayStartMillis
                                 PriorityBookingFollowUpCard(
                                     booking = booking,
                                     currency = currency,
+                                    hasPhone = bookingPhones.isNotEmpty(),
                                     isUpcomingSoon = isUpcoming,
                                     nowMillis = nowMillis,
                                     smartReasonLabel = smartItem.reasonLabel,
@@ -492,6 +501,7 @@ fun FollowUpQueueScreen(
 private fun PriorityBookingFollowUpCard(
     booking: Booking,
     currency: String,
+    hasPhone: Boolean,
     isUpcomingSoon: Boolean,
     nowMillis: Long,
     smartReasonLabel: String = "",
@@ -504,6 +514,13 @@ private fun PriorityBookingFollowUpCard(
     val remaining = booking.remainingAmount()
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
+    val countdownText = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis) {
+        BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+            sessionMillis = booking.sessionDateMillis,
+            hasExplicitTime = booking.hasExplicitTime,
+            nowMillis = nowMillis
+        ).replace("AM", "ص").replace("PM", "م")
+    }
 
     Surface(
         modifier = Modifier
@@ -541,11 +558,7 @@ private fun PriorityBookingFollowUpCard(
                             ) {
                                 Icon(Icons.Outlined.Schedule, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(13.dp))
                                 Text(
-                                    text = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
-                                        sessionMillis = booking.sessionDateMillis,
-                                        hasExplicitTime = booking.hasExplicitTime,
-                                        nowMillis = nowMillis
-                                    ).replace("AM", "ص").replace("PM", "م"),
+                                    text = countdownText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = studioTheme.accent,
@@ -629,7 +642,7 @@ private fun PriorityBookingFollowUpCard(
                     onClick = onWhatsApp,
                     tag = "prio_whatsapp_${booking.id}"
                 )
-                if (booking.resolvedPhones().isNotEmpty()) {
+                if (hasPhone) {
                     QuickActionPill(
                         icon = Icons.Filled.Call,
                         label = "اتصال",

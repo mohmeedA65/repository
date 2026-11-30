@@ -64,9 +64,9 @@ import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.ui.BookingFilter
 import com.example.ui.BookingListLogic
-import com.example.ui.components.BookingCalendarSection
 import com.example.ui.components.BookingListCard
 import com.example.ui.components.CalendarZoomMode
+import com.example.ui.components.bookingCalendarItems
 import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 
@@ -119,6 +119,34 @@ fun BookingsClientsScreen(
 
     val todayStartMillis = remember(clockMillis) {
         BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
+    }
+    val calendarBookings = remember(bookings, calendarConfirmedOnly, viewMode) {
+        if (viewMode != BookingsViewMode.CALENDAR) {
+            emptyList()
+        } else if (calendarConfirmedOnly) {
+            bookings.filter { it.statusEnum() == BookingStatus.CONFIRMED }
+        } else {
+            bookings
+        }
+    }
+    val monthCalendarData = remember(calendarBookings, displayedYear, displayedMonth, todayStartMillis, viewMode, zoomMode) {
+        if (viewMode == BookingsViewMode.CALENDAR && zoomMode == CalendarZoomMode.MONTHLY) {
+            BookingCalendarLogic.buildMonthGrid(
+                year = displayedYear,
+                monthZeroBased = displayedMonth,
+                bookings = calendarBookings,
+                todayMillis = todayStartMillis
+            )
+        } else {
+            null
+        }
+    }
+    val yearCalendarSummary = remember(calendarBookings, displayedYear, viewMode, zoomMode) {
+        if (viewMode == BookingsViewMode.CALENDAR && zoomMode == CalendarZoomMode.YEARLY) {
+            BookingCalendarLogic.buildYearlySummary(displayedYear, calendarBookings)
+        } else {
+            null
+        }
     }
     val filteredBookings = remember(bookings, viewMode, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth, todayStartMillis) {
         if (viewMode != BookingsViewMode.LIST) {
@@ -260,37 +288,35 @@ fun BookingsClientsScreen(
 
                 else -> {
                     if (viewMode == BookingsViewMode.CALENDAR) {
-                        item {
-                            BookingCalendarSection(
-                                bookings = bookings,
-                                currency = currency,
-                                displayedYear = displayedYear,
-                                displayedMonthZeroBased = displayedMonth,
-                                selectedDayOfMonth = selectedDay,
-                                zoomMode = zoomMode,
-                                clockMillis = clockMillis,
-                                profile = profile,
-                                confirmedOnly = calendarConfirmedOnly,
-                                onToggleConfirmedOnly = { calendarConfirmedOnly = !calendarConfirmedOnly },
-                                onZoomModeChange = { zoomMode = it },
-                                onMonthChange = { newYear, newMonth ->
-                                    displayedYear = newYear
-                                    displayedMonth = newMonth
-                                    val maxDays = BookingCalendarLogic.daysInMonth(newYear, newMonth)
-                                    if (selectedDay > maxDays) selectedDay = maxDays
-                                },
-                                onDaySelect = { day -> selectedDay = day },
-                                onJumpToToday = {
-                                    val now = Calendar.getInstance()
-                                    displayedYear = now.get(Calendar.YEAR)
-                                    displayedMonth = now.get(Calendar.MONTH)
-                                    selectedDay = now.get(Calendar.DAY_OF_MONTH)
-                                    zoomMode = CalendarZoomMode.MONTHLY
-                                },
-                                onBookingClick = onBookingClick,
-                                onCreateBookingForDate = onCreateBookingForDate
-                            )
-                        }
+                        bookingCalendarItems(
+                            displayedYear = displayedYear,
+                            displayedMonthZeroBased = displayedMonth,
+                            selectedDayOfMonth = selectedDay,
+                            zoomMode = zoomMode,
+                            monthData = monthCalendarData,
+                            yearSummary = yearCalendarSummary,
+                            currency = currency,
+                            profile = profile,
+                            confirmedOnly = calendarConfirmedOnly,
+                            onToggleConfirmedOnly = { calendarConfirmedOnly = !calendarConfirmedOnly },
+                            onZoomModeChange = { zoomMode = it },
+                            onMonthChange = { newYear, newMonth ->
+                                displayedYear = newYear
+                                displayedMonth = newMonth
+                                val maxDays = BookingCalendarLogic.daysInMonth(newYear, newMonth)
+                                if (selectedDay > maxDays) selectedDay = maxDays
+                            },
+                            onDaySelect = { day -> selectedDay = day },
+                            onJumpToToday = {
+                                val now = Calendar.getInstance()
+                                displayedYear = now.get(Calendar.YEAR)
+                                displayedMonth = now.get(Calendar.MONTH)
+                                selectedDay = now.get(Calendar.DAY_OF_MONTH)
+                                zoomMode = CalendarZoomMode.MONTHLY
+                            },
+                            onBookingClick = onBookingClick,
+                            onCreateBookingForDate = onCreateBookingForDate
+                        )
                     } else {
                         // Search & Filter Controls
                         item {

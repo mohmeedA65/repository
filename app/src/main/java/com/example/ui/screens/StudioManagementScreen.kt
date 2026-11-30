@@ -88,6 +88,7 @@ fun StudioManagementScreen(
     userEmail: String?,
     precomputedClients: List<ClientProfileSummary>? = null,
     isTabActive: Boolean = true,
+    isTabActiveProvider: (() -> Boolean)? = null,
     clockMillis: Long = System.currentTimeMillis(),
     hasNotificationPermission: Boolean,
     isSyncingSheets: Boolean,
@@ -139,9 +140,12 @@ fun StudioManagementScreen(
         }
     }
 
-    BackHandler(enabled = isTabActive && activeSection != SettingsSection.HUB) {
-        activeSection = SettingsSection.HUB
-    }
+    val resolvedTabActiveProvider = isTabActiveProvider ?: { isTabActive }
+    ScopedTabBackHandler(
+        isTabActiveProvider = resolvedTabActiveProvider,
+        hasBackTarget = activeSection != SettingsSection.HUB,
+        onBack = { activeSection = SettingsSection.HUB }
+    )
 
     val packages = (packagesState as? UiState.Success)?.data.orEmpty()
     val currency = profile.currency.ifBlank { "ج.م" }
@@ -187,6 +191,7 @@ fun StudioManagementScreen(
                 allClients = allClients,
                 profile = profile,
                 isTabActive = isTabActive,
+                isTabActiveProvider = resolvedTabActiveProvider,
                 onBookingClick = onBookingClick,
                 onCreateBookingForClient = onCreateBookingForClient,
                 onBack = { activeSection = SettingsSection.HUB },
@@ -281,6 +286,15 @@ fun StudioManagementScreen(
             )
         }
     }
+}
+
+@Composable
+internal fun ScopedTabBackHandler(
+    isTabActiveProvider: () -> Boolean,
+    hasBackTarget: Boolean,
+    onBack: () -> Unit
+) {
+    BackHandler(enabled = hasBackTarget && isTabActiveProvider(), onBack = onBack)
 }
 
 @Composable

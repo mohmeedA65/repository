@@ -703,10 +703,12 @@ private fun NextSessionSpotlightCard(
             nowMillis = nowMillis
         )
     }
-    val dateLabel = if (nextSession.hasExplicitTime) {
-        "${ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)} • ${formatArabicCompactTime(nextSession.sessionDateMillis)}"
-    } else {
-        ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)
+    val dateLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime) {
+        if (nextSession.hasExplicitTime) {
+            "${ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)} • ${formatArabicCompactTime(nextSession.sessionDateMillis)}"
+        } else {
+            ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)
+        }
     }
 
     Card(
@@ -861,6 +863,16 @@ private fun CompactUpcomingSessionRow(
     val countdown = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis) {
         formatCountdownArabic(booking.sessionDateMillis, nowMillis, booking.hasExplicitTime)
     }
+    val timeText = remember(booking.sessionDateMillis, booking.hasExplicitTime) {
+        if (booking.hasExplicitTime) formatArabicCompactTime(booking.sessionDateMillis) else "طوال اليوم"
+    }
+    val subtitleText = remember(booking.packageName, booking.sessionDateMillis) {
+        "${booking.packageName} • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}"
+    }
+    val remaining = booking.remainingAmount()
+    val remainingText = remember(remaining, currency) {
+        if (remaining <= 0.0) "مدفوع" else ReceiptGenerator.formatMoney(remaining, currency)
+    }
 
     Surface(
         modifier = Modifier
@@ -888,11 +900,7 @@ private fun CompactUpcomingSessionRow(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (booking.hasExplicitTime) {
-                            formatArabicCompactTime(booking.sessionDateMillis)
-                        } else {
-                            "طوال اليوم"
-                        },
+                        text = timeText,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
@@ -929,7 +937,7 @@ private fun CompactUpcomingSessionRow(
                     BookingStatusBadge(status = booking.statusEnum())
                 }
                 Text(
-                    text = "${booking.packageName} • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}",
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -938,15 +946,11 @@ private fun CompactUpcomingSessionRow(
             }
 
             Text(
-                text = if (booking.remainingAmount() <= 0.0) {
-                    "مدفوع"
-                } else {
-                    ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)
-                },
+                text = remainingText,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
-                color = if (booking.remainingAmount() <= 0.0) emerald else amber
+                color = if (remaining <= 0.0) emerald else amber
             )
         }
     }
