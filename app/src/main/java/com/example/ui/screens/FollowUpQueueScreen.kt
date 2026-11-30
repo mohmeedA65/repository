@@ -158,7 +158,6 @@ fun FollowUpQueueScreen(
     val editingTask = remember(allTasks, editingTaskId) {
         editingTaskId?.let { id -> allTasks.firstOrNull { it.id == id } }
     }
-    val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
     val todayStartMillis = remember(nowMillis) {
         BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
     }
@@ -285,11 +284,11 @@ fun FollowUpQueueScreen(
                                     ) {
                                         Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(36.dp))
                                         Text(
-                                            text = "كل المواعيد القريبة والأرصدة مستقرة حالياً ✓",
+                                            text = "لا توجد جلسات اليوم أو حجوزات قادمة حالياً ✓",
                                             style = MaterialTheme.typography.titleSmall
                                         )
                                         Text(
-                                            text = "ستظهر هنا تلقائياً الحجوزات القادمة خلال 7 أيام أو التي عليها مبلغ متبقي.",
+                                            text = "ستظهر هنا تلقائياً حجوزات اليوم والأوردرات القادمة مرتّبة حسب الأقرب لمتابعتها بسهولة.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -304,12 +303,12 @@ fun FollowUpQueueScreen(
                             ) { smartItem ->
                                 val booking = smartItem.booking
                                 val bookingPhones = booking.resolvedPhones()
-                                val isSoon = booking.statusEnum().isEditable &&
-                                    booking.sessionDateMillis in todayStartMillis..(nowMillis + sevenDaysMs)
+                                val isUpcoming = booking.statusEnum().isEditable &&
+                                    booking.sessionDateMillis >= todayStartMillis
                                 PriorityBookingFollowUpCard(
                                     booking = booking,
                                     currency = currency,
-                                    isUpcomingSoon = isSoon,
+                                    isUpcomingSoon = isUpcoming,
                                     nowMillis = nowMillis,
                                     smartReasonLabel = smartItem.reasonLabel,
                                     smartActionLabel = smartItem.suggestedActionLabel,
@@ -546,10 +545,12 @@ private fun PriorityBookingFollowUpCard(
                                         sessionMillis = booking.sessionDateMillis,
                                         hasExplicitTime = booking.hasExplicitTime,
                                         nowMillis = nowMillis
-                                    ),
+                                    ).replace("AM", "ص").replace("PM", "م"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = studioTheme.accent
+                                    color = studioTheme.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

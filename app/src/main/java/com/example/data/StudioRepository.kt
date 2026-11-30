@@ -473,7 +473,16 @@ class StudioRepository(
                     } else {
                         existing.sessionDateMillis
                     }
-                    val resolvedHasExplicitTime = if (sameDay && existing.hasExplicitTime) true else sheetRow.hasExplicitTime
+                    val resolvedHasExplicitTime = when {
+                        sheetRow.hasExplicitTime -> true
+                        sameDay && existing.hasExplicitTime -> true
+                        else -> false
+                    }
+                    val dateChanged = sheetRow.sessionDateMillis > 0L && !sameDay
+                    val timeChanged = sheetRow.hasExplicitTime && (
+                        !existing.hasExplicitTime ||
+                            abs(resolvedSessionMillis - existing.sessionDateMillis) >= 60_000L
+                        )
                     val cleanClientName = sheetRow.clientName.trim().ifBlank { existing.clientName }.take(100)
                     val cleanPackageName = GoogleSheetsSyncClient.extractPackageNameFromOffer(
                         offer = sheetRow.packageName,
@@ -500,7 +509,8 @@ class StudioRepository(
                         abs(sheetRow.printCost - existing.printCost) > 0.01 ||
                         photoFeeChanged ||
                         extrasChanged ||
-                        !sameDay ||
+                        dateChanged ||
+                        timeChanged ||
                         statusChanged
 
                     if (hasDiff) {

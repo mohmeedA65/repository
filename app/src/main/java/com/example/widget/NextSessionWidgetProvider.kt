@@ -12,9 +12,12 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
+import com.example.data.StudioLocalSnapshotCache
 import com.example.notifications.SessionReminderScheduler
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,14 +96,29 @@ object NextSessionWidgetLogic {
         }
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val sessionDayStart = BookingAutoLifecycleLogic.startOfTodayMillis(snapshot.sessionDateMillis)
-        val countdown = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
-            sessionMillis = snapshot.sessionDateMillis,
-            hasExplicitTime = snapshot.hasExplicitTime,
-            nowMillis = nowMillis
-        )
         return if (sessionDayStart == todayStart) {
-            "السيشن القادم اليوم • $countdown"
+            if (!snapshot.hasExplicitTime) {
+                "السيشن القادم اليوم"
+            } else {
+                val diffMins = ((snapshot.sessionDateMillis - nowMillis) / 60_000L).toInt()
+                when {
+                    diffMins <= 0 -> "السيشن القادم اليوم • في موعده"
+                    diffMins < 60 -> "السيشن القادم اليوم • بعد $diffMins دقيقة"
+                    else -> {
+                        val timeText = SimpleDateFormat("hh:mm a", Locale.US)
+                            .format(Date(snapshot.sessionDateMillis))
+                            .replace("AM", "ص")
+                            .replace("PM", "م")
+                        "السيشن القادم اليوم • $timeText"
+                    }
+                }
+            }
         } else {
+            val countdown = BookingAutoLifecycleLogic.formatSmartCountdownArabic(
+                sessionMillis = snapshot.sessionDateMillis,
+                hasExplicitTime = snapshot.hasExplicitTime,
+                nowMillis = nowMillis
+            ).replace("AM", "ص").replace("PM", "م")
             "السيشن القادم • $countdown"
         }
     }
@@ -210,13 +228,52 @@ object NextSessionWidgetUpdater {
         pushUpdates(context)
     }
 
+    private fun refreshSnapshotFromLocalCache(
+        context: Context,
+        nowMillis: Long,
+        fallback: NextSessionWidgetSnapshot
+    ): NextSessionWidgetSnapshot? {
+        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val ownerId = StudioLocalSnapshotCache.loadSharedWorkspace(context, signedInUid)
+            ?.ownerUid
+            ?.takeIf { it.isNotBlank() }
+            ?: signedInUid
+        val cached = StudioLocalSnapshotCache.load(context, ownerId) ?: return null
+        val bookings = cached.bookings ?: return null
+        val profile = cached.profile
+        return NextSessionWidgetLogic.selectNextSessionSnapshot(
+            bookings = bookings,
+            studioName = profile?.studioName?.ifBlank { fallback.studioName } ?: fallback.studioName,
+            currency = profile?.currency?.ifBlank { fallback.currency } ?: fallback.currency,
+            nowMillis = nowMillis,
+            lastSyncedAtMillis = fallback.lastSyncedAtMillis
+        )
+    }
+
     fun pushUpdates(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         val appWidgetManager = AppWidgetManager.getInstance(context)
         val component = ComponentName(context, NextSessionWidgetProvider::class.java)
         val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
         if (widgetIds.isEmpty()) return
 
-        val snapshot = loadSnapshot(context)
+        var snapshot = loadSnapshot(context)
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        if (snapshot.hasActiveBooking && snapshot.sessionDateMillis < todayStart) {
+            snapshot = refreshSnapshotFromLocalCache(context, nowMillis, snapshot)
+                ?: snapshot.copy(
+                    bookingId = "",
+                    clientName = "",
+                    packageName = "",
+                    sessionDateMillis = 0L,
+                    location = "",
+                    clientPhone = "",
+                    remainingAmount = 0.0,
+                    todaySessionsCount = 0,
+                    upcomingSessionsCount = 0
+                )
+            saveSnapshot(context, snapshot)
+        }
         for (widgetId in widgetIds) {
             val views = buildRemoteViews(context, widgetId, snapshot, nowMillis)
             appWidgetManager.updateAppWidget(widgetId, views)

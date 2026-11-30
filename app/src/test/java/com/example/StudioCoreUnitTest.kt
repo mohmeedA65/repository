@@ -297,7 +297,13 @@ class StudioCoreUnitTest {
         assertEquals("كريم طارق", fields["photographer"])
         assertEquals("500", fields["printCost"])
         assertEquals("4500", fields["netProfit"])
-        assertEquals("باقة الزفاف الملكية", fields["offer"])
+        assertEquals("باقة الزفاف الملكية | الوقت: 06:30 م", fields["offer"])
+
+        val dateOnlyFields = GoogleSheetsSyncClient.buildBookingFieldsMap(
+            booking = booking.copy(hasExplicitTime = false),
+            nowMillis = cal.timeInMillis
+        )
+        assertEquals("باقة الزفاف الملكية", dateOnlyFields["offer"])
 
         // Verify UTF-8 serialized JSON preserves Arabic text verbatim and contains no extra keys
         val json = GoogleSheetsSyncClient.buildBookingPayloadJson(
@@ -2055,6 +2061,167 @@ class StudioCoreUnitTest {
         assertEquals(6L * hourMs, req!!.workSpec.initialDelay)
         assertTrue(req.tags.contains(SessionReminderScheduler.WORK_TAG_PREFIX))
         assertTrue(req.tags.contains(SessionReminderScheduler.uniqueWorkName("bk_near_1")))
+    }
+
+    @Test
+    fun `google sheets sync round-trips explicit session time and parses inline or column times`() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 5, 16, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val original = Booking(
+            id = "bk_time_1",
+            receiptNumber = "1155",
+            clientName = "فرح شلبي",
+            clientPhone = "01012345678",
+            occasionType = "زفاف",
+            packageName = "سيشن + القاعه",
+            sessionDateMillis = cal.timeInMillis,
+            hasExplicitTime = true,
+            extrasSummary = "ألبوم جلدي:800",
+            extrasTotal = 800.0,
+            totalAmount = 6000.0,
+            depositAmount = 1000.0,
+            status = BookingStatus.CONFIRMED.name
+        )
+
+        val outbound = GoogleSheetsSyncClient.buildBookingFieldsMap(original, cal.timeInMillis)
+        assertEquals(13, outbound.size)
+        assertEquals("05/12/2026", outbound["eventDate"])
+        assertEquals("سيشن + القاعه | ألبوم جلدي (800) | الوقت: 04:30 م", outbound["offer"])
+
+        val roundTripJson = """
+            {
+              "bookings": [
+                {
+                  "receiptId": "1155",
+                  "clientName": "فرح شلبي",
+                  "phone": "01012345678",
+                  "occasion": "زفاف",
+                  "eventDate": "05/12/2026",
+                  "location": "قصر البارون",
+                  "totalAmount": "6000",
+                  "deposit": "1000",
+                  "remaining": "5000",
+                  "photographer": "",
+                  "printCost": "0",
+                  "netProfit": "6000",
+                  "offer": "${outbound["offer"]}"
+                },
+                {
+                  "receiptId": "1156",
+                  "clientName": "أحمد طارق",
+                  "phone": "01112223334",
+                  "occasion": "خطوبة",
+                  "eventDate": "06/12/2026 07:15 م",
+                  "location": "حديقة الأزهر",
+                  "totalAmount": "4000",
+                  "deposit": "1000",
+                  "remaining": "3000",
+                  "photographer": "",
+                  "printCost": "0",
+                  "netProfit": "4000",
+                  "offer": "باقة خطوبة"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = GoogleSheetsSyncClient.parseBookingsFromSheetResponse(roundTripJson, userId = "u_2")
+        assertTrue(parsed.success)
+        assertEquals(2, parsed.bookings.size)
+
+        val first = parsed.bookings[0]
+        assertEquals("سيشن + القاعه", first.packageName)
+        assertTrue(first.hasExplicitTime)
+        assertEquals(1, first.extrasList().size)
+        assertEquals("ألبوم جلدي", first.extrasList().first().label)
+        val firstCal = Calendar.getInstance().apply { timeInMillis = first.sessionDateMillis }
+        assertEquals(16, firstCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, firstCal.get(Calendar.MINUTE))
+
+        val second = parsed.bookings[1]
+        assertTrue(second.hasExplicitTime)
+        val secondCal = Calendar.getInstance().apply { timeInMillis = second.sessionDateMillis }
+        assertEquals(19, secondCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(15, secondCal.get(Calendar.MINUTE))
+    }
+
+    @Test
+    fun `prioritizeFollowUps shows today and upcoming orders only and widget badge avoids repeated today`() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 30, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val pastSep = Calendar.getInstance().apply {
+            set(2026, Calendar.SEPTEMBER, 10, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val todayNoon = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 30, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val tomorrowAfternoon = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 1, 16, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val nextMonthPaid = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 20, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val queue = StudioIntelligenceEngine.prioritizeFollowUps(
+            bookings = listOf(
+                Booking(
+                    id = "past_unpaid",
+                    clientName = "عميل سابق",
+                    sessionDateMillis = pastSep,
+                    totalAmount = 12000.0,
+                    depositAmount = 0.0,
+                    status = BookingStatus.COMPLETED.name
+                ),
+                Booking(
+                    id = "today_order",
+                    clientName = "فرح شلبي",
+                    sessionDateMillis = todayNoon,
+                    hasExplicitTime = false,
+                    totalAmount = 6000.0,
+                    depositAmount = 1000.0,
+                    status = BookingStatus.CONFIRMED.name
+                ),
+                Booking(
+                    id = "tomorrow_order",
+                    clientName = "عميل الغد",
+                    sessionDateMillis = tomorrowAfternoon,
+                    hasExplicitTime = true,
+                    totalAmount = 4000.0,
+                    depositAmount = 2000.0,
+                    status = BookingStatus.CONFIRMED.name
+                ),
+                Booking(
+                    id = "future_paid",
+                    clientName = "عميل الشهر القادم",
+                    sessionDateMillis = nextMonthPaid,
+                    hasExplicitTime = true,
+                    totalAmount = 5000.0,
+                    depositAmount = 5000.0,
+                    status = BookingStatus.CONFIRMED.name
+                )
+            ),
+            nowMillis = now
+        )
+
+        assertEquals(listOf("today_order", "tomorrow_order", "future_paid"), queue.map { it.booking.id })
+
+        val noTimeTodaySnap = com.example.widget.NextSessionWidgetSnapshot(
+            bookingId = "today_order",
+            clientName = "فرح شلبي",
+            sessionDateMillis = todayNoon,
+            hasExplicitTime = false
+        )
+        val badge = com.example.widget.NextSessionWidgetLogic.formatBadgeLabel(noTimeTodaySnap, now)
+        assertEquals("السيشن القادم اليوم", badge)
+        assertFalse(badge.contains("بدون وقت"))
     }
 }
 

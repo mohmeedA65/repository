@@ -1208,7 +1208,8 @@ object StudioIntelligenceEngine {
 
     fun prioritizeFollowUps(
         bookings: List<Booking>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        includePastDue: Boolean = false
     ): List<SmartPriorityItem> {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
@@ -1220,55 +1221,75 @@ object StudioIntelligenceEngine {
             if (status == BookingStatus.CANCELLED) return@mapNotNull null
 
             val remaining = b.remainingAmount()
+            val isTodayOrFuture = b.sessionDateMillis >= todayStart
+            val isPastDueBalance = includePastDue &&
+                remaining > 0.0 &&
+                b.sessionDateMillis in 1L until todayStart
+
+            if (!includePastDue && (!status.isEditable || !isTodayOrFuture)) {
+                return@mapNotNull null
+            }
+
+            val isToday = status.isEditable && b.sessionDateMillis in todayStart until tomorrowStart
+            val isTomorrow = status.isEditable && b.sessionDateMillis in tomorrowStart until twoDaysEnd
             val isApproaching48h = status.isEditable && b.sessionDateMillis in todayStart..twoDaysEnd
             val isUpcoming7Days = status.isEditable &&
                 !isApproaching48h &&
                 b.sessionDateMillis in (twoDaysEnd + 1L)..sevenDaysEnd
-            val isUnconfirmedSoon = status == BookingStatus.PENDING &&
+            val isLaterFuture = status.isEditable && b.sessionDateMillis > sevenDaysEnd
+            val isUnconfirmedDeposit = status == BookingStatus.PENDING &&
                 b.depositAmount <= 0.0 &&
                 b.totalAmount > 0.0 &&
-                b.sessionDateMillis in todayStart..sevenDaysEnd
-            val isPastDueBalance = remaining > 0.0 && b.sessionDateMillis in 1L until todayStart
-            val hasOpenBalance = remaining > 0.0 && !isPastDueBalance && !isApproaching48h
+                isTodayOrFuture
 
             val reasons = mutableListOf<String>()
             var score = 0
             var ctaType = SmartCtaType.WHATSAPP
             var ctaLabel = "رسالة ذكية"
 
-            if (isApproaching48h) {
-                val isToday = b.sessionDateMillis in todayStart until tomorrowStart
-                score += if (isToday) 90 else 80
-                reasons += if (isToday) "سيشن اليوم" else "سيشن غداً/قريباً"
-            } else if (isUpcoming7Days) {
-                score += 45
-                reasons += "سيشن خلال 7 أيام"
+            when {
+                isToday -> {
+                    score += 100
+                    reasons += "سيشن اليوم"
+                }
+                isTomorrow -> {
+                    score += 85
+                    reasons += "سيشن غداً"
+                }
+                isApproaching48h -> {
+                    score += 80
+                    reasons += "سيشن خلال يومين"
+                }
+                isUpcoming7Days -> {
+                    score += 55
+                    reasons += "سيشن خلال 7 أيام"
+                }
+                isLaterFuture -> {
+                    score += 25
+                    reasons += "حجز قادم"
+                }
             }
-            if (isUnconfirmedSoon) {
-                score += 75
+
+            if (isUnconfirmedDeposit) {
+                score += 10
                 reasons += "بدون عربون"
-                if (ctaType == SmartCtaType.WHATSAPP) {
-                    ctaType = SmartCtaType.CONFIRM_DEPOSIT
-                    ctaLabel = "تحصيل عربون"
-                }
-            }
-            if (isPastDueBalance) {
-                score += 70 + (remaining / 1000.0).toInt().coerceAtMost(20)
-                reasons += "متبقي تحصيل بعد السيشن"
-                if (!isApproaching48h) {
-                    ctaType = SmartCtaType.COLLECT_PAYMENT
-                    ctaLabel = "تسجيل دفعة"
-                }
-            } else if (remaining > 0.0 && status != BookingStatus.COMPLETED && b.sessionDateMillis in todayStart..twoDaysEnd) {
-                score += 25
+                ctaType = SmartCtaType.CONFIRM_DEPOSIT
+                ctaLabel = "تحصيل عربون"
+            } else if (remaining > 0.0 && isApproaching48h) {
+                score += 5
                 reasons += "تحصيل عند التصوير"
-            } else if (hasOpenBalance) {
-                score += 30
+            } else if (remaining > 0.0 && isTodayOrFuture) {
+                score += 5
                 reasons += "عليه مبلغ متبقي"
-                if (!isUpcoming7Days && !isUnconfirmedSoon) {
+                if (isLaterFuture) {
                     ctaType = SmartCtaType.COLLECT_PAYMENT
                     ctaLabel = "تسجيل دفعة"
                 }
+            } else if (isPastDueBalance) {
+                score += 15 + (remaining / 1000.0).toInt().coerceAtMost(10)
+                reasons += "متبقي تحصيل بعد السيشن"
+                ctaType = SmartCtaType.COLLECT_PAYMENT
+                ctaLabel = "تسجيل دفعة"
             }
 
             if (score <= 0) return@mapNotNull null
@@ -1390,7 +1411,13 @@ object StudioIntelligenceEngine {
         val pastUnpaid = active.filter { it.sessionDateMillis in 1L until todayStart && it.remainingAmount() > 0.0 }
         val totalOverdueReceivables = pastUnpaid.sumOf { it.remainingAmount() }
 
-        val priorities = precomputedPriorities ?: prioritizeFollowUps(bookings, nowMillis)
+        val priorities = precomputedPriorities ?: prioritizeFollowUps(bookings, nowMillis, includePastDue = false)
+        val topPriorityItem = priorities.firstOrNull()
+            ?: if (pastUnpaid.isNotEmpty()) {
+                prioritizeFollowUps(bookings, nowMillis, includePastDue = true).firstOrNull()
+            } else {
+                null
+            }
         val insights = detectInsights(
             bookings = bookings,
             expenses = expenses,
@@ -1405,7 +1432,7 @@ object StudioIntelligenceEngine {
 
         val dailyGoalText = when {
             todayCount > 0 -> "لديك $todayCount سيشن اليوم — راجع اللوكيشن والأرصدة قبل الانطلاق"
-            priorities.isNotEmpty() -> "أولوية الآن: ${priorities.first().reasonLabel} مع أ/ ${priorities.first().booking.clientName}"
+            topPriorityItem != null -> "أولوية الآن: ${topPriorityItem.reasonLabel} مع أ/ ${topPriorityItem.booking.clientName}"
             upcoming7 > 0 -> "لديك $upcoming7 حجوزات خلال 7 أيام والجدول مستقر"
             else -> "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى"
         }
@@ -1419,7 +1446,7 @@ object StudioIntelligenceEngine {
             totalOverdueReceivables = totalOverdueReceivables,
             readinessPercent = readinessPercent,
             dailyGoalText = dailyGoalText,
-            topPriority = priorities.firstOrNull(),
+            topPriority = topPriorityItem,
             insights = insights
         )
     }

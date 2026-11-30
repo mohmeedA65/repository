@@ -152,6 +152,70 @@ class GoogleSheetsSyncClient(
         }
 
         /**
+         * Formats session time cleanly in Arabic 12-hour format (e.g., "04:30 م", "10:00 ص").
+         */
+        fun formatEventTimeArabic(sessionDateMillis: Long): String {
+            if (sessionDateMillis <= 0L) return ""
+            return SimpleDateFormat("hh:mm a", Locale.US)
+                .format(Date(sessionDateMillis))
+                .replace("AM", "ص")
+                .replace("PM", "م")
+        }
+
+        private val OFFER_TIME_SEGMENT_REGEX = Regex(
+            """^(?:(?:الوقت|الساعة|الساعه|وقت|time|⏰)\s*[:：\-]?\s*)(\d{1,2}:\d{2}(?:\s*(?:AM|PM|am|pm|ص|م|صباحا|صباحاً|مساء|مساءً))?)$""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val INLINE_DATE_TIME_REGEX = Regex(
+            """^(\d{1,4}[/\-]\d{1,2}[/\-]\d{1,4})\s*(?:[·•,\-@T]|\s)+\s*(\d{1,2}:\d{2}(?:\s*(?:AM|PM|am|pm|ص|م|صباحا|صباحاً|مساء|مساءً))?)$""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private fun normalizeTimeToken(raw: String): String {
+            var clean = StudioDigits.normalizeToLatin(raw).trim()
+            if (clean.isEmpty()) return ""
+            clean = clean
+                .replace("صباحاً", "AM")
+                .replace("صباحا", "AM")
+                .replace("مساءً", "PM")
+                .replace("مساء", "PM")
+                .replace(Regex("""(?<=[\d\s])ص$"""), " AM")
+                .replace(Regex("""(?<=[\d\s])م$"""), " PM")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            clean = clean.replace(Regex("""(\d)(AM|PM)$""", RegexOption.IGNORE_CASE)) { m ->
+                "${m.groupValues[1]} ${m.groupValues[2]}"
+            }
+            return clean
+        }
+
+        private fun isTimeOfferSegment(segment: String): Boolean {
+            val norm = StudioDigits.normalizeToLatin(segment).trim()
+            return norm.isNotEmpty() && OFFER_TIME_SEGMENT_REGEX.matches(norm)
+        }
+
+        /**
+         * Extracts an explicit session time embedded in the Sheet `offer` column
+         * (e.g. `"باقة الزفاف | الوقت: 06:30 م"` -> `"06:30 PM"`).
+         */
+        fun extractTimeFromOffer(rawOffer: String): String {
+            val trimmed = rawOffer.trim()
+            if (trimmed.isEmpty()) return ""
+            val segments = trimmed.split("|")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            for (seg in segments.asReversed()) {
+                val norm = StudioDigits.normalizeToLatin(seg).trim()
+                val match = OFFER_TIME_SEGMENT_REGEX.matchEntire(norm)
+                if (match != null) {
+                    return normalizeTimeToken(match.groupValues[1])
+                }
+            }
+            return ""
+        }
+
+        /**
          * Builds the exact 13-key map required by the live Apps Script doPost(e).
          */
         fun buildBookingFieldsMap(
@@ -161,13 +225,20 @@ class GoogleSheetsSyncClient(
             val fin = ReceiptPricingCalculator.calculate(booking)
             val extras = ReceiptExtrasCodec.parse(booking.extrasSummary)
             val offerText = buildString {
-                append(booking.packageName.trim())
+                append(extractPackageNameFromOffer(booking.packageName))
                 if (extras.isNotEmpty()) {
                     val extrasStr = extras.joinToString(" + ") { ex ->
                         "${ex.label} (${formatNumericString(ex.price)})"
                     }
                     if (isNotEmpty()) append(" | ")
                     append(extrasStr)
+                }
+                if (booking.hasExplicitTime && booking.sessionDateMillis > 0L) {
+                    val timeStr = formatEventTimeArabic(booking.sessionDateMillis)
+                    if (timeStr.isNotBlank()) {
+                        if (isNotEmpty()) append(" | ")
+                        append("الوقت: ").append(timeStr)
+                    }
                 }
             }
             val receiptKey = StudioDigits.normalizeToLatin(booking.receiptNumber)
@@ -418,6 +489,9 @@ class GoogleSheetsSyncClient(
                 }
             }
             val baseSegment = trimmedOffer.substringBefore(" | ").substringBefore("|").trim()
+            if (isTimeOfferSegment(baseSegment)) {
+                return trimmedExisting.take(120)
+            }
             return baseSegment.ifBlank { trimmedOffer }.take(120)
         }
 
@@ -425,7 +499,8 @@ class GoogleSheetsSyncClient(
 
         /**
          * Parses extras serialized in Sheet's `offer` column after the first `|` delimiter,
-         * supporting both `"label (500) + label2 (300)"` and `"label:500 | label2:300"`.
+         * supporting both `"label (500) + label2 (300)"` and `"label:500 | label2:300"`,
+         * while ignoring embedded session time markers (`"الوقت: 06:30 م"`).
          */
         fun parseExtrasFromOffer(rawOffer: String): List<ReceiptExtra> {
             val trimmed = rawOffer.trim()
@@ -435,7 +510,7 @@ class GoogleSheetsSyncClient(
             if (tail.isBlank()) return emptyList()
             val segments = tail.split("|", "+")
                 .map { it.trim() }
-                .filter { it.isNotEmpty() }
+                .filter { it.isNotEmpty() && !isTimeOfferSegment(it) }
             return segments.mapNotNull { seg ->
                 val parenMatch = PAREN_EXTRA_REGEX.matchEntire(seg)
                 if (parenMatch != null) {
@@ -480,8 +555,15 @@ class GoogleSheetsSyncClient(
                 .joinToString(" ")
 
             val eventDateRaw = strField(row, "eventDate")
-            val sessionMillis = parseSessionMillis(eventDateRaw)
-            val hasExplicitTime = hasExplicitTimeInRawDate(eventDateRaw)
+            val explicitTimeColumn = strField(row, "eventTime")
+                .ifBlank { strField(row, "sessionTime") }
+                .ifBlank { strField(row, "time") }
+                .ifBlank { strField(row, "الوقت") }
+            val resolvedTimeRaw = explicitTimeColumn.ifBlank { extractTimeFromOffer(rawOffer) }
+            val hasValidResolvedTime = resolvedTimeRaw.isNotBlank() &&
+                StudioDigits.normalizeToLatin(resolvedTimeRaw).contains(":")
+            val sessionMillis = parseSessionMillis(eventDateRaw, if (hasValidResolvedTime) resolvedTimeRaw else "")
+            val hasExplicitTime = hasExplicitTimeInRawDate(eventDateRaw) || hasValidResolvedTime
 
             val totalRaw = StudioDigits.parseNumberOrZero(row["totalAmount"])
             val deposit = StudioDigits.parseNumberOrZero(row["deposit"])
@@ -586,13 +668,17 @@ class GoogleSheetsSyncClient(
          * with safe fallbacks for ISO dates (`yyyy-MM-dd` / ISO-8601) and epoch millis.
          */
         fun parseSessionMillis(dateRaw: String, timeRaw: String = ""): Long {
-            val cleanDate = StudioDigits.normalizeToLatin(dateRaw).trim()
-            if (cleanDate.isEmpty()) return 0L
+            val normalizedRaw = StudioDigits.normalizeToLatin(dateRaw).trim()
+            if (normalizedRaw.isEmpty()) return 0L
 
-            cleanDate.toLongOrNull()?.let { num ->
+            normalizedRaw.toLongOrNull()?.let { num ->
                 if (num > 1_000_000_000_000L) return num
                 if (num > 1_000_000_000L) return num * 1000L
             }
+
+            val inlineMatch = INLINE_DATE_TIME_REGEX.matchEntire(normalizedRaw)
+            val cleanDate = inlineMatch?.groupValues?.get(1)?.trim() ?: normalizedRaw
+            val inlineTime = inlineMatch?.groupValues?.get(2)?.trim().orEmpty()
 
             // Strictly prioritize DD/MM/YYYY as required by the live Apps Script contract
             val dateFormats = listOf(
@@ -634,12 +720,19 @@ class GoogleSheetsSyncClient(
                 Calendar.getInstance().apply { time = parsedDate }
             }
 
-            val cleanTime = StudioDigits.normalizeToLatin(timeRaw).trim()
+            val cleanTime = normalizeTimeToken(timeRaw.ifBlank { inlineTime })
+            var appliedExplicitTime = false
             if (cleanTime.isNotEmpty()) {
-                val timeFormats = listOf("HH:mm", "H:mm", "hh:mm a", "h:mm a")
+                val hasMeridiem = cleanTime.contains("AM", ignoreCase = true) ||
+                    cleanTime.contains("PM", ignoreCase = true)
+                val timeFormats = if (hasMeridiem) {
+                    listOf("hh:mm a", "h:mm a")
+                } else {
+                    listOf("HH:mm", "H:mm")
+                }
                 for (tp in timeFormats) {
                     val tDate = runCatching {
-                        SimpleDateFormat(tp, Locale.US).apply { isLenient = true }.parse(cleanTime)
+                        SimpleDateFormat(tp, Locale.US).apply { isLenient = false }.parse(cleanTime)
                     }.getOrNull()
                     if (tDate != null) {
                         val tCal = Calendar.getInstance().apply { time = tDate }
@@ -647,10 +740,12 @@ class GoogleSheetsSyncClient(
                         cal.set(Calendar.MINUTE, tCal.get(Calendar.MINUTE))
                         cal.set(Calendar.SECOND, 0)
                         cal.set(Calendar.MILLISECOND, 0)
+                        appliedExplicitTime = true
                         break
                     }
                 }
-            } else if (!hasExplicitTimeInRawDate(cleanDate)) {
+            }
+            if (!appliedExplicitTime && !hasExplicitTimeInRawDate(normalizedRaw)) {
                 cal.set(Calendar.HOUR_OF_DAY, 12)
                 cal.set(Calendar.MINUTE, 0)
                 cal.set(Calendar.SECOND, 0)

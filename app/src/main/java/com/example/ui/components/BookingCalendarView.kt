@@ -867,10 +867,14 @@ private fun SelectedDayDetailsCard(
                                     modifier = Modifier.clickable { onCreateBookingForDate(slotMillis) }
                                 ) {
                                     Text(
-                                        text = ReceiptGenerator.formatSessionTime(slotMillis),
+                                        text = ReceiptGenerator.formatSessionTime(slotMillis)
+                                            .replace("AM", "ص")
+                                            .replace("PM", "م"),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = studioTheme.accent,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
@@ -998,12 +1002,12 @@ private fun CalendarAgendaBookingCard(
         modifier = modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Right RTL Timeline Column (Time label + Glowing node + Vertical connector)
         Column(
             modifier = Modifier
-                .width(52.dp)
+                .width(48.dp)
                 .fillMaxHeight()
                 .padding(top = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -1166,14 +1170,17 @@ private fun CalendarAgendaBookingCard(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "المدفوع: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = if (remaining <= 0.0) {
@@ -1184,7 +1191,9 @@ private fun CalendarAgendaBookingCard(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = if (remaining <= 0.0) emerald else amber
+                            color = if (remaining <= 0.0) emerald else amber,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1199,7 +1208,9 @@ private fun CalendarAgendaBookingCard(
                         label = "واتساب",
                         tint = emerald,
                         onClick = onWhatsApp,
-                        tag = "calendar_whatsapp_${booking.id}"
+                        tag = "calendar_whatsapp_${booking.id}",
+                        horizontalPadding = 6.dp,
+                        modifier = Modifier.weight(1f)
                     )
                     if (booking.resolvedPhones().isNotEmpty()) {
                         QuickActionPill(
@@ -1207,7 +1218,9 @@ private fun CalendarAgendaBookingCard(
                             label = "اتصال",
                             tint = MaterialTheme.colorScheme.primary,
                             onClick = onCall,
-                            tag = "calendar_call_${booking.id}"
+                            tag = "calendar_call_${booking.id}",
+                            horizontalPadding = 6.dp,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                     QuickActionPill(
@@ -1215,7 +1228,9 @@ private fun CalendarAgendaBookingCard(
                         label = "الإيصال",
                         tint = studioTheme.accent,
                         onClick = onClick,
-                        tag = "calendar_receipt_${booking.id}"
+                        tag = "calendar_receipt_${booking.id}",
+                        horizontalPadding = 6.dp,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
