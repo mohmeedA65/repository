@@ -39,8 +39,6 @@ data class NextSessionWidgetSnapshot(
 }
 
 object NextSessionWidgetLogic {
-    private const val DAY_MILLIS = 86_400_000L
-
     fun selectNextSessionSnapshot(
         bookings: List<Booking>,
         studioName: String,
@@ -51,7 +49,7 @@ object NextSessionWidgetLogic {
         val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }
         val cleanCurrency = currency.trim().ifBlank { "ج.م" }
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
-        val tomorrowStart = todayStart + DAY_MILLIS
+        val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
 
         val upcoming = bookings
             .filter { b ->

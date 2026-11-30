@@ -5,10 +5,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -81,6 +83,7 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
+import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.BookingFilter
 import com.example.ui.StudioViewModel
@@ -135,6 +138,33 @@ class MainActivity : ComponentActivity() {
         setContent {
             var themeStyle by remember { mutableStateOf(StudioThemePrefs.loadStyle(this)) }
             var themeMode by remember { mutableStateOf(StudioThemePrefs.loadMode(this)) }
+            val isSystemDark = isSystemInDarkTheme()
+            val useDarkTheme = when (themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> isSystemDark
+            }
+            DisposableEffect(useDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    },
+                    navigationBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+                        )
+                    }
+                )
+                onDispose {}
+            }
             FaroukStudioTheme(themeStyle = themeStyle, themeMode = themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     AppContent(
@@ -261,7 +291,11 @@ private fun AuthenticatedStudioShell(
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
                 StudioViewModel(
-                    repository = StudioRepository(db, workspaceOwnerId = workspaceOwnerId),
+                    repository = StudioRepository(
+                        db = db,
+                        workspaceOwnerId = workspaceOwnerId,
+                        isNetworkAvailable = { GoogleSheetsSyncClient.isNetworkAvailable(app) }
+                    ),
                     currentUserId = workspaceOwnerId,
                     appContext = app.applicationContext
                 )

@@ -1,20 +1,25 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.sync.GoogleSheetsSyncClient
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
@@ -28,15 +33,20 @@ data class SheetImportSummary(
 class StudioRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-    private val workspaceOwnerId: String? = null
+    private val workspaceOwnerId: String? = null,
+    private val isNetworkAvailable: () -> Boolean = { true }
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        isNetworkAvailable = { GoogleSheetsSyncClient.isNetworkAvailable(context.applicationContext) }
     )
 
     companion object {
+        private const val TAG = "StudioRepository"
+        private const val OFFLINE_WRITE_TIMEOUT_MS = 2_500L
+
         fun normalizeReceiptKey(receiptNumber: String): String =
             StudioDigits.normalizeToLatin(receiptNumber).trim().lowercase(Locale.US)
 
@@ -68,6 +78,43 @@ class StudioRepository(
     private fun requireUserId(): String {
         val signedInUid = requireSignedInUserId()
         return workspaceOwnerId?.takeIf { it.isNotBlank() } ?: signedInUid
+    }
+
+    private suspend fun Task<Void>.awaitWriteOrLocalQueue(
+        docPath: String,
+        operation: OperationType,
+        timeoutMs: Long = OFFLINE_WRITE_TIMEOUT_MS
+    ) {
+        if (!isNetworkAvailable()) {
+            addOnFailureListener { err ->
+                Log.w(TAG, "Deferred offline Firestore write failed at $docPath", err)
+                runCatching { handleFirestoreError(err, operation, docPath) }
+            }
+            return
+        }
+        val confirmed = withTimeoutOrNull(timeoutMs) {
+            await()
+            true
+        }
+        if (confirmed == null) {
+            Log.i(TAG, "Firestore write queued locally for $docPath; will sync automatically")
+            addOnFailureListener { err ->
+                Log.w(TAG, "Deferred Firestore write failed at $docPath", err)
+                runCatching { handleFirestoreError(err, operation, docPath) }
+            }
+        }
+    }
+
+    private suspend fun documentExistsOfflineSafe(docRef: DocumentReference): Boolean {
+        if (!isNetworkAvailable()) {
+            return runCatching { docRef.get(Source.CACHE).await().exists() }.getOrDefault(false)
+        }
+        return runCatching {
+            withTimeoutOrNull(OFFLINE_WRITE_TIMEOUT_MS) { docRef.get().await().exists() }
+                ?: docRef.get(Source.CACHE).await().exists()
+        }.getOrElse {
+            runCatching { docRef.get(Source.CACHE).await().exists() }.getOrDefault(false)
+        }
     }
 
     fun observeBookings(userId: String): Flow<List<Booking>> = callbackFlow {
@@ -254,7 +301,7 @@ class StudioRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            docRef.set(payload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -314,7 +361,7 @@ class StudioRepository(
                 "photographerPaid" to booking.photographerPaid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.update(updates).await()
+            docRef.update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -565,7 +612,7 @@ class StudioRepository(
                     "syncedToSheet" to syncedToSheet,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -606,7 +653,7 @@ class StudioRepository(
             if (paymentHistory != null) {
                 payload["paymentHistory"] = paymentHistory.trim().take(4000)
             }
-            docRef.update(payload).await()
+            docRef.update(payload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -634,7 +681,7 @@ class StudioRepository(
                     "galleryLink" to galleryLink.trim().take(500),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -668,12 +715,12 @@ class StudioRepository(
                 )
                 ops++
                 if (ops >= 400) {
-                    batch.commit().await()
+                    batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                     batch = db.batch()
                     ops = 0
                 }
             }
-            if (ops > 0) batch.commit().await()
+            if (ops > 0) batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -704,12 +751,12 @@ class StudioRepository(
                 )
                 ops++
                 if (ops >= 400) {
-                    batch.commit().await()
+                    batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                     batch = db.batch()
                     ops = 0
                 }
             }
-            if (ops > 0) batch.commit().await()
+            if (ops > 0) batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(cleanIds.size)
         } catch (e: CancellationException) {
             throw e
@@ -746,7 +793,7 @@ class StudioRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
                 Result.success(docRef.id)
             } else {
                 val docRef = colRef.document(expense.id)
@@ -760,7 +807,7 @@ class StudioRepository(
                         "note" to expense.note.trim().take(1000),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 Result.success(expense.id)
             }
         } catch (e: CancellationException) {
@@ -779,7 +826,7 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("expenses").document(expenseId)
             docPath = docRef.path
-            docRef.delete().await()
+            docRef.delete().awaitWriteOrLocalQueue(docPath, OperationType.DELETE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -809,7 +856,7 @@ class StudioRepository(
                     "syncedToSheet" to false,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -841,7 +888,7 @@ class StudioRepository(
             } else {
                 payload["pendingSync"] = false
             }
-            docRef.update(payload).await()
+            docRef.update(payload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -867,7 +914,7 @@ class StudioRepository(
                     "reminderMinutesBefore" to reminderMinutesBefore.coerceIn(0L, 43_200L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -894,7 +941,7 @@ class StudioRepository(
             linkedFollowUpIds.distinct().filter { it.isNotBlank() }.take(400).forEach { taskId ->
                 batch.delete(userDoc.collection("followups").document(taskId))
             }
-            batch.commit().await()
+            batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.DELETE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -934,7 +981,7 @@ class StudioRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
                 Result.success(docRef.id)
             } else {
                 val docRef = colRef.document(task.id)
@@ -951,7 +998,7 @@ class StudioRepository(
                         "note" to task.note.trim().take(500),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 Result.success(task.id)
             }
         } catch (e: CancellationException) {
@@ -975,7 +1022,7 @@ class StudioRepository(
                     "done" to done,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1006,12 +1053,12 @@ class StudioRepository(
                 )
                 ops++
                 if (ops >= 400) {
-                    batch.commit().await()
+                    batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                     batch = db.batch()
                     ops = 0
                 }
             }
-            if (ops > 0) batch.commit().await()
+            if (ops > 0) batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1029,7 +1076,7 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("followups").document(taskId)
             docPath = docRef.path
-            docRef.delete().await()
+            docRef.delete().awaitWriteOrLocalQueue(docPath, OperationType.DELETE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1065,7 +1112,7 @@ class StudioRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             } else {
                 val docRef = colRef.document(pkg.id)
                 docPath = docRef.path
@@ -1080,7 +1127,7 @@ class StudioRepository(
                         "deliverables" to pkg.deliverables.trim().take(500),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1099,7 +1146,7 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("packages").document(packageId)
             docPath = docRef.path
-            docRef.delete().await()
+            docRef.delete().awaitWriteOrLocalQueue(docPath, OperationType.DELETE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1146,11 +1193,11 @@ class StudioRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
 
-            val exists = docRef.get().await().exists()
+            val exists = documentExistsOfflineSafe(docRef)
             if (exists) {
-                docRef.update(updatePayload).await()
+                docRef.update(updatePayload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             } else {
-                docRef.set(createPayload).await()
+                docRef.set(createPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1174,7 +1221,7 @@ class StudioRepository(
             docPath = docRef.path
             val cleanUrl = url.trim().take(500)
             val cleanSecret = secret.trim().take(200)
-            val exists = docRef.get().await().exists()
+            val exists = documentExistsOfflineSafe(docRef)
             if (exists) {
                 docRef.update(
                     mapOf(
@@ -1182,7 +1229,7 @@ class StudioRepository(
                         "googleSheetsSecret" to cleanSecret,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 Result.success(Unit)
             } else {
                 saveStudioProfile(
@@ -1216,7 +1263,7 @@ class StudioRepository(
                 .filter { it.isNotBlank() }
                 .distinct()
                 .takeLast(500)
-            val exists = docRef.get().await().exists()
+            val exists = documentExistsOfflineSafe(docRef)
             if (exists) {
                 if (currentProfile.deletedReceiptNumbers.size >= 490) {
                     docRef.update(
@@ -1224,14 +1271,14 @@ class StudioRepository(
                             "deletedReceiptNumbers" to merged,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 } else {
                     docRef.update(
                         mapOf(
                             "deletedReceiptNumbers" to FieldValue.arrayUnion(norm),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 }
                 Result.success(Unit)
             } else {
@@ -1257,13 +1304,13 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("settings").document("studio")
             docPath = docRef.path
-            if (docRef.get().await().exists()) {
+            if (documentExistsOfflineSafe(docRef)) {
                 docRef.update(
                     mapOf(
                         "deletedReceiptNumbers" to FieldValue.arrayRemove(norm),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

@@ -40,13 +40,16 @@ object SessionReminderScheduler {
     private const val PREFS_NAME = "studio_reminders_prefs"
     private const val KEY_SCHEDULED_IDS = "scheduled_booking_ids"
     private const val KEY_FP_PREFIX = "fp_"
+    private val SHORT_WINDOW_FALLBACK_MINUTES = longArrayOf(120L, 60L)
 
     fun uniqueWorkName(bookingId: String): String = "$WORK_TAG_PREFIX$bookingId"
 
     /**
      * Computes delay in milliseconds before firing the session reminder.
-     * Returns null when reminders are disabled, the session has passed, or the reminder window
-     * has already elapsed (prevents repeating 15-second notifications on every Firestore snapshot).
+     * When the primary lead window has already passed for a near-term session (e.g. a session
+     * booked 8 hours from now with a 24h lead), gracefully steps down to a shorter lead window
+     * (2 hours or 1 hour before), while still returning null once <= 1 hour remains so no
+     * repeating 15-second notification loop can occur.
      */
     fun computeReminderDelayMillis(
         sessionDateMillis: Long,
@@ -56,8 +59,17 @@ object SessionReminderScheduler {
         if (reminderMinutesBefore <= 0L || sessionDateMillis <= nowMillis) return null
         val leadMillis = reminderMinutesBefore * 60_000L
         val triggerAt = sessionDateMillis - leadMillis
-        if (triggerAt <= nowMillis) return null
-        return triggerAt - nowMillis
+        if (triggerAt > nowMillis) {
+            return triggerAt - nowMillis
+        }
+        for (fallbackMinutes in SHORT_WINDOW_FALLBACK_MINUTES) {
+            if (fallbackMinutes >= reminderMinutesBefore) continue
+            val fallbackTrigger = sessionDateMillis - (fallbackMinutes * 60_000L)
+            if (fallbackTrigger > nowMillis) {
+                return fallbackTrigger - nowMillis
+            }
+        }
+        return null
     }
 
     fun reminderFingerprint(booking: Booking, currency: String): String {
@@ -152,6 +164,7 @@ object SessionReminderScheduler {
         return OneTimeWorkRequestBuilder<SessionReminderWorker>()
             .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
             .setInputData(inputData)
+            .addTag(WORK_TAG_PREFIX)
             .addTag(uniqueWorkName(booking.id))
             .build()
     }

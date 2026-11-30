@@ -2010,6 +2010,52 @@ class StudioCoreUnitTest {
         assertEquals("https://script.google.com/macros/s/AKfycbTest/exec", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_URL))
         assertEquals("sec_123", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_SECRET))
     }
+
+    @Test
+    fun `near-term session reminder falls back to 2h or 1h lead and tags shared prefix`() {
+        val now = 1_780_000_000_000L
+        val minuteMs = 60L * 1000L
+        val hourMs = 60L * minuteMs
+
+        // Booked 8h ahead with 24h default lead -> falls back to 2h before (6h delay)
+        val delay8h = SessionReminderScheduler.computeReminderDelayMillis(
+            sessionDateMillis = now + 8L * hourMs,
+            reminderMinutesBefore = 1440L,
+            nowMillis = now
+        )
+        assertEquals(6L * hourMs, delay8h)
+
+        // Booked 90m ahead with 24h default lead -> falls back to 1h before (30m delay)
+        val delay90m = SessionReminderScheduler.computeReminderDelayMillis(
+            sessionDateMillis = now + 90L * minuteMs,
+            reminderMinutesBefore = 1440L,
+            nowMillis = now
+        )
+        assertEquals(30L * minuteMs, delay90m)
+
+        // Booked <= 60m ahead with 24h lead -> still returns null (no repeat loop)
+        assertNull(
+            SessionReminderScheduler.computeReminderDelayMillis(
+                sessionDateMillis = now + 60L * minuteMs,
+                reminderMinutesBefore = 1440L,
+                nowMillis = now
+            )
+        )
+
+        val nearBooking = Booking(
+            id = "bk_near_1",
+            clientName = "كريم محمود",
+            packageName = "سيشن خطوبة",
+            sessionDateMillis = now + 8L * hourMs,
+            status = BookingStatus.CONFIRMED.name,
+            reminderMinutesBefore = 1440L
+        )
+        val req = SessionReminderScheduler.buildReminderWorkRequest(nearBooking, "ج.م", now)
+        assertNotNull(req)
+        assertEquals(6L * hourMs, req!!.workSpec.initialDelay)
+        assertTrue(req.tags.contains(SessionReminderScheduler.WORK_TAG_PREFIX))
+        assertTrue(req.tags.contains(SessionReminderScheduler.uniqueWorkName("bk_near_1")))
+    }
 }
 
 
