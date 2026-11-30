@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -108,15 +109,18 @@ object BookingCalendarLogic {
     fun arabicMonthName(monthZeroBased: Int): String =
         ARABIC_MONTHS.getOrElse(monthZeroBased.coerceIn(0, 11)) { "" }
 
-    fun monthName(monthZeroBased: Int): String =
-        if (AppLocalization.isEnglish()) {
+    fun monthName(
+        monthZeroBased: Int,
+        language: AppLanguage = AppLocalization.currentLanguage
+    ): String =
+        if (language.isEnglish) {
             ENGLISH_MONTHS.getOrElse(monthZeroBased.coerceIn(0, 11)) { "" }
         } else {
             arabicMonthName(monthZeroBased)
         }
 
-    fun weekdaysSatFirst(): List<String> =
-        if (AppLocalization.isEnglish()) ENGLISH_WEEKDAYS_SAT_FIRST else ARABIC_WEEKDAYS_SAT_FIRST
+    fun weekdaysSatFirst(language: AppLanguage = AppLocalization.currentLanguage): List<String> =
+        if (language.isEnglish) ENGLISH_WEEKDAYS_SAT_FIRST else ARABIC_WEEKDAYS_SAT_FIRST
 
     fun daysInMonth(year: Int, monthZeroBased: Int): Int {
         val cal = Calendar.getInstance().apply {
