@@ -21,9 +21,11 @@ import com.example.data.PaymentRecord
 import com.example.data.SmartPriorityItem
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioAccessLinkCodec
+import com.example.data.StudioCachedSnapshot
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
 import com.example.data.StudioIntelligenceEngine
+import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -55,6 +58,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -171,6 +175,10 @@ class StudioViewModel(
 
     private val syncMutex = Mutex()
 
+    private val initialSnapshot: StudioCachedSnapshot? = appContext?.let { ctx ->
+        StudioLocalSnapshotCache.load(ctx, currentUserId)
+    }
+
     val bookingsState: StateFlow<UiState<List<Booking>>> = repository.observeBookings(currentUserId)
         .map<List<Booking>, UiState<List<Booking>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
@@ -187,7 +195,9 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
+            initialValue = initialSnapshot?.bookings?.let {
+                if (it.isEmpty()) UiState.Empty else UiState.Success(it)
+            } ?: UiState.Loading
         )
 
     val followUpsState: StateFlow<UiState<List<FollowUpTask>>> = repository.observeFollowUpTasks(currentUserId)
@@ -206,7 +216,9 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
+            initialValue = initialSnapshot?.followUps?.let {
+                if (it.isEmpty()) UiState.Empty else UiState.Success(it)
+            } ?: UiState.Loading
         )
 
     val packagesState: StateFlow<UiState<List<StudioPackage>>> = repository.observePackages(currentUserId)
@@ -225,7 +237,9 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
+            initialValue = initialSnapshot?.packages?.let {
+                if (it.isEmpty()) UiState.Empty else UiState.Success(it)
+            } ?: UiState.Loading
         )
 
     val expensesState: StateFlow<UiState<List<StudioExpense>>> = repository.observeExpenses(currentUserId)
@@ -244,7 +258,9 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
+            initialValue = initialSnapshot?.expenses?.let {
+                if (it.isEmpty()) UiState.Empty else UiState.Success(it)
+            } ?: UiState.Loading
         )
 
     val studioProfile: StateFlow<StudioProfile> = repository.observeStudioProfile(currentUserId)
@@ -254,12 +270,12 @@ class StudioViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             Log.w(TAG, "Error observing studio profile", firestoreError ?: error)
-            emit(StudioProfile(userId = currentUserId))
+            emit(initialSnapshot?.profile ?: StudioProfile(userId = currentUserId))
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = StudioProfile(userId = currentUserId)
+            initialValue = initialSnapshot?.profile ?: StudioProfile(userId = currentUserId)
         )
 
     val studioMembers: StateFlow<List<StudioMember>> = repository.observeStudioMembers(currentUserId)
@@ -339,6 +355,16 @@ class StudioViewModel(
         .map { it.currency.ifBlank { "ج.م" } }
         .distinctUntilChanged()
 
+    private val initialKpis: StudioKpis = initialSnapshot?.bookings?.let { cachedBookings ->
+        computeKpis(
+            bookings = cachedBookings,
+            tasks = initialSnapshot.followUps.orEmpty(),
+            expenses = initialSnapshot.expenses.orEmpty(),
+            nowMillis = _clockMillis.value,
+            sheetsConfigured = initialSnapshot.profile?.googleSheetsUrl?.isNotBlank() == true
+        )
+    } ?: StudioKpis()
+
     val kpisState: StateFlow<StudioKpis> = combine(
         allBookingsFlow,
         allTasksFlow,
@@ -358,7 +384,7 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = StudioKpis()
+            initialValue = initialKpis
         )
 
     val aggregatedClientsState: StateFlow<List<ClientProfileSummary>> = allBookingsFlow
@@ -432,10 +458,22 @@ class StudioViewModel(
     private var lastSyncedSheetConfig: Pair<String, String>? = null
 
     @Volatile
-    private var lastResumeFlushAtMillis: Long = 0L
+    private var lastDirtyFlushAtMillis: Long = 0L
+
+    @Volatile
+    private var lastAutoPullAtMillis: Long = System.currentTimeMillis()
 
     @Volatile
     private var skipAutoFetchForConfig: Pair<String, String>? = null
+
+    private fun getLastSheetSyncMillis(url: String): Long =
+        appContext?.let { StudioLocalSnapshotCache.getLastSheetSyncMillis(it, currentUserId, url) } ?: 0L
+
+    private fun recordSheetSyncNow(url: String) {
+        val now = System.currentTimeMillis()
+        lastAutoPullAtMillis = now
+        appContext?.let { StudioLocalSnapshotCache.recordSheetSyncMillis(it, currentUserId, url, now) }
+    }
 
     private val manuallyReopenedBookingIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
     private val autoCompleteProcessedIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
@@ -471,6 +509,61 @@ class StudioViewModel(
     init {
         loadPersistedReopenedIds()
 
+        appContext?.let { ctx ->
+            viewModelScope.launch {
+                combine(
+                    bookingsState,
+                    followUpsState,
+                    packagesState,
+                    expensesState,
+                    studioProfile
+                ) { bookingsSt, followUpsSt, packagesSt, expensesSt, profile ->
+                    val hasAnyLoaded = (bookingsSt is UiState.Success || bookingsSt is UiState.Empty) ||
+                        (followUpsSt is UiState.Success || followUpsSt is UiState.Empty) ||
+                        (packagesSt is UiState.Success || packagesSt is UiState.Empty) ||
+                        (expensesSt is UiState.Success || expensesSt is UiState.Empty)
+                    if (!hasAnyLoaded) return@combine null
+
+                    val bookingsList = when (bookingsSt) {
+                        is UiState.Success -> bookingsSt.data
+                        is UiState.Empty -> emptyList()
+                        else -> initialSnapshot?.bookings
+                    }
+                    val followUpsList = when (followUpsSt) {
+                        is UiState.Success -> followUpsSt.data
+                        is UiState.Empty -> emptyList()
+                        else -> initialSnapshot?.followUps
+                    }
+                    val packagesList = when (packagesSt) {
+                        is UiState.Success -> packagesSt.data
+                        is UiState.Empty -> emptyList()
+                        else -> initialSnapshot?.packages
+                    }
+                    val expensesList = when (expensesSt) {
+                        is UiState.Success -> expensesSt.data
+                        is UiState.Empty -> emptyList()
+                        else -> initialSnapshot?.expenses
+                    }
+                    StudioCachedSnapshot(
+                        savedAtMillis = System.currentTimeMillis(),
+                        bookings = bookingsList,
+                        followUps = followUpsList,
+                        packages = packagesList,
+                        expenses = expensesList,
+                        profile = profile
+                    )
+                }
+                    .collectLatest { snapshot ->
+                        if (snapshot != null) {
+                            delay(450L)
+                            withContext(Dispatchers.IO) {
+                                StudioLocalSnapshotCache.save(ctx, currentUserId, snapshot)
+                            }
+                        }
+                    }
+            }
+        }
+
         viewModelScope.launch {
             studioProfile
                 .map { it.googleSheetsUrl.trim() to it.googleSheetsSecret.trim() }
@@ -485,6 +578,12 @@ class StudioViewModel(
                                 return@withLock
                             }
                             if (lastSyncedSheetConfig == config) return@withLock
+                            val hasCachedBookings = (bookingsState.value as? UiState.Success)?.data?.isNotEmpty() == true
+                            val lastSync = getLastSheetSyncMillis(url)
+                            if (hasCachedBookings && lastSync > 0L && (System.currentTimeMillis() - lastSync) < AUTO_SHEET_SYNC_INTERVAL_MS) {
+                                lastSyncedSheetConfig = config
+                                return@withLock
+                            }
                             val pulledOk = pullFromGoogleSheetsLocked(url, secret, manualTrigger = false)
                             if (pulledOk) {
                                 lastSyncedSheetConfig = config
@@ -574,10 +673,17 @@ class StudioViewModel(
                 it.totalAmount > 0.0 &&
                 it.clientName.isNotBlank()
         }
-        val minInterval = if (hasDirtyBookings) 15_000L else 180_000L
-        if (now - lastResumeFlushAtMillis >= minInterval) {
-            lastResumeFlushAtMillis = now
-            refreshFromGoogleSheets(manualTrigger = false)
+        if (hasDirtyBookings) {
+            if (now - lastDirtyFlushAtMillis >= 15_000L) {
+                lastDirtyFlushAtMillis = now
+                refreshFromGoogleSheets(manualTrigger = false)
+            }
+        } else {
+            val lastPull = maxOf(lastAutoPullAtMillis, getLastSheetSyncMillis(sheetsUrl))
+            if (now - lastPull >= AUTO_SHEET_SYNC_INTERVAL_MS) {
+                lastAutoPullAtMillis = now
+                refreshFromGoogleSheets(manualTrigger = false)
+            }
         }
     }
 
@@ -742,7 +848,9 @@ class StudioViewModel(
             }
             return false
         }
-        _isRefreshingFromSheet.value = true
+        if (manualTrigger) {
+            _isRefreshingFromSheet.value = true
+        }
         return try {
             val fetchResult = sheetsSyncClient.fetchAllBookings(endpointUrl, currentUserId, secretToken)
             if (fetchResult.success) {
@@ -761,6 +869,7 @@ class StudioViewModel(
                     }
                     return false
                 }
+                recordSheetSyncNow(endpointUrl)
                 val summary = mergeRes.getOrThrow()
                 val importedCount = summary.importedCount
                 val updatedCount = summary.updatedCount
@@ -790,7 +899,9 @@ class StudioViewModel(
                 false
             }
         } finally {
-            _isRefreshingFromSheet.value = false
+            if (manualTrigger) {
+                _isRefreshingFromSheet.value = false
+            }
         }
     }
 
@@ -813,15 +924,20 @@ class StudioViewModel(
             }
 
             syncMutex.withLock {
-                _isSyncingSheets.value = true
-                _isRefreshingFromSheet.value = true
+                val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+                val toPush = currentList.filter {
+                    (it.pendingSync || !it.syncedToSheet) &&
+                        it.totalAmount > 0.0 &&
+                        it.clientName.isNotBlank()
+                }
+                val showSyncingState = manualTrigger || toPush.isNotEmpty()
+                if (showSyncingState) {
+                    _isSyncingSheets.value = true
+                }
+                if (manualTrigger) {
+                    _isRefreshingFromSheet.value = true
+                }
                 try {
-                    val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                    val toPush = currentList.filter {
-                        (it.pendingSync || !it.syncedToSheet) &&
-                            it.totalAmount > 0.0 &&
-                            it.clientName.isNotBlank()
-                    }
                     var pushedOk = 0
                     var pushError: String? = null
                     for (booking in toPush) {
@@ -874,6 +990,7 @@ class StudioViewModel(
                         _sheetsTestResult.value = SheetSyncResult(false, pushError)
                         if (manualTrigger) emitMessage("تم الجلب من الشيت، وتعذر إرسال بعض السجلات: $pushError")
                     } else {
+                        recordSheetSyncNow(sheetsUrl)
                         val summaryText = when {
                             pushedOk > 0 && (pulledNew > 0 || pulledUpdated > 0) ->
                                 "تم رفع $pushedOk حجز وجلب/تحديث ${pulledNew + pulledUpdated} حجز من Google Sheets ✓"
@@ -888,8 +1005,12 @@ class StudioViewModel(
                         if (manualTrigger) emitMessage(summaryText)
                     }
                 } finally {
-                    _isSyncingSheets.value = false
-                    _isRefreshingFromSheet.value = false
+                    if (showSyncingState) {
+                        _isSyncingSheets.value = false
+                    }
+                    if (manualTrigger) {
+                        _isRefreshingFromSheet.value = false
+                    }
                 }
             }
         }
@@ -957,6 +1078,7 @@ class StudioViewModel(
                             }
                         }
                         lastSyncedSheetConfig = targetConfig
+                        recordSheetSyncNow(trimmedUrl)
                     }
                     val res = SheetSyncResult(fetchRes.success, fetchRes.message, fetchRes.httpCode)
                     _sheetsTestResult.value = res
@@ -1603,6 +1725,7 @@ class StudioViewModel(
     private companion object {
         const val TAG = "StudioViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val AUTO_SHEET_SYNC_INTERVAL_MS = 15L * 60L * 1000L
         const val REOPENED_PREFS_NAME = "studio_reopened_bookings_prefs"
         const val REOPENED_KEY_PREFIX = "reopened_"
     }

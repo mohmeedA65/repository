@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.Booking
 import com.example.data.ReceiptPricingCalculator
+import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.notifications.SessionReminderScheduler
@@ -247,6 +248,20 @@ class GoogleSheetsPeriodicSyncWorker(
 
             val currency = effectiveProfile.currency.ifBlank { "ج.م" }
             val nowMillis = System.currentTimeMillis()
+            StudioLocalSnapshotCache.saveBookingsAndProfile(
+                context = applicationContext,
+                workspaceOwnerId = workspaceOwnerId,
+                bookings = finalBookings,
+                profile = effectiveProfile
+            )
+            if (fetchRes.success) {
+                StudioLocalSnapshotCache.recordSheetSyncMillis(
+                    context = applicationContext,
+                    workspaceOwnerId = workspaceOwnerId,
+                    sheetsUrl = endpointUrl,
+                    nowMillis = nowMillis
+                )
+            }
             SessionReminderScheduler.syncReminders(applicationContext, finalBookings, currency, nowMillis)
             NextSessionWidgetUpdater.updateFromBookings(
                 context = applicationContext,

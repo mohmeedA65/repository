@@ -77,6 +77,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutGoogle
 import com.example.data.SharedWorkspaceAccess
+import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.notifications.SessionReminderScheduler
@@ -108,6 +109,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 
 private enum class StudioTab(
@@ -194,12 +196,20 @@ fun AppContent(
         val uid = user.uid
         val userEmail = user.email
         val appContext = LocalContext.current.applicationContext
+        val cachedSharedAccess = remember(uid) {
+            StudioLocalSnapshotCache.loadSharedWorkspace(appContext, uid)
+        }
         val sharedAccessFlow = remember(uid, userEmail) {
             val databaseId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
             StudioRepository(db).observeSharedWorkspaceAccess(userEmail)
+                .onEach { access ->
+                    StudioLocalSnapshotCache.saveSharedWorkspace(appContext, uid, access)
+                }
         }
-        val sharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(initialValue = null)
+        val sharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
+            initialValue = cachedSharedAccess
+        )
         val workspaceOwnerId = sharedAccess?.ownerUid?.takeIf { it.isNotBlank() } ?: uid
         val isSharedWorkspace = workspaceOwnerId != uid
 
@@ -768,6 +778,7 @@ private fun AuthenticatedStudioShell(
                                 SessionReminderScheduler.cancelAllScheduledReminders(context)
                                 GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
                                 NextSessionWidgetUpdater.clearOnSignOut(context)
+                                StudioLocalSnapshotCache.clearAll(context)
                                 signOutGoogle(credentialManager, scope)
                             },
                             modifier = constrainedModifier

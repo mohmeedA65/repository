@@ -4,6 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.Booking
+import com.example.data.FollowUpTask
+import com.example.data.SharedWorkspaceAccess
+import com.example.data.StudioCachedSnapshot
+import com.example.data.StudioExpense
+import com.example.data.StudioLocalSnapshotCache
+import com.example.data.StudioPackage
+import com.example.data.StudioProfile
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import org.junit.Assert.assertEquals
@@ -112,5 +120,108 @@ class ExampleRobolectricTest {
     assertEquals(Intent.ACTION_VIEW, mapsIntent.action)
     assertTrue(mapsIntent.data.toString().isNotBlank())
     assertTrue((mapsIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+  }
+
+  @Test
+  fun `local snapshot cache persists and clears bookings profile shared workspace and sync timestamps`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    StudioLocalSnapshotCache.clearAll(context)
+
+    val ownerId = "owner_123"
+    val sheetsUrl = "https://script.google.com/macros/s/test/exec"
+    val sampleBooking = Booking(
+      id = "b_1",
+      userId = ownerId,
+      receiptNumber = "1161",
+      clientName = "أحمد علي",
+      clientPhone = "01012345678",
+      packageName = "باقة زفاف",
+      totalAmount = 5000.0,
+      depositAmount = 2000.0,
+      location = "قصر البارون"
+    )
+    val sampleTask = FollowUpTask(
+      id = "t_1",
+      userId = ownerId,
+      bookingId = "b_1",
+      clientName = "أحمد علي",
+      note = "تأكيد الموعد"
+    )
+    val samplePackage = StudioPackage(
+      id = "p_1",
+      userId = ownerId,
+      name = "باقة زفاف",
+      price = 5000.0
+    )
+    val sampleExpense = StudioExpense(
+      id = "e_1",
+      userId = ownerId,
+      title = "طباعة ألبوم",
+      amount = 750.0
+    )
+    val sampleProfile = StudioProfile(
+      userId = ownerId,
+      studioName = "استوديو فاروق",
+      googleSheetsUrl = sheetsUrl,
+      deletedReceiptNumbers = listOf("1001", "1002")
+    )
+
+    StudioLocalSnapshotCache.save(
+      context = context,
+      workspaceOwnerId = ownerId,
+      snapshot = StudioCachedSnapshot(
+        savedAtMillis = 123456789L,
+        bookings = listOf(sampleBooking),
+        followUps = listOf(sampleTask),
+        packages = listOf(samplePackage),
+        expenses = listOf(sampleExpense),
+        profile = sampleProfile
+      )
+    )
+
+    val loaded = StudioLocalSnapshotCache.load(context, ownerId)!!
+    assertEquals(123456789L, loaded.savedAtMillis)
+    assertEquals(1, loaded.bookings?.size)
+    assertEquals("أحمد علي", loaded.bookings?.first()?.clientName)
+    assertEquals("1161", loaded.bookings?.first()?.receiptNumber)
+    assertEquals(1, loaded.followUps?.size)
+    assertEquals(1, loaded.packages?.size)
+    assertEquals(1, loaded.expenses?.size)
+    assertEquals(sheetsUrl, loaded.profile?.googleSheetsUrl)
+    assertEquals(listOf("1001", "1002"), loaded.profile?.deletedReceiptNumbers)
+
+    val updatedBooking = sampleBooking.copy(depositAmount = 3000.0)
+    StudioLocalSnapshotCache.saveBookingsAndProfile(
+      context = context,
+      workspaceOwnerId = ownerId,
+      bookings = listOf(updatedBooking),
+      profile = sampleProfile
+    )
+    val merged = StudioLocalSnapshotCache.load(context, ownerId)!!
+    assertEquals(3000.0, merged.bookings?.first()?.depositAmount ?: 0.0, 0.01)
+    assertEquals(1, merged.followUps?.size)
+    assertEquals(1, merged.packages?.size)
+    assertEquals(1, merged.expenses?.size)
+
+    val sharedAccess = SharedWorkspaceAccess(
+      ownerUid = ownerId,
+      ownerEmail = "owner@gmail.com",
+      memberEmail = "team@gmail.com",
+      studioName = "استوديو فاروق",
+      active = true
+    )
+    StudioLocalSnapshotCache.saveSharedWorkspace(context, "team_uid", sharedAccess)
+    val loadedAccess = StudioLocalSnapshotCache.loadSharedWorkspace(context, "team_uid")!!
+    assertEquals(ownerId, loadedAccess.ownerUid)
+    assertEquals("owner@gmail.com", loadedAccess.ownerEmail)
+
+    StudioLocalSnapshotCache.recordSheetSyncMillis(context, ownerId, sheetsUrl, 999000L)
+    assertEquals(999000L, StudioLocalSnapshotCache.getLastSheetSyncMillis(context, ownerId, sheetsUrl))
+    assertEquals(0L, StudioLocalSnapshotCache.getLastSheetSyncMillis(context, ownerId, "https://script.google.com/other"))
+
+    StudioLocalSnapshotCache.clearAll(context)
+    assertNull(StudioLocalSnapshotCache.load(context, ownerId))
+    assertNull(StudioLocalSnapshotCache.loadSharedWorkspace(context, "team_uid"))
+    assertEquals(0L, StudioLocalSnapshotCache.getLastSheetSyncMillis(context, ownerId, sheetsUrl))
   }
 }
