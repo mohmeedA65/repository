@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +51,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
@@ -96,6 +99,7 @@ import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.components.EditorialReceiptCard
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -400,9 +404,12 @@ fun BookingEditorScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 if (onCancel != null) {
                     IconButton(
                         onClick = onCancel,
@@ -415,7 +422,9 @@ fun BookingEditorScreen(
                     Text(
                         text = if (isEdit) tr("تعديل الحجز", "Edit Booking") else tr("حجز جديد", "New Booking"),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = tr("إيصال #${draftBooking.receiptNumber}", "Receipt #${draftBooking.receiptNumber}"),
@@ -429,11 +438,19 @@ fun BookingEditorScreen(
             OutlinedButton(
                 onClick = { showLivePreview = !showLivePreview },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("toggle_receipt_preview_button")
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .testTag("toggle_receipt_preview_button")
             ) {
-                Icon(Icons.Outlined.Visibility, contentDescription = tr("معاينة الإيصال", "Preview receipt"), modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (showLivePreview) tr("إخفاء", "Hide") else tr("معاينة", "Preview"))
+                Icon(Icons.Outlined.Visibility, contentDescription = tr("معاينة الإيصال", "Preview receipt"), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (showLivePreview) tr("إخفاء", "Hide") else tr("معاينة", "Preview"),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -591,7 +608,7 @@ fun BookingEditorScreen(
                             color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline
+                                if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
@@ -664,22 +681,33 @@ fun BookingEditorScreen(
                 OutlinedButton(
                     onClick = { showDatePicker = true },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp).testTag("pick_date_button")
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("pick_date_button")
                 ) {
-                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = ReceiptGenerator.formatSessionShortDate(combinedSessionMillis), maxLines = 1)
+                    Text(
+                        text = ReceiptGenerator.formatSessionShortDate(combinedSessionMillis),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
                     onClick = { showTimePicker = true },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp).testTag("pick_time_button")
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("pick_time_button")
                 ) {
-                    Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (hasExplicitTime) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else tr("تحديد وقت", "Set Time"),
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -800,14 +828,18 @@ fun BookingEditorScreen(
                 ) {
                     OutlinedButton(
                         onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal * 0.5) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).testTag("quick_deposit_50_button")
-                    ) { Text(tr("عربون 50%", "50% Deposit")) }
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.weight(1f).height(42.dp).testTag("quick_deposit_50_button")
+                    ) { Text(tr("عربون 50%", "50% Deposit"), maxLines = 1, softWrap = false) }
                     OutlinedButton(
                         onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).testTag("quick_deposit_100_button")
-                    ) { Text(tr("مدفوع 100%", "100% Paid")) }
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.weight(1f).height(42.dp).testTag("quick_deposit_100_button")
+                    ) { Text(tr("مدفوع 100%", "100% Paid"), maxLines = 1, softWrap = false) }
                 }
             }
 
@@ -874,9 +906,9 @@ fun BookingEditorScreen(
         // Collapsible Optional Details Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -962,6 +994,8 @@ fun BookingEditorScreen(
                             }
                         }
 
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
+
                         // Extras Builder
                         Text(
                             text = tr("إضافات على الباقة (ألبوم، فيديو ريلز...)", "Package Add-ons (Album, Reels video...)"),
@@ -1034,6 +1068,8 @@ fun BookingEditorScreen(
                                 Icon(Icons.Filled.Add, contentDescription = tr("إضافة بند", "Add item"), tint = studioTheme.accent)
                             }
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
 
                         // Internal Management Costs
                         Row(
@@ -1322,23 +1358,23 @@ private fun SectionFormCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Surface(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        StudioSectionHeader(title = title)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            content()
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(15.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                content()
+            }
         }
     }
 }

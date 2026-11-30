@@ -61,6 +61,7 @@ import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioMember
 import com.example.data.StudioProfile
 import com.example.sync.SheetSyncResult
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -114,8 +115,8 @@ internal fun TeamAccessSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("صلاحيات الأجهزة والفريق", "Devices & Team Access"), onBack = onBack) }
 
@@ -180,26 +181,29 @@ internal fun TeamAccessSubScreen(
 
         // Card 1: Instant Access Code via Google Sheets (works immediately with zero Firebase edits)
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("الربط السريع بالكود", "Instant Link Code"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Outlined.Link, contentDescription = null, tint = studioTheme.accent)
-                        Text(
-                            text = tr("ربط هاتف آخر فورياً (بدون مشاركة حسابك)", "Link Another Phone Instantly (No Account Sharing)"),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.Link, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = tr("ربط هاتف آخر فورياً (بدون مشاركة حسابك)", "Link Another Phone Instantly"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     Text(
                         text = tr(
                             "يسجّل الهاتف الآخر بحساب Gmail الخاص به، ثم ينسخ ويلصق كود الصلاحية لمزامنة ومتابعة بيانات الاستوديو لحظياً بصلاحية كاملة.",
@@ -253,11 +257,12 @@ internal fun TeamAccessSubScreen(
                                     onFeedback(AppLocalization.tr("تم نسخ كود الصلاحية ✓ أرسله للهاتف الآخر", "Access code copied ✓ Send it to the other phone"))
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                                 modifier = Modifier.weight(1f).height(46.dp).testTag("copy_access_code_button")
                             ) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(tr("نسخ الكود", "Copy Code"), maxLines = 1, fontWeight = FontWeight.Bold)
+                                Text(tr("نسخ الكود", "Copy Code"), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
                             }
                             Button(
                                 onClick = {
@@ -286,12 +291,15 @@ internal fun TeamAccessSubScreen(
                             ) {
                                 Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(tr("إرسال الدعوة", "Send Invite"), maxLines = 1, fontWeight = FontWeight.Bold)
+                                Text(tr("إرسال الدعوة", "Send Invite"), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    )
 
                     Text(
                         text = tr("هل وصلك كود صلاحية على هذا الهاتف؟", "Received an access code on this phone?"),
@@ -348,6 +356,7 @@ internal fun TeamAccessSubScreen(
                         }
                         Text(tr("تفعيل الربط وجلب البيانات الآن", "Activate Link & Sync Data Now"), fontWeight = FontWeight.Bold)
                     }
+                    }
                 }
             }
         }
@@ -355,26 +364,29 @@ internal fun TeamAccessSubScreen(
         // Card 2: Direct Real-Time Gmail Sharing via Firestore (Owner only)
         if (!isSharedWorkspace) {
             item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioSectionHeader(title = tr("الصلاحية المباشرة عبر Gmail", "Direct Gmail Access"))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(15.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Outlined.GroupAdd, contentDescription = null, tint = studioTheme.accent)
-                            Text(
-                                text = tr("منح صلاحية مباشرة عبر Gmail (مزامنة لحظية)", "Grant Direct Gmail Access (Real-Time Sync)"),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.GroupAdd, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = tr("منح صلاحية مباشرة عبر Gmail (مزامنة لحظية)", "Grant Direct Gmail Access (Real-Time)"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         Text(
                             text = tr(
                                 "أضف إيميل Gmail الشخصي للهاتف الآخر ليفتح نفس حسابات ومصروفات وإعدادات الاستوديو لحظياً دون استخدام حسابك. يمكنك سحب الصلاحية في أي وقت.",
@@ -422,17 +434,16 @@ internal fun TeamAccessSubScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(tr("منح صلاحية كاملة للحساب", "Grant Full Account Access"), fontWeight = FontWeight.Bold)
                         }
+                        }
                     }
                 }
             }
 
             if (studioMembers.isNotEmpty()) {
                 item {
-                    Text(
-                        text = tr("الحسابات المصرح لها (${studioMembers.size})", "Authorized Accounts (${studioMembers.size})"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                    StudioSectionHeader(
+                        title = tr("الحسابات المصرح لها (${studioMembers.size})", "Authorized Accounts (${studioMembers.size})"),
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
                 items(studioMembers, key = { it.memberEmail.ifBlank { it.id } }) { member ->
@@ -440,7 +451,7 @@ internal fun TeamAccessSubScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -487,8 +498,6 @@ internal fun TeamAccessSubScreen(
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(64.dp)) }
     }
 
     pendingRevokeEmail?.let { targetEmail ->

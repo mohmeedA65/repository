@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.AlertDialog
@@ -85,6 +85,7 @@ import com.example.data.StudioExpense
 import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -216,8 +217,8 @@ internal fun AnalyticsExpensesSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("التقارير والمصروفات", "Analytics & Expenses"), onBack = onBack) }
 
@@ -227,27 +228,44 @@ internal fun AnalyticsExpensesSubScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        ReportPeriodMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = periodMode == mode,
-                                onClick = { periodMode = mode },
-                                label = { Text(mode.displayLabel(appLanguage), maxLines = 1) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = studioTheme.accent,
-                                    selectedLabelColor = studioTheme.onAccent
-                                ),
-                                modifier = Modifier.weight(1f).testTag("report_period_${mode.name.lowercase()}")
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ReportPeriodMode.entries.forEach { mode ->
+                                val selected = periodMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) studioTheme.accent else Color.Transparent)
+                                        .clickable { periodMode = mode }
+                                        .testTag("report_period_${mode.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.displayLabel(appLanguage),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -476,19 +494,24 @@ internal fun AnalyticsExpensesSubScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = tr("تحليلات ذكية للاستوديو", "Smart Studio Insights"),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = growthText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (currentMonthRev >= prevMonthRev) emerald else amber
+                                color = if (currentMonthRev >= prevMonthRev) emerald else amber,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         insights.take(3).forEach { insight ->
@@ -527,9 +550,9 @@ internal fun AnalyticsExpensesSubScreen(
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -586,19 +609,22 @@ internal fun AnalyticsExpensesSubScreen(
         // Operating Expenses Section Header
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                     Text(
                         text = tr("المصروفات التشغيلية (${periodExpenses.size})", "Operating Expenses (${periodExpenses.size})"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Button(
@@ -607,12 +633,13 @@ internal fun AnalyticsExpensesSubScreen(
                         showAddExpenseDialog = true
                     },
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("add_expense_button")
+                    modifier = Modifier.heightIn(min = 40.dp).testTag("add_expense_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(tr("مصروف", "Expense"), fontWeight = FontWeight.Bold)
+                    Text(tr("مصروف", "Expense"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -623,7 +650,7 @@ internal fun AnalyticsExpensesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -648,11 +675,11 @@ internal fun AnalyticsExpensesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -665,7 +692,8 @@ internal fun AnalyticsExpensesSubScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -674,6 +702,8 @@ internal fun AnalyticsExpensesSubScreen(
                                     Text(
                                         text = exp.categoryEnum().displayLabel(appLanguage),
                                         style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -693,22 +723,24 @@ internal fun AnalyticsExpensesSubScreen(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
-                                color = crimson
+                                color = crimson,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             IconButton(
                                 onClick = {
                                     editingExpenseId = exp.id
                                     showAddExpenseDialog = true
                                 },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل المصروف", "Edit expense"), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل المصروف", "Edit expense"), modifier = Modifier.size(17.dp))
                             }
                             IconButton(
                                 onClick = { deletingExpenseId = exp.id },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المصروف", "Delete expense"), tint = crimson, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المصروف", "Delete expense"), tint = crimson, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -718,18 +750,10 @@ internal fun AnalyticsExpensesSubScreen(
 
         // Photographers & Team Payouts Section
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            StudioSectionHeader(
+                title = tr("حسابات المصورين والفريق (${photographerPayouts.size})", "Photographers & Team Payouts (${photographerPayouts.size})"),
                 modifier = Modifier.padding(top = 6.dp)
-            ) {
-                Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
-                Text(
-                    text = tr("حسابات المصورين والفريق (${photographerPayouts.size})", "Photographers & Team Payouts (${photographerPayouts.size})"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            )
         }
 
         if (photographerPayouts.isEmpty()) {
@@ -738,7 +762,7 @@ internal fun AnalyticsExpensesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Text(
                         text = tr(
@@ -790,10 +814,11 @@ internal fun AnalyticsExpensesSubScreen(
                                 Button(
                                     onClick = { settlingPhotographerName = payout.photographerName },
                                     shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
-                                    modifier = Modifier.heightIn(min = 48.dp).testTag("settle_photographer_${payout.photographerName}")
+                                    modifier = Modifier.heightIn(min = 40.dp).testTag("settle_photographer_${payout.photographerName}")
                                 ) {
-                                    Text(tr("تسديد المستحق", "Settle Due"), fontWeight = FontWeight.Bold)
+                                    Text(tr("تسديد المستحق", "Settle Due"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             } else {
                                 Row(
@@ -909,10 +934,10 @@ private fun AnalyticsStatCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.heightIn(min = 72.dp),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

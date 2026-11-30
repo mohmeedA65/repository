@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,6 +72,7 @@ import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.sync.SheetSyncResult
 import com.example.ui.components.EditorialReceiptCard
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -94,12 +96,12 @@ internal fun SubScreenTopBar(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.weight(1f)
         ) {
             IconButton(
@@ -110,7 +112,8 @@ internal fun SubScreenTopBar(
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -146,7 +149,7 @@ internal fun PackagesSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -160,15 +163,16 @@ internal fun PackagesSubScreen(
                             showPackageDialog = true
                         },
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = studioTheme.accent,
                             contentColor = studioTheme.onAccent
                         ),
-                        modifier = Modifier.testTag("add_package_button")
+                        modifier = Modifier.heightIn(min = 40.dp).testTag("add_package_button")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(tr("باقة جديدة", "New Package"), fontWeight = FontWeight.Bold)
+                        Text(tr("باقة جديدة", "New Package"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             )
@@ -180,7 +184,7 @@ internal fun PackagesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -200,6 +204,7 @@ internal fun PackagesSubScreen(
                         OutlinedButton(
                             onClick = onAddStarterPackages,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                             modifier = Modifier.testTag("add_starter_packages_button")
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
@@ -210,24 +215,30 @@ internal fun PackagesSubScreen(
                 }
             }
         } else {
+            item {
+                StudioSectionHeader(
+                    title = tr("الباقات المتاحة (${packages.size})", "Available Packages (${packages.size})")
+                )
+            }
             items(packages, key = { it.id }) { pkg ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = pkg.name,
                                 style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -274,15 +285,15 @@ internal fun PackagesSubScreen(
                                     editingPackageId = pkg.id
                                     showPackageDialog = true
                                 },
-                                modifier = Modifier.testTag("edit_package_${pkg.id}")
+                                modifier = Modifier.size(38.dp).testTag("edit_package_${pkg.id}")
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الباقة", "Edit package"))
+                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الباقة", "Edit package"), modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = { deletingPackageId = pkg.id },
-                                modifier = Modifier.testTag("delete_package_${pkg.id}")
+                                modifier = Modifier.size(38.dp).testTag("delete_package_${pkg.id}")
                             ) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الباقة", "Delete package"), tint = crimson)
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الباقة", "Delete package"), tint = crimson, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -506,41 +517,43 @@ internal fun BrandingReceiptSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("هوية الاستوديو والإيصال", "Studio Identity & Receipt"), onBack = onBack) }
 
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("بيانات الاستوديو وتصميم الإيصال", "Studio Profile & Receipt Theme"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
-                    Text(
-                        text = tr("تصميم ورقة الإيصال", "Receipt Paper Theme"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ReceiptTheme.entries.forEach { opt ->
-                            FilterChip(
-                                selected = receiptTheme == opt,
-                                onClick = { receiptTheme = opt },
-                                label = { Text(opt.displayLabel(appLanguage)) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = studioTheme.accent,
-                                    selectedLabelColor = studioTheme.onAccent
-                                ),
-                                modifier = Modifier.testTag("settings_theme_${opt.name.lowercase()}")
-                            )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = tr("تصميم ورقة الإيصال", "Receipt Paper Theme"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReceiptTheme.entries.forEach { opt ->
+                                FilterChip(
+                                    selected = receiptTheme == opt,
+                                    onClick = { receiptTheme = opt },
+                                    label = { Text(opt.displayLabel(appLanguage), maxLines = 1, softWrap = false) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = studioTheme.accent,
+                                        selectedLabelColor = studioTheme.onAccent
+                                    ),
+                                    modifier = Modifier.testTag("settings_theme_${opt.name.lowercase()}")
+                                )
+                            }
                         }
-                    }
 
                     OutlinedTextField(
                         value = studioName,
@@ -634,15 +647,15 @@ internal fun BrandingReceiptSubScreen(
                     ) {
                         Text(tr("حفظ إعدادات الاستوديو", "Save Studio Settings"), fontWeight = FontWeight.Bold)
                     }
+                    }
                 }
             }
         }
 
         item {
-            Text(
-                text = tr("معاينة حية لورقة الإيصال", "Live Receipt Preview"),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+            StudioSectionHeader(
+                title = tr("معاينة حية لورقة الإيصال", "Live Receipt Preview"),
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
         item {
@@ -655,7 +668,6 @@ internal fun BrandingReceiptSubScreen(
                 overrideTheme = receiptTheme
             )
         }
-        item { Spacer(modifier = Modifier.height(32.dp)) }
     }
 }
 
@@ -681,49 +693,60 @@ internal fun GoogleSheetsSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("مزامنة Google Sheets", "Google Sheets Sync"), onBack = onBack) }
 
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("إعدادات الربط والمزامنة", "Connection & Sync Settings"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = studioTheme.accent)
-                            Text(tr("رابط تطبيق Google Apps Script", "Google Apps Script Web App URL"), style = MaterialTheme.typography.titleMedium)
-                        }
-                        if (pendingSyncCount > 0) {
-                            Surface(
-                                color = amber.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(8.dp)
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                                 Text(
-                                    text = tr("$pendingSyncCount بانتظار الرفع", "$pendingSyncCount pending upload"),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = tr("رابط تطبيق Google Apps Script", "Google Apps Script Web App URL"),
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = amber,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (pendingSyncCount > 0) {
+                                Surface(
+                                    color = amber.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = tr("$pendingSyncCount بانتظار الرفع", "$pendingSyncCount pending"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = amber,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
 
                     Text(
                         text = tr(
@@ -818,17 +841,20 @@ internal fun GoogleSheetsSubScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(tr("مزامنة الآن (جلب ورفع)", "Sync Now (Pull & Push)"), color = emerald, fontWeight = FontWeight.Bold)
                     }
+                    }
                 }
             }
         }
 
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("المزامنة التلقائية", "Background Automation"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -918,6 +944,7 @@ internal fun GoogleSheetsSubScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -939,63 +966,67 @@ internal fun NotificationsAccountSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("الإشعارات والحساب", "Notifications & Account"), onBack = onBack) }
 
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("التنبيهات والتذكيرات", "Alerts & Reminders"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent)
-                        Text(tr("تذكيرات مواعيد السيشن", "Session Reminders"), style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        text = if (hasNotificationPermission) {
-                            tr(
-                                "التنبيهات المحلية مفعّلة ✓. يتم إرسال تذكير واحد دقيق قبل موعد كل سيشن نشط حسب التوقيت المختار.",
-                                "Local reminders enabled ✓. One timely alert is scheduled before each active session based on your chosen lead time."
-                            )
-                        } else {
-                            tr(
-                                "يرجى منح إذن الإشعارات ليصلك تنبيه تلقائي قبل اقتراب موعد كل سيشن.",
-                                "Please grant notification permission to receive automatic reminders before upcoming sessions."
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (!hasNotificationPermission) {
-                            Button(
-                                onClick = onRequestNotificationPermission,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("settings_enable_notif_button")
-                            ) {
-                                Text(tr("منح الإذن", "Grant Permission"))
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = onSendTestNotification,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("send_test_notification_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(tr("تجربة إشعار الآن", "Send Test Alert"))
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                            Text(tr("تذكيرات مواعيد السيشن", "Session Reminders"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = if (hasNotificationPermission) {
+                                tr(
+                                    "التنبيهات المحلية مفعّلة ✓. يتم إرسال تذكير واحد دقيق قبل موعد كل سيشن نشط حسب التوقيت المختار.",
+                                    "Local reminders enabled ✓. One timely alert is scheduled before each active session based on your chosen lead time."
+                                )
+                            } else {
+                                tr(
+                                    "يرجى منح إذن الإشعارات ليصلك تنبيه تلقائي قبل اقتراب موعد كل سيشن.",
+                                    "Please grant notification permission to receive automatic reminders before upcoming sessions."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (!hasNotificationPermission) {
+                                Button(
+                                    onClick = onRequestNotificationPermission,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).height(46.dp).testTag("settings_enable_notif_button")
+                                ) {
+                                    Text(tr("منح الإذن", "Grant Permission"), maxLines = 1, softWrap = false)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onSendTestNotification,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("send_test_notification_button")
+                            ) {
+                                Text(tr("تجربة إشعار الآن", "Send Test Alert"), maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -1003,45 +1034,48 @@ internal fun NotificationsAccountSubScreen(
         }
 
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("حساب الاستوديو", "Studio Account"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("حساب المزامنة السحابية", "Cloud Sync Account"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = userEmail ?: tr("متصل بحساب Google", "Connected to Google Account"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { showSignOutConfirm = true },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, crimson),
-                        modifier = Modifier.testTag("sign_out_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = tr("تسجيل الخروج", "Sign out"),
-                            tint = crimson,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("خروج", "Sign Out"), color = crimson)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("حساب المزامنة السحابية", "Cloud Sync Account"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = userEmail ?: tr("متصل بحساب Google", "Connected to Google Account"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showSignOutConfirm = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, crimson.copy(alpha = 0.7f)),
+                            modifier = Modifier.testTag("sign_out_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = tr("تسجيل الخروج", "Sign out"),
+                                tint = crimson,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(tr("خروج", "Sign Out"), color = crimson, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }

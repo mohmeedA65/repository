@@ -94,25 +94,32 @@ fun DeliveryWorkflowCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
-                    Text(tr("مراحل المونتاج والتسليم", "Editing & Delivery Workflow"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(19.dp))
+                    Text(
+                        text = tr("مراحل المونتاج والتسليم", "Editing & Delivery"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 DeliveryStageBadge(stage = currentStage)
             }
@@ -211,6 +218,8 @@ fun DeliveryWorkflowCard(
                 }
             }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
             OutlinedTextField(
                 value = galleryLinkInput,
                 onValueChange = { galleryLinkInput = it.take(500) },
@@ -231,11 +240,12 @@ fun DeliveryWorkflowCard(
                     OutlinedButton(
                         onClick = { onUpdateDelivery(currentStage, galleryLinkInput.trim()) },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("save_gallery_link_button")
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("save_gallery_link_button")
                     ) {
                         Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("حفظ الرابط", "Save Link"), fontWeight = FontWeight.Bold)
+                        Text(tr("حفظ الرابط", "Save Link"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
                 if (galleryLinkInput.isNotBlank()) {
@@ -248,11 +258,11 @@ fun DeliveryWorkflowCard(
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("send_gallery_whatsapp_button")
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("send_gallery_whatsapp_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("إرسال الرابط واتساب", "Send Link on WhatsApp"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tr("إرسال الرابط واتساب", "Send via WhatsApp"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -313,33 +323,33 @@ fun PaymentHistoryCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Outlined.Payments, contentDescription = null, tint = emerald, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Payments, contentDescription = null, tint = emerald, modifier = Modifier.size(19.dp))
                 Text(
                     text = tr("سجل الدفعات (${records.size})", "Payment History (${records.size})"),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
             }
 
             records.forEachIndexed { idx, rec ->
                 if (idx > 0) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -347,7 +357,9 @@ fun PaymentHistoryCard(
                             text = rec.note.ifBlank { tr("دفعة", "Payment") } + " · " + rec.methodEnum().displayLabel(appLanguage),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (rec.dateMillis > 0L) {
                             Text(
@@ -363,7 +375,9 @@ fun PaymentHistoryCard(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = emerald
+                        color = emerald,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -423,8 +437,8 @@ fun WhatsAppTemplatesSheet(
                 val isRecommended = item.id == recommendedId
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (isRecommended) emerald.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, if (isRecommended) emerald.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline),
+                    color = if (isRecommended) emerald.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, if (isRecommended) emerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
@@ -445,7 +459,10 @@ fun WhatsAppTemplatesSheet(
                                     text = item.title,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (isRecommended) {
                                     Surface(
@@ -457,6 +474,8 @@ fun WhatsAppTemplatesSheet(
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = emerald,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }

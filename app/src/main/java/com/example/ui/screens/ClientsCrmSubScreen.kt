@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +65,7 @@ import com.example.receipt.ReceiptGenerator
 import com.example.ui.components.BookingListCard
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
@@ -168,7 +171,7 @@ internal fun ClientsCrmSubScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("دليل العملاء (CRM)", "Clients Directory (CRM)"), onBack = onBack) }
@@ -179,13 +182,19 @@ internal fun ClientsCrmSubScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 76.dp),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(tr("إجمالي العملاء", "Total Clients"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = tr("إجمالي العملاء", "Total Clients"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "${allClients.size}",
                             fontFamily = JetBrainsMonoFontFamily,
@@ -196,13 +205,19 @@ internal fun ClientsCrmSubScreen(
                     }
                 }
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 76.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = studioTheme.accent.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
+                    color = studioTheme.accent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.4f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(tr("عملاء VIP (أكثر من حجز)", "VIP Clients (2+ bookings)"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = tr("عملاء VIP (أكثر من حجز)", "VIP Clients (2+ bookings)"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "$vipCount",
                             fontFamily = JetBrainsMonoFontFamily,
@@ -238,9 +253,9 @@ internal fun ClientsCrmSubScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(28.dp),
@@ -261,6 +276,11 @@ internal fun ClientsCrmSubScreen(
                 }
             }
         } else {
+            item {
+                StudioSectionHeader(
+                    title = tr("العملاء (${filteredClients.size})", "Clients (${filteredClients.size})")
+                )
+            }
             items(
                 items = filteredClients,
                 key = { it.key },
@@ -270,8 +290,8 @@ internal fun ClientsCrmSubScreen(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
-                        width = if (client.isVip) 1.25.dp else 1.dp,
-                        color = if (client.isVip) studioTheme.accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+                        width = 1.dp,
+                        color = if (client.isVip) studioTheme.accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -280,15 +300,15 @@ internal fun ClientsCrmSubScreen(
                         .testTag("crm_client_card_${client.key}")
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -298,7 +318,8 @@ internal fun ClientsCrmSubScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (client.isVip) {
                                         Surface(
@@ -311,7 +332,7 @@ internal fun ClientsCrmSubScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
                                                 Icon(Icons.Filled.Star, contentDescription = "VIP", tint = studioTheme.onAccent, modifier = Modifier.size(11.dp))
-                                                Text("VIP", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = studioTheme.onAccent)
+                                                Text("VIP", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = studioTheme.onAccent, maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -325,7 +346,9 @@ internal fun ClientsCrmSubScreen(
                                             text = displayPhones,
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -341,14 +364,19 @@ internal fun ClientsCrmSubScreen(
                                     ),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
 
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = tr(
@@ -357,7 +385,9 @@ internal fun ClientsCrmSubScreen(
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = emerald
+                                color = emerald,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
                                 text = if (client.totalRemaining > 0.0) {
@@ -370,15 +400,15 @@ internal fun ClientsCrmSubScreen(
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (client.totalRemaining > 0.0) amber else emerald
+                                color = if (client.totalRemaining > 0.0) amber else emerald,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 }
 
@@ -397,7 +427,7 @@ private fun ClientDetailView(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("ملف العميل", "Client Profile"), onBack = onBack) }
@@ -520,10 +550,9 @@ private fun ClientDetailView(
         }
 
         item {
-            Text(
-                text = tr("سجل حجوزات العميل (${client.bookings.size})", "Client Booking History (${client.bookings.size})"),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+            StudioSectionHeader(
+                title = tr("سجل حجوزات العميل (${client.bookings.size})", "Client Booking History (${client.bookings.size})"),
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
 
@@ -538,7 +567,5 @@ private fun ClientDetailView(
                 onClick = { onBookingClick(booking.id) }
             )
         }
-
-        item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 }
