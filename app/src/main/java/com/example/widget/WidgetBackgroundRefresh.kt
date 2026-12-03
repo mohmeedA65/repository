@@ -265,23 +265,25 @@ object WidgetBackgroundRefreshScheduler {
     }
 
     fun openBatteryOptimizationSettings(context: Context): Boolean {
-        val directIntent = Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            Uri.parse("package:${context.packageName}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
-            return true
-        }
-        val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(listIntent); true }.getOrDefault(false)) {
-            return true
+        if (!isIgnoringBatteryOptimizations(context)) {
+            val directIntent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
+                return true
+            }
         }
         val appDetailsIntent = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${context.packageName}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching { context.startActivity(appDetailsIntent); true }.getOrDefault(false)
+        if (runCatching { context.startActivity(appDetailsIntent); true }.getOrDefault(false)) {
+            return true
+        }
+        val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(listIntent); true }.getOrDefault(false)
     }
 
     private fun buildScheduledAlarmPendingIntent(context: Context): PendingIntent {

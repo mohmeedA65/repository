@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,10 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
@@ -71,6 +75,7 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.LocalStudioTheme
+import com.example.widget.WidgetBackgroundRefreshScheduler
 
 enum class SettingsSection {
     HUB,
@@ -330,11 +335,18 @@ private fun SettingsHubList(
     onSelectSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
     val studioTheme = LocalStudioTheme.current
     val studioAccent = studioTheme.accent
+    var ignoringBatteryOpt by remember {
+        mutableStateOf(WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        ignoringBatteryOpt = WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context)
+    }
 
     val crmSubtitle = if (appLanguage.isEnglish) {
         buildString {
@@ -586,9 +598,28 @@ private fun SettingsHubList(
                     )
                     SettingsHubDivider()
                     SettingsHubRow(
+                        icon = Icons.Outlined.Sync,
+                        iconTint = if (ignoringBatteryOpt) emerald else amber,
+                        title = tr("السماح بالعمل في الخلفية والويدجت", "Allow Background & Widget Sync"),
+                        subtitle = if (ignoringBatteryOpt) {
+                            tr(
+                                "مسموح بالعمل في الخلفية دائماً ✓ • اضغط لإعدادات البطارية",
+                                "Unrestricted background running ✓ • Tap for battery settings"
+                            )
+                        } else {
+                            tr(
+                                "مقيّد بتوفير البطارية — اضغط للسماح بتحديث الويدجت تلقائياً",
+                                "Battery restricted — tap to allow automatic widget updates"
+                            )
+                        },
+                        tag = "settings_hub_background_run",
+                        onClick = { WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context) }
+                    )
+                    SettingsHubDivider()
+                    SettingsHubRow(
                         icon = Icons.Outlined.NotificationsActive,
                         iconTint = if (hasNotificationPermission) emerald else amber,
-                        title = tr("الإشعارات والحساب", "Notifications & Account"),
+                        title = tr("الإشعارات والويدجت والحساب", "Notifications, Widget & Account"),
                         subtitle = notifSummary,
                         tag = "settings_hub_notifications",
                         onClick = { onSelectSection(SettingsSection.NOTIFICATIONS_ACCOUNT) }

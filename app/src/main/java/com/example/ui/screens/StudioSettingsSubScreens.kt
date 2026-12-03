@@ -1097,30 +1097,40 @@ internal fun NotificationsAccountSubScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (!bgStatus.ignoringBatteryOptimizations) {
-                                Button(
-                                    onClick = {
-                                        WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context)
+                            Button(
+                                onClick = {
+                                    WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (bgStatus.ignoringBatteryOptimizations) {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    } else {
+                                        studioTheme.accent
                                     },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = studioTheme.accent,
-                                        contentColor = studioTheme.onAccent
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(46.dp)
-                                        .testTag("settings_allow_background_button")
-                                ) {
-                                    Text(
-                                        text = tr("السماح بالعمل في الخلفية", "Allow Background"),
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                    contentColor = if (bgStatus.ignoringBatteryOptimizations) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        studioTheme.onAccent
+                                    }
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("settings_allow_background_button")
+                            ) {
+                                Text(
+                                    text = if (bgStatus.ignoringBatteryOptimizations) {
+                                        tr("إعدادات الخلفية والبطارية", "Background Settings")
+                                    } else {
+                                        tr("السماح بالعمل في الخلفية", "Allow Background")
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = {

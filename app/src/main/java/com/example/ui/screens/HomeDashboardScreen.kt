@@ -21,13 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
@@ -36,8 +33,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -47,11 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
-import com.example.data.InsightSeverity
-import com.example.data.SmartPriorityItem
 import com.example.data.StudioExpense
-import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
 import com.example.data.StudioPulseSummary
 import com.example.data.UiState
@@ -81,11 +69,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
-import com.example.ui.components.PhoneActionPickerDialog
-import com.example.ui.components.PhonePickerRequest
-import com.example.ui.components.QuickActionPill
 import com.example.ui.components.StudioSectionHeader
-import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -121,7 +105,6 @@ fun HomeDashboardScreen(
     onQuickAddExpense: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val appLanguage = LocalAppLanguage.current
     val currency = profile.currency.ifBlank { "ج.م" }
     val displayCurrency = localizedCurrency(currency)
@@ -145,11 +128,6 @@ fun HomeDashboardScreen(
             }
             .sortedBy { it.sessionDateMillis }
     }
-    val studioPulse = precomputedPulse ?: remember(allBookings, allExpenses, currency, todayStartMillis, appLanguage) {
-        StudioIntelligenceEngine.computePulse(allBookings, allExpenses, currency, nowMillis)
-    }
-    var showSmartInsightsDetails by rememberSaveable { mutableStateOf(false) }
-    var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshingFromSheet,
@@ -410,25 +388,6 @@ fun HomeDashboardScreen(
                         }
                     }
 
-                    if (allBookings.isNotEmpty()) {
-                        item {
-                            SmartStudioPulseCard(
-                                pulse = studioPulse,
-                                expanded = showSmartInsightsDetails,
-                                onToggleExpand = { showSmartInsightsDetails = !showSmartInsightsDetails },
-                                onOpenPriorityBooking = { booking -> onOpenBooking(booking) },
-                                onQuickWhatsApp = { booking ->
-                                    dispatchPhoneAction(
-                                        context = context,
-                                        clientName = booking.clientName,
-                                        phones = booking.resolvedPhones(),
-                                        whatsappMessage = ""
-                                    ) { phonePickerRequest = it }
-                                }
-                            )
-                        }
-                    }
-
                     item {
                         StudioSectionHeader(
                             title = tr("مواعيد اليوم والقادمة", "Today & Upcoming"),
@@ -469,22 +428,6 @@ fun HomeDashboardScreen(
                 }
             }
         }
-    }
-
-    phonePickerRequest?.let { req ->
-        PhoneActionPickerDialog(
-            request = req,
-            onSelectPhone = { chosen ->
-                phonePickerRequest = null
-                val waMsg = req.whatsappMessage
-                if (waMsg != null) {
-                    ReceiptGenerator.openWhatsAppDirect(context, chosen, waMsg)
-                } else {
-                    ReceiptGenerator.dialClient(context, chosen)
-                }
-            },
-            onDismiss = { phonePickerRequest = null }
-        )
     }
 }
 
@@ -545,153 +488,6 @@ private fun CompactKpiTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@Composable
-private fun SmartStudioPulseCard(
-    pulse: StudioPulseSummary,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onOpenPriorityBooking: (Booking) -> Unit,
-    onQuickWhatsApp: (Booking) -> Unit
-) {
-    val studioTheme = LocalStudioTheme.current
-    val emerald = semanticEmeraldColor()
-    val amber = semanticAmberColor()
-    val crimson = semanticCrimsonColor()
-    val topSeverity = pulse.insights.firstOrNull()?.severity
-    val accent = when (topSeverity) {
-        InsightSeverity.CRITICAL -> crimson
-        InsightSeverity.WARNING -> amber
-        InsightSeverity.OPPORTUNITY -> studioTheme.accent
-        else -> emerald
-    }
-
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggleExpand)
-            .testTag("smart_studio_pulse_card")
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = tr("المساعد الذكي للاستوديو", "Smart Studio Assistant"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = accent.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = tr("جاهزية ${pulse.readinessPercent}%", "Readiness ${pulse.readinessPercent}%"),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = pulse.dailyGoalText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (expanded && pulse.insights.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pulse.insights.forEach { insight ->
-                        val iColor = when (insight.severity) {
-                            InsightSeverity.CRITICAL -> crimson
-                            InsightSeverity.WARNING -> amber
-                            InsightSeverity.OPPORTUNITY -> studioTheme.accent
-                            InsightSeverity.POSITIVE -> emerald
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = iColor.copy(alpha = 0.08f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(
-                                    text = insight.title,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = iColor
-                                )
-                                Text(
-                                    text = insight.detail,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val topPriority: SmartPriorityItem? = pulse.topPriority
-            if (topPriority != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    QuickActionPill(
-                        icon = Icons.Outlined.ChatBubbleOutline,
-                        label = tr("واتساب", "WhatsApp"),
-                        tint = emerald,
-                        onClick = { onQuickWhatsApp(topPriority.booking) },
-                        tag = "pulse_quick_whatsapp",
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickActionPill(
-                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                        label = topPriority.suggestedActionLabel,
-                        tint = studioTheme.accent,
-                        onClick = { onOpenPriorityBooking(topPriority.booking) },
-                        tag = "pulse_open_priority",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            if (pulse.insights.isNotEmpty()) {
-                Text(
-                    text = if (expanded) {
-                        tr("إخفاء التفاصيل ▲", "Hide Details ▲")
-                    } else {
-                        tr("عرض ${pulse.insights.size} تنبيهات ذكية ▼", "View ${pulse.insights.size} Smart Insights ▼")
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = studioTheme.accent,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
         }
     }
 }
