@@ -912,6 +912,36 @@ data class SharedWorkspaceAccess(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class ConnectedDevice(
+    @DocumentId val id: String = "",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val userEmail: String = "",
+    val appVersionName: String = "",
+    val appVersionCode: Int = 1,
+    val lastSyncedAtMillis: Long = 0L,
+    val lastSeenAtMillis: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class WorkspaceSyncState(
+    val syncNonce: Long = 0L,
+    val triggeredByDeviceId: String = "",
+    val triggeredByDeviceName: String = "",
+    val lastSyncAtMillis: Long = 0L,
+    val latestAppVersionCode: Int = 0,
+    val latestAppVersionName: String = "",
+    val latestApkUrl: String = "",
+    val updateNotes: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 @Immutable
 data class StudioAccessPayload(
     val studioName: String = "استوديو فاروق",

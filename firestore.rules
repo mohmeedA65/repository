@@ -240,6 +240,45 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidConnectedDevice(data, deviceId) {
+      return data.keys().hasAll([
+          'deviceId', 'deviceName', 'userEmail', 'appVersionName', 'appVersionCode',
+          'lastSyncedAtMillis', 'lastSeenAtMillis', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'deviceId', 'deviceName', 'userEmail', 'appVersionName', 'appVersionCode',
+          'lastSyncedAtMillis', 'lastSeenAtMillis', 'updatedAt'
+        ]) &&
+        data.deviceId is string && data.deviceId == deviceId && data.deviceId.size() <= 128 &&
+        data.deviceName is string && data.deviceName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() <= 160 &&
+        data.appVersionName is string && data.appVersionName.size() <= 40 &&
+        data.appVersionCode is int && data.appVersionCode >= 0 && data.appVersionCode <= 1000000 &&
+        data.lastSyncedAtMillis is int && data.lastSyncedAtMillis >= 0 &&
+        data.lastSeenAtMillis is int && data.lastSeenAtMillis >= 0 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorkspaceSyncState(data) {
+      return data.keys().hasAll([
+          'syncNonce', 'triggeredByDeviceId', 'triggeredByDeviceName', 'lastSyncAtMillis',
+          'latestAppVersionCode', 'latestAppVersionName', 'latestApkUrl', 'updateNotes', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'syncNonce', 'triggeredByDeviceId', 'triggeredByDeviceName', 'lastSyncAtMillis',
+          'latestAppVersionCode', 'latestAppVersionName', 'latestApkUrl', 'updateNotes', 'updatedAt'
+        ]) &&
+        data.syncNonce is int && data.syncNonce >= 0 &&
+        data.triggeredByDeviceId is string && data.triggeredByDeviceId.size() <= 128 &&
+        data.triggeredByDeviceName is string && data.triggeredByDeviceName.size() <= 120 &&
+        data.lastSyncAtMillis is int && data.lastSyncAtMillis >= 0 &&
+        data.latestAppVersionCode is int && data.latestAppVersionCode >= 0 && data.latestAppVersionCode <= 1000000 &&
+        data.latestAppVersionName is string && data.latestAppVersionName.size() <= 40 &&
+        data.latestApkUrl is string && data.latestApkUrl.size() <= 500 &&
+        data.updateNotes is string && data.updateNotes.size() <= 1000 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- USER-SCOPED & TEAM-SHARED COLLECTIONS ---
 
     match /users/{userId}/bookings/{bookingId} {
@@ -394,6 +433,23 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt;
 
       allow delete: if isOwner(userId) && isValidMemberEmail(memberEmail);
+    }
+
+    match /users/{userId}/devices/{deviceId} {
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(deviceId);
+      allow create, update: if hasStudioAccess(userId) &&
+                               isValidId(deviceId) &&
+                               isValidConnectedDevice(incoming(), deviceId);
+      allow delete: if hasStudioAccess(userId) && isValidId(deviceId);
+    }
+
+    match /users/{userId}/sync_state/{docId} {
+      allow get: if hasStudioAccess(userId) && docId == 'live';
+      allow create, update: if hasStudioAccess(userId) &&
+                               docId == 'live' &&
+                               isValidWorkspaceSyncState(incoming());
+      allow delete: if isOwner(userId) && docId == 'live';
     }
 
     match /studio_access/{memberEmail} {

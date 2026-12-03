@@ -61,11 +61,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
+import com.example.data.ConnectedDevice
 import com.example.data.StudioExpense
 import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.UiState
+import com.example.data.WorkspaceSyncState
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
@@ -81,6 +83,7 @@ import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
+import com.example.update.AppUpdateUiState
 import com.example.widget.WidgetBackgroundRefreshScheduler
 
 enum class SettingsSection {
@@ -112,6 +115,10 @@ fun StudioManagementScreen(
     sheetsTestResult: SheetSyncResult?,
     accessCodeStatus: SheetSyncResult? = null,
     studioMembers: List<StudioMember> = emptyList(),
+    connectedDevices: List<ConnectedDevice> = emptyList(),
+    localDeviceId: String = "",
+    workspaceSyncState: WorkspaceSyncState? = null,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     isSharedWorkspace: Boolean = false,
     sharedOwnerEmail: String? = null,
     sharedStudioName: String? = null,
@@ -141,6 +148,11 @@ fun StudioManagementScreen(
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
     onRevokeMemberAccess: (String) -> Unit = {},
     onLeaveSharedWorkspace: () -> Unit = {},
+    onTriggerUnifiedSync: () -> Unit = {},
+    onCheckAppUpdate: () -> Unit = {},
+    onDownloadAndInstallUpdate: () -> Unit = {},
+    onBroadcastAppUpdate: (String, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onRemoveConnectedDevice: (String) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
     onSignOut: () -> Unit,
@@ -194,6 +206,8 @@ fun StudioManagementScreen(
                     hasNotificationPermission = hasNotificationPermission,
                     userEmail = userEmail,
                     studioMembersCount = studioMembers.size,
+                    connectedDevicesCount = connectedDevices.size,
+                    hasAvailableUpdate = appUpdateState.availableUpdate != null,
                     isSharedWorkspace = isSharedWorkspace,
                     onSelectSection = { activeSection = it },
                     modifier = modifier
@@ -275,6 +289,15 @@ fun StudioManagementScreen(
                     sharedStudioName = sharedStudioName,
                     isBusy = isSaving || isSyncingSheets,
                     accessCodeStatus = accessCodeStatus,
+                    connectedDevices = connectedDevices,
+                    localDeviceId = localDeviceId,
+                    workspaceSyncState = workspaceSyncState,
+                    appUpdateState = appUpdateState,
+                    onTriggerUnifiedSync = onTriggerUnifiedSync,
+                    onCheckAppUpdate = onCheckAppUpdate,
+                    onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
+                    onBroadcastAppUpdate = onBroadcastAppUpdate,
+                    onRemoveConnectedDevice = onRemoveConnectedDevice,
                     onApplyAccessCode = onApplyAccessCode,
                     onGrantMemberAccess = onGrantMemberAccess,
                     onRevokeMemberAccess = onRevokeMemberAccess,
@@ -343,6 +366,8 @@ private fun SettingsHubList(
     hasNotificationPermission: Boolean,
     userEmail: String?,
     studioMembersCount: Int,
+    connectedDevicesCount: Int = 0,
+    hasAvailableUpdate: Boolean = false,
     isSharedWorkspace: Boolean,
     onSelectSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier
@@ -373,14 +398,22 @@ private fun SettingsHubList(
     }
     val brandingStat = profile.receiptThemeEnum().displayLabel(appLanguage)
     val teamSubtitle = when {
-        isSharedWorkspace -> tr("متصل باستوديو مشترك بصلاحية كاملة ✓", "Connected to shared studio ✓")
+        hasAvailableUpdate -> tr(
+            "تحديث موحّد جديد متاح للتطبيق! • $connectedDevicesCount جهاز متصل",
+            "New unified app update ready! • $connectedDevicesCount device(s)"
+        )
+        isSharedWorkspace -> tr("متصل باستوديو مشترك ومزامنة موحّدة ✓", "Connected to shared studio & unified sync ✓")
+        connectedDevicesCount > 1 -> tr(
+            "$connectedDevicesCount أجهزة متصلة بمزامنة موحّدة ✓",
+            "$connectedDevicesCount connected devices on unified sync ✓"
+        )
         studioMembersCount > 0 -> tr(
-            "$studioMembersCount حساب مصرح له • أو اربط بكود فوري",
-            "$studioMembersCount authorized accounts • instant code"
+            "$studioMembersCount حساب مصرح له • مزامنة وتحديث موحّد",
+            "$studioMembersCount authorized accounts • unified sync & updates"
         )
         else -> tr(
-            "اربط هاتفاً آخر بحسابه الشخصي لمتابعة الاستوديو",
-            "Link another phone using its own account"
+            "ربط الأجهزة، التحديث الموحّد، وفحص إصدار التطبيق",
+            "Link devices, unified sync & app updates"
         )
     }
     val sheetsLabel = when {

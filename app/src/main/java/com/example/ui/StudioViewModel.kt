@@ -5,11 +5,13 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
+import com.example.data.ConnectedDevice
 import com.example.data.DeliveryStage
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.FollowUpPriority
@@ -33,11 +35,17 @@ import com.example.data.StudioProfile
 import com.example.data.StudioPulseSummary
 import com.example.data.StudioRepository
 import com.example.data.UiState
+import com.example.data.WorkspaceSyncState
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.SheetSyncResult
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
+import com.example.update.ApkInstallResult
+import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
+import com.example.update.StudioDeviceIdentity
 import com.example.widget.NextSessionWidgetUpdater
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -63,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -295,6 +304,31 @@ class StudioViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = emptyList()
         )
+
+    val localDeviceId: String = appContext?.let { StudioDeviceIdentity.getOrCreateDeviceId(it) } ?: "local_device"
+    val localDeviceName: String = StudioDeviceIdentity.getDeviceDisplayName()
+
+    val connectedDevices: StateFlow<List<ConnectedDevice>> = repository.observeConnectedDevices(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val workspaceSyncState: StateFlow<WorkspaceSyncState?> = repository.observeWorkspaceSyncState(currentUserId)
+        .catch { emit(null) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    private val _appUpdateState = MutableStateFlow(AppUpdateUiState())
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    @Volatile
+    private var lastObservedRemoteSyncNonce: Long? = null
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -695,11 +729,71 @@ class StudioViewModel(
                     }
                 }
         }
+
+        // Connected devices heartbeat, cross-device unified sync listener, and automatic update check
+        if (appContext != null) {
+            registerCurrentDeviceHeartbeat(synced = false)
+
+            viewModelScope.launch {
+                workspaceSyncState.collect { state ->
+                    if (state == null) return@collect
+
+                    val ownerUpdate = AppUpdateManager.fromWorkspaceSyncState(state)
+                    if (ownerUpdate != null && ownerUpdate.versionCode > BuildConfig.VERSION_CODE) {
+                        val currentAvail = _appUpdateState.value.availableUpdate
+                        if (currentAvail == null || ownerUpdate.versionCode > currentAvail.versionCode) {
+                            _appUpdateState.value = _appUpdateState.value.copy(
+                                availableUpdate = ownerUpdate
+                            )
+                        }
+                    }
+
+                    val prevNonce = lastObservedRemoteSyncNonce
+                    lastObservedRemoteSyncNonce = state.syncNonce
+                    if (prevNonce != null &&
+                        state.syncNonce > prevNonce &&
+                        state.triggeredByDeviceId.isNotBlank() &&
+                        state.triggeredByDeviceId != localDeviceId
+                    ) {
+                        val sourceName = state.triggeredByDeviceName.ifBlank {
+                            AppLocalization.tr("جهاز متصل", "connected device")
+                        }
+                        val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+                        NextSessionWidgetUpdater.updateFromState(
+                            context = appContext,
+                            bookings = currentList,
+                            profile = studioProfile.value,
+                            nowMillis = System.currentTimeMillis()
+                        )
+                        if (studioProfile.value.googleSheetsUrl.isNotBlank()) {
+                            refreshFromGoogleSheets(manualTrigger = false)
+                        }
+                        registerCurrentDeviceHeartbeat(synced = true)
+                        emitMessage(
+                            AppLocalization.tr(
+                                "تم استلام تحديث موحّد من $sourceName ✓",
+                                "Received unified update from $sourceName ✓"
+                            )
+                        )
+                    }
+                }
+            }
+
+            viewModelScope.launch {
+                val lastCheck = StudioDeviceIdentity.getLastUpdateCheckMillis(appContext)
+                if (System.currentTimeMillis() - lastCheck >= AppUpdateManager.AUTO_CHECK_INTERVAL_MILLIS) {
+                    checkForAppUpdate(manual = false)
+                }
+            }
+        }
     }
 
     fun onAppResumed() {
         val now = System.currentTimeMillis()
         _clockMillis.value = now
+        if (appContext != null) {
+            registerCurrentDeviceHeartbeat(synced = false)
+        }
         val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
         if (sheetsUrl.isBlank()) return
         val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
@@ -2008,6 +2102,278 @@ class StudioViewModel(
 
     fun emitMessage(message: String) {
         _snackbarEvents.tryEmit(SnackbarEvent(message = message))
+    }
+
+    // --- UNIFIED MULTI-DEVICE SYNC & IN-APP UPDATER ---
+
+    private fun registerCurrentDeviceHeartbeat(synced: Boolean) {
+        if (appContext == null) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val syncedMillis = if (synced) now else {
+                connectedDevices.value.firstOrNull { it.deviceId == localDeviceId }?.lastSyncedAtMillis ?: now
+            }
+            repository.upsertDeviceHeartbeat(
+                deviceId = localDeviceId,
+                deviceName = localDeviceName,
+                appVersionName = BuildConfig.VERSION_NAME,
+                appVersionCode = BuildConfig.VERSION_CODE,
+                lastSyncedAtMillis = syncedMillis
+            )
+        }
+    }
+
+    fun triggerUnifiedSyncAcrossDevices() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
+            if (sheetsUrl.isNotBlank()) {
+                refreshFromGoogleSheets(manualTrigger = true)
+            }
+            appContext?.let { ctx ->
+                val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+                NextSessionWidgetUpdater.updateFromState(
+                    context = ctx,
+                    bookings = currentBookings,
+                    profile = studioProfile.value,
+                    nowMillis = now
+                )
+            }
+            val currentAvail = _appUpdateState.value.availableUpdate
+            val publishRes = repository.publishWorkspaceSyncState(
+                currentState = workspaceSyncState.value,
+                triggeredByDeviceId = localDeviceId,
+                triggeredByDeviceName = localDeviceName,
+                incrementNonce = true,
+                latestAppVersionCode = currentAvail?.versionCode,
+                latestAppVersionName = currentAvail?.versionName,
+                latestApkUrl = currentAvail?.apkUrl,
+                updateNotes = currentAvail?.releaseNotes
+            )
+            registerCurrentDeviceHeartbeat(synced = true)
+            if (sheetsUrl.isBlank()) {
+                if (publishRes.isSuccess) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "تم إرسال التحديث الموحّد لجميع الأجهزة المتصلة ✓",
+                            "Unified sync broadcast sent to all connected devices ✓"
+                        )
+                    )
+                } else {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "تم تحديث البيانات والويدجت محلياً ✓",
+                            "Local data and widget refreshed ✓"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeConnectedDevice(deviceId: String) {
+        viewModelScope.launch {
+            val res = repository.removeConnectedDevice(deviceId)
+            res.onSuccess {
+                emitMessage(AppLocalization.tr("تمت إزالة الجهاز من القائمة", "Device removed from list"))
+            }.onFailure { err ->
+                emitMessage(err.message ?: AppLocalization.tr("تعذر إزالة الجهاز", "Failed to remove device"))
+            }
+        }
+    }
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        if (_appUpdateState.value.isChecking || _appUpdateState.value.isDownloading) return
+        viewModelScope.launch {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                isChecking = true,
+                statusMessage = if (manual) AppLocalization.tr("جاري فحص التحديثات...", "Checking for updates...") else null
+            )
+            val now = System.currentTimeMillis()
+            val found = AppUpdateManager.fetchLatestUpdate(
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                workspaceSyncState = workspaceSyncState.value
+            )
+            appContext?.let { StudioDeviceIdentity.setLastUpdateCheckMillis(it, now) }
+
+            if (found != null) {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isChecking = false,
+                    availableUpdate = found,
+                    lastCheckedAtMillis = now,
+                    statusMessage = AppLocalization.tr(
+                        "يتوفر إصدار جديد ${found.versionName} (بناء #${found.versionCode})",
+                        "New version ${found.versionName} (build #${found.versionCode}) is available"
+                    )
+                )
+                if (manual) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "تحديث جديد متاح: ${found.versionName} ✓",
+                            "New update available: ${found.versionName} ✓"
+                        )
+                    )
+                }
+                val currentRemoteCode = workspaceSyncState.value?.latestAppVersionCode ?: 0
+                if (found.versionCode > currentRemoteCode) {
+                    repository.publishWorkspaceSyncState(
+                        currentState = workspaceSyncState.value,
+                        triggeredByDeviceId = localDeviceId,
+                        triggeredByDeviceName = localDeviceName,
+                        incrementNonce = false,
+                        latestAppVersionCode = found.versionCode,
+                        latestAppVersionName = found.versionName,
+                        latestApkUrl = found.apkUrl,
+                        updateNotes = found.releaseNotes
+                    )
+                }
+            } else {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isChecking = false,
+                    availableUpdate = null,
+                    lastCheckedAtMillis = now,
+                    statusMessage = if (manual) {
+                        AppLocalization.tr(
+                            "أنت تستخدم أحدث إصدار حالياً (${BuildConfig.VERSION_NAME}) ✓",
+                            "You are on the latest version (${BuildConfig.VERSION_NAME}) ✓"
+                        )
+                    } else null
+                )
+                if (manual) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "التطبيق محدّث لأحدث إصدار (${BuildConfig.VERSION_NAME}) ✓",
+                            "App is up to date (${BuildConfig.VERSION_NAME}) ✓"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        val ctx = appContext ?: return
+        val state = _appUpdateState.value
+        if (state.isDownloading) return
+
+        val existingPath = state.downloadedApkPath
+        if (!existingPath.isNullOrBlank()) {
+            val existingFile = File(existingPath)
+            if (existingFile.exists() && existingFile.length() > 50_000L) {
+                handleApkInstallResult(AppUpdateManager.installApk(ctx, existingFile))
+                return
+            }
+        }
+
+        val update = state.availableUpdate ?: return
+        viewModelScope.launch {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                isDownloading = true,
+                downloadProgress = 0,
+                statusMessage = AppLocalization.tr("جاري تحميل التحديث...", "Downloading update...")
+            )
+            val downloadRes = AppUpdateManager.downloadApk(ctx, update.apkUrl) { pct ->
+                _appUpdateState.value = _appUpdateState.value.copy(downloadProgress = pct)
+            }
+            downloadRes.onSuccess { apkFile ->
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isDownloading = false,
+                    downloadProgress = 100,
+                    downloadedApkPath = apkFile.absolutePath,
+                    statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري فتح التثبيت...", "Download complete; opening installer...")
+                )
+                handleApkInstallResult(AppUpdateManager.installApk(ctx, apkFile))
+            }.onFailure { err ->
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isDownloading = false,
+                    downloadProgress = 0,
+                    statusMessage = AppLocalization.tr(
+                        "تعذر تحميل التحديث: ${err.localizedMessage ?: "تحقق من الإنترنت"}",
+                        "Failed to download update: ${err.localizedMessage ?: "Check connection"}"
+                    )
+                )
+                emitMessage(
+                    AppLocalization.tr(
+                        "تعذر تحميل ملف التحديث، حاول مجدداً",
+                        "Failed to download update APK, please retry"
+                    )
+                )
+            }
+        }
+    }
+
+    private fun handleApkInstallResult(result: ApkInstallResult) {
+        when (result) {
+            ApkInstallResult.LAUNCHED -> emitMessage(
+                AppLocalization.tr("تم فتح شاشة تثبيت التحديث ✓", "Opened update installer ✓")
+            )
+            ApkInstallResult.NEEDS_INSTALL_PERMISSION -> emitMessage(
+                AppLocalization.tr(
+                    "فعّل «السماح بتثبيت التطبيقات من هذا المصدر» ثم اضغط تثبيت مجدداً",
+                    "Enable 'Install unknown apps' for this app, then tap Install again"
+                )
+            )
+            ApkInstallResult.FAILED -> emitMessage(
+                AppLocalization.tr("تعذر فتح ملف التحديث", "Could not launch update installer")
+            )
+        }
+    }
+
+    fun broadcastUnifiedAppUpdate(
+        versionName: String,
+        versionCode: Int,
+        apkUrl: String,
+        notes: String,
+        onDone: () -> Unit = {}
+    ) {
+        val cleanUrl = apkUrl.trim()
+        if (!AppUpdateManager.isValidApkDownloadUrl(cleanUrl)) {
+            emitMessage(AppLocalization.tr("يرجى إدخال رابط HTTPS صحيح لملف الـ APK", "Please enter a valid HTTPS APK URL"))
+            return
+        }
+        val safeCode = versionCode.coerceAtLeast(BuildConfig.VERSION_CODE + 1)
+        val cleanName = versionName.trim().ifBlank { "v$safeCode" }
+        val cleanNotes = notes.trim().take(800)
+        viewModelScope.launch {
+            val res = withSavingState {
+                repository.publishWorkspaceSyncState(
+                    currentState = workspaceSyncState.value,
+                    triggeredByDeviceId = localDeviceId,
+                    triggeredByDeviceName = localDeviceName,
+                    incrementNonce = true,
+                    latestAppVersionCode = safeCode,
+                    latestAppVersionName = cleanName,
+                    latestApkUrl = cleanUrl,
+                    updateNotes = cleanNotes
+                )
+            }
+            res.onSuccess {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    availableUpdate = AppUpdateInfo(
+                        versionCode = safeCode,
+                        versionName = cleanName,
+                        apkUrl = cleanUrl,
+                        releaseNotes = cleanNotes,
+                        publishedAtMillis = System.currentTimeMillis(),
+                        source = "studio_owner"
+                    )
+                )
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم نشر التحديث الموحّد ($cleanName) لجميع الأجهزة المتصلة ✓",
+                        "Unified update ($cleanName) broadcast to all connected devices ✓"
+                    )
+                )
+                onDone()
+            }.onFailure { err ->
+                emitMessage(
+                    err.message ?: AppLocalization.tr(
+                        "تعذر نشر التحديث؛ تأكد من نشر قواعد firestore.rules المحدثة",
+                        "Failed to broadcast update; ensure updated firestore.rules are deployed"
+                    )
+                )
+            }
+        }
     }
 
     private companion object {

@@ -353,6 +353,9 @@ private fun AuthenticatedStudioShell(
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
     val studioMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
+    val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
+    val workspaceSyncState by viewModel.workspaceSyncState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val followUpFilter by viewModel.followUpFilter.collectAsStateWithLifecycle()
@@ -684,6 +687,13 @@ private fun AuthenticatedStudioShell(
                                 autoOpenAddExpense = false
                                 selectTab(StudioTab.SETTINGS)
                             },
+                            appUpdateState = appUpdateState,
+                            onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
+                            onOpenTeamDevices = {
+                                requestedManagementSection = SettingsSection.TEAM_ACCESS
+                                autoOpenAddExpense = false
+                                selectTab(StudioTab.SETTINGS)
+                            },
                             modifier = constrainedModifier
                         )
                     }
@@ -795,6 +805,10 @@ private fun AuthenticatedStudioShell(
                             sheetsTestResult = sheetsTestResult,
                             accessCodeStatus = accessCodeStatus,
                             studioMembers = studioMembers,
+                            connectedDevices = connectedDevices,
+                            localDeviceId = viewModel.localDeviceId,
+                            workspaceSyncState = workspaceSyncState,
+                            appUpdateState = appUpdateState,
                             isSharedWorkspace = isSharedWorkspace,
                             sharedOwnerEmail = sharedOwnerEmail,
                             sharedStudioName = sharedStudioName,
@@ -839,6 +853,15 @@ private fun AuthenticatedStudioShell(
                                 viewModel.revokeStudioMemberAccess(email)
                             },
                             onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
+                            onTriggerUnifiedSync = { viewModel.triggerUnifiedSyncAcrossDevices() },
+                            onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                            onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
+                            onBroadcastAppUpdate = { versionName, versionCode, apkUrl, notes, onDone ->
+                                viewModel.broadcastUnifiedAppUpdate(versionName, versionCode, apkUrl, notes, onDone)
+                            },
+                            onRemoveConnectedDevice = { deviceId ->
+                                viewModel.removeConnectedDevice(deviceId)
+                            },
                             onRequestNotificationPermission = requestNotifications,
                             onSendTestNotification = {
                                 if (!hasNotifPermission) {

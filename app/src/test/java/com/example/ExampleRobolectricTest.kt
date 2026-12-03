@@ -13,10 +13,13 @@ import com.example.data.StudioExpense
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
+import com.example.data.WorkspaceSyncState
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
+import com.example.update.AppUpdateManager
+import com.example.update.StudioDeviceIdentity
 import com.example.widget.NextSessionWidgetLogic
 import com.example.widget.NextSessionWidgetSnapshot
 import com.example.widget.NextSessionWidgetUpdater
@@ -338,5 +341,74 @@ class ExampleRobolectricTest {
 
     NextSessionWidgetUpdater.clearOnSignOut(context)
     StudioLocalSnapshotCache.clearAll(context)
+  }
+
+  @Test
+  fun `app update manager parses manifest, github release, and picks newest valid update`() {
+    val manifestJson = """
+      {
+        "versionCode": 25,
+        "versionName": "2.0.15",
+        "apkUrl": "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk",
+        "releaseNotes": "Unified sync & updates",
+        "publishedAtMillis": 1796300000000
+      }
+    """.trimIndent()
+    val parsedManifest = AppUpdateManager.parseUpdateManifestJson(manifestJson)
+    assertEquals(25, parsedManifest?.versionCode)
+    assertEquals("2.0.15", parsedManifest?.versionName)
+    assertTrue(parsedManifest?.apkUrl?.endsWith(".apk") == true)
+
+    val githubJson = """
+      {
+        "tag_name": "v2.0.28",
+        "name": "Farouk Studio v2.0.28",
+        "body": "Unified Build (versionCode: 38)",
+        "assets": [
+          {"name": "notes.txt", "browser_download_url": "https://example.com/notes.txt"},
+          {"name": "FaroukStudio-latest.apk", "browser_download_url": "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk"}
+        ]
+      }
+    """.trimIndent()
+    val parsedGitHub = AppUpdateManager.parseGitHubReleaseJson(githubJson)
+    assertEquals(38, parsedGitHub?.versionCode)
+    assertEquals("2.0.28", parsedGitHub?.versionName)
+
+    val ownerBroadcast = AppUpdateManager.fromWorkspaceSyncState(
+      WorkspaceSyncState(
+        latestAppVersionCode = 40,
+        latestAppVersionName = "2.1.0",
+        latestApkUrl = "https://example.com/FaroukStudio-2.1.0.apk",
+        updateNotes = "Owner unified release"
+      )
+    )
+    assertEquals(40, ownerBroadcast?.versionCode)
+
+    val selected = AppUpdateManager.selectNewestUpdate(
+      currentVersionCode = 25,
+      candidates = listOf(parsedManifest, parsedGitHub, ownerBroadcast)
+    )
+    assertEquals(40, selected?.versionCode)
+    assertEquals("2.1.0", selected?.versionName)
+
+    assertNull(
+      AppUpdateManager.selectNewestUpdate(
+        currentVersionCode = 40,
+        candidates = listOf(parsedManifest, parsedGitHub, ownerBroadcast)
+      )
+    )
+    assertFalse(AppUpdateManager.isValidApkDownloadUrl("http://insecure.example.com/app.apk"))
+    assertFalse(AppUpdateManager.isValidApkDownloadUrl("javascript:alert(1)"))
+    assertTrue(AppUpdateManager.isValidApkDownloadUrl("https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk"))
+  }
+
+  @Test
+  fun `studio device identity generates stable firestore-safe device id`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val firstId = StudioDeviceIdentity.getOrCreateDeviceId(context)
+    val secondId = StudioDeviceIdentity.getOrCreateDeviceId(context)
+    assertEquals(firstId, secondId)
+    assertTrue(firstId.matches(Regex("^[a-zA-Z0-9_\\-]{6,64}$")))
+    assertTrue(StudioDeviceIdentity.getDeviceDisplayName().isNotBlank())
   }
 }

@@ -21,13 +21,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,9 +64,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.ConnectedDevice
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioMember
 import com.example.data.StudioProfile
+import com.example.data.WorkspaceSyncState
 import com.example.sync.SheetSyncResult
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
@@ -71,6 +81,10 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
+import com.example.update.AppUpdateUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun TeamAccessSubScreen(
@@ -82,6 +96,15 @@ internal fun TeamAccessSubScreen(
     sharedStudioName: String?,
     isBusy: Boolean,
     accessCodeStatus: SheetSyncResult? = null,
+    connectedDevices: List<ConnectedDevice> = emptyList(),
+    localDeviceId: String = "",
+    workspaceSyncState: WorkspaceSyncState? = null,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+    onTriggerUnifiedSync: () -> Unit = {},
+    onCheckAppUpdate: () -> Unit = {},
+    onDownloadAndInstallUpdate: () -> Unit = {},
+    onBroadcastAppUpdate: (String, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onRemoveConnectedDevice: (String) -> Unit = {},
     onApplyAccessCode: (String, () -> Unit) -> Unit,
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit,
     onRevokeMemberAccess: (String) -> Unit,
@@ -103,6 +126,16 @@ internal fun TeamAccessSubScreen(
     var memberLabelInput by rememberSaveable { mutableStateOf("") }
     var pendingRevokeEmail by rememberSaveable { mutableStateOf<String?>(null) }
     var showLeaveConfirm by rememberSaveable { mutableStateOf(false) }
+    var showBroadcastDialog by rememberSaveable { mutableStateOf(false) }
+    var broadcastVersionName by rememberSaveable { mutableStateOf("") }
+    var broadcastApkUrl by rememberSaveable { mutableStateOf("") }
+    var broadcastNotes by rememberSaveable { mutableStateOf("") }
+
+    val latestKnownCode = maxOf(
+        BuildConfig.VERSION_CODE,
+        appUpdateState.availableUpdate?.versionCode ?: 0,
+        workspaceSyncState?.latestAppVersionCode ?: 0
+    )
 
     val hasSheetsConfigured = profile.googleSheetsUrl.isNotBlank()
     val shareableAccessCode = remember(profile, userEmail) {
@@ -118,7 +151,398 @@ internal fun TeamAccessSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = tr("صلاحيات الأجهزة والفريق", "Devices & Team Access"), onBack = onBack) }
+        item { SubScreenTopBar(title = tr("صلاحيات الأجهزة والتحديث الموحّد", "Devices & Unified Updates"), onBack = onBack) }
+
+        // Card 0: Unified Real-Time Sync + Unified App Update Control Center
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("التحديث والمزامنة الموحّدة", "Unified Sync & App Updates"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = studioTheme.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = tr("مركز التحديث الموحّد للأجهزة", "Unified Device Update Center"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "الإصدار الحالي: v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})",
+                                            "Installed: v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
+                                        ),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = emerald.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = tr("مزامنة فورية ✓", "Live Sync ✓"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = emerald,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        val lastSyncAt = workspaceSyncState?.lastSyncAtMillis ?: 0L
+                        val lastSyncBy = workspaceSyncState?.triggeredByDeviceName.orEmpty()
+                        Text(
+                            text = if (lastSyncAt > 0L) {
+                                val formatted = formatDeviceTimestamp(lastSyncAt)
+                                if (lastSyncBy.isNotBlank()) {
+                                    tr(
+                                        "آخر تحديث موحّد: $formatted (عبر $lastSyncBy)",
+                                        "Last unified update: $formatted (via $lastSyncBy)"
+                                    )
+                                } else {
+                                    tr("آخر تحديث موحّد: $formatted", "Last unified update: $formatted")
+                                }
+                            } else {
+                                tr(
+                                    "أي تعديل على البيانات أو ضغط «مزامنة موحّدة» ينعكس تلقائياً على جميع الهواتف المتصلة والويدجت.",
+                                    "Any data edit or Unified Sync tap automatically refreshes all connected phones and widgets."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onTriggerUnifiedSync,
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = studioTheme.accent,
+                                    contentColor = studioTheme.onAccent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("unified_sync_all_devices_button")
+                            ) {
+                                Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = tr("مزامنة موحّدة", "Unified Sync"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCheckAppUpdate,
+                                enabled = !appUpdateState.isChecking && !appUpdateState.isDownloading,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("check_app_update_button")
+                            ) {
+                                if (appUpdateState.isChecking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = studioTheme.accent
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.Download,
+                                        contentDescription = null,
+                                        tint = studioTheme.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = tr("فحص التحديث", "Check Update"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        val available = appUpdateState.availableUpdate
+                        if (available != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = emerald.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "تحديث موحّد جديد متاح: v${available.versionName} (بناء #${available.versionCode})",
+                                            "New unified update available: v${available.versionName} (build #${available.versionCode})"
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = emerald
+                                    )
+                                    if (available.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = available.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (appUpdateState.isDownloading) {
+                                        LinearProgressIndicator(
+                                            progress = { (appUpdateState.downloadProgress / 100f).coerceIn(0f, 1f) },
+                                            color = emerald,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = tr(
+                                                "جاري التحميل... ${appUpdateState.downloadProgress}%",
+                                                "Downloading... ${appUpdateState.downloadProgress}%"
+                                            ),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = emerald
+                                        )
+                                    }
+                                    Button(
+                                        onClick = onDownloadAndInstallUpdate,
+                                        enabled = !appUpdateState.isDownloading,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = emerald,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("download_install_update_button")
+                                    ) {
+                                        Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (!appUpdateState.downloadedApkPath.isNullOrBlank()) {
+                                                tr("تثبيت التحديث الآن", "Install Update Now")
+                                            } else {
+                                                tr("تحميل وتثبيت التحديث الآن", "Download & Install Update")
+                                            },
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (!appUpdateState.statusMessage.isNullOrBlank()) {
+                            Text(
+                                text = appUpdateState.statusMessage,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = emerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        if (!isSharedWorkspace) {
+                            OutlinedButton(
+                                onClick = {
+                                    broadcastVersionName = workspaceSyncState?.latestAppVersionName
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "v${BuildConfig.VERSION_CODE + 1}"
+                                    broadcastApkUrl = workspaceSyncState?.latestApkUrl.orEmpty()
+                                    broadcastNotes = workspaceSyncState?.updateNotes.orEmpty()
+                                    showBroadcastDialog = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("open_broadcast_update_button")
+                            ) {
+                                Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("نشر رابط تحديث موحّد لجميع الأجهزة", "Broadcast Unified Update Link to All Devices"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card 0B: Connected Devices Live Registry
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(
+                    title = tr(
+                        "الأجهزة المتصلة بالاستوديو (${connectedDevices.size})",
+                        "Connected Studio Devices (${connectedDevices.size})"
+                    )
+                )
+                if (connectedDevices.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Outlined.Devices, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = tr(
+                                    "ستظهر هنا كل الهواتف المتصلة وإصدار التطبيق على كل جهاز ووقت آخر مزامنة تلقائياً بمجرد تفعيل قواعد السحابة.",
+                                    "All linked phones, their installed app version, and last sync time appear here automatically once cloud rules are active."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        connectedDevices.forEach { device ->
+                            val isCurrent = device.deviceId == localDeviceId
+                            val isUpToDate = device.appVersionCode >= latestKnownCode
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isCurrent) studioTheme.accent.copy(alpha = 0.6f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = if (isUpToDate) emerald else amber,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = device.deviceName.ifBlank { "Android" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isCurrent) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = studioTheme.accent.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = tr("هذا الجهاز", "This device"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = studioTheme.accent,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (device.userEmail.isNotBlank()) {
+                                            Text(
+                                                text = device.userEmail,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val lastTime = formatDeviceTimestamp(
+                                            maxOf(device.lastSeenAtMillis, device.lastSyncedAtMillis)
+                                        )
+                                        Text(
+                                            text = if (isUpToDate) {
+                                                tr(
+                                                    "إصدار v${device.appVersionName} (محدّث ✓) • $lastTime",
+                                                    "v${device.appVersionName} (Up to date ✓) • $lastTime"
+                                                )
+                                            } else {
+                                                tr(
+                                                    "إصدار v${device.appVersionName} (بحاجة لتحديث) • $lastTime",
+                                                    "v${device.appVersionName} (Update needed) • $lastTime"
+                                                )
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isUpToDate) emerald else amber,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (!isCurrent && !isSharedWorkspace) {
+                                        IconButton(onClick = { onRemoveConnectedDevice(device.deviceId) }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = tr("إزالة الجهاز", "Remove device"),
+                                                tint = crimson
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         if (isSharedWorkspace) {
             item {
@@ -545,5 +969,85 @@ internal fun TeamAccessSubScreen(
                 TextButton(onClick = { showLeaveConfirm = false }) { Text(tr("تراجع", "Cancel")) }
             }
         )
+    }
+
+    if (showBroadcastDialog) {
+        AlertDialog(
+            onDismissRequest = { showBroadcastDialog = false },
+            title = { Text(tr("نشر تحديث موحّد لكل الأجهزة", "Broadcast Unified Update")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = tr(
+                            "أدخل رابط تحميل ملف الـ APK (مثلاً من GitHub Releases أو رابط مباشر HTTPS) ليظهر تنبيه التحديث فوراً على كل الهواتف المتصلة.",
+                            "Enter the direct HTTPS APK download link (e.g. GitHub Releases) to notify all connected phones immediately."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = broadcastVersionName,
+                        onValueChange = { broadcastVersionName = it.take(30) },
+                        label = { Text(tr("رقم الإصدار (مثال: 2.1.0)", "Version Name (e.g. 2.1.0)")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = broadcastApkUrl,
+                        onValueChange = { broadcastApkUrl = it.take(500) },
+                        label = { Text(tr("رابط ملف الـ APK المباشر (https://...)", "Direct APK URL (https://...)")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = broadcastNotes,
+                        onValueChange = { broadcastNotes = it.take(400) },
+                        label = { Text(tr("ملاحظات التحديث (اختياري)", "Release notes (optional)")) },
+                        minLines = 2,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val nextCode = maxOf(BuildConfig.VERSION_CODE, workspaceSyncState?.latestAppVersionCode ?: 0) + 1
+                        onBroadcastAppUpdate(
+                            broadcastVersionName,
+                            nextCode,
+                            broadcastApkUrl,
+                            broadcastNotes
+                        ) {
+                            showBroadcastDialog = false
+                        }
+                    },
+                    enabled = broadcastApkUrl.isNotBlank() && !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = studioTheme.accent,
+                        contentColor = studioTheme.onAccent
+                    )
+                ) {
+                    Text(tr("نشر للأجهزة", "Broadcast"), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBroadcastDialog = false }) { Text(tr("إلغاء", "Cancel")) }
+            }
+        )
+    }
+}
+
+private fun formatDeviceTimestamp(millis: Long): String {
+    if (millis <= 0L) return AppLocalization.tr("الآن", "Just now")
+    val diffMinutes = ((System.currentTimeMillis() - millis) / 60_000L).coerceAtLeast(0L)
+    return when {
+        diffMinutes < 2L -> AppLocalization.tr("متصل الآن", "Active now")
+        diffMinutes < 60L -> AppLocalization.tr("منذ $diffMinutes د", "${diffMinutes}m ago")
+        diffMinutes < 24L * 60L -> AppLocalization.tr("منذ ${diffMinutes / 60L} س", "${diffMinutes / 60L}h ago")
+        else -> SimpleDateFormat("dd/MM hh:mm a", Locale.US).format(Date(millis))
     }
 }

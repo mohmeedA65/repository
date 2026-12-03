@@ -1567,4 +1567,146 @@ class StudioRepository(
             Result.failure(e)
         }
     }
+
+    // --- CONNECTED DEVICES & UNIFIED CROSS-DEVICE SYNC / UPDATE STATE ---
+
+    fun observeConnectedDevices(userId: String): Flow<List<ConnectedDevice>> = callbackFlow {
+        val uid = requireUserId()
+        if (uid != userId) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection("users").document(uid).collection("devices")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    close()
+                    return@addSnapshotListener
+                }
+                val devices = snapshot?.toObjects(
+                    ConnectedDevice::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.sortedByDescending { it.lastSeenAtMillis }.orEmpty()
+                trySend(devices)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun upsertDeviceHeartbeat(
+        deviceId: String,
+        deviceName: String,
+        appVersionName: String,
+        appVersionCode: Int,
+        lastSyncedAtMillis: Long = 0L
+    ): Result<Unit> {
+        val cleanId = deviceId.trim().take(128)
+        if (cleanId.isEmpty()) return Result.success(Unit)
+        return try {
+            val uid = requireUserId()
+            val now = System.currentTimeMillis()
+            val email = StudioAccessLinkCodec.normalizeEmail(auth.currentUser?.email.orEmpty()).take(160)
+            val docRef = db.collection("users").document(uid).collection("devices").document(cleanId)
+            val effectiveSyncMillis = if (lastSyncedAtMillis > 0L) lastSyncedAtMillis else now
+            val payload = mapOf(
+                "deviceId" to cleanId,
+                "deviceName" to deviceName.trim().ifBlank { "Android Phone" }.take(120),
+                "userEmail" to email,
+                "appVersionName" to appVersionName.trim().ifBlank { "1.0" }.take(40),
+                "appVersionCode" to appVersionCode.coerceAtLeast(0),
+                "lastSyncedAtMillis" to effectiveSyncMillis,
+                "lastSeenAtMillis" to now,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeConnectedDevice(deviceId: String): Result<Unit> {
+        val cleanId = deviceId.trim().take(128)
+        if (cleanId.isEmpty()) return Result.success(Unit)
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("devices").document(cleanId)
+            docRef.delete().awaitWriteOrLocalQueue(docRef.path, OperationType.DELETE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeWorkspaceSyncState(userId: String): Flow<WorkspaceSyncState?> = callbackFlow {
+        val uid = requireUserId()
+        if (uid != userId) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection("users").document(uid)
+            .collection("sync_state").document("live")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(null)
+                    close()
+                    return@addSnapshotListener
+                }
+                val state = if (snapshot != null && snapshot.exists()) {
+                    snapshot.toObject(
+                        WorkspaceSyncState::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+                trySend(state)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun publishWorkspaceSyncState(
+        currentState: WorkspaceSyncState?,
+        triggeredByDeviceId: String,
+        triggeredByDeviceName: String,
+        incrementNonce: Boolean = true,
+        latestAppVersionCode: Int? = null,
+        latestAppVersionName: String? = null,
+        latestApkUrl: String? = null,
+        updateNotes: String? = null
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val now = System.currentTimeMillis()
+            val docRef = db.collection("users").document(uid)
+                .collection("sync_state").document("live")
+            val nextNonce = if (incrementNonce) {
+                maxOf((currentState?.syncNonce ?: 0L) + 1L, now)
+            } else {
+                currentState?.syncNonce ?: 0L
+            }
+            val payload = mapOf(
+                "syncNonce" to nextNonce,
+                "triggeredByDeviceId" to triggeredByDeviceId.trim().take(128),
+                "triggeredByDeviceName" to triggeredByDeviceName.trim().take(120),
+                "lastSyncAtMillis" to now,
+                "latestAppVersionCode" to (latestAppVersionCode ?: currentState?.latestAppVersionCode ?: 0).coerceAtLeast(0),
+                "latestAppVersionName" to (latestAppVersionName ?: currentState?.latestAppVersionName.orEmpty()).trim().take(40),
+                "latestApkUrl" to (latestApkUrl ?: currentState?.latestApkUrl.orEmpty()).trim().take(500),
+                "updateNotes" to (updateNotes ?: currentState?.updateNotes.orEmpty()).trim().take(1000),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

@@ -6,6 +6,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-and-test:
     name: Build & Test Debug APK
@@ -29,17 +32,33 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-36.1" > /dev/null 2>&1 || true
 
-      - name: Generate debug keystore for debugConfig signing
+      - name: Cache persistent debug keystore for seamless in-place updates
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: farouk-studio-debug-keystore-v1
+
+      - name: Restore or generate debug keystore for debugConfig signing
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            echo "Restored persistent debug.keystore from secret."
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated debug.keystore (will be cached across future CI runs)."
+          else
+            echo "Reusing cached debug.keystore for consistent app update signatures."
+          fi
 
       - name: Restore google-services.json if secret configured
         env:
@@ -49,16 +68,31 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
 
+      - name: Compute unified version metadata
+        id: version
+        run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Unified build version: v${VERSION_NAME} (code ${VERSION_CODE})"
+
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
       - name: Run unit tests
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Run Android Lint
         continue-on-error: true
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: gradle lintDebug --no-daemon
 
       - name: Upload Lint Report
@@ -70,6 +104,9 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build Debug APK
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: gradle assembleDebug --no-daemon
 
       - name: Upload Debug APK Artifact
@@ -78,3 +115,43 @@ jobs:
           name: farouk-studio-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish Unified App Update Release
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p dist
+          APK_SRC=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$APK_SRC" dist/FaroukStudio-latest.apk
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          export COMMIT_MSG
+          python3 - <<'PY'
+          import json, os, time
+          manifest = {
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "apkUrl": f"https://github.com/{os.environ['REPO']}/releases/download/latest-app/FaroukStudio-latest.apk",
+              "releaseNotes": os.environ.get("COMMIT_MSG", "Unified Farouk Studio Update"),
+              "publishedAtMillis": int(time.time() * 1000),
+              "commitSha": os.environ.get("COMMIT_SHA", "")[:12],
+          }
+          with open("dist/update-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
+
+          NOTES="Unified Build v${VERSION_NAME} (versionCode: ${VERSION_CODE}) — ${COMMIT_MSG}"
+          if gh release view latest-app >/dev/null 2>&1; then
+            gh release upload latest-app dist/FaroukStudio-latest.apk dist/update-manifest.json --clobber
+            gh release edit latest-app --title "Farouk Studio v${VERSION_NAME}" --notes "$NOTES" --target "$COMMIT_SHA"
+          else
+            gh release create latest-app dist/FaroukStudio-latest.apk dist/update-manifest.json \
+              --title "Farouk Studio v${VERSION_NAME}" \
+              --notes "$NOTES" \
+              --target "$COMMIT_SHA"
+          fi

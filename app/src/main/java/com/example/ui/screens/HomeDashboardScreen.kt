@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +42,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -87,6 +89,7 @@ import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioDarkEmerald
+import com.example.update.AppUpdateUiState
 import java.util.Calendar
 import java.util.Locale
 
@@ -114,6 +117,9 @@ fun HomeDashboardScreen(
     onQuickAddExpense: () -> Unit = {},
     onOpenClients: () -> Unit = {},
     onOpenAnalytics: () -> Unit = {},
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+    onDownloadAndInstallUpdate: () -> Unit = {},
+    onOpenTeamDevices: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -224,6 +230,87 @@ fun HomeDashboardScreen(
                                     contentDescription = tr("تغيير ثيم التطبيق", "Theme & Language"),
                                     tint = studioTheme.accent,
                                     modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Unified App Update Banner when a newer version is available
+            val availableUpdate = appUpdateState.availableUpdate
+            if (availableUpdate != null) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onOpenTeamDevices),
+                        shape = RoundedCornerShape(18.dp),
+                        color = emerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = emerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tr(
+                                            "تحديث موحّد جديد (v${availableUpdate.versionName})",
+                                            "Unified Update Available (v${availableUpdate.versionName})"
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = availableUpdate.releaseNotes.ifBlank {
+                                            tr(
+                                                "إصدار موحّد جديد متاح لجميع الأجهزة المتصلة.",
+                                                "A new unified build is ready for all connected devices."
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = onDownloadAndInstallUpdate,
+                                    enabled = !appUpdateState.isDownloading,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = emerald),
+                                    modifier = Modifier.testTag("home_app_update_button")
+                                ) {
+                                    Text(
+                                        text = if (!appUpdateState.downloadedApkPath.isNullOrBlank()) {
+                                            tr("تثبيت", "Install")
+                                        } else {
+                                            tr("تحديث", "Update")
+                                        },
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (appUpdateState.isDownloading) {
+                                LinearProgressIndicator(
+                                    progress = { (appUpdateState.downloadProgress / 100f).coerceIn(0f, 1f) },
+                                    color = emerald,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
