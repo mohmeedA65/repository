@@ -2248,6 +2248,15 @@ class StudioCoreUnitTest {
         assertTrue(withMessage.startsWith("https://wa.me/201012345678?text="))
         assertTrue(withMessage.contains("Hello"))
         assertEquals("https://wa.me/", ReceiptGenerator.buildWhatsAppDirectUrl("", ""))
+
+        assertEquals(
+            "whatsapp://send?phone=201012345678",
+            ReceiptGenerator.buildWhatsAppSchemeUrl("01012345678", "")
+        )
+        val schemeWithMessage = ReceiptGenerator.buildWhatsAppSchemeUrl("01012345678", "Hello Farouk")
+        assertTrue(schemeWithMessage.startsWith("whatsapp://send?phone=201012345678&text="))
+        assertTrue(schemeWithMessage.contains("Hello"))
+        assertEquals("whatsapp://send", ReceiptGenerator.buildWhatsAppSchemeUrl("", ""))
     }
 
     @Test

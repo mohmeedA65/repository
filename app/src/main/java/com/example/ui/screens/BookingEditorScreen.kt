@@ -1341,12 +1341,12 @@ fun BookingEditorScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            val isSettled = financials.finalTotal > 0.0 && financials.remainingAmount <= 0.0
+                            val isSettled = financials.finalTotal > 0.0 && financials.remaining <= 0.0
                             Text(
                                 text = if (isSettled) {
                                     tr("خالص ✓", "Settled ✓")
                                 } else {
-                                    ReceiptGenerator.formatMoney(financials.remainingAmount, currency)
+                                    ReceiptGenerator.formatMoney(financials.remaining, currency)
                                 },
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,

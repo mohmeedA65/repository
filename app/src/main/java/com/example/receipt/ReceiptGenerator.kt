@@ -398,9 +398,75 @@ object ReceiptGenerator {
         }
     }
 
-    fun openWhatsAppDirect(context: Context, phone: String, message: String = "") {
-        val url = buildWhatsAppDirectUrl(phone, message)
-        val waIntent = applySafeActivityFlags(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    fun buildWhatsAppSchemeUrl(phone: String, message: String = ""): String {
+        val normalizedPhone = normalizeWhatsAppPhone(phone)
+        val trimmedMessage = message.trim()
+        return if (normalizedPhone.length >= 8) {
+            if (trimmedMessage.isEmpty()) {
+                "whatsapp://send?phone=$normalizedPhone"
+            } else {
+                "whatsapp://send?phone=$normalizedPhone&text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+            }
+        } else {
+            if (trimmedMessage.isEmpty()) {
+                "whatsapp://send"
+            } else {
+                "whatsapp://send?text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+            }
+        }
+    }
+
+    fun openWhatsAppDirect(
+        context: Context,
+        phone: String,
+        message: String = "",
+        targetPackage: String? = null
+    ) {
+        val directUri = Uri.parse(buildWhatsAppDirectUrl(phone, message))
+        val schemeUri = Uri.parse(buildWhatsAppSchemeUrl(phone, message))
+
+        if (!targetPackage.isNullOrBlank()) {
+            val targetedIntents = listOf(
+                Intent(Intent.ACTION_VIEW, schemeUri).setPackage(targetPackage),
+                Intent(Intent.ACTION_VIEW, directUri).setPackage(targetPackage)
+            )
+            for (candidate in targetedIntents) {
+                val launched = runCatching {
+                    context.startActivity(applySafeActivityFlags(context, candidate))
+                    true
+                }.getOrDefault(false)
+                if (launched) return
+            }
+        }
+
+        val installedApps = getInstalledWhatsAppApps(context)
+        if (targetPackage.isNullOrBlank() && installedApps.size >= 2) {
+            val primary = Intent(Intent.ACTION_VIEW, schemeUri).setPackage(installedApps.first().packageName)
+            val extras = installedApps.drop(1).map { app ->
+                Intent(Intent.ACTION_VIEW, schemeUri).setPackage(app.packageName)
+            }.toTypedArray()
+            val chooser = Intent.createChooser(
+                primary,
+                AppLocalization.tr("اختر نسخة واتساب", "Choose WhatsApp App")
+            ).apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, extras)
+            }
+            val launchedChooser = runCatching {
+                context.startActivity(applySafeActivityFlags(context, chooser))
+                true
+            }.getOrDefault(false)
+            if (launchedChooser) return
+        }
+
+        if (installedApps.isNotEmpty()) {
+            val schemeLaunched = runCatching {
+                context.startActivity(applySafeActivityFlags(context, Intent(Intent.ACTION_VIEW, schemeUri)))
+                true
+            }.getOrDefault(false)
+            if (schemeLaunched) return
+        }
+
+        val waIntent = applySafeActivityFlags(context, Intent(Intent.ACTION_VIEW, directUri))
         try {
             context.startActivity(waIntent)
         } catch (_: Exception) {
@@ -593,8 +659,19 @@ object ReceiptGenerator {
         val pm = context.packageManager
         val detected = buildSet {
             for (pkg in listOf(WHATSAPP_PACKAGE, WHATSAPP_BUSINESS_PACKAGE)) {
-                if (runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess) {
+                val installed = runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
+                    runCatching { pm.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+                if (installed) {
                     add(pkg)
+                }
+            }
+            runCatching {
+                val queryIntent = Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send"))
+                pm.queryIntentActivities(queryIntent, 0).forEach { resolveInfo ->
+                    val pkg = resolveInfo.activityInfo?.packageName
+                    if (pkg == WHATSAPP_PACKAGE || pkg == WHATSAPP_BUSINESS_PACKAGE) {
+                        add(pkg)
+                    }
                 }
             }
         }

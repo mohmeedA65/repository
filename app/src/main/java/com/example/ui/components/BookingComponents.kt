@@ -30,7 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -498,6 +501,12 @@ fun dispatchPhoneAction(
     whatsappMessage: String? = null,
     onShowPicker: (PhonePickerRequest) -> Unit
 ) {
+    val isWhatsApp = whatsappMessage != null
+    val installedWhatsApp = if (isWhatsApp) {
+        ReceiptGenerator.getInstalledWhatsAppApps(context)
+    } else {
+        emptyList()
+    }
     when {
         phones.size >= 2 -> onShowPicker(
             PhonePickerRequest(
@@ -506,7 +515,14 @@ fun dispatchPhoneAction(
                 whatsappMessage = whatsappMessage
             )
         )
-        whatsappMessage != null -> ReceiptGenerator.openWhatsAppDirect(
+        isWhatsApp && installedWhatsApp.size >= 2 -> onShowPicker(
+            PhonePickerRequest(
+                clientName = clientName,
+                phones = phones,
+                whatsappMessage = whatsappMessage
+            )
+        )
+        isWhatsApp -> ReceiptGenerator.openWhatsAppDirect(
             context = context,
             phone = phones.firstOrNull().orEmpty(),
             message = whatsappMessage
@@ -521,16 +537,35 @@ fun PhoneActionPickerDialog(
     onSelectPhone: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val isWhatsApp = request.whatsappMessage != null
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val tint = if (isWhatsApp) emerald else studioTheme.accent
+    val installedWhatsAppApps = remember(isWhatsApp) {
+        if (isWhatsApp) ReceiptGenerator.getInstalledWhatsAppApps(context) else emptyList()
+    }
+    var chosenPhoneForWhatsApp by remember(request) {
+        mutableStateOf(
+            if (isWhatsApp && request.phones.size <= 1 && installedWhatsAppApps.size >= 2) {
+                request.phones.firstOrNull().orEmpty()
+            } else {
+                null
+            }
+        )
+    }
+
+    val selectingWhatsAppVariant = isWhatsApp && chosenPhoneForWhatsApp != null && installedWhatsAppApps.size >= 2
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isWhatsApp) tr("اختر رقم للواتساب", "Choose Number for WhatsApp") else tr("اختر رقم للاتصال", "Choose Number to Call"),
+                text = when {
+                    selectingWhatsAppVariant -> tr("اختر نسخة واتساب", "Choose WhatsApp App")
+                    isWhatsApp -> tr("اختر رقم للواتساب", "Choose Number for WhatsApp")
+                    else -> tr("اختر رقم للاتصال", "Choose Number to Call")
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -544,53 +579,125 @@ fun PhoneActionPickerDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                request.phones.forEachIndexed { idx, phone ->
-                    OutlinedButton(
-                        onClick = { onSelectPhone(phone) },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, tint.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("phone_picker_option_$idx")
-                    ) {
-                        Row(
+
+                if (selectingWhatsAppVariant) {
+                    val selectedPhone = chosenPhoneForWhatsApp.orEmpty()
+                    if (selectedPhone.isNotBlank()) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = selectedPhone,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = emerald
+                            )
+                        }
+                    }
+                    Text(
+                        text = tr(
+                            "اختر التطبيق الذي تريد فتح المحادثة عليه:",
+                            "Choose which WhatsApp app to open this chat in:"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    installedWhatsAppApps.forEach { app ->
+                        OutlinedButton(
+                            onClick = {
+                                ReceiptGenerator.openWhatsAppDirect(
+                                    context = context,
+                                    phone = selectedPhone,
+                                    message = request.whatsappMessage.orEmpty(),
+                                    targetPackage = app.packageName
+                                )
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.75f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .heightIn(min = 48.dp)
+                                .testTag("phone_picker_wa_${app.packageName}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = emerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = app.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = emerald
+                            )
+                        }
+                    }
+                } else {
+                    request.phones.forEachIndexed { idx, phone ->
+                        OutlinedButton(
+                            onClick = {
+                                if (isWhatsApp && installedWhatsAppApps.size >= 2) {
+                                    chosenPhoneForWhatsApp = phone
+                                } else {
+                                    onSelectPhone(phone)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, tint.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("phone_picker_option_$idx")
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = if (isWhatsApp) Icons.Outlined.ChatBubbleOutline else Icons.Filled.Call,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = tr("هاتف ${idx + 1}", "Phone ${idx + 1}"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = phone,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = tint
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isWhatsApp) Icons.Outlined.ChatBubbleOutline else Icons.Filled.Call,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = tr("هاتف ${idx + 1}", "Phone ${idx + 1}"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = phone,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = tint
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        },
+        dismissButton = if (selectingWhatsAppVariant && request.phones.size >= 2) {
+            {
+                TextButton(onClick = { chosenPhoneForWhatsApp = null }) {
+                    Text(tr("تغيير الرقم", "Change Number"))
+                }
+            }
+        } else {
+            null
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(tr("إلغاء", "Cancel")) }

@@ -11,7 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -719,7 +718,7 @@ private fun AuthenticatedStudioShell(
                         )
                         val studioTheme = LocalStudioTheme.current
                         val newBookingLabel = tr("حجز جديد", "New Booking")
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = currentBookingsViewMode == BookingsViewMode.LIST,
                             enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.88f),
                             exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.88f),
