@@ -766,11 +766,16 @@ class StudioViewModel(
                             runGoogleSheetsSync(manualTrigger = false)
                         }
                         val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                        NextSessionWidgetUpdater.updateFromState(
+                        val profileNow = studioProfile.value
+                        val syncNow = System.currentTimeMillis()
+                        NextSessionWidgetUpdater.updateFromBookings(
                             context = appContext,
                             bookings = currentList,
-                            profile = studioProfile.value,
-                            nowMillis = System.currentTimeMillis()
+                            studioName = profileNow.studioName,
+                            currency = profileNow.currency.ifBlank { "ج.م" },
+                            nowMillis = syncNow,
+                            lastSyncedAtMillis = syncNow,
+                            workspaceOwnerId = currentUserId
                         )
                         registerCurrentDeviceHeartbeat(synced = true)
                         emitMessage(
@@ -2092,11 +2097,15 @@ class StudioViewModel(
             val now = System.currentTimeMillis()
             appContext?.let { ctx ->
                 val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                NextSessionWidgetUpdater.updateFromState(
+                val profileNow = studioProfile.value
+                NextSessionWidgetUpdater.updateFromBookings(
                     context = ctx,
                     bookings = currentBookings,
-                    profile = studioProfile.value,
-                    nowMillis = now
+                    studioName = profileNow.studioName,
+                    currency = profileNow.currency.ifBlank { "ج.م" },
+                    nowMillis = now,
+                    lastSyncedAtMillis = now,
+                    workspaceOwnerId = currentUserId
                 )
             }
             val currentAvail = _appUpdateState.value.availableUpdate
