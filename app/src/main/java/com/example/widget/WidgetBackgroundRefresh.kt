@@ -361,14 +361,21 @@ class StudioBackgroundWidgetWorker(
                 )
                 syncedFromCloud = true
 
-                // Automatically mark past-day active bookings as COMPLETED even while the app is closed
+                // Automatically mark past-day active bookings as COMPLETED even while the app is closed,
+                // while respecting bookings manually reopened by the user.
+                val reopenedIds = StudioLocalSnapshotCache.loadReopenedBookingIds(
+                    applicationContext,
+                    workspaceOwnerId
+                )
                 val pastToComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
                     bookings = cloudBookings,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    excludedBookingIds = reopenedIds
                 )
                 if (pastToComplete.isNotEmpty()) {
                     val pastIds = pastToComplete.map { it.id }
-                    val completeRes = repository.autoCompletePastBookings(pastIds)
+                    val hasSheets = GoogleSheetsSyncClient.isValidAppsScriptUrl(effectiveProfile.googleSheetsUrl)
+                    val completeRes = repository.autoCompletePastBookings(pastIds, markPendingSync = hasSheets)
                     if (completeRes.isSuccess) {
                         val pastIdSet = pastIds.toSet()
                         autoCompletedCount = pastIds.size
@@ -376,7 +383,7 @@ class StudioBackgroundWidgetWorker(
                             if (b.id in pastIdSet) {
                                 b.copy(
                                     status = BookingStatus.COMPLETED.name,
-                                    pendingSync = true,
+                                    pendingSync = hasSheets,
                                     syncedToSheet = false
                                 )
                             } else {

@@ -674,6 +674,109 @@ class StudioRepository(
         }
     }
 
+    /**
+     * Atomically applies a payment delta inside a Firestore transaction when online,
+     * preventing concurrent devices from overwriting each other's deposits or payment history.
+     * Falls back to an offline-queued write when disconnected.
+     */
+    suspend fun recordPaymentAtomic(
+        booking: Booking,
+        addedAmount: Double,
+        paymentMethod: PaymentMethod? = null,
+        note: String = "",
+        markPendingSync: Boolean = true
+    ): Result<Booking> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
+        return try {
+            val uid = requireUserId()
+            require(booking.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(booking.id)
+            docPath = docRef.path
+
+            fun buildPayload(source: Booking, mutation: AtomicPaymentMutation): Map<String, Any> {
+                val payload = mutableMapOf<String, Any>(
+                    "depositAmount" to mutation.newDepositAmount,
+                    "paymentHistory" to mutation.updatedHistory,
+                    "pendingSync" to markPendingSync,
+                    "syncedToSheet" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (source.statusEnum() != BookingStatus.COMPLETED) {
+                    payload["status"] = mutation.newStatus.name
+                }
+                if (paymentMethod != null) {
+                    payload["paymentMethod"] = paymentMethod.name
+                }
+                return payload
+            }
+
+            if (isNetworkAvailable()) {
+                val txBooking = withTimeoutOrNull(5_000L) {
+                    db.runTransaction { tx ->
+                        val snap = tx.get(docRef)
+                        val live = snap.toObject(Booking::class.java) ?: booking
+                        val mutation = PaymentHistoryCodec.applyPaymentDelta(
+                            currentDeposit = live.depositAmount,
+                            totalAmount = live.totalAmount,
+                            currentStatus = live.statusEnum(),
+                            currentPaymentMethod = live.paymentMethod,
+                            currentHistory = live.paymentHistory,
+                            createdAtMillis = live.createdAt?.toDate()?.time ?: 0L,
+                            sessionDateMillis = live.sessionDateMillis,
+                            addedAmount = addedAmount,
+                            paymentMethod = paymentMethod,
+                            note = note
+                        )
+                        tx.update(docRef, buildPayload(live, mutation))
+                        live.copy(
+                            id = live.id.ifBlank { booking.id },
+                            depositAmount = mutation.newDepositAmount,
+                            paymentMethod = mutation.effectiveMethod.name,
+                            paymentHistory = mutation.updatedHistory,
+                            status = if (live.statusEnum() == BookingStatus.COMPLETED) live.status else mutation.newStatus.name,
+                            pendingSync = markPendingSync,
+                            syncedToSheet = false
+                        )
+                    }.await()
+                }
+                if (txBooking != null) {
+                    return Result.success(txBooking)
+                }
+            }
+
+            val fallbackMutation = PaymentHistoryCodec.applyPaymentDelta(
+                currentDeposit = booking.depositAmount,
+                totalAmount = booking.totalAmount,
+                currentStatus = booking.statusEnum(),
+                currentPaymentMethod = booking.paymentMethod,
+                currentHistory = booking.paymentHistory,
+                createdAtMillis = booking.createdAt?.toDate()?.time ?: 0L,
+                sessionDateMillis = booking.sessionDateMillis,
+                addedAmount = addedAmount,
+                paymentMethod = paymentMethod,
+                note = note
+            )
+            docRef.update(buildPayload(booking, fallbackMutation))
+                .awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(
+                booking.copy(
+                    depositAmount = fallbackMutation.newDepositAmount,
+                    paymentMethod = fallbackMutation.effectiveMethod.name,
+                    paymentHistory = fallbackMutation.updatedHistory,
+                    status = if (booking.statusEnum() == BookingStatus.COMPLETED) booking.status else fallbackMutation.newStatus.name,
+                    pendingSync = markPendingSync,
+                    syncedToSheet = false
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateBookingDelivery(
         bookingId: String,
         stage: DeliveryStage,
@@ -741,7 +844,10 @@ class StudioRepository(
         }
     }
 
-    suspend fun autoCompletePastBookings(bookingIds: List<String>): Result<Int> {
+    suspend fun autoCompletePastBookings(
+        bookingIds: List<String>,
+        markPendingSync: Boolean = false
+    ): Result<Int> {
         val cleanIds = bookingIds.distinct().filter { it.isNotBlank() }
         if (cleanIds.isEmpty()) return Result.success(0)
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
@@ -753,13 +859,15 @@ class StudioRepository(
             for (id in cleanIds) {
                 val docRef = colRef.document(id)
                 docPath = docRef.path
-                batch.update(
-                    docRef,
-                    mapOf(
-                        "status" to BookingStatus.COMPLETED.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val updateMap = mutableMapOf<String, Any>(
+                    "status" to BookingStatus.COMPLETED.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (markPendingSync) {
+                    updateMap["pendingSync"] = true
+                    updateMap["syncedToSheet"] = false
+                }
+                batch.update(docRef, updateMap)
                 ops++
                 if (ops >= 400) {
                     batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)

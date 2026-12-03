@@ -27,6 +27,8 @@ data class PendingSheetDeletion(
 object StudioLocalSnapshotCache {
     private const val TAG = "StudioSnapshotCache"
     private const val PREFS_NAME = "farouk_studio_instant_cache_prefs"
+    private const val REOPENED_PREFS_NAME = "studio_reopened_bookings_prefs"
+    private const val REOPENED_KEY_PREFIX = "reopened_"
     private const val SNAPSHOT_FILE_PREFIX = "studio_snapshot_v1_"
     private const val SNAPSHOT_FILE_SUFFIX = ".json"
 
@@ -49,6 +51,25 @@ object StudioLocalSnapshotCache {
     private fun snapshotFile(context: Context, workspaceOwnerId: String): File {
         val appCtx = context.applicationContext ?: context
         return File(appCtx.filesDir, "$SNAPSHOT_FILE_PREFIX${safeKey(workspaceOwnerId)}$SNAPSHOT_FILE_SUFFIX")
+    }
+
+    fun loadReopenedBookingIds(context: Context, workspaceOwnerId: String): Set<String> {
+        if (workspaceOwnerId.isBlank()) return emptySet()
+        val appCtx = context.applicationContext ?: context
+        return appCtx.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet("$REOPENED_KEY_PREFIX$workspaceOwnerId", emptySet())
+            .orEmpty()
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    fun saveReopenedBookingIds(context: Context, workspaceOwnerId: String, ids: Set<String>) {
+        if (workspaceOwnerId.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        appCtx.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet("$REOPENED_KEY_PREFIX$workspaceOwnerId", ids.filter { it.isNotBlank() }.toSet())
+            .apply()
     }
 
     private fun sheetSyncKey(workspaceOwnerId: String, sheetsUrl: String): String {

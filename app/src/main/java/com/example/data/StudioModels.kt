@@ -504,6 +504,14 @@ data class PaymentRecord(
     fun methodEnum(): PaymentMethod = PaymentMethod.fromRaw(method)
 }
 
+@Immutable
+data class AtomicPaymentMutation(
+    val newDepositAmount: Double,
+    val newStatus: BookingStatus,
+    val effectiveMethod: PaymentMethod,
+    val updatedHistory: String
+)
+
 object PaymentHistoryCodec {
     private const val RECORD_SEP = ";"
     private const val FIELD_SEP = "|"
@@ -636,6 +644,79 @@ object PaymentHistoryCodec {
             }
             serialize(mutable)
         }
+    }
+
+    /**
+     * Pure atomic payment delta helper used inside Firestore transactions (and offline fallback)
+     * so concurrent payments from two connected devices always accumulate onto the latest balance
+     * and preserve both history entries.
+     */
+    fun applyPaymentDelta(
+        currentDeposit: Double,
+        totalAmount: Double,
+        currentStatus: BookingStatus,
+        currentPaymentMethod: String,
+        currentHistory: String,
+        createdAtMillis: Long,
+        sessionDateMillis: Long,
+        addedAmount: Double,
+        paymentMethod: PaymentMethod? = null,
+        note: String = "",
+        nowMillis: Long = System.currentTimeMillis()
+    ): AtomicPaymentMutation {
+        require(addedAmount > 0.0 && !addedAmount.isNaN() && !addedAmount.isInfinite()) {
+            AppLocalization.tr("مبلغ الدفعة يجب أن يكون أكبر من صفر", "Payment amount must be greater than zero")
+        }
+        require(currentStatus != BookingStatus.CANCELLED) {
+            AppLocalization.tr("لا يمكن تسجيل دفعة على حجز ملغي", "Cannot record payment on a cancelled booking")
+        }
+        val safeCurrent = currentDeposit.coerceAtLeast(0.0)
+        val roundedAdded = kotlin.math.round(addedAmount * 100.0) / 100.0
+        val updatedDeposit = (kotlin.math.round((safeCurrent + roundedAdded) * 100.0) / 100.0)
+            .coerceIn(0.0, 100_000_000.0)
+        val updatedStatus = if (currentStatus == BookingStatus.PENDING && updatedDeposit > 0.0) {
+            BookingStatus.CONFIRMED
+        } else {
+            currentStatus
+        }
+        val effectiveMethod = paymentMethod ?: PaymentMethod.fromRaw(currentPaymentMethod)
+        val entryNote = note.trim().ifBlank {
+            if (updatedDeposit >= totalAmount && totalAmount > 0.0) {
+                AppLocalization.tr("سداد المتبقي", "Remaining balance paid")
+            } else {
+                AppLocalization.tr("دفعة جديدة", "New payment")
+            }
+        }
+        val baseHistory = if (currentHistory.isBlank() && safeCurrent > 0.0) {
+            serialize(
+                listOf(
+                    PaymentRecord(
+                        amount = safeCurrent,
+                        method = PaymentMethod.fromRaw(currentPaymentMethod).name,
+                        dateMillis = if (createdAtMillis > 0L) createdAtMillis else sessionDateMillis,
+                        note = AppLocalization.tr("دفعة سابقة", "Previous payment")
+                    )
+                )
+            )
+        } else {
+            currentHistory
+        }
+        val updatedHistory = append(
+            baseHistory,
+            PaymentRecord(
+                amount = roundedAdded,
+                method = effectiveMethod.name,
+                dateMillis = nowMillis,
+                note = entryNote
+            )
+        ).trim().take(4000)
+
+        return AtomicPaymentMutation(
+            newDepositAmount = updatedDeposit,
+            newStatus = updatedStatus,
+            effectiveMethod = effectiveMethod,
+            updatedHistory = updatedHistory
+        )
     }
 }
 

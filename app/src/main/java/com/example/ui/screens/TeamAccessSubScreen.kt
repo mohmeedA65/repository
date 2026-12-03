@@ -360,7 +360,7 @@ internal fun TeamAccessSubScreen(
                                         Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = if (!appUpdateState.downloadedApkPath.isNullOrBlank()) {
+                                            text = if (appUpdateState.isDownloadedApkCurrent()) {
                                                 tr("تثبيت التحديث الآن", "Install Update Now")
                                             } else {
                                                 tr("تحميل وتثبيت التحديث الآن", "Download & Install Update")

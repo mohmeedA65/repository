@@ -211,13 +211,18 @@ class GoogleSheetsPeriodicSyncWorker(
                 .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
             val autoCompleteNow = System.currentTimeMillis()
+            val reopenedIds = StudioLocalSnapshotCache.loadReopenedBookingIds(
+                applicationContext,
+                workspaceOwnerId
+            )
             val pastToComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
                 bookings = initialBookings,
-                nowMillis = autoCompleteNow
+                nowMillis = autoCompleteNow,
+                excludedBookingIds = reopenedIds
             )
             if (pastToComplete.isNotEmpty()) {
                 val pastIds = pastToComplete.map { it.id }
-                if (repository.autoCompletePastBookings(pastIds).isSuccess) {
+                if (repository.autoCompletePastBookings(pastIds, markPendingSync = true).isSuccess) {
                     val pastIdSet = pastIds.toSet()
                     initialBookings = initialBookings.map { b ->
                         if (b.id in pastIdSet) {

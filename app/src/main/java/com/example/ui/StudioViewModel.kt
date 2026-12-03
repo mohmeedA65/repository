@@ -535,8 +535,7 @@ class StudioViewModel(
 
     private fun loadPersistedReopenedIds() {
         val ctx = appContext ?: return
-        val prefs = ctx.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
-        val saved = prefs.getStringSet("$REOPENED_KEY_PREFIX$currentUserId", emptySet()).orEmpty()
+        val saved = StudioLocalSnapshotCache.loadReopenedBookingIds(ctx, currentUserId)
         if (saved.isNotEmpty()) {
             synchronized(manuallyReopenedBookingIds) {
                 manuallyReopenedBookingIds.addAll(saved)
@@ -555,10 +554,9 @@ class StudioViewModel(
             }
             snapshot = manuallyReopenedBookingIds.toSet()
         }
-        appContext?.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
-            ?.edit()
-            ?.putStringSet("$REOPENED_KEY_PREFIX$currentUserId", snapshot)
-            ?.apply()
+        appContext?.let { ctx ->
+            StudioLocalSnapshotCache.saveReopenedBookingIds(ctx, currentUserId, snapshot)
+        }
     }
 
     init {
@@ -699,8 +697,9 @@ class StudioViewModel(
 
                     val ids = toComplete.map { it.id }
                     autoCompleteProcessedIds.addAll(ids)
+                    val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
 
-                    val result = repository.autoCompletePastBookings(ids)
+                    val result = repository.autoCompletePastBookings(ids, markPendingSync = hasSheets)
                     result.onSuccess { updatedCount ->
                         autoCloseLinkedFollowUps(
                             bookingIds = ids,
@@ -740,10 +739,15 @@ class StudioViewModel(
 
                     val ownerUpdate = AppUpdateManager.fromWorkspaceSyncState(state)
                     if (ownerUpdate != null && ownerUpdate.versionCode > BuildConfig.VERSION_CODE) {
-                        val currentAvail = _appUpdateState.value.availableUpdate
+                        val currentState = _appUpdateState.value
+                        val currentAvail = currentState.availableUpdate
                         if (currentAvail == null || ownerUpdate.versionCode > currentAvail.versionCode) {
-                            _appUpdateState.value = _appUpdateState.value.copy(
-                                availableUpdate = ownerUpdate
+                            val keepDownloaded = currentState.downloadedVersionCode == ownerUpdate.versionCode
+                            _appUpdateState.value = currentState.copy(
+                                availableUpdate = ownerUpdate,
+                                downloadedApkPath = if (keepDownloaded) currentState.downloadedApkPath else null,
+                                downloadedVersionCode = if (keepDownloaded) currentState.downloadedVersionCode else null,
+                                downloadProgress = if (keepDownloaded) currentState.downloadProgress else 0
                             )
                         }
                     }
@@ -758,6 +762,9 @@ class StudioViewModel(
                         val sourceName = state.triggeredByDeviceName.ifBlank {
                             AppLocalization.tr("جهاز متصل", "connected device")
                         }
+                        if (studioProfile.value.googleSheetsUrl.isNotBlank()) {
+                            runGoogleSheetsSync(manualTrigger = false)
+                        }
                         val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                         NextSessionWidgetUpdater.updateFromState(
                             context = appContext,
@@ -765,9 +772,6 @@ class StudioViewModel(
                             profile = studioProfile.value,
                             nowMillis = System.currentTimeMillis()
                         )
-                        if (studioProfile.value.googleSheetsUrl.isNotBlank()) {
-                            refreshFromGoogleSheets(manualTrigger = false)
-                        }
                         registerCurrentDeviceHeartbeat(synced = true)
                         emitMessage(
                             AppLocalization.tr(
@@ -1065,6 +1069,11 @@ class StudioViewModel(
 
     fun refreshFromGoogleSheets(manualTrigger: Boolean = true) {
         viewModelScope.launch {
+            runGoogleSheetsSync(manualTrigger)
+        }
+    }
+
+    private suspend fun runGoogleSheetsSync(manualTrigger: Boolean) {
             val profile = studioProfile.value
             val sheetsUrl = profile.googleSheetsUrl.trim()
             if (sheetsUrl.isBlank()) {
@@ -1076,7 +1085,7 @@ class StudioViewModel(
                         )
                     )
                 }
-                return@launch
+                return
             }
             val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
             if (!isOnline) {
@@ -1088,7 +1097,7 @@ class StudioViewModel(
                         )
                     )
                 }
-                return@launch
+                return
             }
 
             syncMutex.withLock {
@@ -1241,7 +1250,6 @@ class StudioViewModel(
                     }
                 }
             }
-        }
     }
 
     fun saveAndTestGoogleSheets(endpointUrl: String, secretToken: String) {
@@ -1531,67 +1539,19 @@ class StudioViewModel(
         if (addedAmount <= 0.0) return
         viewModelScope.launch {
             val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
-            val currentStatus = booking.statusEnum()
-            val updatedDeposit = (booking.depositAmount + addedAmount).coerceAtLeast(0.0)
-            val updatedStatus = if (currentStatus == BookingStatus.PENDING && updatedDeposit > 0.0) {
-                BookingStatus.CONFIRMED
-            } else {
-                currentStatus
-            }
-            val effectiveMethod = paymentMethod ?: booking.paymentMethodEnum()
-            val entryNote = note.trim().ifBlank {
-                if (updatedDeposit >= booking.totalAmount && booking.totalAmount > 0.0) {
-                    AppLocalization.tr("سداد المتبقي", "Remaining balance paid")
-                } else {
-                    AppLocalization.tr("دفعة جديدة", "New payment")
-                }
-            }
-            val baseHistory = if (booking.paymentHistory.isBlank() && booking.depositAmount > 0.0) {
-                PaymentHistoryCodec.serialize(
-                    listOf(
-                        PaymentRecord(
-                            amount = booking.depositAmount,
-                            method = booking.paymentMethod,
-                            dateMillis = booking.createdAt?.toDate()?.time ?: booking.sessionDateMillis,
-                            note = AppLocalization.tr("دفعة سابقة", "Previous payment")
-                        )
-                    )
-                )
-            } else {
-                booking.paymentHistory
-            }
-            val updatedHistory = PaymentHistoryCodec.append(
-                baseHistory,
-                PaymentRecord(
-                    amount = addedAmount,
-                    method = effectiveMethod.name,
-                    dateMillis = System.currentTimeMillis(),
-                    note = entryNote
-                )
-            )
             val result = withSavingState {
-                repository.recordPayment(
-                    bookingId = booking.id,
-                    newDepositAmount = updatedDeposit,
-                    newStatus = updatedStatus,
+                repository.recordPaymentAtomic(
+                    booking = booking,
+                    addedAmount = addedAmount,
                     paymentMethod = paymentMethod,
-                    paymentHistory = updatedHistory,
-                    isCompletedBooking = currentStatus == BookingStatus.COMPLETED,
+                    note = note,
                     markPendingSync = hasSheets
                 )
             }
-            result.onSuccess {
-                val updated = booking.copy(
-                    depositAmount = updatedDeposit,
-                    paymentMethod = effectiveMethod.name,
-                    paymentHistory = updatedHistory,
-                    status = updatedStatus.name,
-                    pendingSync = hasSheets,
-                    syncedToSheet = false
-                )
-                if (booking.id.isNotBlank() && updated.remainingAmount() <= 0.0) {
+            result.onSuccess { committed ->
+                if (committed.id.isNotBlank() && committed.remainingAmount() <= 0.0) {
                     autoCloseLinkedFollowUps(
-                        bookingIds = listOf(booking.id),
+                        bookingIds = listOf(committed.id),
                         triggerStatus = null,
                         balanceCleared = true
                     )
@@ -1599,7 +1559,7 @@ class StudioViewModel(
                 emitMessage(AppLocalization.tr("تم تسجيل الدفعة وتحديث الإيصال ✓", "Payment recorded and receipt updated ✓"))
                 if (hasSheets) {
                     viewModelScope.launch {
-                        syncBookingToSheetIfConfigured(updated, notifyError = false)
+                        syncBookingToSheetIfConfigured(committed, notifyError = false)
                     }
                 }
             }.onFailure { err ->
@@ -2125,11 +2085,11 @@ class StudioViewModel(
 
     fun triggerUnifiedSyncAcrossDevices() {
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
             val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
             if (sheetsUrl.isNotBlank()) {
-                refreshFromGoogleSheets(manualTrigger = true)
+                runGoogleSheetsSync(manualTrigger = true)
             }
+            val now = System.currentTimeMillis()
             appContext?.let { ctx ->
                 val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                 NextSessionWidgetUpdater.updateFromState(
@@ -2197,9 +2157,14 @@ class StudioViewModel(
             appContext?.let { StudioDeviceIdentity.setLastUpdateCheckMillis(it, now) }
 
             if (found != null) {
-                _appUpdateState.value = _appUpdateState.value.copy(
+                val currentState = _appUpdateState.value
+                val keepDownloaded = currentState.downloadedVersionCode == found.versionCode
+                _appUpdateState.value = currentState.copy(
                     isChecking = false,
                     availableUpdate = found,
+                    downloadedApkPath = if (keepDownloaded) currentState.downloadedApkPath else null,
+                    downloadedVersionCode = if (keepDownloaded) currentState.downloadedVersionCode else null,
+                    downloadProgress = if (keepDownloaded) currentState.downloadProgress else 0,
                     lastCheckedAtMillis = now,
                     statusMessage = AppLocalization.tr(
                         "يتوفر إصدار جديد ${found.versionName} (بناء #${found.versionCode})",
@@ -2231,6 +2196,9 @@ class StudioViewModel(
                 _appUpdateState.value = _appUpdateState.value.copy(
                     isChecking = false,
                     availableUpdate = null,
+                    downloadedApkPath = null,
+                    downloadedVersionCode = null,
+                    downloadProgress = 0,
                     lastCheckedAtMillis = now,
                     statusMessage = if (manual) {
                         AppLocalization.tr(
@@ -2256,8 +2224,9 @@ class StudioViewModel(
         val state = _appUpdateState.value
         if (state.isDownloading) return
 
+        val update = state.availableUpdate ?: return
         val existingPath = state.downloadedApkPath
-        if (!existingPath.isNullOrBlank()) {
+        if (state.isDownloadedApkCurrent() && !existingPath.isNullOrBlank()) {
             val existingFile = File(existingPath)
             if (existingFile.exists() && existingFile.length() > 50_000L) {
                 handleApkInstallResult(AppUpdateManager.installApk(ctx, existingFile))
@@ -2265,11 +2234,12 @@ class StudioViewModel(
             }
         }
 
-        val update = state.availableUpdate ?: return
         viewModelScope.launch {
             _appUpdateState.value = _appUpdateState.value.copy(
                 isDownloading = true,
                 downloadProgress = 0,
+                downloadedApkPath = null,
+                downloadedVersionCode = null,
                 statusMessage = AppLocalization.tr("جاري تحميل التحديث...", "Downloading update...")
             )
             val downloadRes = AppUpdateManager.downloadApk(ctx, update.apkUrl) { pct ->
@@ -2280,6 +2250,7 @@ class StudioViewModel(
                     isDownloading = false,
                     downloadProgress = 100,
                     downloadedApkPath = apkFile.absolutePath,
+                    downloadedVersionCode = update.versionCode,
                     statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري فتح التثبيت...", "Download complete; opening installer...")
                 )
                 handleApkInstallResult(AppUpdateManager.installApk(ctx, apkFile))
@@ -2356,7 +2327,10 @@ class StudioViewModel(
                         releaseNotes = cleanNotes,
                         publishedAtMillis = System.currentTimeMillis(),
                         source = "studio_owner"
-                    )
+                    ),
+                    downloadedApkPath = null,
+                    downloadedVersionCode = null,
+                    downloadProgress = 0
                 )
                 emitMessage(
                     AppLocalization.tr(
@@ -2380,7 +2354,5 @@ class StudioViewModel(
         const val TAG = "StudioViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
         const val AUTO_SHEET_SYNC_INTERVAL_MS = 15L * 60L * 1000L
-        const val REOPENED_PREFS_NAME = "studio_reopened_bookings_prefs"
-        const val REOPENED_KEY_PREFIX = "reopened_"
     }
 }

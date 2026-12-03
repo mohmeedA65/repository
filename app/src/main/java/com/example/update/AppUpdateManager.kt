@@ -42,9 +42,15 @@ data class AppUpdateUiState(
     val isDownloading: Boolean = false,
     val downloadProgress: Int = 0,
     val downloadedApkPath: String? = null,
+    val downloadedVersionCode: Int? = null,
     val statusMessage: String? = null,
     val lastCheckedAtMillis: Long = 0L
-)
+) {
+    fun isDownloadedApkCurrent(): Boolean =
+        !downloadedApkPath.isNullOrBlank() &&
+            availableUpdate != null &&
+            downloadedVersionCode == availableUpdate.versionCode
+}
 
 object StudioDeviceIdentity {
     private const val PREFS_NAME = "farouk_studio_device_identity"

@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
+import com.example.data.BookingStatus
 import com.example.data.FollowUpTask
 import com.example.data.PendingSheetDeletion
 import com.example.data.SharedWorkspaceAccess
@@ -410,5 +412,46 @@ class ExampleRobolectricTest {
     assertEquals(firstId, secondId)
     assertTrue(firstId.matches(Regex("^[a-zA-Z0-9_\\-]{6,64}$")))
     assertTrue(StudioDeviceIdentity.getDeviceDisplayName().isNotBlank())
+  }
+
+  @Test
+  fun `reopened booking ids persist and prevent background auto completion`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ownerId = "owner_reopened_guard_test"
+    val nowMillis = 1_796_300_000_000L
+    val twoDaysAgo = nowMillis - (2L * 24L * 60L * 60L * 1000L)
+
+    StudioLocalSnapshotCache.saveReopenedBookingIds(
+      context = context,
+      workspaceOwnerId = ownerId,
+      ids = setOf("past_reopened", "   ")
+    )
+
+    val loaded = StudioLocalSnapshotCache.loadReopenedBookingIds(context, ownerId)
+    assertEquals(setOf("past_reopened"), loaded)
+
+    val bookings = listOf(
+      Booking(
+        id = "past_reopened",
+        userId = ownerId,
+        clientName = "عميل أعيد فتحه",
+        sessionDateMillis = twoDaysAgo,
+        status = BookingStatus.CONFIRMED.name
+      ),
+      Booking(
+        id = "past_normal",
+        userId = ownerId,
+        clientName = "عميل عادي",
+        sessionDateMillis = twoDaysAgo,
+        status = BookingStatus.CONFIRMED.name
+      )
+    )
+
+    val toComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
+      bookings = bookings,
+      nowMillis = nowMillis,
+      excludedBookingIds = loaded
+    )
+    assertEquals(listOf("past_normal"), toComplete.map { it.id })
   }
 }

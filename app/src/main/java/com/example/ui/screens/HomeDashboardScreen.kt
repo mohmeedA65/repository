@@ -296,7 +296,7 @@ fun HomeDashboardScreen(
                                     modifier = Modifier.testTag("home_app_update_button")
                                 ) {
                                     Text(
-                                        text = if (!appUpdateState.downloadedApkPath.isNullOrBlank()) {
+                                        text = if (appUpdateState.isDownloadedApkCurrent()) {
                                             tr("تثبيت", "Install")
                                         } else {
                                             tr("تحديث", "Update")

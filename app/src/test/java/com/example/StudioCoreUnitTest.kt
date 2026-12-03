@@ -32,6 +32,8 @@ import com.example.ui.BookingFilter
 import com.example.ui.BookingListLogic
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
+import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -2433,6 +2435,129 @@ class StudioCoreUnitTest {
             workspaceOwnerId = "owner_bg_1"
         )
         assertTrue(transition.workSpec.initialDelay >= 15_000L)
+    }
+
+    @Test
+    fun `atomic payment delta accumulates concurrent deposits preserves history and guards cancelled`() {
+        val now1 = 1_796_300_000_000L
+        val now2 = now1 + 60_000L
+
+        // Device A applies +500 onto an existing booking that had 1000 deposit (without prior history)
+        val first = PaymentHistoryCodec.applyPaymentDelta(
+            currentDeposit = 1000.0,
+            totalAmount = 3000.0,
+            currentStatus = BookingStatus.PENDING,
+            currentPaymentMethod = PaymentMethod.CASH.name,
+            currentHistory = "",
+            createdAtMillis = now1 - 86_400_000L,
+            sessionDateMillis = now1 + 86_400_000L,
+            addedAmount = 500.0,
+            paymentMethod = PaymentMethod.VODAFONE_CASH,
+            note = "دفعة جهاز أ",
+            nowMillis = now1
+        )
+        assertEquals(1500.0, first.newDepositAmount, 0.001)
+        assertEquals(BookingStatus.CONFIRMED, first.newStatus)
+        assertEquals(PaymentMethod.VODAFONE_CASH, first.effectiveMethod)
+
+        // Device B concurrently applies +300 onto the committed state from Device A (inside transaction)
+        val second = PaymentHistoryCodec.applyPaymentDelta(
+            currentDeposit = first.newDepositAmount,
+            totalAmount = 3000.0,
+            currentStatus = first.newStatus,
+            currentPaymentMethod = first.effectiveMethod.name,
+            currentHistory = first.updatedHistory,
+            createdAtMillis = now1 - 86_400_000L,
+            sessionDateMillis = now1 + 86_400_000L,
+            addedAmount = 300.0,
+            paymentMethod = PaymentMethod.INSTAPAY,
+            note = "دفعة جهاز ب",
+            nowMillis = now2
+        )
+        assertEquals(1800.0, second.newDepositAmount, 0.001)
+        assertEquals(BookingStatus.CONFIRMED, second.newStatus)
+        assertEquals(PaymentMethod.INSTAPAY, second.effectiveMethod)
+
+        val records = PaymentHistoryCodec.parse(second.updatedHistory)
+        assertEquals(3, records.size)
+        assertEquals(1000.0, records[0].amount, 0.001)
+        assertEquals(500.0, records[1].amount, 0.001)
+        assertEquals(300.0, records[2].amount, 0.001)
+        assertEquals(1800.0, records.sumOf { it.amount }, 0.001)
+
+        // Completed booking keeps COMPLETED status (aligned with firestore.rules Action 2)
+        val completedMutation = PaymentHistoryCodec.applyPaymentDelta(
+            currentDeposit = 2500.0,
+            totalAmount = 3000.0,
+            currentStatus = BookingStatus.COMPLETED,
+            currentPaymentMethod = PaymentMethod.CASH.name,
+            currentHistory = "",
+            createdAtMillis = now1,
+            sessionDateMillis = now1,
+            addedAmount = 500.0,
+            nowMillis = now2
+        )
+        assertEquals(3000.0, completedMutation.newDepositAmount, 0.001)
+        assertEquals(BookingStatus.COMPLETED, completedMutation.newStatus)
+
+        // Cancelled bookings and non-positive amounts must be rejected
+        val cancelledErr = runCatching {
+            PaymentHistoryCodec.applyPaymentDelta(
+                currentDeposit = 500.0,
+                totalAmount = 2000.0,
+                currentStatus = BookingStatus.CANCELLED,
+                currentPaymentMethod = PaymentMethod.CASH.name,
+                currentHistory = "",
+                createdAtMillis = now1,
+                sessionDateMillis = now1,
+                addedAmount = 200.0,
+                nowMillis = now2
+            )
+        }.exceptionOrNull()
+        assertTrue(cancelledErr is IllegalArgumentException)
+
+        val zeroErr = runCatching {
+            PaymentHistoryCodec.applyPaymentDelta(
+                currentDeposit = 500.0,
+                totalAmount = 2000.0,
+                currentStatus = BookingStatus.CONFIRMED,
+                currentPaymentMethod = PaymentMethod.CASH.name,
+                currentHistory = "",
+                createdAtMillis = now1,
+                sessionDateMillis = now1,
+                addedAmount = 0.0,
+                nowMillis = now2
+            )
+        }.exceptionOrNull()
+        assertTrue(zeroErr is IllegalArgumentException)
+    }
+
+    @Test
+    fun `app update ui state invalidates downloaded apk when newer version arrives`() {
+        val v30 = AppUpdateInfo(
+            versionCode = 30,
+            versionName = "2.0.30",
+            apkUrl = "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk"
+        )
+        val v31 = v30.copy(versionCode = 31, versionName = "2.0.31")
+
+        val notDownloaded = AppUpdateUiState(availableUpdate = v30)
+        assertFalse(notDownloaded.isDownloadedApkCurrent())
+
+        val matchingDownload = AppUpdateUiState(
+            availableUpdate = v30,
+            downloadedApkPath = "/cache/updates/FaroukStudio-v30.apk",
+            downloadedVersionCode = 30
+        )
+        assertTrue(matchingDownload.isDownloadedApkCurrent())
+
+        // Newer version discovered while old APK path is still present -> must NOT be treated as current
+        val staleDownload = matchingDownload.copy(availableUpdate = v31)
+        assertFalse(staleDownload.isDownloadedApkCurrent())
+
+        // Missing downloadedVersionCode (legacy state) -> must NOT be treated as current
+        val legacyState = matchingDownload.copy(downloadedVersionCode = null)
+        assertFalse(legacyState.isDownloadedApkCurrent())
     }
 }
 
