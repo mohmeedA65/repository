@@ -43,6 +43,52 @@ data class NextSessionWidgetSnapshot(
 }
 
 object NextSessionWidgetLogic {
+    const val SESSION_FINISHED_GRACE_MILLIS = 2L * 60L * 60L * 1000L
+
+    fun isBookingActiveForWidget(
+        booking: Booking,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!booking.statusEnum().isEditable || booking.sessionDateMillis <= 0L) return false
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        if (booking.sessionDateMillis < todayStart) return false
+        return !booking.hasExplicitTime || (booking.sessionDateMillis + SESSION_FINISHED_GRACE_MILLIS) > nowMillis
+    }
+
+    fun isSnapshotExpired(
+        snapshot: NextSessionWidgetSnapshot,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!snapshot.hasActiveBooking) return false
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        if (snapshot.sessionDateMillis < todayStart) return true
+        return snapshot.hasExplicitTime && (snapshot.sessionDateMillis + SESSION_FINISHED_GRACE_MILLIS) <= nowMillis
+    }
+
+    fun computeNextAutoRefreshMillis(
+        bookings: List<Booking>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long {
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val nextMidnight = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1) + 5_000L
+        var earliest = nextMidnight
+
+        for (booking in bookings) {
+            if (!booking.statusEnum().isEditable || booking.sessionDateMillis <= 0L) continue
+            if (booking.hasExplicitTime) {
+                val startTrigger = booking.sessionDateMillis + 5_000L
+                if (startTrigger > nowMillis && startTrigger < earliest) {
+                    earliest = startTrigger
+                }
+                val finishTrigger = booking.sessionDateMillis + SESSION_FINISHED_GRACE_MILLIS + 5_000L
+                if (finishTrigger > nowMillis && finishTrigger < earliest) {
+                    earliest = finishTrigger
+                }
+            }
+        }
+        return earliest.coerceAtLeast(nowMillis + 60_000L)
+    }
+
     fun selectNextSessionSnapshot(
         bookings: List<Booking>,
         studioName: String,
@@ -56,10 +102,7 @@ object NextSessionWidgetLogic {
         val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
 
         val upcoming = bookings
-            .filter { b ->
-                b.statusEnum().isEditable &&
-                    b.sessionDateMillis >= todayStart
-            }
+            .filter { b -> isBookingActiveForWidget(b, nowMillis) }
             .sortedBy { it.sessionDateMillis }
 
         val todayCount = upcoming.count { it.sessionDateMillis in todayStart until tomorrowStart }
@@ -215,7 +258,8 @@ object NextSessionWidgetUpdater {
         studioName: String,
         currency: String,
         nowMillis: Long = System.currentTimeMillis(),
-        lastSyncedAtMillis: Long = loadSnapshot(context).lastSyncedAtMillis
+        lastSyncedAtMillis: Long = loadSnapshot(context).lastSyncedAtMillis,
+        workspaceOwnerId: String? = null
     ) {
         val snapshot = NextSessionWidgetLogic.selectNextSessionSnapshot(
             bookings = bookings,
@@ -225,49 +269,70 @@ object NextSessionWidgetUpdater {
             lastSyncedAtMillis = lastSyncedAtMillis
         )
         saveSnapshot(context, snapshot)
-        pushUpdates(context, nowMillis)
+        pushUpdates(context, nowMillis, reloadFromCache = false)
+        val nextRefreshAt = NextSessionWidgetLogic.computeNextAutoRefreshMillis(bookings, nowMillis)
+        WidgetBackgroundRefreshScheduler.scheduleNextTransitionRefresh(
+            context = context,
+            triggerAtMillis = nextRefreshAt,
+            nowMillis = nowMillis,
+            workspaceOwnerId = workspaceOwnerId
+        )
     }
 
     fun clearOnSignOut(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
-        pushUpdates(context)
+        WidgetBackgroundRefreshScheduler.cancelAll(context)
+        pushUpdates(context, reloadFromCache = false)
+    }
+
+    private fun resolveCacheOwnerId(context: Context): String? {
+        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (signedInUid != null) {
+            val sharedOwner = StudioLocalSnapshotCache.loadSharedWorkspace(context, signedInUid)
+                ?.ownerUid
+                ?.takeIf { it.isNotBlank() }
+            return sharedOwner ?: signedInUid
+        }
+        return WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(context)
+            .takeIf { it.isNotBlank() }
     }
 
     private fun refreshSnapshotFromLocalCache(
         context: Context,
         nowMillis: Long,
         fallback: NextSessionWidgetSnapshot
-    ): NextSessionWidgetSnapshot? {
-        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-            ?.takeIf { it.isNotBlank() } ?: return null
-        val ownerId = StudioLocalSnapshotCache.loadSharedWorkspace(context, signedInUid)
-            ?.ownerUid
-            ?.takeIf { it.isNotBlank() }
-            ?: signedInUid
+    ): Pair<NextSessionWidgetSnapshot, List<Booking>>? {
+        val ownerId = resolveCacheOwnerId(context) ?: return null
         val cached = StudioLocalSnapshotCache.load(context, ownerId) ?: return null
         val bookings = cached.bookings ?: return null
         val profile = cached.profile
-        return NextSessionWidgetLogic.selectNextSessionSnapshot(
+        val freshSnapshot = NextSessionWidgetLogic.selectNextSessionSnapshot(
             bookings = bookings,
             studioName = profile?.studioName?.ifBlank { fallback.studioName } ?: fallback.studioName,
             currency = profile?.currency?.ifBlank { fallback.currency } ?: fallback.currency,
             nowMillis = nowMillis,
             lastSyncedAtMillis = fallback.lastSyncedAtMillis
         )
+        return freshSnapshot to bookings
     }
 
-    fun pushUpdates(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+    fun pushUpdates(
+        context: Context,
+        nowMillis: Long = System.currentTimeMillis(),
+        reloadFromCache: Boolean = true
+    ) {
         AppLocalization.load(context)
-        val appWidgetManager = AppWidgetManager.getInstance(context)
-        val component = ComponentName(context, NextSessionWidgetProvider::class.java)
-        val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
-        if (widgetIds.isEmpty()) return
-
         var snapshot = loadSnapshot(context)
-        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
-        if (snapshot.hasActiveBooking && snapshot.sessionDateMillis < todayStart) {
-            snapshot = refreshSnapshotFromLocalCache(context, nowMillis, snapshot)
-                ?: snapshot.copy(
+        var cachedBookings: List<Booking>? = null
+        if (reloadFromCache) {
+            val refreshed = refreshSnapshotFromLocalCache(context, nowMillis, snapshot)
+            if (refreshed != null) {
+                snapshot = refreshed.first
+                cachedBookings = refreshed.second
+                saveSnapshot(context, snapshot)
+            } else if (NextSessionWidgetLogic.isSnapshotExpired(snapshot, nowMillis)) {
+                snapshot = snapshot.copy(
                     bookingId = "",
                     clientName = "",
                     packageName = "",
@@ -278,11 +343,27 @@ object NextSessionWidgetUpdater {
                     todaySessionsCount = 0,
                     upcomingSessionsCount = 0
                 )
-            saveSnapshot(context, snapshot)
+                saveSnapshot(context, snapshot)
+            }
         }
+
+        val appWidgetManager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
+        val component = ComponentName(context, NextSessionWidgetProvider::class.java)
+        val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull() ?: return
+        if (widgetIds.isEmpty()) return
+
         for (widgetId in widgetIds) {
             val views = buildRemoteViews(context, widgetId, snapshot, nowMillis)
             appWidgetManager.updateAppWidget(widgetId, views)
+        }
+
+        if (reloadFromCache && cachedBookings != null) {
+            val nextRefreshAt = NextSessionWidgetLogic.computeNextAutoRefreshMillis(cachedBookings, nowMillis)
+            WidgetBackgroundRefreshScheduler.scheduleNextTransitionRefresh(
+                context = context,
+                triggerAtMillis = nextRefreshAt,
+                nowMillis = nowMillis
+            )
         }
     }
 
@@ -319,6 +400,17 @@ object NextSessionWidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         views.setOnClickPendingIntent(R.id.widget_root, rootPendingIntent)
+
+        val refreshIntent = Intent(context, NextSessionWidgetProvider::class.java).apply {
+            action = ACTION_REFRESH_WIDGET
+        }
+        val refreshPendingIntent = PendingIntent.getBroadcast(
+            context,
+            (appWidgetId * 100) + 4,
+            refreshIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.widget_btn_refresh, refreshPendingIntent)
 
         if (snapshot.hasActiveBooking) {
             views.setViewVisibility(R.id.widget_content_container, View.VISIBLE)
@@ -385,6 +477,13 @@ object NextSessionWidgetUpdater {
 }
 
 class NextSessionWidgetProvider : AppWidgetProvider() {
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        NextSessionWidgetUpdater.pushUpdates(context)
+        WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
+        WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -392,5 +491,28 @@ class NextSessionWidgetProvider : AppWidgetProvider() {
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         NextSessionWidgetUpdater.pushUpdates(context)
+        WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
+        WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        when (intent.action) {
+            ACTION_REFRESH_WIDGET -> {
+                NextSessionWidgetUpdater.pushUpdates(context)
+                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
+                WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = true)
+            }
+            ACTION_SCHEDULED_REFRESH -> {
+                NextSessionWidgetUpdater.pushUpdates(context)
+                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
+                WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+            }
+        }
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetBackgroundRefreshScheduler.cancelTransitionAlarm(context)
     }
 }

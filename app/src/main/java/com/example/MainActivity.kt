@@ -92,6 +92,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.widget.NextSessionWidgetUpdater
+import com.example.widget.WidgetBackgroundRefreshScheduler
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookingDetailScreen
 import com.example.ui.screens.BookingEditorScreen
@@ -411,17 +412,45 @@ private fun AuthenticatedStudioShell(
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
 
     // Keep local WorkManager reminders and Home Screen Widget synchronized off the UI thread
-    LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency, appLanguage) {
-        delay(350L)
+    LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency, appLanguage, workspaceOwnerId) {
         withContext(Dispatchers.IO) {
-            SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
             NextSessionWidgetUpdater.updateFromBookings(
                 context = context,
                 bookings = allBookings,
                 studioName = studioProfile.studioName,
-                currency = studioProfile.currency
+                currency = studioProfile.currency,
+                workspaceOwnerId = workspaceOwnerId
             )
         }
+        delay(250L)
+        withContext(Dispatchers.IO) {
+            SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
+        }
+    }
+
+    // Keep continuous 15-minute background widget & cloud auto-refresh scheduled (even without Google Sheets)
+    LaunchedEffect(workspaceOwnerId) {
+        withContext(Dispatchers.IO) {
+            WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
+                context = context,
+                workspaceOwnerId = workspaceOwnerId
+            )
+        }
+    }
+
+    // Immediately flush latest orders to the Home Screen Widget when leaving the app
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        NextSessionWidgetUpdater.updateFromBookings(
+            context = context,
+            bookings = allBookings,
+            studioName = studioProfile.studioName,
+            currency = studioProfile.currency,
+            workspaceOwnerId = workspaceOwnerId
+        )
+        WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
+            context = context,
+            workspaceOwnerId = workspaceOwnerId
+        )
     }
 
     // Keep WorkManager periodic Google Sheets background sync scheduled when configured

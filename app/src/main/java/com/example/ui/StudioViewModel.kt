@@ -38,6 +38,7 @@ import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.SheetSyncResult
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
+import com.example.widget.NextSessionWidgetUpdater
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -575,9 +576,20 @@ class StudioViewModel(
                 }
                     .collectLatest { snapshot ->
                         if (snapshot != null) {
-                            delay(450L)
+                            delay(150L)
                             withContext(Dispatchers.IO) {
                                 StudioLocalSnapshotCache.save(ctx, currentUserId, snapshot)
+                                val cachedBookings = snapshot.bookings
+                                val cachedProfile = snapshot.profile
+                                if (cachedBookings != null) {
+                                    NextSessionWidgetUpdater.updateFromBookings(
+                                        context = ctx,
+                                        bookings = cachedBookings,
+                                        studioName = cachedProfile?.studioName.orEmpty(),
+                                        currency = cachedProfile?.currency.orEmpty().ifBlank { "ج.م" },
+                                        workspaceOwnerId = currentUserId
+                                    )
+                                }
                             }
                         }
                     }

@@ -42,6 +42,16 @@
             android:singleLine="true"
             android:textColor="#B8FFFFFF"
             android:textSize="11sp" />
+
+        <ImageView
+            android:id="@+id/widget_btn_refresh"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/widget_action_btn_bg"
+            android:contentDescription="@string/widget_refresh_action"
+            android:padding="5dp"
+            android:src="@drawable/ic_widget_refresh" />
     </LinearLayout>
 
     <LinearLayout

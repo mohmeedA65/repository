@@ -14,6 +14,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
+import com.example.data.BookingStatus
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
@@ -39,7 +41,7 @@ data class BackgroundSyncStatus(
 
 object GoogleSheetsSyncScheduler {
     const val UNIQUE_WORK_NAME = "farouk_studio_periodic_sheets_sync"
-    const val DEFAULT_INTERVAL_HOURS = 3L
+    const val DEFAULT_INTERVAL_HOURS = 1L
     const val KEY_WORKSPACE_OWNER_ID = "workspace_owner_id"
     const val KEY_SHEETS_URL = "sheets_url"
     const val KEY_SHEETS_SECRET = "sheets_secret"
@@ -205,8 +207,27 @@ class GoogleSheetsPeriodicSyncWorker(
             )
 
             val bookingsCol = db.collection("users").document(workspaceOwnerId).collection("bookings")
-            val initialBookings = bookingsCol.get().await()
+            var initialBookings = bookingsCol.get().await()
                 .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val autoCompleteNow = System.currentTimeMillis()
+            val pastToComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
+                bookings = initialBookings,
+                nowMillis = autoCompleteNow
+            )
+            if (pastToComplete.isNotEmpty()) {
+                val pastIds = pastToComplete.map { it.id }
+                if (repository.autoCompletePastBookings(pastIds).isSuccess) {
+                    val pastIdSet = pastIds.toSet()
+                    initialBookings = initialBookings.map { b ->
+                        if (b.id in pastIdSet) {
+                            b.copy(status = BookingStatus.COMPLETED.name, pendingSync = true, syncedToSheet = false)
+                        } else {
+                            b
+                        }
+                    }
+                }
+            }
 
             val pendingDeletions = StudioLocalSnapshotCache.loadPendingSheetDeletions(
                 applicationContext,
@@ -294,7 +315,8 @@ class GoogleSheetsPeriodicSyncWorker(
                 studioName = effectiveProfile.studioName,
                 currency = currency,
                 nowMillis = nowMillis,
-                lastSyncedAtMillis = nowMillis
+                lastSyncedAtMillis = nowMillis,
+                workspaceOwnerId = workspaceOwnerId
             )
 
             val summaryText = when {

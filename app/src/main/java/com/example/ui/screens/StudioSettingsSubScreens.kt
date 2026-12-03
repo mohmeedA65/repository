@@ -61,6 +61,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.ReceiptTheme
@@ -76,12 +78,15 @@ import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
+import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
+import com.example.widget.NextSessionWidgetUpdater
+import com.example.widget.WidgetBackgroundRefreshScheduler
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
@@ -875,10 +880,17 @@ internal fun GoogleSheetsSubScreen(
                             )
                             Text(
                                 text = if (syncStatus.enabled) {
-                                    tr(
-                                        "تُحدّث الحجوزات المعلقة والويدجت تلقائياً كل ${syncStatus.intervalHours} ساعات عند توفر الإنترنت ✓",
-                                        "Automatically syncs pending bookings & widget every ${syncStatus.intervalHours} hours when online ✓"
-                                    )
+                                    if (syncStatus.intervalHours <= 1L) {
+                                        tr(
+                                            "تُحدّث الحجوزات المعلقة والويدجت تلقائياً في الخلفية كل ساعة (والويدجت كل 15 دقيقة) عند توفر الإنترنت ✓",
+                                            "Automatically syncs pending bookings every hour & refreshes widget every 15 minutes ✓"
+                                        )
+                                    } else {
+                                        tr(
+                                            "تُحدّث الحجوزات المعلقة والويدجت تلقائياً كل ${syncStatus.intervalHours} ساعات عند توفر الإنترنت ✓",
+                                            "Automatically syncs pending bookings & widget every ${syncStatus.intervalHours} hours when online ✓"
+                                        )
+                                    }
                                 } else {
                                     tr(
                                         "معطّلة — تتم المزامنة فقط عند فتح التطبيق أو الضغط على مزامنة الآن",
@@ -956,13 +968,22 @@ internal fun NotificationsAccountSubScreen(
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
+    onFeedback: (String) -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val studioTheme = LocalStudioTheme.current
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
     var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
+    var bgStatus by remember { mutableStateOf(WidgetBackgroundRefreshScheduler.loadStatus(context)) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        bgStatus = WidgetBackgroundRefreshScheduler.loadStatus(context)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -970,6 +991,170 @@ internal fun NotificationsAccountSubScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("الإشعارات والحساب", "Notifications & Account"), onBack = onBack) }
+
+        // Background Auto-Refresh & Home Screen Widget Control Card
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("التشغيل في الخلفية والويدجت", "Background & Home Widget"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.Sync, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = tr("التحديث التلقائي للأوردرات والويدجت", "Auto-Refresh Orders & Widget"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val statusColor = if (bgStatus.ignoringBatteryOptimizations) emerald else amber
+                            Surface(
+                                color = statusColor.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (bgStatus.ignoringBatteryOptimizations) {
+                                        tr("مسموح ✓", "Unrestricted ✓")
+                                    } else {
+                                        tr("مقيّد بالبطارية", "Restricted")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = if (bgStatus.ignoringBatteryOptimizations) {
+                                tr(
+                                    "التطبيق مسموح له بالعمل في الخلفية بدون قيود ✓. تتحدث الويدجت والأوردرات تلقائياً كل 15 دقيقة وعند انتهاء كل أوردر أو منتصف الليل دون الحاجة لفتح التطبيق.",
+                                    "Unrestricted background running is active ✓. The widget and orders update automatically every 15 minutes, after each session ends, and at midnight without opening the app."
+                                )
+                            } else {
+                                tr(
+                                    "يقوم الهاتف أحياناً بإيقاف تحديث الويدجت في الخلفية لتوفير البطارية. اضغط «السماح بالعمل في الخلفية» ليقوم التطبيق بتحديث الأوردرات والويدجت تلقائياً باستمرار.",
+                                    "Android battery saving can pause background widget updates. Tap \"Allow Background\" so the app updates orders and the home widget continuously."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (bgStatus.lastRefreshMillis > 0L) {
+                            val lastBgText = remember(bgStatus.lastRefreshMillis) {
+                                SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US)
+                                    .format(Date(bgStatus.lastRefreshMillis))
+                            }
+                            Surface(
+                                color = emerald.copy(alpha = 0.10f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("آخر تحديث تلقائي للويدجت: $lastBgText", "Last background widget refresh: $lastBgText"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = emerald
+                                    )
+                                    if (bgStatus.lastSummary.isNotBlank()) {
+                                        Text(
+                                            text = bgStatus.lastSummary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (!bgStatus.ignoringBatteryOptimizations) {
+                                Button(
+                                    onClick = {
+                                        WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = studioTheme.accent,
+                                        contentColor = studioTheme.onAccent
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .testTag("settings_allow_background_button")
+                                ) {
+                                    Text(
+                                        text = tr("السماح بالعمل في الخلفية", "Allow Background"),
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    NextSessionWidgetUpdater.pushUpdates(context)
+                                    WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
+                                    WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = true)
+                                    bgStatus = WidgetBackgroundRefreshScheduler.loadStatus(context)
+                                    onFeedback(
+                                        AppLocalization.tr(
+                                            "جاري تحديث الويدجت والأوردرات في الخلفية ✓",
+                                            "Refreshing widget & orders in background ✓"
+                                        )
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("settings_refresh_widget_now_button")
+                            ) {
+                                Text(
+                                    text = tr("تحديث الويدجت الآن", "Refresh Widget Now"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

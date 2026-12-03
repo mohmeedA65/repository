@@ -18,4 +18,5 @@
     <string name="notification_channel_desc">إشعارات تذكير قبل اقتراب موعد جلسات التصوير</string>
     <string name="widget_next_session_label">السيشن القادم — استوديو فاروق</string>
     <string name="widget_next_session_description">يعرض السيشن القادم والعد التنازلي مع اتصال سريع وخرائط جوجل</string>
+    <string name="widget_refresh_action">تحديث الويدجت</string>
 </resources>

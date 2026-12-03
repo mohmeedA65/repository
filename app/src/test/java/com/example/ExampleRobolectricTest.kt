@@ -17,6 +17,10 @@ import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
+import com.example.widget.NextSessionWidgetLogic
+import com.example.widget.NextSessionWidgetSnapshot
+import com.example.widget.NextSessionWidgetUpdater
+import com.example.widget.WidgetBackgroundRefreshScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -277,6 +281,62 @@ class ExampleRobolectricTest {
 
     StudioLocalSnapshotCache.removePendingSheetDeletion(context, ownerId, "١١٥٠")
     assertTrue(StudioLocalSnapshotCache.loadPendingSheetDeletions(context, ownerId).isEmpty())
+    StudioLocalSnapshotCache.clearAll(context)
+  }
+
+  @Test
+  fun `widget updater automatically refreshes finished order from local cache without opening app`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    StudioLocalSnapshotCache.clearAll(context)
+    NextSessionWidgetUpdater.clearOnSignOut(context)
+
+    val ownerId = "owner_widget_bg"
+    val today4Pm = com.example.data.BookingCalendarLogic.startOfDayMillis(2026, java.util.Calendar.NOVEMBER, 30, 16)
+    val today8Pm = com.example.data.BookingCalendarLogic.startOfDayMillis(2026, java.util.Calendar.NOVEMBER, 30, 20)
+    val at605Pm = today4Pm + NextSessionWidgetLogic.SESSION_FINISHED_GRACE_MILLIS + 5L * 60L * 1000L
+
+    StudioLocalSnapshotCache.saveBookingsAndProfile(
+      context = context,
+      workspaceOwnerId = ownerId,
+      bookings = listOf(
+        Booking(
+          id = "finished_4pm",
+          userId = ownerId,
+          clientName = "عميل انتهى",
+          sessionDateMillis = today4Pm,
+          hasExplicitTime = true,
+          status = com.example.data.BookingStatus.CONFIRMED.name
+        ),
+        Booking(
+          id = "next_8pm",
+          userId = ownerId,
+          clientName = "سلمى حسن",
+          sessionDateMillis = today8Pm,
+          hasExplicitTime = true,
+          status = com.example.data.BookingStatus.CONFIRMED.name
+        )
+      ),
+      profile = StudioProfile(userId = ownerId, studioName = "استوديو فاروق", currency = "ج.م")
+    )
+    WidgetBackgroundRefreshScheduler.saveWorkspaceOwnerId(context, ownerId)
+    // Start with stale snapshot still pointing to finished 4 PM booking
+    NextSessionWidgetUpdater.saveSnapshot(
+      context,
+      NextSessionWidgetSnapshot(
+        bookingId = "finished_4pm",
+        clientName = "عميل انتهى",
+        sessionDateMillis = today4Pm,
+        hasExplicitTime = true
+      )
+    )
+
+    NextSessionWidgetUpdater.pushUpdates(context, nowMillis = at605Pm)
+    val refreshed = NextSessionWidgetUpdater.loadSnapshot(context)
+    assertEquals("next_8pm", refreshed.bookingId)
+    assertEquals("سلمى حسن", refreshed.clientName)
+    assertEquals(1, refreshed.todaySessionsCount)
+
+    NextSessionWidgetUpdater.clearOnSignOut(context)
     StudioLocalSnapshotCache.clearAll(context)
   }
 }

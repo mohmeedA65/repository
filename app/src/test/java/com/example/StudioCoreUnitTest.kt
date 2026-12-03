@@ -2332,6 +2332,99 @@ class StudioCoreUnitTest {
         assertFalse(errRes.success)
         assertEquals("Error: Sheet not found", errRes.message)
     }
+
+    @Test
+    fun `widget logic automatically advances past finished timed sessions and computes next transition refresh`() {
+        val today4Pm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 30, 16)
+        val today8Pm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 30, 20)
+        val tomorrow3Pm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 1, 15)
+
+        val bookings = listOf(
+            Booking(
+                id = "order_4pm",
+                clientName = "أحمد",
+                sessionDateMillis = today4Pm,
+                hasExplicitTime = true,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            Booking(
+                id = "order_8pm",
+                clientName = "ندى",
+                sessionDateMillis = today8Pm,
+                hasExplicitTime = true,
+                status = BookingStatus.CONFIRMED.name
+            ),
+            Booking(
+                id = "order_tomorrow",
+                clientName = "مريم",
+                sessionDateMillis = tomorrow3Pm,
+                hasExplicitTime = false,
+                status = BookingStatus.CONFIRMED.name
+            )
+        )
+
+        // At 5:00 PM (1h after start, within 2h grace) -> still shows 4:00 PM order, next trigger at 6:00:05 PM
+        val at5Pm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 30, 17)
+        val snap5Pm = com.example.widget.NextSessionWidgetLogic.selectNextSessionSnapshot(
+            bookings = bookings,
+            studioName = "استوديو فاروق",
+            currency = "ج.م",
+            nowMillis = at5Pm
+        )
+        assertEquals("order_4pm", snap5Pm.bookingId)
+        assertEquals(2, snap5Pm.todaySessionsCount)
+        assertEquals(3, snap5Pm.upcomingSessionsCount)
+        val nextTrigger5Pm = com.example.widget.NextSessionWidgetLogic.computeNextAutoRefreshMillis(bookings, at5Pm)
+        assertEquals(today4Pm + com.example.widget.NextSessionWidgetLogic.SESSION_FINISHED_GRACE_MILLIS + 5_000L, nextTrigger5Pm)
+
+        // At 6:05 PM (after 4:00 PM order finished) -> automatically advances to 8:00 PM order
+        val at605Pm = today4Pm + com.example.widget.NextSessionWidgetLogic.SESSION_FINISHED_GRACE_MILLIS + 5L * 60L * 1000L
+        val snap605Pm = com.example.widget.NextSessionWidgetLogic.selectNextSessionSnapshot(
+            bookings = bookings,
+            studioName = "استوديو فاروق",
+            currency = "ج.م",
+            nowMillis = at605Pm
+        )
+        assertEquals("order_8pm", snap605Pm.bookingId)
+        assertEquals(1, snap605Pm.todaySessionsCount)
+        assertEquals(2, snap605Pm.upcomingSessionsCount)
+
+        // At 10:05 PM (both today orders finished) -> automatically advances to tomorrow's order
+        val at1005Pm = today8Pm + com.example.widget.NextSessionWidgetLogic.SESSION_FINISHED_GRACE_MILLIS + 5L * 60L * 1000L
+        val snap1005Pm = com.example.widget.NextSessionWidgetLogic.selectNextSessionSnapshot(
+            bookings = bookings,
+            studioName = "استوديو فاروق",
+            currency = "ج.م",
+            nowMillis = at1005Pm
+        )
+        assertEquals("order_tomorrow", snap1005Pm.bookingId)
+        assertEquals(0, snap1005Pm.todaySessionsCount)
+        assertEquals(1, snap1005Pm.upcomingSessionsCount)
+    }
+
+    @Test
+    fun `widget background refresh scheduler builds offline-capable 15m periodic and immediate work`() {
+        val periodic = com.example.widget.WidgetBackgroundRefreshScheduler.buildPeriodicRefreshRequest(
+            workspaceOwnerId = "owner_bg_1",
+            intervalMinutes = 15L
+        )
+        assertEquals(androidx.work.NetworkType.NOT_REQUIRED, periodic.workSpec.constraints.requiredNetworkType)
+        assertEquals("owner_bg_1", periodic.workSpec.input.getString(com.example.widget.WidgetBackgroundRefreshScheduler.KEY_WORKSPACE_OWNER_ID))
+        assertFalse(periodic.workSpec.input.getBoolean(com.example.widget.WidgetBackgroundRefreshScheduler.KEY_FORCE_SHEETS_SYNC, true))
+
+        val immediate = com.example.widget.WidgetBackgroundRefreshScheduler.buildImmediateRefreshRequest(
+            forceSheetsSync = true,
+            workspaceOwnerId = "owner_bg_1"
+        )
+        assertTrue(immediate.workSpec.input.getBoolean(com.example.widget.WidgetBackgroundRefreshScheduler.KEY_FORCE_SHEETS_SYNC, false))
+        assertEquals("owner_bg_1", immediate.workSpec.input.getString(com.example.widget.WidgetBackgroundRefreshScheduler.KEY_WORKSPACE_OWNER_ID))
+
+        val transition = com.example.widget.WidgetBackgroundRefreshScheduler.buildTransitionRefreshRequest(
+            delayMillis = 5_000L,
+            workspaceOwnerId = "owner_bg_1"
+        )
+        assertTrue(transition.workSpec.initialDelay >= 15_000L)
+    }
 }
 
 

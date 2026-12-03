@@ -292,6 +292,7 @@ fun StudioManagementScreen(
                 hasNotificationPermission = hasNotificationPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onSendTestNotification = onSendTestNotification,
+                onFeedback = onFeedback,
                 onSignOut = onSignOut,
                 onBack = { activeSection = SettingsSection.HUB },
                 modifier = modifier
