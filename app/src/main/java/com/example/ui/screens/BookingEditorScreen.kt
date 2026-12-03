@@ -55,6 +55,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -62,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,6 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
+import com.example.data.BookingConflictDetector
 import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
 import com.example.data.DeliveryStage
@@ -137,6 +142,7 @@ fun BookingEditorScreen(
 
     val studioTheme = LocalStudioTheme.current
     val appLanguage = LocalAppLanguage.current
+    val haptic = LocalHapticFeedback.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
@@ -393,95 +399,112 @@ fun BookingEditorScreen(
         buildBookingForSave()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    val conflictingBookings = remember(
+        existingBookings,
+        combinedSessionMillis,
+        existingBooking?.id,
+        hasExplicitTime
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                if (onCancel != null) {
-                    IconButton(
-                        onClick = onCancel,
-                        modifier = Modifier.testTag("editor_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
-                    }
-                }
-                Column {
-                    Text(
-                        text = if (isEdit) tr("تعديل الحجز", "Edit Booking") else tr("حجز جديد", "New Booking"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = tr("إيصال #${draftBooking.receiptNumber}", "Receipt #${draftBooking.receiptNumber}"),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        color = studioTheme.accent
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = { showLivePreview = !showLivePreview },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .testTag("toggle_receipt_preview_button")
-            ) {
-                Icon(Icons.Outlined.Visibility, contentDescription = tr("معاينة الإيصال", "Preview receipt"), modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = if (showLivePreview) tr("إخفاء", "Hide") else tr("معاينة", "Preview"),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-
-        // Optional Live Receipt Preview
-        if (showLivePreview) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReceiptTheme.entries.forEach { themeOpt ->
-                    FilterChip(
-                        selected = previewTheme == themeOpt,
-                        onClick = { previewTheme = themeOpt },
-                        label = { Text(themeOpt.displayLabel(appLanguage)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = studioTheme.accent,
-                            selectedLabelColor = studioTheme.onAccent
-                        ),
-                        modifier = Modifier.testTag("preview_theme_${themeOpt.name.lowercase()}")
-                    )
-                }
-            }
-            EditorialReceiptCard(
-                booking = draftBooking,
-                profile = profile,
-                onShareImage = {},
-                onShareWhatsApp = {},
-                showShareActions = false,
-                overrideTheme = previewTheme
+        BookingConflictDetector.findConflicts(
+            targetSessionMillis = combinedSessionMillis,
+            existingBookings = existingBookings,
+            excludeBookingId = existingBooking?.id.orEmpty(),
+            targetHasExplicitTime = hasExplicitTime
+        )
+    }
+    val suggestedFreeSlots = remember(
+        conflictingBookings,
+        existingBookings,
+        combinedSessionMillis,
+        existingBooking?.id,
+        photographerName
+    ) {
+        if (conflictingBookings.isEmpty()) {
+            emptyList()
+        } else {
+            BookingConflictDetector.suggestAvailableSlotsOnDay(
+                dayMillis = combinedSessionMillis,
+                existingBookings = existingBookings,
+                excludeBookingId = existingBooking?.id.orEmpty(),
+                photographerName = photographerName
             )
         }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Sticky Editor Header
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (onCancel != null) {
+                            IconButton(
+                                onClick = onCancel,
+                                modifier = Modifier.testTag("editor_back_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = if (isEdit) tr("تعديل الحجز", "Edit Booking") else tr("حجز جديد", "New Booking"),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tr("إيصال #${draftBooking.receiptNumber}", "Receipt #${draftBooking.receiptNumber}"),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                color = studioTheme.accent
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showLivePreview = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("toggle_receipt_preview_button")
+                    ) {
+                        Icon(Icons.Outlined.Visibility, contentDescription = tr("معاينة الإيصال", "Preview receipt"), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = tr("معاينة", "Preview"),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            }
+        }
+
+        // Scrollable Form Body
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
 
         // SECTION 1: بيانات العميل
         SectionFormCard(title = tr("1. بيانات العميل", "1. Client Details")) {
@@ -709,6 +732,75 @@ fun BookingEditorScreen(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            AnimatedVisibility(visible = conflictingBookings.isNotEmpty()) {
+                val firstConflict = conflictingBookings.firstOrNull()
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = amber.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("booking_conflict_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = amber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (conflictingBookings.size == 1 && firstConflict != null) {
+                                    tr(
+                                        "تعارض محتمل مع حجز ${firstConflict.clientName} (${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)})",
+                                        "Time overlap with ${firstConflict.clientName} (${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)})"
+                                    )
+                                } else {
+                                    tr(
+                                        "تعارض محتمل مع ${conflictingBookings.size} حجوزات في نفس الفترة",
+                                        "Time overlap with ${conflictingBookings.size} bookings in this window"
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = amber
+                            )
+                        }
+                        if (suggestedFreeSlots.isNotEmpty()) {
+                            Text(
+                                text = tr("أوقات متاحة مقترحة في نفس اليوم:", "Suggested open slots on this day:"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(suggestedFreeSlots) { slotMillis ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val slotCal = Calendar.getInstance().apply { timeInMillis = slotMillis }
+                                            selectedHour = slotCal.get(Calendar.HOUR_OF_DAY)
+                                            selectedMinute = slotCal.get(Calendar.MINUTE)
+                                            hasExplicitTime = true
+                                        },
+                                        label = { Text(ReceiptGenerator.formatSessionTime(slotMillis)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1185,66 +1277,187 @@ fun BookingEditorScreen(
             }
         }
 
-        if (validationError != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = validationError!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // Primary Save & Generate Receipt CTA
-        Button(
-            onClick = {
-                val bookingToSave = buildBookingForSave()
-                when {
-                    clientName.isBlank() -> validationError = AppLocalization.tr("يرجى إدخال اسم العميل", "Please enter the client name")
-                    packageName.isBlank() -> validationError = AppLocalization.tr("يرجى إدخال اسم الباقة أو تفاصيل العرض", "Please enter the package name or offer details")
-                    bookingToSave.totalAmount <= 0.0 -> validationError = AppLocalization.tr("يرجى إدخال السعر الإجمالي (أكبر من صفر)", "Please enter a total price greater than zero")
-                    else -> {
-                        validationError = null
-                        onSave(bookingToSave, autoCreateFollowUp)
+        // Sticky Bottom Save Bar with Live Financial Summary
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (validationError != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = validationError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr("الإجمالي:", "Total:"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = ReceiptGenerator.formatMoney(financials.finalTotal, currency),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr("المتبقي:", "Remaining:"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val isSettled = financials.finalTotal > 0.0 && financials.remainingAmount <= 0.0
+                            Text(
+                                text = if (isSettled) {
+                                    tr("خالص ✓", "Settled ✓")
+                                } else {
+                                    ReceiptGenerator.formatMoney(financials.remainingAmount, currency)
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (isSettled) emerald else amber
+                            )
+                        }
+                    }
+
+                    // Primary Save & Generate Receipt CTA
+                    Button(
+                        onClick = {
+                            val bookingToSave = buildBookingForSave()
+                            when {
+                                clientName.isBlank() -> validationError = AppLocalization.tr("يرجى إدخال اسم العميل", "Please enter the client name")
+                                packageName.isBlank() -> validationError = AppLocalization.tr("يرجى إدخال اسم الباقة أو تفاصيل العرض", "Please enter the package name or offer details")
+                                bookingToSave.totalAmount <= 0.0 -> validationError = AppLocalization.tr("يرجى إدخال السعر الإجمالي (أكبر من صفر)", "Please enter a total price greater than zero")
+                                else -> {
+                                    validationError = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSave(bookingToSave, autoCreateFollowUp)
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = studioTheme.accent,
+                            contentColor = studioTheme.onAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("save_booking_receipt_button")
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = studioTheme.onAccent,
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(tr("جاري الحفظ...", "Saving..."), fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isEdit) tr("حفظ التعديلات", "Save Changes") else tr("حفظ الحجز وإصدار الإيصال", "Save Booking & Issue Receipt"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
-            },
-            enabled = !isSaving,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = studioTheme.accent,
-                contentColor = studioTheme.onAccent
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("save_booking_receipt_button")
-        ) {
-            if (isSaving) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = studioTheme.onAccent,
-                    strokeWidth = 2.5.dp
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(tr("جاري الحفظ...", "Saving..."), fontWeight = FontWeight.Bold)
-            } else {
-                Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isEdit) tr("حفظ التعديلات", "Save Changes") else tr("حفظ الحجز وإصدار الإيصال", "Save Booking & Issue Receipt"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
+    }
 
-        Spacer(modifier = Modifier.height(36.dp))
+    if (showLivePreview) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showLivePreview = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("معاينة الإيصال المباشرة", "Live Receipt Preview"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = { showLivePreview = false }) {
+                        Text(tr("إغلاق", "Close"))
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ReceiptTheme.entries) { themeOpt ->
+                        FilterChip(
+                            selected = previewTheme == themeOpt,
+                            onClick = { previewTheme = themeOpt },
+                            label = { Text(themeOpt.displayLabel(appLanguage)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = studioTheme.accent,
+                                selectedLabelColor = studioTheme.onAccent
+                            ),
+                            modifier = Modifier.testTag("preview_theme_${themeOpt.name.lowercase()}")
+                        )
+                    }
+                }
+                EditorialReceiptCard(
+                    booking = draftBooking,
+                    profile = profile,
+                    onShareImage = {},
+                    onShareWhatsApp = {},
+                    showShareActions = false,
+                    overrideTheme = previewTheme
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
     }
 
     if (showDatePicker) {

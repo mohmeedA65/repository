@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,12 +29,10 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.GroupAdd
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.data.Booking
@@ -65,6 +69,7 @@ import com.example.data.UiState
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
+import com.example.ui.components.StudioDesignTokens
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
@@ -74,6 +79,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.widget.WidgetBackgroundRefreshScheduler
 
@@ -166,142 +172,148 @@ fun StudioManagementScreen(
     val clientsCount = allClients.size
     val vipClientsCount = remember(allClients) { allClients.count { it.isVip } }
 
-    when (activeSection) {
-        SettingsSection.HUB -> {
-            SettingsHubList(
-                profile = profile,
-                themeStyle = themeStyle,
-                themeMode = themeMode,
-                appLanguage = appLanguage,
-                onLanguageChange = onLanguageChange,
-                packagesCount = packages.size,
-                clientsCount = clientsCount,
-                vipClientsCount = vipClientsCount,
-                expensesCount = expenses.size,
-                kpis = kpis,
-                currency = currency,
-                hasNotificationPermission = hasNotificationPermission,
-                userEmail = userEmail,
-                studioMembersCount = studioMembers.size,
-                isSharedWorkspace = isSharedWorkspace,
-                onSelectSection = { activeSection = it },
-                modifier = modifier
-            )
-        }
+    AnimatedContent(
+        targetState = activeSection,
+        transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+        label = "management_section_transition"
+    ) { section ->
+        when (section) {
+            SettingsSection.HUB -> {
+                SettingsHubList(
+                    profile = profile,
+                    themeStyle = themeStyle,
+                    themeMode = themeMode,
+                    appLanguage = appLanguage,
+                    onLanguageChange = onLanguageChange,
+                    packagesCount = packages.size,
+                    clientsCount = clientsCount,
+                    vipClientsCount = vipClientsCount,
+                    expensesCount = expenses.size,
+                    kpis = kpis,
+                    currency = currency,
+                    hasNotificationPermission = hasNotificationPermission,
+                    userEmail = userEmail,
+                    studioMembersCount = studioMembers.size,
+                    isSharedWorkspace = isSharedWorkspace,
+                    onSelectSection = { activeSection = it },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.APPEARANCE -> {
-            AppearanceThemeSubScreen(
-                profile = profile,
-                themeStyle = themeStyle,
-                themeMode = themeMode,
-                onThemeStyleChange = onThemeStyleChange,
-                onThemeModeChange = onThemeModeChange,
-                appLanguage = appLanguage,
-                onLanguageChange = onLanguageChange,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.APPEARANCE -> {
+                AppearanceThemeSubScreen(
+                    profile = profile,
+                    themeStyle = themeStyle,
+                    themeMode = themeMode,
+                    onThemeStyleChange = onThemeStyleChange,
+                    onThemeModeChange = onThemeModeChange,
+                    appLanguage = appLanguage,
+                    onLanguageChange = onLanguageChange,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.CLIENTS -> {
-            ClientsCrmSubScreen(
-                allClients = allClients,
-                profile = profile,
-                isTabActive = isTabActive,
-                isTabActiveProvider = resolvedTabActiveProvider,
-                onBookingClick = onBookingClick,
-                onCreateBookingForClient = onCreateBookingForClient,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.CLIENTS -> {
+                ClientsCrmSubScreen(
+                    allClients = allClients,
+                    profile = profile,
+                    isTabActive = isTabActive,
+                    isTabActiveProvider = resolvedTabActiveProvider,
+                    onBookingClick = onBookingClick,
+                    onCreateBookingForClient = onCreateBookingForClient,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.ANALYTICS -> {
-            AnalyticsExpensesSubScreen(
-                bookings = bookings,
-                expenses = expenses,
-                profile = profile,
-                clockMillis = clockMillis,
-                autoOpenAddExpense = pendingAutoOpenExpense,
-                onConsumeAutoOpenExpense = { pendingAutoOpenExpense = false },
-                onSaveExpense = onSaveExpense,
-                onDeleteExpense = onDeleteExpense,
-                onMarkPhotographerPaid = onMarkPhotographerPaid,
-                onFeedback = onFeedback,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.ANALYTICS -> {
+                AnalyticsExpensesSubScreen(
+                    bookings = bookings,
+                    expenses = expenses,
+                    profile = profile,
+                    clockMillis = clockMillis,
+                    autoOpenAddExpense = pendingAutoOpenExpense,
+                    onConsumeAutoOpenExpense = { pendingAutoOpenExpense = false },
+                    onSaveExpense = onSaveExpense,
+                    onDeleteExpense = onDeleteExpense,
+                    onMarkPhotographerPaid = onMarkPhotographerPaid,
+                    onFeedback = onFeedback,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.PACKAGES -> {
-            PackagesSubScreen(
-                packages = packages,
-                currency = currency,
-                onSavePackage = onSavePackage,
-                onDeletePackage = onDeletePackage,
-                onAddStarterPackages = onAddStarterPackages,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.PACKAGES -> {
+                PackagesSubScreen(
+                    packages = packages,
+                    currency = currency,
+                    onSavePackage = onSavePackage,
+                    onDeletePackage = onDeletePackage,
+                    onAddStarterPackages = onAddStarterPackages,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.BRANDING -> {
-            BrandingReceiptSubScreen(
-                profile = profile,
-                onSaveProfile = onSaveProfile,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.BRANDING -> {
+                BrandingReceiptSubScreen(
+                    profile = profile,
+                    onSaveProfile = onSaveProfile,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.TEAM_ACCESS -> {
-            TeamAccessSubScreen(
-                profile = profile,
-                userEmail = userEmail,
-                studioMembers = studioMembers,
-                isSharedWorkspace = isSharedWorkspace,
-                sharedOwnerEmail = sharedOwnerEmail,
-                sharedStudioName = sharedStudioName,
-                isBusy = isSaving || isSyncingSheets,
-                accessCodeStatus = accessCodeStatus,
-                onApplyAccessCode = onApplyAccessCode,
-                onGrantMemberAccess = onGrantMemberAccess,
-                onRevokeMemberAccess = onRevokeMemberAccess,
-                onLeaveSharedWorkspace = {
-                    onLeaveSharedWorkspace()
-                    activeSection = SettingsSection.HUB
-                },
-                onOpenSheetsSettings = { activeSection = SettingsSection.SHEETS },
-                onFeedback = onFeedback,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.TEAM_ACCESS -> {
+                TeamAccessSubScreen(
+                    profile = profile,
+                    userEmail = userEmail,
+                    studioMembers = studioMembers,
+                    isSharedWorkspace = isSharedWorkspace,
+                    sharedOwnerEmail = sharedOwnerEmail,
+                    sharedStudioName = sharedStudioName,
+                    isBusy = isSaving || isSyncingSheets,
+                    accessCodeStatus = accessCodeStatus,
+                    onApplyAccessCode = onApplyAccessCode,
+                    onGrantMemberAccess = onGrantMemberAccess,
+                    onRevokeMemberAccess = onRevokeMemberAccess,
+                    onLeaveSharedWorkspace = {
+                        onLeaveSharedWorkspace()
+                        activeSection = SettingsSection.HUB
+                    },
+                    onOpenSheetsSettings = { activeSection = SettingsSection.SHEETS },
+                    onFeedback = onFeedback,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.SHEETS -> {
-            GoogleSheetsSubScreen(
-                profile = profile,
-                pendingSyncCount = kpis.pendingSheetsSyncCount,
-                isSyncingSheets = isSyncingSheets,
-                sheetsTestResult = sheetsTestResult,
-                onSaveAndTest = onSaveAndTestGoogleSheets,
-                onSyncNow = onSyncPendingNow,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
-        }
+            SettingsSection.SHEETS -> {
+                GoogleSheetsSubScreen(
+                    profile = profile,
+                    pendingSyncCount = kpis.pendingSheetsSyncCount,
+                    isSyncingSheets = isSyncingSheets,
+                    sheetsTestResult = sheetsTestResult,
+                    onSaveAndTest = onSaveAndTestGoogleSheets,
+                    onSyncNow = onSyncPendingNow,
+                    onFeedback = onFeedback,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
 
-        SettingsSection.NOTIFICATIONS_ACCOUNT -> {
-            NotificationsAccountSubScreen(
-                userEmail = userEmail,
-                hasNotificationPermission = hasNotificationPermission,
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onSendTestNotification = onSendTestNotification,
-                onFeedback = onFeedback,
-                onSignOut = onSignOut,
-                onBack = { activeSection = SettingsSection.HUB },
-                modifier = modifier
-            )
+            SettingsSection.NOTIFICATIONS_ACCOUNT -> {
+                NotificationsAccountSubScreen(
+                    userEmail = userEmail,
+                    hasNotificationPermission = hasNotificationPermission,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onSendTestNotification = onSendTestNotification,
+                    onSignOut = onSignOut,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
         }
     }
 }
@@ -348,52 +360,40 @@ private fun SettingsHubList(
         ignoringBatteryOpt = WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context)
     }
 
-    val crmSubtitle = if (appLanguage.isEnglish) {
-        buildString {
-            append("$clientsCount registered clients")
-            if (vipClientsCount > 0) append(" • $vipClientsCount repeat VIP")
-        }
+    val crmStat = if (vipClientsCount > 0) {
+        tr("$clientsCount عميل • $vipClientsCount VIP", "$clientsCount clients • $vipClientsCount VIP")
     } else {
-        buildString {
-            append("$clientsCount عميل مسجل")
-            if (vipClientsCount > 0) append(" • $vipClientsCount عميل VIP متكرر")
-        }
+        tr("$clientsCount عميل مسجل", "$clientsCount clients")
     }
-    val reportSubtitle = if (appLanguage.isEnglish) {
-        buildString {
-            append("Real net profit: ${ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)}")
-            if (expensesCount > 0) append(" • $expensesCount operating expenses")
-        }
+    val profitStat = ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)
+    val packagesStat = if (packagesCount > 0) {
+        tr("$packagesCount باقة جاهزة", "$packagesCount packages")
     } else {
-        buildString {
-            append("صافي الربح الحقيقي: ${ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)}")
-            if (expensesCount > 0) append(" • $expensesCount مصروف تشغيلي")
-        }
+        tr("أضف باقاتك", "Add packages")
     }
-    val packagesSubtitle = if (packagesCount > 0) {
-        tr("$packagesCount باقة جاهزة لإصدار الإيصالات سريعاً", "$packagesCount packages ready for quick receipts")
-    } else {
-        tr("أضف باقاتك الخاصة أو استخدم الباقات الجاهزة", "Add custom packages or load starter presets")
-    }
+    val brandingStat = profile.receiptThemeEnum().displayLabel(appLanguage)
     val teamSubtitle = when {
-        isSharedWorkspace -> tr("متصل باستوديو مشترك بصلاحية كاملة ✓", "Connected to shared studio with full access ✓")
+        isSharedWorkspace -> tr("متصل باستوديو مشترك بصلاحية كاملة ✓", "Connected to shared studio ✓")
         studioMembersCount > 0 -> tr(
             "$studioMembersCount حساب مصرح له • أو اربط بكود فوري",
-            "$studioMembersCount authorized accounts • or link with instant code"
+            "$studioMembersCount authorized accounts • instant code"
         )
         else -> tr(
-            "اسمح لهاتف آخر بمتابعة وإدارة الاستوديو بحسابه الشخصي",
-            "Allow another phone to manage the studio using its own account"
+            "اربط هاتفاً آخر بحسابه الشخصي لمتابعة الاستوديو",
+            "Link another phone using its own account"
         )
     }
-    val sheetsSummary = when {
-        profile.googleSheetsUrl.isBlank() -> tr("غير مربوط — أضف رابط Google Apps Script", "Not linked — add Google Apps Script URL")
-        kpis.pendingSheetsSyncCount > 0 -> tr(
-            "مربوط • ${kpis.pendingSheetsSyncCount} حجز بانتظار المزامنة",
-            "Connected • ${kpis.pendingSheetsSyncCount} bookings pending sync"
-        )
-        else -> tr("مربوط ومتزامن مع Google Sheets ✓", "Connected & synced with Google Sheets ✓")
+    val sheetsLabel = when {
+        profile.googleSheetsUrl.isBlank() -> tr("الشيت غير مربوط", "Sheets unlinked")
+        kpis.pendingSheetsSyncCount > 0 -> tr("${kpis.pendingSheetsSyncCount} بانتظار الرفع", "${kpis.pendingSheetsSyncCount} pending")
+        else -> tr("الشيت متزامن ✓", "Sheets synced ✓")
     }
+    val bgLabel = if (ignoringBatteryOpt) {
+        tr("الخلفية والويدجت مفعّلة ✓", "Background active ✓")
+    } else {
+        tr("اضغط للسماح بالخلفية", "Tap to allow background")
+    }
+    val syncAndBgSummary = "$sheetsLabel • $bgLabel"
     val notifSummary = if (hasNotificationPermission) {
         tr(
             "التنبيهات مفعّلة ✓ • ${userEmail ?: "حساب Google"}",
@@ -408,177 +408,147 @@ private fun SettingsHubList(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Clean Studio Header + Compact AR/EN Language Toggle Pill
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = tr("الإدارة والإعدادات", "Management & Settings"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = studioAccent
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = tr("مركز الاستوديو", "Studio Hub"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = studioAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // Compact inline AR/EN toggle (eliminates duplicate full card while keeping 1-tap switching)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha)),
+                    modifier = Modifier.testTag("settings_hub_language_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = appLanguage == lang
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) studioAccent else Color.Transparent)
+                                    .clickable { onLanguageChange(lang) }
+                                    .testTag("hub_language_${lang.code}")
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (lang == AppLanguage.ARABIC) "عربي" else "EN",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Section 1: Studio Business (CRM, Analytics, Packages)
+        // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("إدارة العمل", "Studio Business"))
-                SettingsHubGroupCard {
-                    SettingsHubRow(
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StudioSectionHeader(title = tr("أدوات العمل اليومية", "Studio Workspace"))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    WorkspaceGridTile(
                         icon = Icons.Outlined.PeopleOutline,
                         iconTint = indigo,
-                        title = tr("دليل العملاء (CRM)", "Clients Directory (CRM)"),
-                        subtitle = crmSubtitle,
+                        title = tr("دليل العملاء", "Clients CRM"),
+                        statText = crmStat,
                         tag = "settings_hub_clients",
-                        onClick = { onSelectSection(SettingsSection.CLIENTS) }
+                        onClick = { onSelectSection(SettingsSection.CLIENTS) },
+                        modifier = Modifier.weight(1f)
                     )
-                    SettingsHubDivider()
-                    SettingsHubRow(
+                    WorkspaceGridTile(
                         icon = Icons.Outlined.BarChart,
                         iconTint = emerald,
-                        title = tr("التقارير والمصروفات", "Analytics & Expenses"),
-                        subtitle = reportSubtitle,
+                        title = tr("التقارير والأرباح", "Analytics"),
+                        statText = profitStat,
+                        subtitleHint = if (expensesCount > 0) tr("$expensesCount مصروف", "$expensesCount expenses") else tr("صافي الربح", "Net profit"),
                         tag = "settings_hub_analytics",
-                        onClick = { onSelectSection(SettingsSection.ANALYTICS) }
+                        onClick = { onSelectSection(SettingsSection.ANALYTICS) },
+                        modifier = Modifier.weight(1f)
                     )
-                    SettingsHubDivider()
-                    SettingsHubRow(
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    WorkspaceGridTile(
                         icon = Icons.Outlined.CameraAlt,
                         iconTint = studioAccent,
-                        title = tr("باقات التصوير والأسعار", "Photography Packages & Pricing"),
-                        subtitle = packagesSubtitle,
+                        title = tr("باقات التصوير", "Packages"),
+                        statText = packagesStat,
                         tag = "settings_hub_packages",
-                        onClick = { onSelectSection(SettingsSection.PACKAGES) }
+                        onClick = { onSelectSection(SettingsSection.PACKAGES) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    WorkspaceGridTile(
+                        icon = Icons.Outlined.Storefront,
+                        iconTint = studioAccent,
+                        title = tr("هوية الإيصال", "Receipt Brand"),
+                        statText = brandingStat,
+                        tag = "settings_hub_branding",
+                        onClick = { onSelectSection(SettingsSection.BRANDING) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // Section 2: Appearance & Brand Identity (Language, Theme, Studio Branding)
+        // Section 2: 4 Consolidated System & App Settings (Zero Scattering)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("المظهر والهوية", "Appearance & Identity"))
+                StudioSectionHeader(title = tr("إعدادات التطبيق والنظام", "App & System Settings"))
                 SettingsHubGroupCard {
-                    // Inline App Language Selector Row (AR / EN)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 13.dp)
-                            .testTag("settings_hub_language_card"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(studioAccent.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Language,
-                                    contentDescription = tr("لغة التطبيق", "App Language"),
-                                    tint = studioAccent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = tr("لغة التطبيق", "App Language"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = tr(
-                                        "العربية أو الإنجليزية • تبقى صورة الإيصال للعميل بالعربية",
-                                        "Arabic or English • Client receipts stay in Arabic"
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    val selected = appLanguage == lang
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 38.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(if (selected) studioAccent else Color.Transparent)
-                                            .clickable { onLanguageChange(lang) }
-                                            .testTag("hub_language_${lang.code}"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = lang.nativeLabel,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    SettingsHubDivider()
                     SettingsHubRow(
                         icon = Icons.Outlined.Palette,
                         iconTint = studioAccent,
-                        title = tr("ثيم ومظهر التطبيق", "Theme & Appearance"),
-                        subtitle = "${themeStyle.displayName(appLanguage)} • ${tr("وضع الإضاءة", "Mode")}: ${themeMode.displayLabel(appLanguage)}",
+                        title = tr("المظهر والثيم واللغة", "Theme, Appearance & Language"),
+                        subtitle = "${themeStyle.displayName(appLanguage)} • ${themeMode.displayLabel(appLanguage)}",
                         tag = "settings_hub_appearance",
                         onClick = { onSelectSection(SettingsSection.APPEARANCE) }
                     )
                     SettingsHubDivider()
                     SettingsHubRow(
-                        icon = Icons.Outlined.Storefront,
-                        iconTint = studioAccent,
-                        title = tr("هوية الاستوديو وتصميم الإيصال", "Studio Identity & Receipt Design"),
-                        subtitle = tr(
-                            "التصميم: ${profile.receiptThemeEnum().displayLabel(appLanguage)} • معاينة حية للإيصال والشروط",
-                            "Style: ${profile.receiptThemeEnum().displayLabel(appLanguage)} • Live receipt preview & terms"
-                        ),
-                        tag = "settings_hub_branding",
-                        onClick = { onSelectSection(SettingsSection.BRANDING) }
+                        icon = Icons.Outlined.CloudSync,
+                        iconTint = if (!ignoringBatteryOpt || kpis.pendingSheetsSyncCount > 0) amber else emerald,
+                        title = tr("المزامنة والخلفية والويدجت", "Sync, Background & Widget"),
+                        subtitle = syncAndBgSummary,
+                        tag = "settings_hub_sheets",
+                        onClick = { onSelectSection(SettingsSection.SHEETS) }
                     )
-                }
-            }
-        }
-
-        // Section 3: Team, Cloud Sync & Account
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("الفريق والمزامنة والحساب", "Team, Sync & Account"))
-                SettingsHubGroupCard {
+                    SettingsHubDivider()
                     SettingsHubRow(
                         icon = Icons.Outlined.GroupAdd,
                         iconTint = if (isSharedWorkspace || studioMembersCount > 0) emerald else indigo,
@@ -589,40 +559,85 @@ private fun SettingsHubList(
                     )
                     SettingsHubDivider()
                     SettingsHubRow(
-                        icon = Icons.Outlined.CloudSync,
-                        iconTint = if (profile.googleSheetsUrl.isBlank() || kpis.pendingSheetsSyncCount > 0) amber else emerald,
-                        title = tr("مزامنة Google Sheets", "Google Sheets Sync"),
-                        subtitle = sheetsSummary,
-                        tag = "settings_hub_sheets",
-                        onClick = { onSelectSection(SettingsSection.SHEETS) }
-                    )
-                    SettingsHubDivider()
-                    SettingsHubRow(
-                        icon = Icons.Outlined.Sync,
-                        iconTint = if (ignoringBatteryOpt) emerald else amber,
-                        title = tr("السماح بالعمل في الخلفية والويدجت", "Allow Background & Widget Sync"),
-                        subtitle = if (ignoringBatteryOpt) {
-                            tr(
-                                "مسموح بالعمل في الخلفية دائماً ✓ • اضغط لإعدادات البطارية",
-                                "Unrestricted background running ✓ • Tap for battery settings"
-                            )
-                        } else {
-                            tr(
-                                "مقيّد بتوفير البطارية — اضغط للسماح بتحديث الويدجت تلقائياً",
-                                "Battery restricted — tap to allow automatic widget updates"
-                            )
-                        },
-                        tag = "settings_hub_background_run",
-                        onClick = { WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context) }
-                    )
-                    SettingsHubDivider()
-                    SettingsHubRow(
                         icon = Icons.Outlined.NotificationsActive,
                         iconTint = if (hasNotificationPermission) emerald else amber,
-                        title = tr("الإشعارات والويدجت والحساب", "Notifications, Widget & Account"),
+                        title = tr("الإشعارات والحساب", "Notifications & Account"),
                         subtitle = notifSummary,
                         tag = "settings_hub_notifications",
                         onClick = { onSelectSection(SettingsSection.NOTIFICATIONS_ACCOUNT) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceGridTile(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    statText: String,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitleHint: String? = null
+) {
+    Surface(
+        modifier = modifier
+            .heightIn(min = 114.dp)
+            .clip(RoundedCornerShape(StudioDesignTokens.CardRadius))
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        shape = RoundedCornerShape(StudioDesignTokens.CardRadius),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = statText,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = iconTint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitleHint.isNullOrBlank()) {
+                    Text(
+                        text = subtitleHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

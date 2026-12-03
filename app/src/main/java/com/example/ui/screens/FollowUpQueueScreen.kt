@@ -1,10 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,7 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,9 +69,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -104,6 +101,10 @@ import com.example.ui.i18n.tr
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.QuickActionPill
+import com.example.ui.components.StudioEmptyStateCard
+import com.example.ui.components.StudioLoadingSkeleton
+import com.example.ui.components.StudioSegmentOption
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.followUpPriorityColors
 import com.example.ui.components.followUpStageColors
@@ -144,6 +145,7 @@ fun FollowUpQueueScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val appLanguage = LocalAppLanguage.current
     val currency = profile.currency.ifBlank { "ج.م" }
     val crimson = semanticCrimsonColor()
@@ -263,65 +265,34 @@ fun FollowUpQueueScreen(
         }
 
         // Clean 2-Option Segmented Toggle: الأولوية | مهامي (unified with Bookings screen)
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                FollowUpSubTab.entries.forEach { tab ->
-                    val selected = activeSubTab == tab
-                    val count = when (tab) {
-                        FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
-                        FollowUpSubTab.MY_TASKS -> openTasksCount
-                    }
-                    val tabLabel = tab.displayLabel(appLanguage)
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) studioTheme.accent else Color.Transparent)
-                            .clickable { activeSubTab = tab }
-                            .testTag("followup_subtab_${tab.name.lowercase()}"),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (tab == FollowUpSubTab.AUTO_PRIORITY) {
-                                Icons.Outlined.Schedule
-                            } else {
-                                Icons.Outlined.TaskAlt
-                            },
-                            contentDescription = null,
-                            tint = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (count > 0) "$tabLabel ($count)" else tabLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+        StudioSegmentedControl(
+            options = FollowUpSubTab.entries.map { tab ->
+                val count = when (tab) {
+                    FollowUpSubTab.AUTO_PRIORITY -> prioritizedBookings.size
+                    FollowUpSubTab.MY_TASKS -> openTasksCount
                 }
-            }
-        }
+                val tabLabel = tab.displayLabel(appLanguage)
+                StudioSegmentOption(
+                    value = tab,
+                    label = if (count > 0) "$tabLabel ($count)" else tabLabel,
+                    icon = if (tab == FollowUpSubTab.AUTO_PRIORITY) {
+                        Icons.Outlined.Schedule
+                    } else {
+                        Icons.Outlined.TaskAlt
+                    },
+                    tag = "followup_subtab_${tab.name.lowercase()}"
+                )
+            },
+            selectedValue = activeSubTab,
+            onSelect = { activeSubTab = it },
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
 
         if (followUpsState is UiState.Loading && prioritizedBookings.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = studioTheme.accent)
-            }
+            StudioLoadingSkeleton(
+                cardCount = 3,
+                modifier = Modifier.padding(16.dp)
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -332,35 +303,17 @@ fun FollowUpQueueScreen(
                     FollowUpSubTab.AUTO_PRIORITY -> {
                         if (prioritizedBookings.isEmpty()) {
                             item {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(36.dp))
-                                        Text(
-                                            text = tr(
-                                                "لا توجد جلسات اليوم أو حجوزات قادمة حالياً ✓",
-                                                "No sessions today or upcoming bookings right now ✓"
-                                            ),
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Text(
-                                            text = tr(
-                                                "ستظهر هنا تلقائياً حجوزات اليوم والأوردرات القادمة مرتّبة حسب الأقرب لمتابعتها بسهولة.",
-                                                "Today's sessions and upcoming bookings appear here automatically, sorted by urgency."
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                StudioEmptyStateCard(
+                                    icon = Icons.Outlined.TaskAlt,
+                                    title = tr(
+                                        "لا توجد جلسات اليوم أو حجوزات قادمة حالياً ✓",
+                                        "No sessions today or upcoming bookings right now ✓"
+                                    ),
+                                    subtitle = tr(
+                                        "ستظهر هنا تلقائياً حجوزات اليوم والأوردرات القادمة مرتّبة حسب الأقرب لمتابعتها بسهولة.",
+                                        "Today's sessions and upcoming bookings appear here automatically, sorted by urgency."
+                                    )
+                                )
                             }
                         } else {
                             items(
@@ -441,26 +394,18 @@ fun FollowUpQueueScreen(
                             }
                         } else if (filteredTasks.isEmpty()) {
                             item {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(22.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(34.dp))
-                                        Text(
-                                            text = when (selectedFilter) {
-                                                FollowUpFilter.OVERDUE -> tr("ممتاز! لا توجد مهام متأخرة", "Great! No overdue tasks")
-                                                FollowUpFilter.DONE -> tr("لا توجد مهام مكتملة بعد", "No completed tasks yet")
-                                                else -> tr("لا توجد مهام متابعة مضافة حالياً", "No follow-up tasks added yet")
-                                            },
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
+                                StudioEmptyStateCard(
+                                    icon = Icons.Outlined.TaskAlt,
+                                    title = when (selectedFilter) {
+                                        FollowUpFilter.OVERDUE -> tr("ممتاز! لا توجد مهام متأخرة", "Great! No overdue tasks")
+                                        FollowUpFilter.DONE -> tr("لا توجد مهام مكتملة بعد", "No completed tasks yet")
+                                        else -> tr("لا توجد مهام متابعة مضافة حالياً", "No follow-up tasks added yet")
+                                    },
+                                    subtitle = tr(
+                                        "أضف تذكيراً سريعاً لمتابعة العربون، إرسال الصور، أو تأكيد موعد السيشن.",
+                                        "Add a quick reminder for deposit collection, photo delivery, or shoot confirmation."
+                                    ),
+                                    actionContent = {
                                         OutlinedButton(
                                             onClick = {
                                                 editingTaskId = null
@@ -474,7 +419,7 @@ fun FollowUpQueueScreen(
                                             Text(tr("إضافة مهمة متابعة", "Add Follow-Up Task"))
                                         }
                                     }
-                                }
+                                )
                             }
                         } else {
                             items(
@@ -490,7 +435,10 @@ fun FollowUpQueueScreen(
                                     task = task,
                                     nowMillis = nowMillis,
                                     hasPhone = taskPhones.isNotEmpty(),
-                                    onToggleDone = { checked -> onToggleDone(task, checked) },
+                                    onToggleDone = { checked ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleDone(task, checked)
+                                    },
                                     onCall = {
                                         dispatchPhoneAction(
                                             context = context,

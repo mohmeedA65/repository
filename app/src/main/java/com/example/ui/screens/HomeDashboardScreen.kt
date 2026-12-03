@@ -25,11 +25,13 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Button
@@ -52,7 +54,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +76,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
+import com.example.ui.components.StudioLoadingSkeleton
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
@@ -82,6 +87,7 @@ import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioDarkEmerald
+import java.util.Calendar
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,9 +112,12 @@ fun HomeDashboardScreen(
     onOpenFollowUpsTab: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onQuickAddExpense: () -> Unit = {},
+    onOpenClients: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
+    val haptic = LocalHapticFeedback.current
     val currency = profile.currency.ifBlank { "ج.م" }
     val displayCurrency = localizedCurrency(currency)
     val studioTheme = LocalStudioTheme.current
@@ -118,6 +127,14 @@ fun HomeDashboardScreen(
     val indigo = semanticIndigoColor()
 
     val nowMillis = clockMillis
+    val greetingHour = remember(nowMillis) {
+        Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
+    }
+    val greetingText = when (greetingHour) {
+        in 5..11 -> tr("صباح الخير", "Good morning")
+        in 12..16 -> tr("طاب يومك", "Good afternoon")
+        else -> tr("مساء الخير", "Good evening")
+    }
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val todayStartMillis = remember(nowMillis) {
@@ -150,6 +167,12 @@ fun HomeDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = greetingText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                         Text(
                             text = if (appLanguage.isEnglish && (profile.studioName.isBlank() || profile.studioName == "استوديو فاروق")) {
                                 "Farouk Studio"
@@ -294,56 +317,138 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // 2 Balanced Quick Action Buttons: New Booking + Add Expense
+            // Quick Actions: New Booking + Expense + 1-Tap Studio Shortcuts
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onCreateNewBooking,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = studioTheme.accent,
-                            contentColor = studioTheme.onAccent
-                        ),
-                        modifier = Modifier
-                            .weight(1.45f)
-                            .height(52.dp)
-                            .testTag("home_new_booking_button")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tr("حجز جديد", "New Booking"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCreateNewBooking()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = studioTheme.accent,
+                                contentColor = studioTheme.onAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .height(52.dp)
+                                .testTag("home_new_booking_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tr("حجز جديد", "New Booking"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onQuickAddExpense,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("home_quick_expense_button")
+                        ) {
+                            Icon(
+                                Icons.Outlined.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = studioTheme.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tr("+ مصروف", "+ Expense"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onQuickAddExpense,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("home_quick_expense_button")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            Icons.Outlined.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = studioTheme.accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tr("+ مصروف", "+ Expense"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenClients)
+                                .testTag("home_quick_clients_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PeopleOutline,
+                                    contentDescription = null,
+                                    tint = studioTheme.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("دليل العملاء", "Clients Directory"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenAnalytics)
+                                .testTag("home_quick_analytics_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Analytics,
+                                    contentDescription = null,
+                                    tint = emerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("التقارير والأرباح", "Analytics & Profit"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -351,12 +456,7 @@ fun HomeDashboardScreen(
             when (bookingsState) {
                 is UiState.Loading -> {
                     item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = studioTheme.accent)
-                        }
+                        StudioLoadingSkeleton(cardCount = 3)
                     }
                 }
 

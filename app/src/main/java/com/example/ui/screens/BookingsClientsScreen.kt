@@ -1,17 +1,12 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +24,6 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -51,8 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,6 +58,10 @@ import com.example.ui.BookingFilter
 import com.example.ui.BookingListLogic
 import com.example.ui.components.BookingListCard
 import com.example.ui.components.CalendarZoomMode
+import com.example.ui.components.StudioEmptyStateCard
+import com.example.ui.components.StudioLoadingSkeleton
+import com.example.ui.components.StudioSegmentOption
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.components.bookingCalendarItems
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
@@ -98,6 +94,7 @@ fun BookingsClientsScreen(
     onBookingClick: (String) -> Unit,
     onCreateBooking: () -> Unit,
     onCreateBookingForDate: (Long) -> Unit = { onCreateBooking() },
+    onViewModeChanged: (BookingsViewMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -124,8 +121,40 @@ fun BookingsClientsScreen(
         }
     }
 
+    LaunchedEffect(viewMode) {
+        onViewModeChanged(viewMode)
+    }
+
     val todayStartMillis = remember(clockMillis) {
         BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
+    }
+    val smartFilterOrder = remember {
+        listOf(
+            BookingFilter.ALL,
+            BookingFilter.UPCOMING,
+            BookingFilter.BALANCE_DUE,
+            BookingFilter.CONFIRMED,
+            BookingFilter.PENDING,
+            BookingFilter.IN_PROGRESS,
+            BookingFilter.COMPLETED,
+            BookingFilter.CANCELLED
+        )
+    }
+    val filterCounts = remember(bookings, todayStartMillis) {
+        mapOf(
+            BookingFilter.ALL to bookings.size,
+            BookingFilter.CONFIRMED to bookings.count { it.statusEnum() == BookingStatus.CONFIRMED },
+            BookingFilter.UPCOMING to bookings.count {
+                it.statusEnum().isEditable && it.sessionDateMillis >= todayStartMillis
+            },
+            BookingFilter.PENDING to bookings.count { it.statusEnum() == BookingStatus.PENDING },
+            BookingFilter.IN_PROGRESS to bookings.count { it.statusEnum() == BookingStatus.IN_PROGRESS },
+            BookingFilter.BALANCE_DUE to bookings.count {
+                it.statusEnum() != BookingStatus.CANCELLED && it.remainingAmount() > 0.0
+            },
+            BookingFilter.COMPLETED to bookings.count { it.statusEnum() == BookingStatus.COMPLETED },
+            BookingFilter.CANCELLED to bookings.count { it.statusEnum() == BookingStatus.CANCELLED }
+        )
     }
     val calendarBookings = remember(bookings, calendarConfirmedOnly, viewMode) {
         if (viewMode != BookingsViewMode.CALENDAR) {
@@ -219,52 +248,22 @@ fun BookingsClientsScreen(
                     }
 
                     // Clean 2-Option Segmented Toggle: التقويم | القائمة والبحث
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            BookingsViewMode.entries.forEach { mode ->
-                                val selected = viewMode == mode
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) studioTheme.accent else Color.Transparent)
-                                        .clickable { viewMode = mode }
-                                        .testTag("bookings_mode_${mode.name.lowercase()}"),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (mode == BookingsViewMode.CALENDAR) {
-                                            Icons.Outlined.CalendarMonth
-                                        } else {
-                                            Icons.Outlined.FormatListBulleted
-                                        },
-                                        contentDescription = null,
-                                        tint = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = mode.displayLabel(appLanguage),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    StudioSegmentedControl(
+                        options = BookingsViewMode.entries.map { mode ->
+                            StudioSegmentOption(
+                                value = mode,
+                                label = mode.displayLabel(appLanguage),
+                                icon = if (mode == BookingsViewMode.CALENDAR) {
+                                    Icons.Outlined.CalendarMonth
+                                } else {
+                                    Icons.Outlined.FormatListBulleted
+                                },
+                                tag = "bookings_mode_${mode.name.lowercase()}"
+                            )
+                        },
+                        selectedValue = viewMode,
+                        onSelect = { viewMode = it }
+                    )
                 }
             }
 
@@ -272,12 +271,7 @@ fun BookingsClientsScreen(
             when (bookingsState) {
                 is UiState.Loading -> {
                     item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = studioTheme.accent)
-                        }
+                        StudioLoadingSkeleton(cardCount = 4)
                     }
                 }
 
@@ -359,14 +353,21 @@ fun BookingsClientsScreen(
 
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(
-                                        items = BookingFilter.entries,
+                                        items = smartFilterOrder,
                                         key = { it.name },
                                         contentType = { "filter_chip" }
                                     ) { filter ->
+                                        val count = filterCounts[filter] ?: 0
+                                        val baseLabel = filter.displayLabel(appLanguage)
+                                        val chipLabel = if (count > 0 || filter == BookingFilter.ALL) {
+                                            "$baseLabel ($count)"
+                                        } else {
+                                            baseLabel
+                                        }
                                         FilterChip(
                                             selected = selectedFilter == filter,
                                             onClick = { onFilterChange(filter) },
-                                            label = { Text(filter.displayLabel(appLanguage)) },
+                                            label = { Text(chipLabel) },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = studioTheme.accent,
                                                 selectedLabelColor = studioTheme.onAccent
@@ -396,63 +397,61 @@ fun BookingsClientsScreen(
 
                         if (filteredBookings.isEmpty()) {
                             item {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(28.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
-                                            contentDescription = null,
-                                            tint = studioTheme.accent,
-                                            modifier = Modifier.size(44.dp)
+                                StudioEmptyStateCard(
+                                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                                    title = when {
+                                        bookings.isEmpty() -> tr("لا توجد حجوزات مسجلة بعد", "No bookings recorded yet")
+                                        selectedFilter == BookingFilter.CONFIRMED && searchQuery.isBlank() ->
+                                            tr("لا توجد حجوزات مؤكدة حالياً", "No confirmed bookings right now")
+                                        else -> tr("لا توجد نتائج مطابقة للبحث", "No matching bookings found")
+                                    },
+                                    subtitle = if (bookings.isEmpty()) {
+                                        tr(
+                                            "ابدأ بتسجيل أول حجز وسيتم إصدار الإيصال وتحديث التقويم تلقائياً.",
+                                            "Create your first booking to generate receipts and populate your schedule."
                                         )
-                                        Text(
-                                            text = when {
-                                                bookings.isEmpty() -> tr("لا توجد حجوزات مسجلة بعد", "No bookings recorded yet")
-                                                selectedFilter == BookingFilter.CONFIRMED && searchQuery.isBlank() ->
-                                                    tr("لا توجد حجوزات مؤكدة حالياً", "No confirmed bookings right now")
-                                                else -> tr("لا توجد نتائج مطابقة للبحث", "No matching bookings found")
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
+                                    } else {
+                                        tr(
+                                            "جرّب تغيير الفلتر أو مسح كلمة البحث، أو أضف حجزاً جديداً مباشرة.",
+                                            "Try adjusting your filter or search query, or add a new booking."
                                         )
-                                        if (selectedFilter == BookingFilter.CONFIRMED && bookings.isNotEmpty() && searchQuery.isBlank()) {
-                                            OutlinedButton(
-                                                onClick = { onFilterChange(BookingFilter.ALL) },
-                                                shape = RoundedCornerShape(12.dp)
-                                            ) {
-                                                Text(tr("عرض جميع الحجوزات (${bookings.size})", "Show All Bookings (${bookings.size})"))
-                                            }
-                                        }
-                                        if (filterListByCalendarMonth) {
-                                            OutlinedButton(
-                                                onClick = { filterListByCalendarMonth = false },
-                                                shape = RoundedCornerShape(12.dp)
-                                            ) {
-                                                Text(tr("عرض جميع الشهور", "Show All Months"))
-                                            }
-                                        }
-                                        Button(
-                                            onClick = onCreateBooking,
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = studioTheme.accent,
-                                                contentColor = studioTheme.onAccent
-                                            )
+                                    },
+                                    actionContent = {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(tr("إنشاء حجز جديد", "Create New Booking"), fontWeight = FontWeight.Bold)
+                                            if (selectedFilter == BookingFilter.CONFIRMED && bookings.isNotEmpty() && searchQuery.isBlank()) {
+                                                OutlinedButton(
+                                                    onClick = { onFilterChange(BookingFilter.ALL) },
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text(tr("عرض جميع الحجوزات (${bookings.size})", "Show All Bookings (${bookings.size})"))
+                                                }
+                                            }
+                                            if (filterListByCalendarMonth) {
+                                                OutlinedButton(
+                                                    onClick = { filterListByCalendarMonth = false },
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text(tr("عرض جميع الشهور", "Show All Months"))
+                                                }
+                                            }
+                                            Button(
+                                                onClick = onCreateBooking,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = studioTheme.accent,
+                                                    contentColor = studioTheme.onAccent
+                                                )
+                                            ) {
+                                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(tr("إنشاء حجز جديد", "Create New Booking"), fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
-                                }
+                                )
                             }
                         } else {
                             items(

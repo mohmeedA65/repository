@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,12 +26,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.AddTask
 import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Event
@@ -35,6 +42,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,13 +73,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.DeliveryStage
@@ -85,12 +96,17 @@ import com.example.data.StudioProfile
 import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.components.BookingStatusBadge
 import com.example.ui.components.DeliveryWorkflowCard
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.PaymentHistoryCard
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
+import com.example.ui.components.StudioDesignTokens
+import com.example.ui.components.StudioInlineStatusBanner
 import com.example.ui.components.StudioSectionHeader
+import com.example.ui.components.StudioSegmentOption
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.components.WhatsAppTemplatesSheet
 import com.example.ui.components.WhatsAppVariantPickerDialog
 import com.example.ui.components.addBookingToPhoneCalendar
@@ -104,12 +120,19 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.TimeZone
+
+private enum class BookingDetailTab {
+    RECEIPT,
+    FINANCE_DELIVERY,
+    FOLLOWUP_STATUS
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,11 +160,13 @@ fun BookingDetailScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val appLanguage = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val status = booking.statusEnum()
     val isEditable = status.isEditable
-    val canCollectPayment = status != BookingStatus.CANCELLED && booking.remainingAmount() > 0.0
+    val remainingAmount = booking.remainingAmount()
+    val canCollectPayment = status != BookingStatus.CANCELLED && remainingAmount > 0.0
     val currency = profile.currency.ifBlank { "ج.م" }
     val displayCurrency = localizedCurrency(currency)
 
@@ -151,6 +176,7 @@ fun BookingDetailScreen(
     val crimson = semanticCrimsonColor()
     val indigo = semanticIndigoColor()
 
+    var activeDetailTab by rememberSaveable(booking.id) { mutableStateOf(BookingDetailTab.RECEIPT) }
     var isExportingReceipt by remember { mutableStateOf(false) }
     var showPaymentDialog by rememberSaveable { mutableStateOf(false) }
     var showCompleteConfirm by rememberSaveable { mutableStateOf(false) }
@@ -185,632 +211,732 @@ fun BookingDetailScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Top Action Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Column(modifier = modifier.fillMaxSize()) {
+        // Sticky Header: Top Action Bar + Compact Client Summary + 3 Clean Inner Tabs
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Top Action Bar
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("detail_back_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
-                }
-                Text(
-                    text = tr("إيصال ومتابعة العميل", "Receipt & Client Details"),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row {
-                if (resolvedPhones.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            dispatchPhoneAction(
-                                context = context,
-                                clientName = booking.clientName,
-                                phones = resolvedPhones
-                            ) { phonePickerRequest = it }
-                        },
-                        modifier = Modifier.testTag("detail_call_button")
-                    ) {
-                        Icon(Icons.Filled.Call, contentDescription = tr("اتصال بالعميل", "Call Client"), tint = emerald)
-                    }
-                }
-                if (isEditable) {
-                    IconButton(
-                        onClick = { onEditBooking(booking) },
-                        modifier = Modifier.testTag("detail_edit_button")
-                    ) {
-                        Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الحجز", "Edit Booking"))
-                    }
-                }
-                IconButton(
-                    onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.testTag("detail_delete_button")
-                ) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الحجز", "Delete Booking"), tint = crimson)
-                }
-            }
-        }
-
-        // Official ReceiptPaper Card with Async HD Share PNG, WhatsApp & Save to Gallery
-        EditorialReceiptCard(
-            booking = booking,
-            profile = profile,
-            isExporting = isExportingReceipt,
-            onShareImage = {
-                if (!isExportingReceipt) {
-                    isExportingReceipt = true
-                    scope.launch {
-                        val ok = ReceiptGenerator.shareReceiptImageAsync(context, booking, profile)
-                        isExportingReceipt = false
-                        if (!ok) {
-                            onShareFeedback(
-                                AppLocalization.tr("تعذر تجهيز صورة الإيصال للمشاركة", "Could not prepare receipt image for sharing")
-                            )
-                        }
-                    }
-                }
-            },
-            onShareWhatsApp = {
-                if (!isExportingReceipt) {
-                    val installedWa = ReceiptGenerator.getInstalledWhatsAppApps(context)
-                    if (installedWa.size >= 2) {
-                        pendingWhatsAppVariants = installedWa
-                    } else {
-                        launchWhatsAppShare(installedWa.firstOrNull()?.packageName)
-                    }
-                }
-            },
-            onSaveToGallery = {
-                if (!isExportingReceipt) {
-                    isExportingReceipt = true
-                    scope.launch {
-                        val res = ReceiptGenerator.saveReceiptToGalleryAsync(context, booking, profile)
-                        isExportingReceipt = false
-                        onShareFeedback(
-                            res.getOrElse {
-                                AppLocalization.tr(
-                                    "تعذر حفظ الإيصال: ${it.message ?: "خطأ غير متوقع"}",
-                                    "Could not save receipt: ${it.message ?: "Unexpected error"}"
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-        )
-
-        // Google Sheets Sync Status Strip (paired cleanly right below the receipt)
-        if (profile.googleSheetsUrl.isNotBlank() || booking.syncedToSheet) {
-            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = if (booking.syncedToSheet && !booking.pendingSync) {
-                    emerald.copy(alpha = 0.10f)
-                } else {
-                    amber.copy(alpha = 0.12f)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (booking.syncedToSheet && !booking.pendingSync) {
-                        emerald.copy(alpha = 0.35f)
-                    } else {
-                        amber.copy(alpha = 0.4f)
-                    }
-                )
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("detail_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
+                    }
+                    Text(
+                        text = tr("تفاصيل الحجز", "Booking Details"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row {
+                    if (resolvedPhones.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                dispatchPhoneAction(
+                                    context = context,
+                                    clientName = booking.clientName,
+                                    phones = resolvedPhones
+                                ) { phonePickerRequest = it }
+                            },
+                            modifier = Modifier.testTag("detail_call_button")
+                        ) {
+                            Icon(Icons.Filled.Call, contentDescription = tr("اتصال بالعميل", "Call Client"), tint = emerald)
+                        }
+                    }
+                    if (isEditable) {
+                        IconButton(
+                            onClick = { onEditBooking(booking) },
+                            modifier = Modifier.testTag("detail_edit_button")
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الحجز", "Edit Booking"))
+                        }
+                    }
+                    IconButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier.testTag("detail_delete_button")
+                    ) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الحجز", "Delete Booking"), tint = crimson)
+                    }
+                }
+            }
+
+            // Compact Client & Balance Summary Strip (always visible at top)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(StudioDesignTokens.CardRadius),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = if (booking.syncedToSheet && !booking.pendingSync) {
-                                Icons.Outlined.CloudDone
-                            } else {
-                                Icons.Outlined.CloudOff
-                            },
-                            contentDescription = null,
-                            tint = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (booking.syncedToSheet && !booking.pendingSync) {
-                                tr("متزامن مع Google Sheets ✓", "Synced with Google Sheets ✓")
-                            } else {
-                                tr(
-                                    "محفوظ في Firestore • بانتظار المزامنة مع Google Sheets",
-                                    "Saved to cloud • Pending Google Sheets sync"
-                                )
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (booking.syncedToSheet && !booking.pendingSync) emerald else amber
-                        )
-                    }
-                    if (booking.pendingSync || !booking.syncedToSheet) {
-                        TextButton(
-                            onClick = onSyncPendingNow,
-                            enabled = !isSyncingSheets,
-                            modifier = Modifier.testTag("detail_sync_now_button")
-                        ) {
-                            Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isSyncingSheets) tr("جاري...", "Syncing...") else tr("مزامنة الآن", "Sync Now"))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Section: Quick Client Tools
-        StudioSectionHeader(
-            title = tr("إجراءات العميل السريعة", "Quick Client Actions"),
-            modifier = Modifier.padding(top = 4.dp)
-        )
-
-        // Quick Client Tools Row: WhatsApp Templates + Add to Phone Calendar (zero permissions)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = { showWhatsAppTemplates = true },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.weight(1f).height(46.dp).testTag("detail_wa_templates_button")
-            ) {
-                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = tr("قوالب واتساب", "WhatsApp Templates"),
-                    color = emerald,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            OutlinedButton(
-                onClick = {
-                    val ok = addBookingToPhoneCalendar(context, booking, profile)
-                    if (!ok) {
-                        onShareFeedback(
-                            AppLocalization.tr("لم يتم العثور على تطبيق تقويم على الهاتف", "No calendar app found on this device")
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.weight(1f).height(46.dp).testTag("detail_add_phone_calendar_button")
-            ) {
-                Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = tr("تقويم الهاتف", "Phone Calendar"),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (booking.location.isNotBlank()) {
-            OutlinedButton(
-                onClick = {
-                    val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
-                    if (!ok) {
-                        onShareFeedback(
-                            AppLocalization.tr("تعذر فتح الموقع على خرائط جوجل", "Could not open location in Google Maps")
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, indigo.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .testTag("detail_open_maps_button")
-            ) {
-                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Section: Payments & Balance
-        StudioSectionHeader(
-            title = tr("المدفوعات والتحصيل", "Payments & Balance"),
-            modifier = Modifier.padding(top = 4.dp)
-        )
-
-        // Quick Financial Settlement Card (Available for BOTH active AND COMPLETED bookings with balance due)
-        if (canCollectPayment) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = amber.copy(alpha = 0.11f),
-                border = BorderStroke(1.dp, amber.copy(alpha = 0.42f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("تحصيل دفعة أو المتبقي", "Collect Payment / Balance"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = tr(
-                                "المتبقي حالياً: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}",
-                                "Balance due: ${ReceiptGenerator.formatMoney(booking.remainingAmount(), currency)}"
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = amber
-                        )
-                    }
-                    Button(
-                        onClick = { showPaymentDialog = true },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
-                        modifier = Modifier.testTag("record_payment_button")
-                    ) {
-                        Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(17.dp), tint = Color.White)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(tr("تسجيل دفع", "Pay"), color = Color.White, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-
-        // Payment History Card
-        PaymentHistoryCard(booking = booking, currency = currency)
-
-        // Section: Delivery, Reminders & Booking Status
-        StudioSectionHeader(
-            title = tr("التسليم والمتابعة وحالة السيشن", "Delivery, Reminders & Status"),
-            modifier = Modifier.padding(top = 4.dp)
-        )
-
-        // Post-Production Editing & Delivery Workflow Stepper Card
-        if (status != BookingStatus.CANCELLED) {
-            DeliveryWorkflowCard(
-                booking = booking,
-                onUpdateDelivery = { stage, link -> onUpdateDelivery(booking, stage, link) },
-                onSendGalleryWhatsApp = { link ->
-                    val studio = profile.studioName.ifBlank { "استوديو فاروق" }
-                    val msg = "أهلاً أ/ ${booking.clientName} 🎉📸\nصورك من $studio أصبحت جاهزة للتحميل بأعلى جودة:\n$link\nنتمنى أن تنال إعجابك 🤍"
-                    dispatchPhoneAction(
-                        context = context,
-                        clientName = booking.clientName,
-                        phones = resolvedPhones,
-                        whatsappMessage = msg
-                    ) { phonePickerRequest = it }
-                }
-            )
-        }
-
-        // Session Reminder Card (for active bookings)
-        if (isEditable) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.NotificationsActive,
-                            contentDescription = null,
-                            tint = studioTheme.accent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = tr("تذكير قبل موعد السيشن", "Session Reminder"),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ReminderOption.entries) { option ->
-                            FilterChip(
-                                selected = booking.reminderMinutesBefore == option.minutes,
-                                onClick = { onUpdateReminder(booking.id, option.minutes) },
-                                label = { Text(option.displayLabel(appLanguage)) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = studioTheme.accent,
-                                    selectedLabelColor = studioTheme.onAccent
-                                ),
-                                modifier = Modifier.testTag("detail_reminder_${option.minutes}")
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Unified Follow-Up Tasks Card (Single source of truth synced with Follow-Up tab)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = tr("مهام متابعة هذا الحجز (${linkedTasks.size})", "Booking Follow-Up Tasks (${linkedTasks.size})"),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (status != BookingStatus.CANCELLED) {
-                        TextButton(
-                            onClick = { showAddTaskDialog = true },
-                            modifier = Modifier.testTag("detail_schedule_followup_button")
-                        ) {
-                            Icon(Icons.Outlined.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(tr("إضافة مهمة", "Add Task"))
-                        }
-                    }
-                }
-
-                if (booking.followUpNote.isNotBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = tr("ملاحظة مسجلة: ${booking.followUpNote}", "Saved note: ${booking.followUpNote}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp)
+                            text = booking.clientName.ifBlank { tr("عميل", "Client") },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                }
-
-                if (status == BookingStatus.CANCELLED) {
-                    Text(
-                        text = tr(
-                            "تم إلغاء هذا الحجز وإغلاقه. يمكنك حذفه أو الاحتفاظ بالإيصال في الأرشيف.",
-                            "This booking is cancelled and closed. You may delete it or keep the receipt archived."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = crimson
-                    )
-                } else if (linkedTasks.isEmpty()) {
-                    Text(
-                        text = tr(
-                            "لا توجد مهام متابعة مرتبطة بهذا الحجز حالياً. أضف مهمة لتأكيد الموعد أو تسليم الصور.",
-                            "No follow-up tasks linked yet. Add one to confirm the shoot or track album delivery."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    linkedTasks.forEach { task ->
-                        val stage = task.stageEnum()
-                        val (stageBg, stageFg) = followUpStageColors(stage)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = task.done,
-                                    onCheckedChange = { checked -> onToggleFollowUpTask(task, checked) },
-                                    colors = CheckboxDefaults.colors(checkedColor = StudioEmerald),
-                                    modifier = Modifier.testTag("detail_task_checkbox_${task.id}")
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = task.note.ifBlank { stage.displayLabel(appLanguage) },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(color = stageBg, shape = RoundedCornerShape(6.dp)) {
-                                            Text(
-                                                text = stage.displayLabel(appLanguage),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = stageFg,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = ReceiptGenerator.formatSessionShortDate(task.dueDateMillis),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onDeleteFollowUpTask(task) },
-                                    modifier = Modifier.testTag("detail_task_delete_${task.id}")
-                                ) {
-                                    Icon(
-                                        Icons.Filled.DeleteOutline,
-                                        contentDescription = tr("حذف المهمة", "Delete Task"),
-                                        tint = crimson,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Lifecycle Status Controls (Active + Reopen Completed)
-        if (isEditable) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = tr("تحديث حالة السيشن", "Update Booking Status"),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (status != BookingStatus.IN_PROGRESS) {
-                        OutlinedButton(
-                            onClick = { onUpdateStatus(booking, BookingStatus.IN_PROGRESS) },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, indigo),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("mark_in_progress_button")
-                        ) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("بدء تنفيذ السيشن الآن (جاري التنفيذ)", "Start Session (In Progress)"), color = indigo)
-                        }
+                        BookingStatusBadge(status = status)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = { showCompleteConfirm = true },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("mark_completed_button")
-                        ) {
-                            Text(tr("إكمال السيشن ✓", "Complete ✓"), color = Color.White)
-                        }
-                        OutlinedButton(
-                            onClick = { showCancelConfirm = true },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, crimson),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("mark_cancelled_button")
-                        ) {
-                            Text(tr("إلغاء الحجز", "Cancel"), color = crimson)
-                        }
+                        Text(
+                            text = buildString {
+                                append("#${booking.receiptNumber}")
+                                if (booking.packageName.isNotBlank()) append(" • ${booking.packageName}")
+                                if (booking.sessionDateMillis > 0L) {
+                                    append(" • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (remainingAmount > 0.0) {
+                                tr("متبقي ${ReceiptGenerator.formatMoney(remainingAmount, currency)}", "Due ${ReceiptGenerator.formatMoney(remainingAmount, currency)}")
+                            } else {
+                                tr("خالص ✓", "Paid ✓")
+                            },
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (remainingAmount > 0.0) amber else emerald,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
-        } else if (status == BookingStatus.COMPLETED) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+            // 3 Clean Inner Tabs: Receipt | Finance & Delivery | Follow-Up & Status
+            StudioSegmentedControl(
+                options = listOf(
+                    StudioSegmentOption(
+                        value = BookingDetailTab.RECEIPT,
+                        label = tr("الإيصال", "Receipt"),
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        tag = "detail_tab_receipt"
+                    ),
+                    StudioSegmentOption(
+                        value = BookingDetailTab.FINANCE_DELIVERY,
+                        label = tr("المال والتسليم", "Finance"),
+                        icon = Icons.Outlined.Payments,
+                        tag = "detail_tab_finance_delivery"
+                    ),
+                    StudioSegmentOption(
+                        value = BookingDetailTab.FOLLOWUP_STATUS,
+                        label = if (linkedTasks.count { !it.done } > 0) {
+                            tr("المتابعة (${linkedTasks.count { !it.done }})", "Tasks (${linkedTasks.count { !it.done }})")
+                        } else {
+                            tr("المتابعة", "Status")
+                        },
+                        icon = Icons.Outlined.TaskAlt,
+                        tag = "detail_tab_followup_status"
+                    )
+                ),
+                selectedValue = activeDetailTab,
+                onSelect = { activeDetailTab = it },
+                minItemHeight = 40.dp
+            )
+        }
+
+        // Smooth Animated Scrollable Tab Content
+        AnimatedContent(
+            targetState = activeDetailTab,
+            transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+            label = "booking_detail_tab_content",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { currentTab ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = tr("الحجز مكتمل ✓", "Booking Completed ✓"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = emerald
-                    )
-                    Text(
-                        text = tr(
-                            "يمكنك تسجيل أي دفعات متبقية أعلاه، أو إعادة فتح الحجز لتعديل بياناته أو موعده.",
-                            "You can still record remaining payments above, or reopen this booking to edit details."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedButton(
-                        onClick = { showReopenConfirm = true },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, studioTheme.accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("reopen_completed_booking_button")
-                    ) {
-                        Icon(Icons.Filled.Replay, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("إعادة فتح الحجز (جاري التنفيذ)", "Reopen Booking (In Progress)"), color = studioTheme.accent, fontWeight = FontWeight.Bold)
+                when (currentTab) {
+                    BookingDetailTab.RECEIPT -> {
+                        // Official ReceiptPaper Card with Async HD Share PNG, WhatsApp & Save to Gallery
+                        EditorialReceiptCard(
+                            booking = booking,
+                            profile = profile,
+                            isExporting = isExportingReceipt,
+                            onShareImage = {
+                                if (!isExportingReceipt) {
+                                    isExportingReceipt = true
+                                    scope.launch {
+                                        val ok = ReceiptGenerator.shareReceiptImageAsync(context, booking, profile)
+                                        isExportingReceipt = false
+                                        if (!ok) {
+                                            onShareFeedback(
+                                                AppLocalization.tr("تعذر تجهيز صورة الإيصال للمشاركة", "Could not prepare receipt image for sharing")
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            onShareWhatsApp = {
+                                if (!isExportingReceipt) {
+                                    val installedWa = ReceiptGenerator.getInstalledWhatsAppApps(context)
+                                    if (installedWa.size >= 2) {
+                                        pendingWhatsAppVariants = installedWa
+                                    } else {
+                                        launchWhatsAppShare(installedWa.firstOrNull()?.packageName)
+                                    }
+                                }
+                            },
+                            onSaveToGallery = {
+                                if (!isExportingReceipt) {
+                                    isExportingReceipt = true
+                                    scope.launch {
+                                        val res = ReceiptGenerator.saveReceiptToGalleryAsync(context, booking, profile)
+                                        isExportingReceipt = false
+                                        onShareFeedback(
+                                            res.getOrElse {
+                                                AppLocalization.tr(
+                                                    "تعذر حفظ الإيصال: ${it.message ?: "خطأ غير متوقع"}",
+                                                    "Could not save receipt: ${it.message ?: "Unexpected error"}"
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        // Google Sheets Sync Status Strip (paired cleanly right below the receipt)
+                        if (profile.googleSheetsUrl.isNotBlank() || booking.syncedToSheet) {
+                            val synced = booking.syncedToSheet && !booking.pendingSync
+                            StudioInlineStatusBanner(
+                                icon = if (synced) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                                message = if (synced) {
+                                    tr("متزامن مع Google Sheets ✓", "Synced with Google Sheets ✓")
+                                } else {
+                                    tr(
+                                        "محفوظ في السحابة • بانتظار المزامنة مع Google Sheets",
+                                        "Saved to cloud • Pending Google Sheets sync"
+                                    )
+                                },
+                                tint = if (synced) emerald else amber,
+                                action = if (!synced) {
+                                    {
+                                        TextButton(
+                                            onClick = onSyncPendingNow,
+                                            enabled = !isSyncingSheets,
+                                            modifier = Modifier.testTag("detail_sync_now_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(if (isSyncingSheets) tr("جاري...", "Syncing...") else tr("مزامنة الآن", "Sync Now"))
+                                        }
+                                    }
+                                } else null
+                            )
+                        }
+
+                        // Section: Quick Client Tools
+                        StudioSectionHeader(
+                            title = tr("إجراءات العميل السريعة", "Quick Client Actions"),
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showWhatsAppTemplates = true },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("detail_wa_templates_button")
+                            ) {
+                                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("قوالب واتساب", "WhatsApp Templates"),
+                                    color = emerald,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val ok = addBookingToPhoneCalendar(context, booking, profile)
+                                    if (!ok) {
+                                        onShareFeedback(
+                                            AppLocalization.tr("لم يتم العثور على تطبيق تقويم على الهاتف", "No calendar app found on this device")
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("detail_add_phone_calendar_button")
+                            ) {
+                                Icon(Icons.Outlined.Event, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("تقويم الهاتف", "Phone Calendar"),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (booking.location.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
+                                    if (!ok) {
+                                        onShareFeedback(
+                                            AppLocalization.tr("تعذر فتح الموقع على خرائط جوجل", "Could not open location in Google Maps")
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, indigo.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .testTag("detail_open_maps_button")
+                            ) {
+                                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    BookingDetailTab.FINANCE_DELIVERY -> {
+                        StudioSectionHeader(
+                            title = tr("المدفوعات والتحصيل", "Payments & Balance")
+                        )
+
+                        if (canCollectPayment) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = amber.copy(alpha = 0.11f),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.42f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tr("تحصيل دفعة أو المتبقي", "Collect Payment / Balance"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = tr(
+                                                "المتبقي حالياً: ${ReceiptGenerator.formatMoney(remainingAmount, currency)}",
+                                                "Balance due: ${ReceiptGenerator.formatMoney(remainingAmount, currency)}"
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = amber
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showPaymentDialog = true
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
+                                        modifier = Modifier.testTag("record_payment_button")
+                                    ) {
+                                        Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(17.dp), tint = Color.White)
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(tr("تسجيل دفع", "Pay"), color = Color.White, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        } else if (status != BookingStatus.CANCELLED) {
+                            StudioInlineStatusBanner(
+                                icon = Icons.Outlined.CheckCircle,
+                                message = tr("تم سداد كامل قيمة الحجز بنجاح ✓", "Booking paid in full ✓"),
+                                tint = emerald
+                            )
+                        }
+
+                        PaymentHistoryCard(booking = booking, currency = currency)
+
+                        if (status != BookingStatus.CANCELLED) {
+                            StudioSectionHeader(
+                                title = tr("مراحل المونتاج والتسليم", "Editing & Delivery"),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            DeliveryWorkflowCard(
+                                booking = booking,
+                                onUpdateDelivery = { stage, link ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateDelivery(booking, stage, link)
+                                },
+                                onSendGalleryWhatsApp = { link ->
+                                    val studio = profile.studioName.ifBlank { "استوديو فاروق" }
+                                    val msg = "أهلاً أ/ ${booking.clientName} 🎉📸\nصورك من $studio أصبحت جاهزة للتحميل بأعلى جودة:\n$link\nنتمنى أن تنال إعجابك 🤍"
+                                    dispatchPhoneAction(
+                                        context = context,
+                                        clientName = booking.clientName,
+                                        phones = resolvedPhones,
+                                        whatsappMessage = msg
+                                    ) { phonePickerRequest = it }
+                                }
+                            )
+                        }
+                    }
+
+                    BookingDetailTab.FOLLOWUP_STATUS -> {
+                        StudioSectionHeader(
+                            title = tr("التذكير ومهام المتابعة", "Reminder & Follow-Up")
+                        )
+
+                        if (isEditable) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = studioTheme.accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = tr("تذكير قبل موعد السيشن", "Session Reminder"),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(ReminderOption.entries) { option ->
+                                            FilterChip(
+                                                selected = booking.reminderMinutesBefore == option.minutes,
+                                                onClick = { onUpdateReminder(booking.id, option.minutes) },
+                                                label = { Text(option.displayLabel(appLanguage)) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = studioTheme.accent,
+                                                    selectedLabelColor = studioTheme.onAccent
+                                                ),
+                                                modifier = Modifier.testTag("detail_reminder_${option.minutes}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Unified Follow-Up Tasks Card
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = tr("مهام متابعة هذا الحجز (${linkedTasks.size})", "Booking Follow-Up Tasks (${linkedTasks.size})"),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    if (status != BookingStatus.CANCELLED) {
+                                        TextButton(
+                                            onClick = { showAddTaskDialog = true },
+                                            modifier = Modifier.testTag("detail_schedule_followup_button")
+                                        ) {
+                                            Icon(Icons.Outlined.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("إضافة مهمة", "Add Task"))
+                                        }
+                                    }
+                                }
+
+                                if (booking.followUpNote.isNotBlank()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = tr("ملاحظة مسجلة: ${booking.followUpNote}", "Saved note: ${booking.followUpNote}"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+
+                                if (status == BookingStatus.CANCELLED) {
+                                    Text(
+                                        text = tr(
+                                            "تم إلغاء هذا الحجز وإغلاقه. يمكنك حذفه أو الاحتفاظ بالإيصال في الأرشيف.",
+                                            "This booking is cancelled and closed. You may delete it or keep the receipt archived."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = crimson
+                                    )
+                                } else if (linkedTasks.isEmpty()) {
+                                    Text(
+                                        text = tr(
+                                            "لا توجد مهام متابعة مرتبطة بهذا الحجز حالياً. أضف مهمة لتأكيد الموعد أو تسليم الصور.",
+                                            "No follow-up tasks linked yet. Add one to confirm the shoot or track album delivery."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    linkedTasks.forEach { task ->
+                                        val stage = task.stageEnum()
+                                        val (stageBg, stageFg) = followUpStageColors(stage)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(
+                                                    checked = task.done,
+                                                    onCheckedChange = { checked ->
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onToggleFollowUpTask(task, checked)
+                                                    },
+                                                    colors = CheckboxDefaults.colors(checkedColor = StudioEmerald),
+                                                    modifier = Modifier.testTag("detail_task_checkbox_${task.id}")
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = task.note.ifBlank { stage.displayLabel(appLanguage) },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Surface(color = stageBg, shape = RoundedCornerShape(6.dp)) {
+                                                            Text(
+                                                                text = stage.displayLabel(appLanguage),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = stageFg,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = ReceiptGenerator.formatSessionShortDate(task.dueDateMillis),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = { onDeleteFollowUpTask(task) },
+                                                    modifier = Modifier.testTag("detail_task_delete_${task.id}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.DeleteOutline,
+                                                        contentDescription = tr("حذف المهمة", "Delete Task"),
+                                                        tint = crimson,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Lifecycle Status Controls
+                        StudioSectionHeader(
+                            title = tr("حالة السيشن", "Session Lifecycle"),
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        if (isEditable) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = tr("تحديث حالة السيشن", "Update Booking Status"),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    if (status != BookingStatus.IN_PROGRESS) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onUpdateStatus(booking, BookingStatus.IN_PROGRESS)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, indigo),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("mark_in_progress_button")
+                                        ) {
+                                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(tr("بدء تنفيذ السيشن الآن (جاري التنفيذ)", "Start Session (In Progress)"), color = indigo)
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                showCompleteConfirm = true
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("mark_completed_button")
+                                        ) {
+                                            Text(tr("إكمال السيشن ✓", "Complete ✓"), color = Color.White)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showCancelConfirm = true },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, crimson),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("mark_cancelled_button")
+                                        ) {
+                                            Text(tr("إلغاء الحجز", "Cancel"), color = crimson)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (status == BookingStatus.COMPLETED) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = tr("الحجز مكتمل ✓", "Booking Completed ✓"),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = emerald
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "يمكنك تسجيل أي دفعات متبقية من تبويب «المال والتسليم»، أو إعادة فتح الحجز لتعديل بياناته أو موعده.",
+                                            "You can record remaining payments under Finance, or reopen this booking to edit details."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(
+                                        onClick = { showReopenConfirm = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, studioTheme.accent),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("reopen_completed_booking_button")
+                                    ) {
+                                        Icon(Icons.Filled.Replay, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(tr("إعادة فتح الحجز (جاري التنفيذ)", "Reopen Booking (In Progress)"), color = studioTheme.accent, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(36.dp))
     }
 
     if (showPaymentDialog) {

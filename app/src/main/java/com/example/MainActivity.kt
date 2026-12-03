@@ -10,6 +10,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -62,9 +72,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
@@ -134,6 +146,8 @@ private enum class StudioTab(
     fun displayLabel(language: AppLanguage): String =
         if (language.isEnglish) englishLabel else label
 }
+
+private enum class StudioOverlayMode { NONE, EDIT, CREATE, DETAIL }
 
 class MainActivity : ComponentActivity() {
     private val notificationBookingIdFlow = MutableStateFlow<String?>(null)
@@ -494,6 +508,8 @@ private fun AuthenticatedStudioShell(
     var requestedManagementSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var autoOpenAddExpense by rememberSaveable { mutableStateOf(false) }
     var requestedBookingsViewMode by rememberSaveable { mutableStateOf<BookingsViewMode?>(null) }
+    var currentBookingsViewMode by rememberSaveable { mutableStateOf(BookingsViewMode.CALENDAR) }
+    val haptic = LocalHapticFeedback.current
 
     // Handle notification tap both on cold launch and via singleTop onNewIntent
     LaunchedEffect(pendingNotificationBookingId) {
@@ -551,6 +567,9 @@ private fun AuthenticatedStudioShell(
     }
 
     val selectTab: (StudioTab) -> Unit = { target ->
+        if (target != currentTabState.value) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
         if (target !in visitedTabs) {
             visitedTabs = visitedTabs + target
         }
@@ -656,6 +675,16 @@ private fun AuthenticatedStudioShell(
                                 autoOpenAddExpense = true
                                 selectTab(StudioTab.SETTINGS)
                             },
+                            onOpenClients = {
+                                requestedManagementSection = SettingsSection.CLIENTS
+                                autoOpenAddExpense = false
+                                selectTab(StudioTab.SETTINGS)
+                            },
+                            onOpenAnalytics = {
+                                requestedManagementSection = SettingsSection.ANALYTICS
+                                autoOpenAddExpense = false
+                                selectTab(StudioTab.SETTINGS)
+                            },
                             modifier = constrainedModifier
                         )
                     }
@@ -685,21 +714,31 @@ private fun AuthenticatedStudioShell(
                             },
                             onCreateBooking = openNewBookingEditor,
                             onCreateBookingForDate = openNewBookingForDate,
+                            onViewModeChanged = { currentBookingsViewMode = it },
                             modifier = constrainedModifier
                         )
                         val studioTheme = LocalStudioTheme.current
                         val newBookingLabel = tr("حجز جديد", "New Booking")
-                        ExtendedFloatingActionButton(
-                            onClick = openNewBookingEditor,
-                            icon = { Icon(Icons.Filled.Add, contentDescription = newBookingLabel) },
-                            text = { Text(newBookingLabel) },
-                            containerColor = studioTheme.accent,
-                            contentColor = studioTheme.onAccent,
+                        AnimatedVisibility(
+                            visible = currentBookingsViewMode == BookingsViewMode.LIST,
+                            enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.88f),
+                            exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.88f),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(16.dp)
-                                .testTag("fab_new_booking")
-                        )
+                        ) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openNewBookingEditor()
+                                },
+                                icon = { Icon(Icons.Filled.Add, contentDescription = newBookingLabel) },
+                                text = { Text(newBookingLabel) },
+                                containerColor = studioTheme.accent,
+                                contentColor = studioTheme.onAccent,
+                                modifier = Modifier.testTag("fab_new_booking")
+                            )
+                        }
                     }
                 }
 
@@ -828,103 +867,124 @@ private fun AuthenticatedStudioShell(
                     }
                 }
 
-                // Overlay sub-screens mounted on demand while keeping underlying tabs warm
-                when {
-                    editingBooking != null -> {
-                        BookingEditorScreen(
-                            existingBooking = editingBooking,
-                            existingBookings = allBookings,
-                            generatedSerial = editingBooking.receiptNumber,
-                            packages = allPackages,
-                            profile = studioProfile,
-                            isSaving = isSaving,
-                            onSave = { updated, _ ->
-                                viewModel.updateBooking(updated) {
-                                    editingBookingId = null
-                                    activeDetailBookingId = updated.id
-                                }
-                            },
-                            onCancel = { editingBookingId = null },
-                            modifier = constrainedModifier
-                        )
-                    }
+                // Overlay sub-screens mounted on demand with smooth transitions while keeping underlying tabs warm
+                val overlayMode = when {
+                    editingBooking != null -> StudioOverlayMode.EDIT
+                    isCreatingBooking -> StudioOverlayMode.CREATE
+                    activeDetailBooking != null -> StudioOverlayMode.DETAIL
+                    else -> StudioOverlayMode.NONE
+                }
+                AnimatedContent(
+                    targetState = overlayMode,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 18 }) togetherWith
+                            (fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 24 })
+                    },
+                    label = "studio_overlay_transition"
+                ) { mode ->
+                    when (mode) {
+                        StudioOverlayMode.EDIT -> {
+                            editingBooking?.let { bookingToEdit ->
+                                BookingEditorScreen(
+                                    existingBooking = bookingToEdit,
+                                    existingBookings = allBookings,
+                                    generatedSerial = bookingToEdit.receiptNumber,
+                                    packages = allPackages,
+                                    profile = studioProfile,
+                                    isSaving = isSaving,
+                                    onSave = { updated, _ ->
+                                        viewModel.updateBooking(updated) {
+                                            editingBookingId = null
+                                            activeDetailBookingId = updated.id
+                                        }
+                                    },
+                                    onCancel = { editingBookingId = null },
+                                    modifier = constrainedModifier
+                                )
+                            }
+                        }
 
-                    isCreatingBooking -> {
-                        BookingEditorScreen(
-                            existingBooking = null,
-                            existingBookings = allBookings,
-                            generatedSerial = freshReceiptSerial,
-                            packages = allPackages,
-                            profile = studioProfile,
-                            isSaving = isSaving,
-                            prefillClientName = prefillClientName,
-                            prefillClientPhone = prefillClientPhone,
-                            prefillDateMillis = prefillDateMillis,
-                            onSave = { newBooking, autoFollowUp ->
-                                viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
+                        StudioOverlayMode.CREATE -> {
+                            BookingEditorScreen(
+                                existingBooking = null,
+                                existingBookings = allBookings,
+                                generatedSerial = freshReceiptSerial,
+                                packages = allPackages,
+                                profile = studioProfile,
+                                isSaving = isSaving,
+                                prefillClientName = prefillClientName,
+                                prefillClientPhone = prefillClientPhone,
+                                prefillDateMillis = prefillDateMillis,
+                                onSave = { newBooking, autoFollowUp ->
+                                    viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
+                                        isCreatingBooking = false
+                                        clearEditorPrefills()
+                                        freshReceiptSerial = viewModel.generateReceiptNumber()
+                                        activeDetailBookingId = createdId
+                                        selectTab(StudioTab.BOOKINGS)
+                                    }
+                                },
+                                onCancel = {
                                     isCreatingBooking = false
                                     clearEditorPrefills()
-                                    freshReceiptSerial = viewModel.generateReceiptNumber()
-                                    activeDetailBookingId = createdId
-                                    selectTab(StudioTab.BOOKINGS)
-                                }
-                            },
-                            onCancel = {
-                                isCreatingBooking = false
-                                clearEditorPrefills()
-                            },
-                            modifier = constrainedModifier
-                        )
-                    }
-
-                    activeDetailBooking != null -> {
-                        val linkedTasks = remember(allTasks, activeDetailBooking.id) {
-                            allTasks.filter { it.bookingId == activeDetailBooking.id }
+                                },
+                                modifier = constrainedModifier
+                            )
                         }
-                        BookingDetailScreen(
-                            booking = activeDetailBooking,
-                            linkedTasks = linkedTasks,
-                            profile = studioProfile,
-                            isSyncingSheets = isSyncingSheets,
-                            isSaving = isSaving,
-                            onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
-                            onBack = { activeDetailBookingId = null },
-                            onEditBooking = { bookingToEdit ->
-                                editingBookingId = bookingToEdit.id
-                            },
-                            onRecordPayment = { booking, added, method ->
-                                viewModel.recordPayment(booking, added, method)
-                            },
-                            onUpdateDelivery = { booking, stage, link ->
-                                viewModel.updateBookingDelivery(booking, stage, link)
-                            },
-                            onReopenBooking = { booking ->
-                                viewModel.reopenCompletedBooking(booking)
-                            },
-                            onAddFollowUpTask = { task ->
-                                viewModel.saveFollowUpTask(task)
-                            },
-                            onToggleFollowUpTask = { task, done ->
-                                viewModel.toggleFollowUpTaskDone(task, done)
-                            },
-                            onDeleteFollowUpTask = { task ->
-                                viewModel.deleteFollowUpTask(task)
-                            },
-                            onUpdateStatus = { booking, status ->
-                                viewModel.updateBookingStatus(booking, status)
-                            },
-                            onUpdateReminder = { id, minutes ->
-                                viewModel.updateBookingReminder(id, minutes)
-                            },
-                            onDeleteBooking = { booking ->
-                                SessionReminderScheduler.cancelReminder(context, booking.id)
-                                viewModel.deleteBooking(booking) {
-                                    activeDetailBookingId = null
+
+                        StudioOverlayMode.DETAIL -> {
+                            activeDetailBooking?.let { detailBooking ->
+                                val linkedTasks = remember(allTasks, detailBooking.id) {
+                                    allTasks.filter { it.bookingId == detailBooking.id }
                                 }
-                            },
-                            onShareFeedback = { msg -> viewModel.emitMessage(msg) },
-                            modifier = constrainedModifier
-                        )
+                                BookingDetailScreen(
+                                    booking = detailBooking,
+                                    linkedTasks = linkedTasks,
+                                    profile = studioProfile,
+                                    isSyncingSheets = isSyncingSheets,
+                                    isSaving = isSaving,
+                                    onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                                    onBack = { activeDetailBookingId = null },
+                                    onEditBooking = { bookingToEdit ->
+                                        editingBookingId = bookingToEdit.id
+                                    },
+                                    onRecordPayment = { booking, added, method ->
+                                        viewModel.recordPayment(booking, added, method)
+                                    },
+                                    onUpdateDelivery = { booking, stage, link ->
+                                        viewModel.updateBookingDelivery(booking, stage, link)
+                                    },
+                                    onReopenBooking = { booking ->
+                                        viewModel.reopenCompletedBooking(booking)
+                                    },
+                                    onAddFollowUpTask = { task ->
+                                        viewModel.saveFollowUpTask(task)
+                                    },
+                                    onToggleFollowUpTask = { task, done ->
+                                        viewModel.toggleFollowUpTaskDone(task, done)
+                                    },
+                                    onDeleteFollowUpTask = { task ->
+                                        viewModel.deleteFollowUpTask(task)
+                                    },
+                                    onUpdateStatus = { booking, status ->
+                                        viewModel.updateBookingStatus(booking, status)
+                                    },
+                                    onUpdateReminder = { id, minutes ->
+                                        viewModel.updateBookingReminder(id, minutes)
+                                    },
+                                    onDeleteBooking = { booking ->
+                                        SessionReminderScheduler.cancelReminder(context, booking.id)
+                                        viewModel.deleteBooking(booking) {
+                                            activeDetailBookingId = null
+                                        }
+                                    },
+                                    onShareFeedback = { msg -> viewModel.emitMessage(msg) },
+                                    modifier = constrainedModifier
+                                )
+                            }
+                        }
+
+                        StudioOverlayMode.NONE -> Unit
                     }
                 }
             }
