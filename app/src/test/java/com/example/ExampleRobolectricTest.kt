@@ -508,12 +508,13 @@ class ExampleRobolectricTest {
   @Test
   fun `shared workspace invite acceptance persists per owner and clears on sign out`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
+    val memberUid = "member_uid_1"
     StudioLocalSnapshotCache.clearAll(context)
-    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_alpha"))
-    StudioLocalSnapshotCache.markSharedWorkspaceAccepted(context, "owner_alpha")
-    assertTrue(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_alpha"))
-    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_beta"))
+    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, memberUid, "owner_alpha"))
+    StudioLocalSnapshotCache.markSharedWorkspaceAccepted(context, memberUid, "owner_alpha")
+    assertTrue(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, memberUid, "owner_alpha"))
+    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, memberUid, "owner_beta"))
     StudioLocalSnapshotCache.clearAll(context)
-    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_alpha"))
+    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, memberUid, "owner_alpha"))
   }
 }

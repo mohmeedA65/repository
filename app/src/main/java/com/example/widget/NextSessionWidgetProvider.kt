@@ -287,7 +287,7 @@ object NextSessionWidgetUpdater {
         val appWidgetManager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return false
         val component = ComponentName(context, NextSessionWidgetProvider::class.java)
         val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull()
-        return !widgetIds.isNullOrEmpty()
+        return widgetIds != null && widgetIds.isNotEmpty()
     }
 
     fun clearOnSignOut(context: Context) {

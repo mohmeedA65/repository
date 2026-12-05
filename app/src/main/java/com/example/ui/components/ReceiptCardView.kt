@@ -229,20 +229,21 @@ fun EditorialReceiptCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Start (Right in RTL): Real Scannable QR Code
-                        if (qrMatrix != null) {
+                        val matrix = qrMatrix
+                        if (matrix != null) {
                             Box(
                                 modifier = Modifier
                                     .background(s.qrBg)
                                     .padding(2.dp)
                             ) {
                                 Canvas(modifier = Modifier.size(56.dp)) {
-                                    val rows = qrMatrix.size
-                                    val cols = qrMatrix.firstOrNull()?.size ?: rows
+                                    val rows = matrix.size
+                                    val cols = matrix.firstOrNull()?.size ?: rows
                                     val cellW = size.width / cols
                                     val cellH = size.height / rows
                                     for (r in 0 until rows) {
                                         for (c in 0 until cols) {
-                                            if (qrMatrix[r][c]) {
+                                            if (matrix[r][c]) {
                                                 drawRect(
                                                     color = s.qrFg,
                                                     topLeft = Offset(c * cellW, r * cellH),

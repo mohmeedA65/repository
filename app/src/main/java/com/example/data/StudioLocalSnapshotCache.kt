@@ -348,8 +348,8 @@ object StudioLocalSnapshotCache {
         val savedAccepted = prefs.getStringSet("$KEY_ACCEPTED_WORKSPACES_PREFIX${safeKey(signedInUid)}", emptySet()).orEmpty()
         if (ownerUid in savedAccepted) return true
         // Backward compatibility: an already-active locally cached shared workspace stays accepted
-        val cachedOwner = prefs.getString("$KEY_SHARED_UID_PREFIX${safeKey(signedInUid)}", null)
-        val cachedActive = prefs.getBoolean("$KEY_SHARED_ACTIVE_PREFIX${safeKey(signedInUid)}", false)
+        val cachedOwner = prefs.getString("$KEY_SHARED_UID_PREFIX$signedInUid", null)
+        val cachedActive = prefs.getBoolean("$KEY_SHARED_ACTIVE_PREFIX$signedInUid", false)
         return cachedActive && cachedOwner == ownerUid
     }
 
