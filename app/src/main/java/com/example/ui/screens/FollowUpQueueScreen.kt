@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -86,12 +87,14 @@ import com.example.data.BookingStatus
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
+import com.example.data.SmartCtaType
 import com.example.data.SmartPriorityItem
 import com.example.data.StudioDigits
 import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.data.UiState
+import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.FollowUpFilter
 import com.example.ui.i18n.AppLanguage
@@ -138,6 +141,8 @@ fun FollowUpQueueScreen(
     onSaveTask: (FollowUpTask) -> Unit,
     onDeleteTask: (FollowUpTask) -> Unit,
     onOpenBookingById: (String) -> Unit,
+    onOpenBookingFinanceById: (String) -> Unit = onOpenBookingById,
+    onRetry: () -> Unit = {},
     precomputedPriorityItems: List<SmartPriorityItem>? = null,
     clockMillis: Long = System.currentTimeMillis(),
     requestedSubTab: FollowUpSubTab? = null,
@@ -336,11 +341,16 @@ fun FollowUpQueueScreen(
                                     smartReasonLabel = smartItem.reasonLabel,
                                     smartActionLabel = smartItem.suggestedActionLabel,
                                     onWhatsApp = {
+                                        val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(
+                                            booking = booking,
+                                            profile = profile,
+                                            nowMillis = nowMillis
+                                        ).message
                                         dispatchPhoneAction(
                                             context = context,
                                             clientName = booking.clientName,
                                             phones = bookingPhones,
-                                            whatsappMessage = ""
+                                            whatsappMessage = smartMsg
                                         ) { phonePickerRequest = it }
                                     },
                                     onCall = {
@@ -350,7 +360,17 @@ fun FollowUpQueueScreen(
                                             phones = bookingPhones
                                         ) { phonePickerRequest = it }
                                     },
-                                    onOpenReceipt = { onOpenBookingById(booking.id) }
+                                    onOpenReceipt = {
+                                        if (
+                                            smartItem.ctaType == SmartCtaType.COLLECT_PAYMENT ||
+                                            smartItem.ctaType == SmartCtaType.CONFIRM_DEPOSIT ||
+                                            smartItem.ctaType == SmartCtaType.DELIVERY
+                                        ) {
+                                            onOpenBookingFinanceById(booking.id)
+                                        } else {
+                                            onOpenBookingById(booking.id)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -386,11 +406,31 @@ fun FollowUpQueueScreen(
 
                         if (followUpsState is UiState.Error) {
                             item {
-                                Text(
-                                    text = followUpsState.message,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = followUpsState.message,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        OutlinedButton(
+                                            onClick = onRetry,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.testTag("followups_retry_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(tr("إعادة المحاولة", "Retry"))
+                                        }
+                                    }
+                                }
                             }
                         } else if (filteredTasks.isEmpty()) {
                             item {
@@ -427,7 +467,8 @@ fun FollowUpQueueScreen(
                                 key = { it.id },
                                 contentType = { "followup_task_card" }
                             ) { task ->
-                                val linkedPhones = bookingsById[task.bookingId]?.resolvedPhones().orEmpty()
+                                val linkedBooking = bookingsById[task.bookingId]
+                                val linkedPhones = linkedBooking?.resolvedPhones().orEmpty()
                                 val taskPhones = linkedPhones.ifEmpty {
                                     StudioPhoneUtils.extractPhones(task.clientPhone)
                                 }
@@ -447,11 +488,14 @@ fun FollowUpQueueScreen(
                                         ) { phonePickerRequest = it }
                                     },
                                     onWhatsApp = {
+                                        val waMsg = linkedBooking?.let {
+                                            WhatsAppTemplates.pickSmartWhatsAppMessage(it, profile, nowMillis).message
+                                        }.orEmpty()
                                         dispatchPhoneAction(
                                             context = context,
                                             clientName = task.clientName,
                                             phones = taskPhones,
-                                            whatsappMessage = ""
+                                            whatsappMessage = waMsg
                                         ) { phonePickerRequest = it }
                                     },
                                     onEdit = {
@@ -459,7 +503,7 @@ fun FollowUpQueueScreen(
                                         showTaskSheet = true
                                     },
                                     onDelete = { onDeleteTask(task) },
-                                    onOpenLinkedBooking = if (task.bookingId.isNotBlank()) {
+                                    onOpenLinkedBooking = if (task.bookingId.isNotBlank() && linkedBooking != null) {
                                         { onOpenBookingById(task.bookingId) }
                                     } else null
                                 )
@@ -472,9 +516,19 @@ fun FollowUpQueueScreen(
     }
 
     if (showTaskSheet) {
+        val quickLinkBookings = remember(bookings, todayStartMillis) {
+            val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+            val upcoming = active
+                .filter { it.sessionDateMillis >= todayStartMillis }
+                .sortedBy { it.sessionDateMillis }
+            val past = active
+                .filter { it.sessionDateMillis < todayStartMillis }
+                .sortedByDescending { it.sessionDateMillis }
+            upcoming + past
+        }
         FollowUpEditorSheet(
             initial = editingTask,
-            activeBookings = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED },
+            activeBookings = quickLinkBookings,
             onDismiss = {
                 showTaskSheet = false
                 editingTaskId = null
@@ -969,9 +1023,13 @@ private fun FollowUpEditorSheet(
                         FilterChip(
                             selected = picked,
                             onClick = {
-                                bookingId = booking.id
-                                clientName = booking.clientName
-                                clientPhone = booking.clientPhone
+                                if (picked) {
+                                    bookingId = ""
+                                } else {
+                                    bookingId = booking.id
+                                    clientName = booking.clientName
+                                    clientPhone = booking.clientPhone
+                                }
                             },
                             label = { Text("${booking.clientName} (#${booking.receiptNumber})") },
                             colors = FilterChipDefaults.filterChipColors(
@@ -985,7 +1043,16 @@ private fun FollowUpEditorSheet(
 
             OutlinedTextField(
                 value = clientName,
-                onValueChange = { clientName = it.take(100) },
+                onValueChange = { updated ->
+                    val next = updated.take(100)
+                    clientName = next
+                    if (bookingId.isNotBlank()) {
+                        val linked = activeBookings.firstOrNull { it.id == bookingId }
+                        if (linked != null && !linked.clientName.equals(next.trim(), ignoreCase = true)) {
+                            bookingId = ""
+                        }
+                    }
+                },
                 label = { Text(tr("اسم العميل *", "Client Name *")) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),

@@ -251,7 +251,7 @@ class GoogleSheetsSyncClient(
                 "clientName" to booking.clientName.trim(),
                 "phone" to StudioPhoneUtils.formatSheetPhoneColumn(booking.clientPhone, booking.clientPhone2),
                 "occasion" to booking.occasionType.trim().ifBlank { booking.packageName.trim() },
-                "eventDate" to formatEventDateDdMmYyyy(booking.sessionDateMillis, nowMillis),
+                "eventDate" to if (booking.sessionDateMillis > 0L) formatEventDateDdMmYyyy(booking.sessionDateMillis, nowMillis) else "",
                 "location" to booking.location.trim(),
                 "totalAmount" to formatNumericString(fin.finalTotal),
                 "deposit" to formatNumericString(fin.depositAmount),
@@ -552,6 +552,19 @@ class GoogleSheetsSyncClient(
                     val listCandidate = map["bookings"] as? List<*>
                         ?: map["rows"] as? List<*>
                         ?: map["data"] as? List<*>
+                    if (listCandidate == null && nextReceiptId == null) {
+                        val statusHint = map["status"]?.toString()
+                            ?: map["message"]?.toString()
+                            ?: map["code"]?.toString()
+                            ?: trimmed.take(140)
+                        return SheetFetchResult(
+                            success = false,
+                            message = AppLocalization.tr(
+                                "استجابة غير متوقعة من Google Sheets: $statusHint",
+                                "Unexpected response from Google Sheets: $statusHint"
+                            )
+                        )
+                    }
                     listCandidate?.mapNotNull { item ->
                         (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
                     }.orEmpty()
@@ -559,10 +572,18 @@ class GoogleSheetsSyncClient(
                 is List<*> -> parsed.mapNotNull { item ->
                     (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
                 }
-                else -> emptyList()
+                else -> {
+                    return SheetFetchResult(
+                        success = false,
+                        message = AppLocalization.tr(
+                            "استجابة غير صالحة من Google Sheets",
+                            "Invalid response format from Google Sheets"
+                        )
+                    )
+                }
             }
 
-            val bookings = rawRows.mapNotNull { row -> mapLiveRowToBooking(row, userId) }
+            val bookings = rawRows.mapIndexedNotNull { idx, row -> mapLiveRowToBooking(row, userId, idx) }
             val nextSuffix = nextReceiptId?.let {
                 AppLocalization.tr(" (رقم الإيصال التالي: #$it)", " (Next receipt: #$it)")
             }.orEmpty()
@@ -618,15 +639,24 @@ class GoogleSheetsSyncClient(
          * supporting both `"label (500) + label2 (300)"` and `"label:500 | label2:300"`,
          * while ignoring embedded session time markers (`"الوقت: 06:30 م"`).
          */
+        private val EXTRAS_PLUS_SEPARATOR_REGEX = Regex("""(?<=\))\s*\+\s*""")
+
         fun parseExtrasFromOffer(rawOffer: String): List<ReceiptExtra> {
             val trimmed = rawOffer.trim()
             val pipeIdx = trimmed.indexOf('|')
             if (pipeIdx < 0) return emptyList()
             val tail = trimmed.substring(pipeIdx + 1).trim()
             if (tail.isBlank()) return emptyList()
-            val segments = tail.split("|", "+")
+            val pipeSegments = tail.split("|")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !isTimeOfferSegment(it) }
+            val segments = pipeSegments.flatMap { seg ->
+                if (seg.contains(")") && seg.contains("+")) {
+                    EXTRAS_PLUS_SEPARATOR_REGEX.split(seg)
+                } else {
+                    listOf(seg)
+                }
+            }.map { it.trim() }.filter { it.isNotEmpty() && !isTimeOfferSegment(it) }
             return segments.mapNotNull { seg ->
                 val parenMatch = PAREN_EXTRA_REGEX.matchEntire(seg)
                 if (parenMatch != null) {
@@ -646,7 +676,15 @@ class GoogleSheetsSyncClient(
             }
         }
 
-        private fun mapLiveRowToBooking(row: Map<String, Any?>, userId: String): Booking? {
+        private fun isSheetErrorOrPlaceholder(raw: Any?): Boolean {
+            if (raw == null) return true
+            val str = raw.toString().trim()
+            if (str.isEmpty() || str == "-" || str == "--" || str.equals("NaN", ignoreCase = true)) return true
+            if (str.startsWith("#")) return true
+            return false
+        }
+
+        private fun mapLiveRowToBooking(row: Map<String, Any?>, userId: String, rowIndex: Int = 0): Booking? {
             val receiptId = StudioDigits.normalizeToLatin(strField(row, "receiptId")).trim().take(40)
             val clientName = strField(row, "clientName").take(100)
 
@@ -676,10 +714,9 @@ class GoogleSheetsSyncClient(
                 .ifBlank { strField(row, "time") }
                 .ifBlank { strField(row, "الوقت") }
             val resolvedTimeRaw = explicitTimeColumn.ifBlank { extractTimeFromOffer(rawOffer) }
-            val hasValidResolvedTime = resolvedTimeRaw.isNotBlank() &&
-                StudioDigits.normalizeToLatin(resolvedTimeRaw).contains(":")
-            val sessionMillis = parseSessionMillis(eventDateRaw, if (hasValidResolvedTime) resolvedTimeRaw else "")
-            val hasExplicitTime = hasExplicitTimeInRawDate(eventDateRaw) || hasValidResolvedTime
+            val parsedTimeHm = parseTimeHoursMinutes(resolvedTimeRaw)
+            val sessionMillis = parseSessionMillis(eventDateRaw, if (parsedTimeHm != null) resolvedTimeRaw else "")
+            val hasExplicitTime = hasExplicitTimeInRawDate(eventDateRaw) || parsedTimeHm != null
 
             val totalRaw = StudioDigits.parseNumberOrZero(row["totalAmount"])
             val deposit = StudioDigits.parseNumberOrZero(row["deposit"])
@@ -694,13 +731,14 @@ class GoogleSheetsSyncClient(
                 else -> 0.0
             }
 
-            // Preserve netProfit from Sheet via photographerFee only if it reflects a real deduction beyond printCost
-            // (and not a Sheet formula computing `remaining - printCost`).
+            // Preserve netProfit from Sheet via photographerFee only when netProfit is a real positive
+            // number (never fabricating photographer debt from #VALUE!/#REF!/0 unfilled formula cells,
+            // and never misinterpreting legacy `remaining - printCost` sheet formulas).
             val explicitPhotoFee = StudioDigits.parseNumberOrZero(row["photographerFee"])
-            val hasExplicitNetProfit = netProfitRaw != null && netProfitRaw.toString().isNotBlank()
+            val hasValidNetProfit = !isSheetErrorOrPlaceholder(netProfitRaw) && netProfit > 0.0
             val impliedPhotoFee = when {
                 explicitPhotoFee > 0.0 -> explicitPhotoFee
-                hasExplicitNetProfit && totalAmount > 0.0 -> {
+                hasValidNetProfit && totalAmount > 0.0 -> {
                     val remainingMinusPrint = (remainingRaw - printCost).coerceAtLeast(0.0)
                     if (deposit > 0.0 && abs(netProfit - remainingMinusPrint) < 0.01) {
                         0.0
@@ -714,7 +752,8 @@ class GoogleSheetsSyncClient(
             val status = parseCalendarOrBookingStatus(statusHint, totalAmount, deposit, sessionMillis)
             val displayPackage = offerPackage.ifBlank { occasion.ifBlank { "جلسة تصوير" } }
             val finalReceiptId = receiptId.ifBlank {
-                "SH-${(clientName.hashCode() and 0x7FFFFFFF) % 90000 + 10000}"
+                val fingerprint = "$clientName|$eventDateRaw|$phone1|$occasion|$rowIndex"
+                "SH-${(fingerprint.hashCode() and 0x7FFFFFFF) % 900000 + 100000}"
             }
 
             return Booking(
@@ -747,15 +786,76 @@ class GoogleSheetsSyncClient(
         private val ISO_UTC_MIDNIGHT_REGEX =
             Regex("""^\d{4}-\d{2}-\d{2}T00:00(?::00(?:\.\d{1,3})?)?Z$""", RegexOption.IGNORE_CASE)
 
+        private val ISO_SHEETS_TIME_EPOCH_REGEX =
+            Regex("""^1899-12-(?:29|30|31)T(\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?Z$""", RegexOption.IGNORE_CASE)
+
+        private fun isLocalMidnightUtcIso(cleanIso: String): Boolean {
+            if (!cleanIso.endsWith("Z", ignoreCase = true) || !cleanIso.contains("T")) return false
+            val utcPatterns = listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
+            for (pat in utcPatterns) {
+                val parsed = runCatching {
+                    SimpleDateFormat(pat, Locale.US).apply {
+                        isLenient = false
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }.parse(cleanIso)
+                }.getOrNull() ?: continue
+                val localCal = Calendar.getInstance().apply { time = parsed }
+                if (localCal.get(Calendar.HOUR_OF_DAY) == 0 &&
+                    localCal.get(Calendar.MINUTE) == 0 &&
+                    localCal.get(Calendar.SECOND) == 0
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun parseTimeHoursMinutes(rawTime: String): Pair<Int, Int>? {
+            val trimmed = StudioDigits.normalizeToLatin(rawTime).trim()
+            if (trimmed.isEmpty()) return null
+            ISO_SHEETS_TIME_EPOCH_REGEX.matchEntire(trimmed)?.let { m ->
+                val utcFmt = SimpleDateFormat(
+                    if (trimmed.contains('.')) "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'" else "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    Locale.US
+                ).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                val parsed = runCatching { utcFmt.parse(trimmed) }.getOrNull()
+                if (parsed != null) {
+                    val localCal = Calendar.getInstance().apply { time = parsed }
+                    return localCal.get(Calendar.HOUR_OF_DAY) to localCal.get(Calendar.MINUTE)
+                }
+            }
+            val cleanTime = normalizeTimeToken(trimmed)
+            if (cleanTime.isEmpty() || !cleanTime.contains(":")) return null
+            val hasMeridiem = cleanTime.contains("AM", ignoreCase = true) ||
+                cleanTime.contains("PM", ignoreCase = true)
+            val timeFormats = if (hasMeridiem) {
+                listOf("hh:mm:ss a", "h:mm:ss a", "hh:mm a", "h:mm a")
+            } else {
+                listOf("HH:mm:ss", "H:mm:ss", "HH:mm", "H:mm")
+            }
+            for (tp in timeFormats) {
+                val tDate = runCatching {
+                    SimpleDateFormat(tp, Locale.US).apply { isLenient = false }.parse(cleanTime)
+                }.getOrNull()
+                if (tDate != null) {
+                    val tCal = Calendar.getInstance().apply { time = tDate }
+                    return tCal.get(Calendar.HOUR_OF_DAY) to tCal.get(Calendar.MINUTE)
+                }
+            }
+            return null
+        }
+
         /**
          * Returns true only if [dateRaw] carries a meaningful non-placeholder time of day.
-         * ISO midnight strings emitted by Google Apps Script (`yyyy-MM-ddT00:00:00.000Z`)
-         * represent date-only sheet cells and intentionally return false.
+         * ISO midnight strings emitted by Google Apps Script (`yyyy-MM-ddT00:00:00.000Z` or
+         * local-timezone midnight like `2026-11-27T22:00:00.000Z` in Africa/Cairo) represent
+         * date-only sheet cells and intentionally return false.
          */
         fun hasExplicitTimeInRawDate(dateRaw: String): Boolean {
             val clean = StudioDigits.normalizeToLatin(dateRaw).trim()
             if (clean.isEmpty() || !clean.contains(":")) return false
             if (ISO_UTC_MIDNIGHT_REGEX.matches(clean)) return false
+            if (isLocalMidnightUtcIso(clean)) return false
             return true
         }
 
@@ -804,6 +904,8 @@ class GoogleSheetsSyncClient(
                 "d-M-yyyy",
                 "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
                 "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
                 "yyyy-MM-dd'T'HH:mm:ss",
                 "yyyy-MM-dd HH:mm",
                 "yyyy-MM-dd",
@@ -836,30 +938,14 @@ class GoogleSheetsSyncClient(
                 Calendar.getInstance().apply { time = parsedDate }
             }
 
-            val cleanTime = normalizeTimeToken(timeRaw.ifBlank { inlineTime })
+            val parsedHm = parseTimeHoursMinutes(timeRaw.ifBlank { inlineTime })
             var appliedExplicitTime = false
-            if (cleanTime.isNotEmpty()) {
-                val hasMeridiem = cleanTime.contains("AM", ignoreCase = true) ||
-                    cleanTime.contains("PM", ignoreCase = true)
-                val timeFormats = if (hasMeridiem) {
-                    listOf("hh:mm a", "h:mm a")
-                } else {
-                    listOf("HH:mm", "H:mm")
-                }
-                for (tp in timeFormats) {
-                    val tDate = runCatching {
-                        SimpleDateFormat(tp, Locale.US).apply { isLenient = false }.parse(cleanTime)
-                    }.getOrNull()
-                    if (tDate != null) {
-                        val tCal = Calendar.getInstance().apply { time = tDate }
-                        cal.set(Calendar.HOUR_OF_DAY, tCal.get(Calendar.HOUR_OF_DAY))
-                        cal.set(Calendar.MINUTE, tCal.get(Calendar.MINUTE))
-                        cal.set(Calendar.SECOND, 0)
-                        cal.set(Calendar.MILLISECOND, 0)
-                        appliedExplicitTime = true
-                        break
-                    }
-                }
+            if (parsedHm != null) {
+                cal.set(Calendar.HOUR_OF_DAY, parsedHm.first)
+                cal.set(Calendar.MINUTE, parsedHm.second)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                appliedExplicitTime = true
             }
             if (!appliedExplicitTime && !hasExplicitTimeInRawDate(normalizedRaw)) {
                 cal.set(Calendar.HOUR_OF_DAY, 12)

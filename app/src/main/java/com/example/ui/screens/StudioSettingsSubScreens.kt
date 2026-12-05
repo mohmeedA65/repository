@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,6 +68,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.ReceiptTheme
+import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
@@ -132,6 +135,7 @@ internal fun SubScreenTopBar(
 internal fun PackagesSubScreen(
     packages: List<StudioPackage>,
     currency: String,
+    isSaving: Boolean = false,
     onSavePackage: (StudioPackage) -> Unit,
     onDeletePackage: (String) -> Unit,
     onAddStarterPackages: () -> Unit,
@@ -208,6 +212,7 @@ internal fun PackagesSubScreen(
                         )
                         OutlinedButton(
                             onClick = onAddStarterPackages,
+                            enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                             modifier = Modifier.testTag("add_starter_packages_button")
@@ -265,6 +270,16 @@ internal fun PackagesSubScreen(
                                                 " • Delivery ${pkg.deliveryDays}d"
                                             } else {
                                                 " • تسليم ${pkg.deliveryDays} يوم"
+                                            }
+                                        )
+                                    }
+                                    if (pkg.durationHours > 0.0) {
+                                        val hrs = GoogleSheetsSyncClient.formatNumericString(pkg.durationHours)
+                                        append(
+                                            if (appLanguage.isEnglish) {
+                                                " • ${hrs}h"
+                                            } else {
+                                                " • $hrs س"
                                             }
                                         )
                                     }
@@ -493,6 +508,9 @@ internal fun BrandingReceiptSubScreen(
     var receiptTheme by rememberSaveable(profile.receiptTheme) { mutableStateOf(profile.receiptThemeEnum()) }
     var studioCurrency by rememberSaveable(profile.currency) { mutableStateOf(profile.currency) }
     var receiptTerms by rememberSaveable(profile.receiptTerms) { mutableStateOf(profile.receiptTerms) }
+    var defaultReminderMinutes by rememberSaveable(profile.defaultReminderMinutes) {
+        mutableLongStateOf(profile.defaultReminderMinutes)
+    }
 
     val previewProfile = profile.copy(
         studioName = studioName,
@@ -503,7 +521,8 @@ internal fun BrandingReceiptSubScreen(
         qrUrl = qrUrl,
         receiptTheme = receiptTheme.name,
         currency = studioCurrency,
-        receiptTerms = receiptTerms
+        receiptTerms = receiptTerms,
+        defaultReminderMinutes = defaultReminderMinutes
     )
     val samplePreviewBooking = remember {
         Booking(
@@ -638,6 +657,25 @@ internal fun BrandingReceiptSubScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text(
+                        text = tr("التذكير الافتراضي قبل كل سيشن جديد:", "Default Reminder for New Bookings:"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ReminderOption.entries) { option ->
+                            FilterChip(
+                                selected = defaultReminderMinutes == option.minutes,
+                                onClick = { defaultReminderMinutes = option.minutes },
+                                label = { Text(option.displayLabel(appLanguage)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = studioTheme.accent,
+                                    selectedLabelColor = studioTheme.onAccent
+                                ),
+                                modifier = Modifier.testTag("settings_default_reminder_${option.minutes}")
+                            )
+                        }
+                    }
                     Button(
                         onClick = { onSaveProfile(previewProfile) },
                         shape = RoundedCornerShape(14.dp),
@@ -988,6 +1026,10 @@ internal fun GoogleSheetsSubScreen(
                         }
                     }
 
+                    val hasUnsavedSheetsChanges =
+                        googleSheetsUrl.trim() != profile.googleSheetsUrl.trim() ||
+                            googleSheetsSecret.trim() != profile.googleSheetsSecret.trim()
+
                     // Exactly 2 clear actions: Save & Test + Sync Now
                     Button(
                         onClick = { onSaveAndTest(googleSheetsUrl.trim(), googleSheetsSecret.trim()) },
@@ -1013,9 +1055,21 @@ internal fun GoogleSheetsSubScreen(
                         Text(tr("حفظ واختبار الاتصال", "Save & Test Connection"), fontWeight = FontWeight.Bold)
                     }
 
+                    if (hasUnsavedSheetsChanges) {
+                        Text(
+                            text = tr(
+                                "لديك تعديلات غير محفوظة على الرابط أو الرمز السري — اضغط «حفظ واختبار الاتصال» أولاً.",
+                                "Unsaved URL or secret changes — tap \"Save & Test Connection\" first."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = amber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     OutlinedButton(
                         onClick = onSyncNow,
-                        enabled = !isSyncingSheets && googleSheetsUrl.isNotBlank(),
+                        enabled = !isSyncingSheets && profile.googleSheetsUrl.isNotBlank() && !hasUnsavedSheetsChanges,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, emerald),
                         modifier = Modifier
@@ -1089,12 +1143,13 @@ internal fun GoogleSheetsSubScreen(
                                 val ownerId = profile.userId.ifBlank {
                                     Firebase.auth.currentUser?.uid.orEmpty()
                                 }
-                                if (enabled && ownerId.isNotBlank() && googleSheetsUrl.isNotBlank()) {
+                                val activeSheetsUrl = profile.googleSheetsUrl.trim().ifBlank { googleSheetsUrl.trim() }
+                                if (enabled && ownerId.isNotBlank() && activeSheetsUrl.isNotBlank()) {
                                     GoogleSheetsSyncScheduler.schedulePeriodicSync(
                                         context = context,
                                         workspaceOwnerId = ownerId,
-                                        sheetsUrl = googleSheetsUrl.trim(),
-                                        sheetsSecret = googleSheetsSecret.trim()
+                                        sheetsUrl = activeSheetsUrl,
+                                        sheetsSecret = profile.googleSheetsSecret.trim()
                                     )
                                 } else {
                                     GoogleSheetsSyncScheduler.cancelPeriodicSync(context)

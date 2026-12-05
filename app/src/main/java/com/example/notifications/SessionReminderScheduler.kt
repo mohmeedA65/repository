@@ -1,6 +1,7 @@
 package com.example.notifications
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -19,11 +20,16 @@ import androidx.work.WorkManager
 import com.example.MainActivity
 import com.example.R
 import com.example.data.Booking
+import com.example.data.StudioLocalSnapshotCache
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
+import com.example.widget.WidgetBackgroundRefreshScheduler
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 object SessionReminderScheduler {
@@ -37,13 +43,38 @@ object SessionReminderScheduler {
     const val EXTRA_SESSION_TIME_TEXT = "extra_session_time_text"
     const val EXTRA_LOCATION = "extra_location"
     const val EXTRA_REMAINING_TEXT = "extra_remaining_text"
+    const val EXTRA_SESSION_DATE_MILLIS = "extra_session_date_millis"
 
     private const val PREFS_NAME = "studio_reminders_prefs"
     private const val KEY_SCHEDULED_IDS = "scheduled_booking_ids"
     private const val KEY_FP_PREFIX = "fp_"
+    private const val KEY_FIRED_SESSION_PREFIX = "fired_session_"
+    private const val MAX_ALARM_LEAD_MILLIS = 7L * 24L * 60L * 60L * 1000L
+    private const val NOTIFICATION_ID_BASE = 200_000
     private val SHORT_WINDOW_FALLBACK_MINUTES = longArrayOf(120L, 60L)
+    private val syncLock = Any()
 
     fun uniqueWorkName(bookingId: String): String = "$WORK_TAG_PREFIX$bookingId"
+
+    fun notificationIdForBooking(bookingId: String): Int =
+        NOTIFICATION_ID_BASE + (bookingId.hashCode() and 0x000FFFFF)
+
+    fun markReminderFired(context: Context, bookingId: String, sessionDateMillis: Long) {
+        if (bookingId.isBlank() || sessionDateMillis <= 0L) return
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("$KEY_FIRED_SESSION_PREFIX$bookingId", sessionDateMillis)
+            .apply()
+    }
+
+    fun wasReminderFiredForSession(context: Context, bookingId: String, sessionDateMillis: Long): Boolean {
+        if (bookingId.isBlank() || sessionDateMillis <= 0L) return false
+        val firedAt = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("$KEY_FIRED_SESSION_PREFIX$bookingId", 0L)
+        return firedAt == sessionDateMillis
+    }
 
     /**
      * Computes delay in milliseconds before firing the session reminder.
@@ -83,7 +114,9 @@ object SessionReminderScheduler {
             booking.clientName.trim(),
             booking.primaryPhone(),
             booking.packageName.trim(),
-            currency
+            currency,
+            AppLocalization.currentLanguage.name,
+            TimeZone.getDefault().id
         ).joinToString("|")
     }
 
@@ -161,6 +194,7 @@ object SessionReminderScheduler {
             .putString(EXTRA_SESSION_TIME_TEXT, sessionTimeText)
             .putString(EXTRA_LOCATION, booking.location)
             .putString(EXTRA_REMAINING_TEXT, remainingText)
+            .putLong(EXTRA_SESSION_DATE_MILLIS, booking.sessionDateMillis)
             .build()
 
         return OneTimeWorkRequestBuilder<SessionReminderWorker>()
@@ -176,7 +210,7 @@ object SessionReminderScheduler {
         bookings: List<Booking>,
         currency: String,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
+    ) = synchronized(syncLock) {
         ensureChannel(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val previouslyScheduled = prefs.getStringSet(KEY_SCHEDULED_IDS, emptySet())?.toMutableSet()
@@ -186,7 +220,8 @@ object SessionReminderScheduler {
 
         for (booking in bookings) {
             if (booking.id.isBlank()) continue
-            val delay = if (shouldScheduleReminder(booking, nowMillis)) {
+            val alreadyFired = wasReminderFiredForSession(context, booking.id, booking.sessionDateMillis)
+            val delay = if (!alreadyFired && shouldScheduleReminder(booking, nowMillis)) {
                 computeReminderDelayMillis(booking.sessionDateMillis, booking.reminderMinutesBefore, nowMillis)
             } else {
                 null
@@ -222,6 +257,44 @@ object SessionReminderScheduler {
         editor.putStringSet(KEY_SCHEDULED_IDS, activeIds).apply()
     }
 
+    fun rescheduleRemindersFromCache(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+        val appCtx = context.applicationContext ?: context
+        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()?.takeIf { it.isNotBlank() }
+        val ownerId = when {
+            signedInUid != null -> StudioLocalSnapshotCache.loadSharedWorkspace(appCtx, signedInUid)
+                ?.ownerUid?.takeIf { it.isNotBlank() } ?: signedInUid
+            else -> WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(appCtx).takeIf { it.isNotBlank() }
+        } ?: return
+        val cached = StudioLocalSnapshotCache.load(appCtx, ownerId) ?: return
+        val bookings = cached.bookings ?: return
+        val currency = cached.profile?.currency?.ifBlank { "ج.م" } ?: "ج.م"
+        // Force refresh of fingerprints on boot/time/timezone change so alarms & delays re-align
+        synchronized(syncLock) {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_SCHEDULED_IDS)
+                .apply()
+        }
+        syncReminders(appCtx, bookings, currency, nowMillis)
+    }
+
+    private fun buildAlarmPendingIntent(
+        context: Context,
+        bookingId: String,
+        intentBuilder: (Intent.() -> Unit)? = null
+    ): PendingIntent {
+        val intent = Intent(context.applicationContext, SessionReminderReceiver::class.java).apply {
+            putExtra(EXTRA_BOOKING_ID, bookingId)
+            intentBuilder?.invoke(this)
+        }
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            notificationIdForBooking(bookingId),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     fun scheduleReminder(
         context: Context,
         booking: Booking,
@@ -231,7 +304,13 @@ object SessionReminderScheduler {
         if (booking.id.isBlank() || booking.reminderMinutesBefore <= 0L) return false
         ensureChannel(context)
 
-        val workRequest = buildReminderWorkRequest(booking, currency, nowMillis) ?: run {
+        val delayMillis = computeReminderDelayMillis(
+            sessionDateMillis = booking.sessionDateMillis,
+            reminderMinutesBefore = booking.reminderMinutesBefore,
+            nowMillis = nowMillis
+        )
+        val workRequest = buildReminderWorkRequest(booking, currency, nowMillis)
+        if (delayMillis == null || workRequest == null) {
             cancelReminder(context, booking.id)
             return false
         }
@@ -241,21 +320,46 @@ object SessionReminderScheduler {
             ExistingWorkPolicy.REPLACE,
             workRequest
         )
+
+        // Schedule a Doze-resilient AlarmManager backup for near-term shoots (<= 7 days)
+        if (delayMillis <= MAX_ALARM_LEAD_MILLIS) {
+            val triggerAtMillis = nowMillis + delayMillis
+            val input = workRequest.workSpec.input
+            val pi = buildAlarmPendingIntent(context, booking.id) {
+                putExtra(EXTRA_CLIENT_NAME, input.getString(EXTRA_CLIENT_NAME).orEmpty())
+                putExtra(EXTRA_CLIENT_PHONE, input.getString(EXTRA_CLIENT_PHONE).orEmpty())
+                putExtra(EXTRA_PACKAGE_NAME, input.getString(EXTRA_PACKAGE_NAME).orEmpty())
+                putExtra(EXTRA_SESSION_TIME_TEXT, input.getString(EXTRA_SESSION_TIME_TEXT).orEmpty())
+                putExtra(EXTRA_LOCATION, input.getString(EXTRA_LOCATION).orEmpty())
+                putExtra(EXTRA_REMAINING_TEXT, input.getString(EXTRA_REMAINING_TEXT).orEmpty())
+                putExtra(EXTRA_SESSION_DATE_MILLIS, booking.sessionDateMillis)
+            }
+            val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            runCatching {
+                am?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            }
+        }
         return true
     }
 
     fun cancelReminder(context: Context, bookingId: String) {
         if (bookingId.isBlank()) return
         WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(bookingId))
+        val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        runCatching {
+            am?.cancel(buildAlarmPendingIntent(context, bookingId))
+        }
     }
 
-    fun cancelAllScheduledReminders(context: Context) {
+    fun cancelAllScheduledReminders(context: Context) = synchronized(syncLock) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val scheduled = prefs.getStringSet(KEY_SCHEDULED_IDS, emptySet()).orEmpty()
         val wm = WorkManager.getInstance(context)
+        val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         scheduled.forEach { bookingId ->
             if (bookingId.isNotBlank()) {
                 wm.cancelUniqueWork(uniqueWorkName(bookingId))
+                runCatching { am?.cancel(buildAlarmPendingIntent(context, bookingId)) }
             }
         }
         wm.cancelAllWorkByTag(WORK_TAG_PREFIX)

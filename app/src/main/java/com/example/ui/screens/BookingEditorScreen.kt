@@ -133,13 +133,10 @@ fun BookingEditorScreen(
     onCancel: (() -> Unit)? = null,
     prefillClientName: String = "",
     prefillClientPhone: String = "",
+    prefillClientPhone2: String = "",
     prefillDateMillis: Long? = null,
     modifier: Modifier = Modifier
 ) {
-    if (onCancel != null) {
-        BackHandler { onCancel() }
-    }
-
     val studioTheme = LocalStudioTheme.current
     val appLanguage = LocalAppLanguage.current
     val haptic = LocalHapticFeedback.current
@@ -148,7 +145,7 @@ fun BookingEditorScreen(
     val crimson = semanticCrimsonColor()
 
     val isEdit = existingBooking != null && existingBooking.id.isNotBlank()
-    val editorKey = existingBooking?.id?.ifBlank { generatedSerial } ?: "$generatedSerial:${prefillDateMillis ?: 0L}:$prefillClientName"
+    val editorKey = existingBooking?.id?.ifBlank { generatedSerial } ?: "$generatedSerial:${prefillDateMillis ?: 0L}:$prefillClientName:$prefillClientPhone2"
 
     val defaultCal = remember(editorKey, prefillDateMillis) {
         Calendar.getInstance().apply {
@@ -182,26 +179,23 @@ fun BookingEditorScreen(
     var clientName by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.clientName ?: prefillClientName)
     }
+    val initialPhone1Raw = existingBooking?.clientPhone ?: prefillClientPhone
+    val initialPhone2Raw = existingBooking?.clientPhone2 ?: prefillClientPhone2
     val initialPhones = remember(editorKey) {
-        StudioPhoneUtils.splitBookingPhones(
-            existingBooking?.clientPhone ?: prefillClientPhone,
-            existingBooking?.clientPhone2.orEmpty()
-        )
+        StudioPhoneUtils.splitBookingPhones(initialPhone1Raw, initialPhone2Raw)
     }
-    var clientPhone by rememberSaveable(editorKey) {
-        mutableStateOf(
-            initialPhones.first.ifBlank {
-                StudioDigits.normalizeToLatin(existingBooking?.clientPhone ?: prefillClientPhone).trim()
-            }
-        )
+    val initialClientPhone = remember(editorKey) {
+        initialPhones.first.ifBlank {
+            StudioDigits.normalizeToLatin(initialPhone1Raw).trim()
+        }
     }
-    var clientPhone2 by rememberSaveable(editorKey) {
-        mutableStateOf(
-            initialPhones.second.ifBlank {
-                StudioDigits.normalizeToLatin(existingBooking?.clientPhone2.orEmpty()).trim()
-            }
-        )
+    val initialClientPhone2 = remember(editorKey) {
+        initialPhones.second.ifBlank {
+            StudioDigits.normalizeToLatin(initialPhone2Raw).trim()
+        }
     }
+    var clientPhone by rememberSaveable(editorKey) { mutableStateOf(initialClientPhone) }
+    var clientPhone2 by rememberSaveable(editorKey) { mutableStateOf(initialClientPhone2) }
     var occasionType by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.occasionType ?: "")
     }
@@ -275,8 +269,61 @@ fun BookingEditorScreen(
     var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var showDeliveryDatePicker by rememberSaveable { mutableStateOf(false) }
     var showLivePreview by rememberSaveable { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable(editorKey) { mutableStateOf(false) }
     var previewTheme by rememberSaveable(profile.receiptTheme) { mutableStateOf(profile.receiptThemeEnum()) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val initialBaseText = remember(editorKey) {
+        val base = existingBooking?.baseAmount() ?: 0.0
+        if (base > 0.0) GoogleSheetsSyncClient.formatNumericString(base) else ""
+    }
+    val initialDepositText = remember(editorKey) {
+        if (existingBooking != null && existingBooking.depositAmount > 0.0) {
+            GoogleSheetsSyncClient.formatNumericString(existingBooking.depositAmount)
+        } else ""
+    }
+    val initialPrintCostText = remember(editorKey) {
+        if (existingBooking != null && existingBooking.printCost > 0.0) {
+            GoogleSheetsSyncClient.formatNumericString(existingBooking.printCost)
+        } else ""
+    }
+    val initialPhotoFeeText = remember(editorKey) {
+        if (existingBooking != null && existingBooking.photographerFee > 0.0) {
+            GoogleSheetsSyncClient.formatNumericString(existingBooking.photographerFee)
+        } else ""
+    }
+    val hasUnsavedChanges =
+        clientName != (existingBooking?.clientName ?: prefillClientName) ||
+            clientPhone != initialClientPhone ||
+            clientPhone2 != initialClientPhone2 ||
+            occasionType != (existingBooking?.occasionType ?: "") ||
+            packageName != (existingBooking?.packageName ?: "") ||
+            location != (existingBooking?.location ?: "") ||
+            deliveryDate != (existingBooking?.deliveryDate ?: "") ||
+            extrasRaw != (existingBooking?.extrasSummary ?: "") ||
+            newExtraLabel.isNotBlank() ||
+            baseAmountText != initialBaseText ||
+            depositText != initialDepositText ||
+            photographerName != (existingBooking?.photographerName ?: "") ||
+            printCostText != initialPrintCostText ||
+            photographerFeeText != initialPhotoFeeText ||
+            notes != (existingBooking?.notes ?: "") ||
+            selectedDateMillis != defaultCal.timeInMillis ||
+            selectedHour != defaultCal.get(Calendar.HOUR_OF_DAY) ||
+            selectedMinute != defaultCal.get(Calendar.MINUTE)
+
+    val attemptCancel: () -> Unit = {
+        if (onCancel != null) {
+            if (hasUnsavedChanges && !isSaving) {
+                showDiscardConfirm = true
+            } else {
+                onCancel()
+            }
+        }
+    }
+    if (onCancel != null) {
+        BackHandler { attemptCancel() }
+    }
 
     val combinedSessionMillis = remember(selectedDateMillis, selectedHour, selectedMinute) {
         Calendar.getInstance().apply {
@@ -399,33 +446,70 @@ fun BookingEditorScreen(
         buildBookingForSave()
     }
 
+    val matchedPackageDurationHours = remember(packages, packageName) {
+        packages.firstOrNull { it.name.equals(packageName.trim(), ignoreCase = true) }
+            ?.durationHours
+            ?.takeIf { it > 0.0 }
+            ?: 2.0
+    }
+    val conflictWindowMillis = remember(matchedPackageDurationHours) {
+        (matchedPackageDurationHours * 60.0 * 60.0 * 1000.0)
+            .toLong()
+            .coerceIn(30L * 60L * 1000L, 12L * 60L * 60L * 1000L)
+    }
+    val slotDurationHours = remember(matchedPackageDurationHours) {
+        kotlin.math.ceil(matchedPackageDurationHours).toInt().coerceIn(1, 12)
+    }
+
     val conflictingBookings = remember(
         existingBookings,
         combinedSessionMillis,
         existingBooking?.id,
-        hasExplicitTime
+        hasExplicitTime,
+        conflictWindowMillis
     ) {
         BookingConflictDetector.findConflicts(
             targetSessionMillis = combinedSessionMillis,
             existingBookings = existingBookings,
             excludeBookingId = existingBooking?.id.orEmpty(),
-            targetHasExplicitTime = hasExplicitTime
+            targetHasExplicitTime = hasExplicitTime,
+            conflictWindowMillis = conflictWindowMillis
+        )
+    }
+    val photographerConflicts = remember(
+        existingBookings,
+        combinedSessionMillis,
+        photographerName,
+        existingBooking?.id,
+        hasExplicitTime,
+        conflictWindowMillis
+    ) {
+        BookingConflictDetector.findPhotographerConflicts(
+            targetSessionMillis = combinedSessionMillis,
+            photographerName = photographerName,
+            existingBookings = existingBookings,
+            excludeBookingId = existingBooking?.id.orEmpty(),
+            targetHasExplicitTime = hasExplicitTime,
+            conflictWindowMillis = conflictWindowMillis
         )
     }
     val suggestedFreeSlots = remember(
         conflictingBookings,
+        photographerConflicts,
         existingBookings,
         combinedSessionMillis,
         existingBooking?.id,
-        photographerName
+        photographerName,
+        slotDurationHours
     ) {
-        if (conflictingBookings.isEmpty()) {
+        if (conflictingBookings.isEmpty() && photographerConflicts.isEmpty()) {
             emptyList()
         } else {
             BookingConflictDetector.suggestAvailableSlotsOnDay(
                 dayMillis = combinedSessionMillis,
                 existingBookings = existingBookings,
                 excludeBookingId = existingBooking?.id.orEmpty(),
+                slotDurationHours = slotDurationHours,
                 photographerName = photographerName
             )
         }
@@ -451,7 +535,7 @@ fun BookingEditorScreen(
                     ) {
                         if (onCancel != null) {
                             IconButton(
-                                onClick = onCancel,
+                                onClick = attemptCancel,
                                 modifier = Modifier.testTag("editor_back_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع", "Back"))
@@ -778,9 +862,78 @@ fun BookingEditorScreen(
                                 color = amber
                             )
                         }
-                        if (suggestedFreeSlots.isNotEmpty()) {
+                        if (suggestedFreeSlots.isNotEmpty() && photographerConflicts.isEmpty()) {
                             Text(
                                 text = tr("أوقات متاحة مقترحة في نفس اليوم:", "Suggested open slots on this day:"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(suggestedFreeSlots) { slotMillis ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val slotCal = Calendar.getInstance().apply { timeInMillis = slotMillis }
+                                            selectedHour = slotCal.get(Calendar.HOUR_OF_DAY)
+                                            selectedMinute = slotCal.get(Calendar.MINUTE)
+                                            hasExplicitTime = true
+                                        },
+                                        label = { Text(ReceiptGenerator.formatSessionTime(slotMillis)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = photographerConflicts.isNotEmpty()) {
+                val firstPhotoConflict = photographerConflicts.firstOrNull()
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = crimson.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, crimson.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("photographer_conflict_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = crimson,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (photographerConflicts.size == 1 && firstPhotoConflict != null) {
+                                    tr(
+                                        "تنبيه: المصور «${photographerName.trim()}» محجوز بالفعل مع ${firstPhotoConflict.clientName} (${if (firstPhotoConflict.hasExplicitTime) ReceiptGenerator.formatSessionTime(firstPhotoConflict.sessionDateMillis) else "نفس اليوم"})",
+                                        "Double-booking: Photographer \"${photographerName.trim()}\" is already booked with ${firstPhotoConflict.clientName} (${if (firstPhotoConflict.hasExplicitTime) ReceiptGenerator.formatSessionTime(firstPhotoConflict.sessionDateMillis) else "same day"})"
+                                    )
+                                } else {
+                                    tr(
+                                        "تنبيه: المصور «${photographerName.trim()}» لديه ${photographerConflicts.size} حجوزات متعارضة في نفس الفترة",
+                                        "Double-booking: Photographer \"${photographerName.trim()}\" has ${photographerConflicts.size} conflicting shoots in this window"
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = crimson
+                            )
+                        }
+                        if (suggestedFreeSlots.isNotEmpty()) {
+                            Text(
+                                text = tr("أوقات متاحة لهذا المصور في نفس اليوم:", "Open slots for this photographer today:"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1181,8 +1334,19 @@ fun BookingEditorScreen(
                             label = { Text(tr("اسم المصور المسؤول", "Assigned Photographer")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("photographer_name_input")
                         )
+                        if (photographerConflicts.isNotEmpty()) {
+                            Text(
+                                text = tr(
+                                    "تعارض جدول: هذا المصور لديه حجز آخر متداخل في نفس الموعد",
+                                    "Schedule conflict: this photographer already has an overlapping shoot"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = crimson,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         if (existingBookings.isNotEmpty()) {
                             val photoSuggestions = remember(existingBookings, photographerName) {
                                 ExpenseAndTeamAnalytics.suggestPhotographers(existingBookings, photographerName, limit = 5)
@@ -1563,6 +1727,38 @@ fun BookingEditorScreen(
             },
             dismissButton = { TextButton(onClick = { showDeliveryDatePicker = false }) { Text(tr("إلغاء", "Cancel")) } }
         ) { DatePicker(state = state) }
+    }
+
+    if (showDiscardConfirm && onCancel != null) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text(tr("تجاهل التغييرات غير المحفوظة؟", "Discard unsaved changes?")) },
+            text = {
+                Text(
+                    tr(
+                        "لديك تعديلات لم يتم حفظها بعد. هل تريد الرجوع وتجاهل هذه التغييرات؟",
+                        "You have unsaved edits in this booking. Are you sure you want to go back and discard them?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onCancel()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = crimson),
+                    modifier = Modifier.testTag("confirm_discard_booking_button")
+                ) {
+                    Text(tr("تجاهل والرجوع", "Discard"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text(tr("متابعة التعديل", "Keep Editing"))
+                }
+            }
+        )
     }
 }
 

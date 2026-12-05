@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -95,6 +96,7 @@ internal fun ClientsCrmSubScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedClientKey by rememberSaveable { mutableStateOf<String?>(null) }
     var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
+    val directoryListState = rememberLazyListState()
 
     val selectedClient = remember(allClients, selectedClientKey) {
         selectedClientKey?.let { key -> allClients.firstOrNull { it.key == key } }
@@ -129,7 +131,11 @@ internal fun ClientsCrmSubScreen(
                 ) { phonePickerRequest = it }
             },
             onCreateBooking = {
-                onCreateBookingForClient(selectedClient.name, clientPhones.firstOrNull().orEmpty())
+                onCreateBookingForClient(
+                    selectedClient.name,
+                    StudioPhoneUtils.formatSheetPhoneColumn(selectedClient.phone, selectedClient.phone2)
+                        .ifBlank { clientPhones.joinToString(" / ") }
+                )
             },
             onBookingClick = onBookingClick,
             modifier = modifier
@@ -170,6 +176,7 @@ internal fun ClientsCrmSubScreen(
     val vipCount = remember(allClients) { allClients.count { it.isVip } }
 
     LazyColumn(
+        state = directoryListState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

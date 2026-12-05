@@ -16,6 +16,7 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
+import com.example.notifications.SessionReminderScheduler
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLanguage
@@ -353,12 +354,16 @@ class ExampleRobolectricTest {
         "versionName": "2.0.15",
         "apkUrl": "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk",
         "releaseNotes": "Unified sync & updates",
-        "publishedAtMillis": 1796300000000
+        "publishedAtMillis": 1796300000000,
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sizeBytes": 18432000
       }
     """.trimIndent()
     val parsedManifest = AppUpdateManager.parseUpdateManifestJson(manifestJson)
     assertEquals(25, parsedManifest?.versionCode)
     assertEquals("2.0.15", parsedManifest?.versionName)
+    assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", parsedManifest?.sha256)
+    assertEquals(18432000L, parsedManifest?.sizeBytes)
     assertTrue(parsedManifest?.apkUrl?.endsWith(".apk") == true)
 
     val githubJson = """
@@ -380,11 +385,22 @@ class ExampleRobolectricTest {
       WorkspaceSyncState(
         latestAppVersionCode = 40,
         latestAppVersionName = "2.1.0",
-        latestApkUrl = "https://example.com/FaroukStudio-2.1.0.apk",
+        latestApkUrl = "https://github.com/mohmeedA65/repository/releases/download/v2.1.0/FaroukStudio-2.1.0.apk",
         updateNotes = "Owner unified release"
       )
     )
     assertEquals(40, ownerBroadcast?.versionCode)
+
+    // Untrusted external APK host must be rejected even over HTTPS
+    assertNull(
+      AppUpdateManager.fromWorkspaceSyncState(
+        WorkspaceSyncState(
+          latestAppVersionCode = 99,
+          latestAppVersionName = "9.9.9",
+          latestApkUrl = "https://evil.example.com/FaroukStudio.apk"
+        )
+      )
+    )
 
     val selected = AppUpdateManager.selectNewestUpdate(
       currentVersionCode = 25,
@@ -400,6 +416,7 @@ class ExampleRobolectricTest {
       )
     )
     assertFalse(AppUpdateManager.isValidApkDownloadUrl("http://insecure.example.com/app.apk"))
+    assertFalse(AppUpdateManager.isValidApkDownloadUrl("https://evil.example.com/FaroukStudio.apk"))
     assertFalse(AppUpdateManager.isValidApkDownloadUrl("javascript:alert(1)"))
     assertTrue(AppUpdateManager.isValidApkDownloadUrl("https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk"))
   }
@@ -453,5 +470,50 @@ class ExampleRobolectricTest {
       excludedBookingIds = loaded
     )
     assertEquals(listOf("past_normal"), toComplete.map { it.id })
+    StudioLocalSnapshotCache.clearAll(context)
+    // clearAll must also wipe reopened booking IDs so no stale guard leaks across sign-outs
+    assertTrue(StudioLocalSnapshotCache.loadReopenedBookingIds(context, ownerId).isEmpty())
+  }
+
+  @Test
+  fun `session reminder scheduler deduplicates fired sessions and tracks language in fingerprint`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val sessionMillis = 1_796_400_000_000L
+    assertFalse(SessionReminderScheduler.wasReminderFiredForSession(context, "bk_dedup_1", sessionMillis))
+    SessionReminderScheduler.markReminderFired(context, "bk_dedup_1", sessionMillis)
+    assertTrue(SessionReminderScheduler.wasReminderFiredForSession(context, "bk_dedup_1", sessionMillis))
+    // Rescheduled shoot gets a new sessionDateMillis and is NOT suppressed
+    assertFalse(SessionReminderScheduler.wasReminderFiredForSession(context, "bk_dedup_1", sessionMillis + 3_600_000L))
+
+    val booking = Booking(
+      id = "bk_fp_1",
+      clientName = "يوسف خالد",
+      packageName = "Full Day",
+      sessionDateMillis = sessionMillis,
+      totalAmount = 5000.0,
+      depositAmount = 1000.0
+    )
+    val prevLang = AppLocalization.currentLanguage
+    try {
+      AppLocalization.save(context, AppLanguage.ARABIC)
+      val fpAr = SessionReminderScheduler.reminderFingerprint(booking, "ج.م")
+      AppLocalization.save(context, AppLanguage.ENGLISH)
+      val fpEn = SessionReminderScheduler.reminderFingerprint(booking, "ج.م")
+      assertFalse(fpAr == fpEn)
+    } finally {
+      AppLocalization.save(context, prevLang)
+    }
+  }
+
+  @Test
+  fun `shared workspace invite acceptance persists per owner and clears on sign out`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    StudioLocalSnapshotCache.clearAll(context)
+    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_alpha"))
+    StudioLocalSnapshotCache.markSharedWorkspaceAccepted(context, "owner_alpha")
+    assertTrue(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_alpha"))
+    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_beta"))
+    StudioLocalSnapshotCache.clearAll(context)
+    assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, "owner_alpha"))
   }
 }

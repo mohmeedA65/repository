@@ -2018,7 +2018,8 @@ class StudioCoreUnitTest {
         assertEquals(androidx.work.NetworkType.CONNECTED, nonNull.workSpec.constraints.requiredNetworkType)
         assertEquals("owner_1", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_WORKSPACE_OWNER_ID))
         assertEquals("https://script.google.com/macros/s/AKfycbTest/exec", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_URL))
-        assertEquals("sec_123", nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_SECRET))
+        // Security: plaintext secret must never be persisted in WorkManager SQLite inputData
+        assertNull(nonNull.workSpec.input.getString(com.example.sync.GoogleSheetsSyncScheduler.KEY_SHEETS_SECRET))
     }
 
     @Test
@@ -2558,6 +2559,221 @@ class StudioCoreUnitTest {
         // Missing downloadedVersionCode (legacy state) -> must NOT be treated as current
         val legacyState = matchingDownload.copy(downloadedVersionCode = null)
         assertFalse(legacyState.isDownloadedApkCurrent())
+    }
+
+    @Test
+    fun `payment history serializer drops oldest complete entries without chopping mid-record`() {
+        val longNote = "دفعة تحصيل إضافية رقم " + "أ".repeat(55)
+        val records = (1..80).map { i ->
+            PaymentRecord(
+                amount = 100.0 + i,
+                method = PaymentMethod.INSTAPAY.name,
+                dateMillis = 1_780_000_000_000L + i * 60_000L,
+                note = "$longNote $i"
+            )
+        }
+        val serialized = PaymentHistoryCodec.serialize(records)
+        assertTrue(serialized.length <= 4000)
+
+        val parsed = PaymentHistoryCodec.parse(serialized)
+        assertTrue(parsed.isNotEmpty())
+        assertTrue(parsed.size < records.size)
+        // Newest record is intact and not chopped mid-string
+        val newest = parsed.last()
+        assertEquals(180.0, newest.amount, 0.001)
+        assertEquals(PaymentMethod.INSTAPAY.name, newest.method)
+        assertTrue(newest.note.endsWith(" 80"))
+        // Every remaining entry round-trips cleanly with exact method & positive amount
+        assertTrue(parsed.all { it.method == PaymentMethod.INSTAPAY.name && it.amount >= 101.0 })
+    }
+
+    @Test
+    fun `access link codec marks direct url only and ignores trailing inline chat timestamps`() {
+        val profile = StudioProfile(
+            studioName = "استوديو فاروق",
+            googleSheetsUrl = "https://script.google.com/macros/s/AKfycbTrailingTest/exec"
+        )
+        val code = com.example.data.StudioAccessLinkCodec.encode(profile, "owner@gmail.com")
+        // Trailing inline WhatsApp timestamp after code must NOT corrupt Base64 decoding
+        val withTrailingTimestamp = "كود الربط: $code 10:45 PM ✓✓"
+        val decodedCode = com.example.data.StudioAccessLinkCodec.decode(withTrailingTimestamp)
+        assertNotNull(decodedCode)
+        assertFalse(decodedCode!!.isDirectUrlOnly)
+        assertEquals("https://script.google.com/macros/s/AKfycbTrailingTest/exec", decodedCode.googleSheetsUrl)
+
+        // Direct Apps Script URL sets isDirectUrlOnly so receiver keeps local branding
+        val directUrlDecoded = com.example.data.StudioAccessLinkCodec.decode(
+            "https://script.google.com/macros/s/AKfycbDirectOnly/exec"
+        )
+        assertNotNull(directUrlDecoded)
+        assertTrue(directUrlDecoded!!.isDirectUrlOnly)
+        assertEquals("https://script.google.com/macros/s/AKfycbDirectOnly/exec", directUrlDecoded.googleSheetsUrl)
+    }
+
+    @Test
+    fun `client crm preserves distinct same-day bookings and transitively merges multi-phone groups`() {
+        val dayCal = Calendar.getInstance().apply {
+            set(2026, Calendar.AUGUST, 10, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val b1 = Booking(
+            id = "b_morning",
+            receiptNumber = "2001",
+            clientName = "محمد حسام",
+            clientPhone = "01011112222",
+            packageName = "سيشن صباحي",
+            sessionDateMillis = dayCal.timeInMillis,
+            totalAmount = 3000.0,
+            depositAmount = 1000.0
+        )
+        val b2 = Booking(
+            id = "b_evening",
+            receiptNumber = "2002",
+            clientName = "محمد حسام",
+            clientPhone = "01133334444",
+            packageName = "سيشن مسائي",
+            sessionDateMillis = dayCal.timeInMillis + 4L * 3_600_000L,
+            totalAmount = 4000.0,
+            depositAmount = 1500.0
+        )
+        // Third booking bridges Phone A and Phone B -> all three must merge into one client!
+        val bridge = Booking(
+            id = "b_bridge",
+            receiptNumber = "2003",
+            clientName = "محمد حسام",
+            clientPhone = "01011112222",
+            clientPhone2 = "01133334444",
+            packageName = "حفلة زفاف",
+            sessionDateMillis = dayCal.timeInMillis + 86_400_000L,
+            totalAmount = 6000.0,
+            depositAmount = 2000.0
+        )
+
+        val clients = ClientCrmAggregator.aggregateClients(listOf(b1, b2, bridge))
+        assertEquals(1, clients.size)
+        val merged = clients.first()
+        assertEquals(3, merged.bookingCount)
+        assertTrue(merged.isVip)
+        assertEquals(13000.0, merged.totalAmount, 0.01)
+    }
+
+    @Test
+    fun `sheets parser guards formula errors, plus-in-label extras, cairo midnight iso, and unknown json errors`() {
+        // 1. Unrecognized JSON error object must NOT report success with 0 bookings
+        val errorResult = GoogleSheetsSyncClient.parseBookingsFromSheetResponse(
+            """{"status":"unauthorized","reason":"bad_token"}"""
+        )
+        assertFalse(errorResult.success)
+
+        // 2. Extras with '+' inside label stay intact while separating '(500) + Next (300)'
+        val parsedExtras = GoogleSheetsSyncClient.parseExtrasFromOffer(
+            "باقة زفاف | ألبوم + برواز (800) + ريلز (400) | الوقت: 06:00 م"
+        )
+        assertEquals(2, parsedExtras.size)
+        assertEquals("ألبوم + برواز", parsedExtras[0].label)
+        assertEquals(800.0, parsedExtras[0].price, 0.01)
+        assertEquals("ريلز", parsedExtras[1].label)
+        assertEquals(400.0, parsedExtras[1].price, 0.01)
+
+        // 3. Formula error '#VALUE!' in netProfit must NOT inflate photographerFee to totalAmount
+        //    and UTC ISO representing local midnight must map to local calendar day with hasExplicitTime = false
+        val origTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Africa/Cairo"))
+            val sheetJson = """
+                {
+                  "bookings": [
+                    {
+                      "receiptId": "5001",
+                      "clientName": "طارق شريف",
+                      "phone": "01099887766",
+                      "occasion": "زفاف",
+                      "eventDate": "2026-01-14T22:00:00.000Z",
+                      "location": "فندق الماسة",
+                      "totalAmount": "5000",
+                      "deposit": "2000",
+                      "remaining": "3000",
+                      "photographer": "أحمد",
+                      "printCost": "500",
+                      "netProfit": "#VALUE!",
+                      "offer": "Full Day"
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val parsed = GoogleSheetsSyncClient.parseBookingsFromSheetResponse(sheetJson)
+            assertTrue(parsed.success)
+            assertEquals(1, parsed.bookings.size)
+            val bk = parsed.bookings.first()
+            assertEquals(0.0, bk.photographerFee, 0.001)
+            assertFalse(bk.hasExplicitTime)
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")).apply {
+                timeInMillis = bk.sessionDateMillis
+            }
+            assertEquals(2026, cal.get(Calendar.YEAR))
+            assertEquals(Calendar.JANUARY, cal.get(Calendar.MONTH))
+            assertEquals(15, cal.get(Calendar.DAY_OF_MONTH))
+        } finally {
+            TimeZone.setDefault(origTz)
+        }
+    }
+
+    @Test
+    fun `delivery date parser handles two-digit years and priority classifies day plus two`() {
+        val parsedShortYear = ExpenseAndTeamAnalytics.parseDeliveryDateMillis("15-12-26")
+        assertNotNull(parsedShortYear)
+        val cal = Calendar.getInstance().apply { timeInMillis = parsedShortYear!! }
+        assertEquals(2026, cal.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
+        assertEquals(15, cal.get(Calendar.DAY_OF_MONTH))
+
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 10, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dayPlus2Evening = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 12, 20, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val b = Booking(
+            id = "bk_day2",
+            receiptNumber = "3001",
+            clientName = "ندى علي",
+            packageName = "خطوبة",
+            sessionDateMillis = dayPlus2Evening,
+            totalAmount = 4000.0,
+            depositAmount = 4000.0,
+            status = BookingStatus.CONFIRMED.name
+        )
+        val prioritized = StudioIntelligenceEngine.prioritizeFollowUps(listOf(b), nowMillis = now)
+        assertEquals(1, prioritized.size)
+        assertTrue(prioritized.first().urgencyScore >= 70)
+    }
+
+    @Test
+    fun `photographer payouts expose paidBookingIds for one-tap reopen`() {
+        val bookings = listOf(
+            Booking(
+                id = "bk_paid_1",
+                photographerName = "كريم",
+                photographerFee = 900.0,
+                photographerPaid = true,
+                status = BookingStatus.COMPLETED.name
+            ),
+            Booking(
+                id = "bk_unpaid_1",
+                photographerName = "كريم",
+                photographerFee = 600.0,
+                photographerPaid = false,
+                status = BookingStatus.CONFIRMED.name
+            )
+        )
+        val payouts = ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(bookings)
+        assertEquals(1, payouts.size)
+        assertEquals(listOf("bk_unpaid_1"), payouts.first().unpaidBookingIds)
+        assertEquals(listOf("bk_paid_1"), payouts.first().paidBookingIds)
+        assertEquals(900.0, payouts.first().paidFees, 0.01)
+        assertEquals(600.0, payouts.first().unpaidFees, 0.01)
     }
 }
 

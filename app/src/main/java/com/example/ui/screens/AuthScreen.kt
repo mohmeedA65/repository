@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +76,7 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -112,12 +113,35 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
                 .widthIn(max = 520.dp)
                 .align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Top
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onLanguageChange(if (appLanguage.isEnglish) AppLanguage.ARABIC else AppLanguage.ENGLISH)
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.65f)),
+                    modifier = Modifier.testTag("auth_language_toggle")
+                ) {
+                    Text(
+                        text = if (appLanguage.isEnglish) "العربية" else "English",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             // Custom Studio Emblem
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -294,25 +318,7 @@ fun AuthScreen(
                     )
                 }
             }
-        }
-
-        OutlinedButton(
-            onClick = {
-                onLanguageChange(if (appLanguage.isEnglish) AppLanguage.ARABIC else AppLanguage.ENGLISH)
-            },
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.65f)),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(16.dp)
-                .testTag("auth_language_toggle")
-        ) {
-            Text(
-                text = if (appLanguage.isEnglish) "العربية" else "English",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

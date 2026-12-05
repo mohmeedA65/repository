@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
 import com.example.data.BookingStatus
 import com.example.data.ExpenseAndTeamAnalytics
@@ -126,7 +128,7 @@ internal fun AnalyticsExpensesSubScreen(
     onConsumeAutoOpenExpense: () -> Unit = {},
     onSaveExpense: (StudioExpense) -> Unit,
     onDeleteExpense: (StudioExpense) -> Unit,
-    onMarkPhotographerPaid: (List<String>, String) -> Unit,
+    onMarkPhotographerPaid: (List<String>, String, Boolean) -> Unit,
     onFeedback: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -151,6 +153,7 @@ internal fun AnalyticsExpensesSubScreen(
     var editingExpenseId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingExpenseId by rememberSaveable { mutableStateOf<String?>(null) }
     var settlingPhotographerName by rememberSaveable { mutableStateOf<String?>(null) }
+    var reopeningPhotographerName by rememberSaveable { mutableStateOf<String?>(null) }
     var isExportingCsv by remember { mutableStateOf(false) }
 
     LaunchedEffect(autoOpenAddExpense) {
@@ -191,26 +194,51 @@ internal fun AnalyticsExpensesSubScreen(
     val settlingPayout = remember(photographerPayouts, settlingPhotographerName) {
         settlingPhotographerName?.let { name -> photographerPayouts.firstOrNull { it.photographerName == name } }
     }
+    val reopeningPayout = remember(photographerPayouts, reopeningPhotographerName) {
+        reopeningPhotographerName?.let { name -> photographerPayouts.firstOrNull { it.photographerName == name } }
+    }
+    val actualCashFlowProfit = remember(periodBookings, report) {
+        val paidPhotoFees = periodBookings
+            .filter { it.statusEnum() != BookingStatus.CANCELLED && it.photographerPaid }
+            .sumOf { it.photographerFee.coerceAtLeast(0.0) }
+        report.collected - report.printCosts - paidPhotoFees - report.operatingExpenses
+    }
+    val expenseCategoryEntries = remember(report.expenseByCategory) {
+        report.expenseByCategory.entries
+            .filter { it.value > 0.0 }
+            .sortedByDescending { it.value }
+    }
 
-    // 6-Month Revenue Bar Chart Data
-    val monthlyBars = remember(bookings, clockMillis, appLanguage) {
-        val active = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
-        val cal = Calendar.getInstance().apply { timeInMillis = clockMillis }
+    // 6-Month Revenue Bar Chart Data (single-pass O(N) bucketing keyed by day boundary)
+    val todayStartMillis = remember(clockMillis) {
+        BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
+    }
+    val monthlyBars = remember(bookings, todayStartMillis, appLanguage) {
+        val cal = Calendar.getInstance().apply { timeInMillis = todayStartMillis }
         val monthFmt = SimpleDateFormat("MMM", if (appLanguage.isEnglish) Locale.US else Locale.forLanguageTag("ar"))
-        (5 downTo 0).map { back ->
+        val monthKeys = ArrayList<Pair<Int, String>>(6)
+        val totals = DoubleArray(6)
+        val keyToIndex = HashMap<Int, Int>(8)
+        for (i in 0 until 6) {
+            val back = 5 - i
             val mCal = (cal.clone() as Calendar).apply {
                 set(Calendar.DAY_OF_MONTH, 1)
                 add(Calendar.MONTH, -back)
             }
-            val yr = mCal.get(Calendar.YEAR)
-            val mo = mCal.get(Calendar.MONTH)
-            val rev = active.filter { b ->
-                if (b.sessionDateMillis <= 0L) return@filter false
-                val bCal = Calendar.getInstance().apply { timeInMillis = b.sessionDateMillis }
-                bCal.get(Calendar.YEAR) == yr && bCal.get(Calendar.MONTH) == mo
-            }.sumOf { it.totalAmount }
-            monthFmt.format(mCal.time) to rev
+            val bucketKey = mCal.get(Calendar.YEAR) * 12 + mCal.get(Calendar.MONTH)
+            monthKeys.add(bucketKey to monthFmt.format(mCal.time))
+            keyToIndex[bucketKey] = i
         }
+        val bCal = Calendar.getInstance()
+        for (b in bookings) {
+            if (b.statusEnum() == BookingStatus.CANCELLED || b.sessionDateMillis <= 0L) continue
+            bCal.timeInMillis = b.sessionDateMillis
+            val idx = keyToIndex[bCal.get(Calendar.YEAR) * 12 + bCal.get(Calendar.MONTH)]
+            if (idx != null) {
+                totals[idx] += b.totalAmount
+            }
+        }
+        monthKeys.mapIndexed { idx, (_, label) -> label to totals[idx] }
     }
     val maxBar = (monthlyBars.maxOfOrNull { it.second } ?: 1.0).coerceAtLeast(1.0)
     val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
@@ -418,6 +446,33 @@ internal fun AnalyticsExpensesSubScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFA8A296)
                     )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.08f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr("التدفق النقدي الفعلي (الكاش باليد):", "Actual Cash-Flow Profit:"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFD1CCC2)
+                            )
+                            Text(
+                                text = ReceiptGenerator.formatMoney(actualCashFlowProfit, currency),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (actualCashFlowProfit >= 0.0) StudioDarkEmerald else StudioDarkCrimson
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -599,6 +654,70 @@ internal fun AnalyticsExpensesSubScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expense Breakdown by Category (renders computed report.expenseByCategory)
+        if (expenseCategoryEntries.isNotEmpty() && report.operatingExpenses > 0.0) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("expense_category_breakdown_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = tr("توزيع المصروفات حسب التصنيف", "Expense Breakdown by Category"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        expenseCategoryEntries.forEach { (category, catAmount) ->
+                            val ratio = (catAmount / report.operatingExpenses).toFloat().coerceIn(0f, 1f)
+                            val pct = (ratio * 100f).toInt()
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${category.displayLabel(appLanguage)} ($pct%)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = ReceiptGenerator.formatMoney(catAmount, currency),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = crimson
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(ratio)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(crimson.copy(alpha = 0.85f))
+                                    )
+                                }
                             }
                         }
                     }
@@ -823,10 +942,24 @@ internal fun AnalyticsExpensesSubScreen(
                             } else {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
-                                    Text(tr("مسدد بالكامل", "Fully Settled"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = emerald)
+                                    Text(tr("مسدد", "Settled"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = emerald)
+                                    if (payout.paidBookingIds.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = { reopeningPhotographerName = payout.photographerName },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 34.dp)
+                                                .testTag("reopen_photographer_${payout.photographerName}")
+                                        ) {
+                                            Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(tr("تراجع", "Reopen"), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -912,7 +1045,7 @@ internal fun AnalyticsExpensesSubScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onMarkPhotographerPaid(settlingPayout.unpaidBookingIds, settlingPayout.photographerName)
+                        onMarkPhotographerPaid(settlingPayout.unpaidBookingIds, settlingPayout.photographerName, true)
                         settlingPhotographerName = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
@@ -921,6 +1054,34 @@ internal fun AnalyticsExpensesSubScreen(
             },
             dismissButton = {
                 TextButton(onClick = { settlingPhotographerName = null }) { Text(tr("إلغاء", "Cancel")) }
+            }
+        )
+    }
+
+    if (reopeningPayout != null) {
+        AlertDialog(
+            onDismissRequest = { reopeningPhotographerName = null },
+            title = { Text(tr("إعادة فتح مستحقات المصور", "Reopen Photographer Payout")) },
+            text = {
+                Text(
+                    tr(
+                        "هل تريد التراجع عن تسديد مستحقات \"${reopeningPayout.photographerName}\" لعدد ${reopeningPayout.paidBookingIds.size} سيشن وإعادتها كغير مسددة؟",
+                        "Mark ${reopeningPayout.paidBookingIds.size} settled session(s) for \"${reopeningPayout.photographerName}\" back as unpaid?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onMarkPhotographerPaid(reopeningPayout.paidBookingIds, reopeningPayout.photographerName, false)
+                        reopeningPhotographerName = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_reopen_photographer_button")
+                ) { Text(tr("إعادة فتح المستحق", "Reopen Payout"), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { reopeningPhotographerName = null }) { Text(tr("إلغاء", "Cancel")) }
             }
         )
     }

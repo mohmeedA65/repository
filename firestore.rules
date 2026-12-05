@@ -228,7 +228,7 @@ service cloud.firestore {
           'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'createdAt', 'updatedAt'
+          'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'accepted', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
         data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
@@ -236,6 +236,7 @@ service cloud.firestore {
         data.studioName is string && data.studioName.size() <= 100 &&
         data.role is string && data.role == 'FULL_ACCESS' &&
         data.active is bool &&
+        (!('accepted' in data) || data.accepted is bool) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -275,6 +276,7 @@ service cloud.firestore {
         data.latestAppVersionCode is int && data.latestAppVersionCode >= 0 && data.latestAppVersionCode <= 1000000 &&
         data.latestAppVersionName is string && data.latestAppVersionName.size() <= 40 &&
         data.latestApkUrl is string && data.latestApkUrl.size() <= 500 &&
+        (data.latestApkUrl == '' || data.latestApkUrl.matches('^https://github\\.com/mohmeedA65/repository/releases/.*')) &&
         data.updateNotes is string && data.updateNotes.size() <= 1000 &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -432,7 +434,7 @@ service cloud.firestore {
                        incoming().memberEmail == existing().memberEmail &&
                        incoming().createdAt == existing().createdAt;
 
-      allow delete: if isOwner(userId) && isValidMemberEmail(memberEmail);
+      allow delete: if (isOwner(userId) || signedInEmail() == memberEmail) && isValidMemberEmail(memberEmail);
     }
 
     match /users/{userId}/devices/{deviceId} {
@@ -446,10 +448,42 @@ service cloud.firestore {
 
     match /users/{userId}/sync_state/{docId} {
       allow get: if hasStudioAccess(userId) && docId == 'live';
-      allow create, update: if hasStudioAccess(userId) &&
-                               docId == 'live' &&
-                               isValidWorkspaceSyncState(incoming());
+      allow create: if docId == 'live' &&
+                       isValidWorkspaceSyncState(incoming()) && (
+                         isOwner(userId) ||
+                         (isAuthorizedMember(userId) &&
+                          incoming().latestAppVersionCode == 0 &&
+                          incoming().latestAppVersionName == '' &&
+                          incoming().latestApkUrl == '' &&
+                          incoming().updateNotes == '')
+                       );
+      allow update: if docId == 'live' &&
+                       isValidWorkspaceSyncState(incoming()) && (
+                         isOwner(userId) ||
+                         (isAuthorizedMember(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'syncNonce', 'triggeredByDeviceId', 'triggeredByDeviceName',
+                            'lastSyncAtMillis', 'updatedAt'
+                          ]))
+                       );
       allow delete: if isOwner(userId) && docId == 'live';
+    }
+
+    match /users/{userId}/sheet_outbox/{outboxId} {
+      allow list: if hasStudioAccess(userId);
+      allow get: if hasStudioAccess(userId) && isValidId(outboxId);
+      allow create, update: if hasStudioAccess(userId) &&
+                               isValidId(outboxId) &&
+                               incoming().keys().hasAll(['receiptNumber', 'createdAt']) &&
+                               incoming().keys().hasOnly([
+                                 'receiptNumber', 'clientName', 'occasionType', 'sessionDateMillis', 'createdAt'
+                               ]) &&
+                               incoming().receiptNumber is string && incoming().receiptNumber.size() >= 1 && incoming().receiptNumber.size() <= 40 &&
+                               (!('clientName' in incoming()) || (incoming().clientName is string && incoming().clientName.size() <= 100)) &&
+                               (!('occasionType' in incoming()) || (incoming().occasionType is string && incoming().occasionType.size() <= 80)) &&
+                               (!('sessionDateMillis' in incoming()) || (incoming().sessionDateMillis is int && incoming().sessionDateMillis >= 0)) &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow delete: if hasStudioAccess(userId) && isValidId(outboxId);
     }
 
     match /studio_access/{memberEmail} {
@@ -465,14 +499,21 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidMemberEmail(memberEmail) &&
-                       isValidStudioAccess(incoming(), memberEmail) &&
-                       existing().ownerUid == request.auth.uid &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().memberEmail == existing().memberEmail &&
-                       incoming().createdAt == existing().createdAt;
+                       resource != null && (
+                         (isValidStudioAccess(incoming(), memberEmail) &&
+                          existing().ownerUid == request.auth.uid &&
+                          incoming().ownerUid == existing().ownerUid &&
+                          incoming().memberEmail == existing().memberEmail &&
+                          incoming().createdAt == existing().createdAt) ||
+                         (signedInEmail() == memberEmail &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['accepted', 'updatedAt']) &&
+                          incoming().accepted is bool &&
+                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time)
+                       );
 
       allow delete: if isSignedIn() &&
                        isValidMemberEmail(memberEmail) &&
+                       resource != null &&
                        (existing().ownerUid == request.auth.uid || signedInEmail() == memberEmail);
     }
   }

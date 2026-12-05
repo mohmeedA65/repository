@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Button
@@ -67,11 +68,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
-import com.example.data.StudioExpense
 import com.example.data.StudioProfile
-import com.example.data.StudioPulseSummary
 import com.example.data.UiState
 import com.example.receipt.ReceiptGenerator
+import com.example.widget.NextSessionWidgetLogic
 import com.example.ui.StudioKpis
 import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
@@ -100,11 +100,10 @@ fun HomeDashboardScreen(
     profile: StudioProfile,
     kpis: StudioKpis,
     hasNotificationPermission: Boolean,
-    allExpenses: List<StudioExpense> = emptyList(),
-    precomputedPulse: StudioPulseSummary? = null,
     clockMillis: Long = System.currentTimeMillis(),
     isRefreshingFromSheet: Boolean = false,
     onRefreshFromSheets: () -> Unit = {},
+    onRetry: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onCreateNewBooking: () -> Unit,
     onOpenBooking: (Booking) -> Unit,
@@ -143,15 +142,9 @@ fun HomeDashboardScreen(
     }
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
-    val todayStartMillis = remember(nowMillis) {
-        BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
-    }
-    val upcomingBookings = remember(allBookings, todayStartMillis) {
+    val upcomingBookings = remember(allBookings, nowMillis) {
         allBookings
-            .filter {
-                it.statusEnum().isEditable &&
-                    it.sessionDateMillis >= todayStartMillis
-            }
+            .filter { NextSessionWidgetLogic.isBookingActiveForWidget(it, nowMillis) }
             .sortedBy { it.sessionDateMillis }
     }
 
@@ -540,6 +533,67 @@ fun HomeDashboardScreen(
                 }
             }
 
+            if (kpis.pendingDeliveriesCount > 0 || kpis.urgentDeliveriesCount > 0) {
+                item {
+                    val hasUrgent = kpis.urgentDeliveriesCount > 0
+                    val deliveryAccent = if (hasUrgent) crimson else indigo
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenFollowUpsTab)
+                            .testTag("home_delivery_queue_banner"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = deliveryAccent.copy(alpha = 0.11f),
+                        border = BorderStroke(1.dp, deliveryAccent.copy(alpha = 0.42f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.TaskAlt,
+                                contentDescription = null,
+                                tint = deliveryAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("طابور التسليمات والمونتاج", "Delivery & Editing Queue"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (hasUrgent) {
+                                        tr(
+                                            "${kpis.pendingDeliveriesCount} قيد التسليم • ${kpis.urgentDeliveriesCount} موعد تسليم عاجل أو متأخر",
+                                            "${kpis.pendingDeliveriesCount} in delivery • ${kpis.urgentDeliveriesCount} urgent or overdue"
+                                        )
+                                    } else {
+                                        tr(
+                                            "${kpis.pendingDeliveriesCount} جلسة بانتظار إكمال المونتاج والتسليم",
+                                            "${kpis.pendingDeliveriesCount} sessions awaiting final editing & delivery"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = deliveryAccent
+                                )
+                            }
+                            Text(
+                                text = tr("عرض", "View"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = deliveryAccent
+                            )
+                        }
+                    }
+                }
+            }
+
             when (bookingsState) {
                 is UiState.Loading -> {
                     item {
@@ -554,12 +608,25 @@ fun HomeDashboardScreen(
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = bookingsState.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(16.dp)
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = bookingsState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                OutlinedButton(
+                                    onClick = onRetry,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("home_retry_button")
+                                ) {
+                                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(tr("إعادة المحاولة", "Retry"))
+                                }
+                            }
                         }
                     }
                 }

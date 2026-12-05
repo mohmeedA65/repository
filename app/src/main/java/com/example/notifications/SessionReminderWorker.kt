@@ -14,8 +14,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
+import com.example.data.StudioLocalSnapshotCache
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
+import com.example.widget.WidgetBackgroundRefreshScheduler
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 class SessionReminderWorker(
     appContext: Context,
@@ -23,7 +27,7 @@ class SessionReminderWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
-        private const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
+        private const val PAST_SESSION_CUTOFF_MILLIS = 2L * 60L * 60L * 1000L
 
         internal fun buildNotificationCallIntent(clientPhone: String): Intent? {
             val dialPhone = ReceiptGenerator.normalizeDialPhone(clientPhone)
@@ -35,106 +39,189 @@ class SessionReminderWorker(
 
         internal fun buildNotificationMapsIntent(context: Context, location: String): Intent? {
             val appIntent = ReceiptGenerator.buildGoogleMapsAppIntent(location) ?: return null
-            val hasMapsApp = runCatching {
-                context.packageManager.getPackageInfo(GOOGLE_MAPS_PACKAGE, 0)
-            }.isSuccess
-            val resolved = if (hasMapsApp) {
+            val pm = context.packageManager
+            val canHandleAppIntent = runCatching {
+                val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.resolveActivity(appIntent, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.resolveActivity(appIntent, 0)
+                }
+                resolved != null
+            }.getOrDefault(false)
+            val resolvedIntent = if (canHandleAppIntent) {
                 appIntent
             } else {
                 ReceiptGenerator.buildGoogleMapsWebIntent(location) ?: appIntent
             }
-            return resolved.apply {
+            return resolvedIntent.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+        }
+
+        internal fun postVerifiedReminderNotification(
+            context: Context,
+            bookingId: String,
+            clientName: String,
+            clientPhone: String,
+            packageName: String,
+            sessionTimeText: String,
+            location: String,
+            remainingText: String,
+            sessionDateMillis: Long = 0L
+        ): Boolean {
+            AppLocalization.load(context)
+            SessionReminderScheduler.ensureChannel(context)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return false
+            }
+
+            val nowMillis = System.currentTimeMillis()
+            // Suppress phantom overdue reminders (e.g., phone was turned off past the session time)
+            if (sessionDateMillis > 0L && nowMillis > sessionDateMillis + PAST_SESSION_CUTOFF_MILLIS) {
+                return false
+            }
+
+            // Re-verify against latest local snapshot cache so cancelled/deleted/completed bookings never fire
+            var liveClientName = clientName
+            var liveClientPhone = clientPhone
+            var liveLocation = location
+            var liveRemainingText = remainingText
+            var liveSessionMillis = sessionDateMillis
+            val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()?.takeIf { it.isNotBlank() }
+            val ownerId = when {
+                signedInUid != null -> StudioLocalSnapshotCache.loadSharedWorkspace(context, signedInUid)
+                    ?.ownerUid?.takeIf { it.isNotBlank() } ?: signedInUid
+                else -> WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(context).takeIf { it.isNotBlank() }
+            }
+            if (ownerId != null && bookingId.isNotBlank()) {
+                val cached = StudioLocalSnapshotCache.load(context, ownerId)
+                val cachedBookings = cached?.bookings
+                if (cachedBookings != null) {
+                    val liveBooking = cachedBookings.firstOrNull { it.id == bookingId }
+                    if (liveBooking == null) return false
+                    if (!liveBooking.statusEnum().isEditable) return false
+                    if (liveBooking.sessionDateMillis > 0L && nowMillis > liveBooking.sessionDateMillis + PAST_SESSION_CUTOFF_MILLIS) {
+                        return false
+                    }
+                    liveSessionMillis = liveBooking.sessionDateMillis
+                    if (liveBooking.clientName.isNotBlank()) liveClientName = liveBooking.clientName
+                    if (liveBooking.primaryPhone().isNotBlank()) liveClientPhone = liveBooking.primaryPhone()
+                    if (liveBooking.location.isNotBlank()) liveLocation = liveBooking.location
+                    val currency = cached.profile?.currency?.ifBlank { "ج.م" } ?: "ج.م"
+                    val rem = liveBooking.remainingAmount()
+                    liveRemainingText = if (rem > 0.0) {
+                        ReceiptGenerator.formatMoney(rem, currency)
+                    } else {
+                        AppLocalization.tr("مدفوع بالكامل", "Paid in full")
+                    }
+                }
+            }
+
+            // Deduplicate AlarmManager + WorkManager so only the first arrival posts for this session
+            if (liveSessionMillis > 0L && SessionReminderScheduler.wasReminderFiredForSession(context, bookingId, liveSessionMillis)) {
+                return false
+            }
+
+            val safeName = liveClientName.ifBlank { AppLocalization.tr("عميل", "Client") }
+            val safePkg = packageName.ifBlank { AppLocalization.tr("سيشن تصوير", "Photo Session") }
+            val notifId = SessionReminderScheduler.notificationIdForBooking(bookingId)
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(SessionReminderScheduler.EXTRA_BOOKING_ID, bookingId)
+            }
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                notifId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val title = AppLocalization.tr("اقترب موعد سيشن: $safeName", "Upcoming Session: $safeName")
+            val bodyParts = buildList {
+                add(safePkg)
+                if (sessionTimeText.isNotBlank()) add(AppLocalization.tr("الموعد: $sessionTimeText", "Time: $sessionTimeText"))
+                if (liveLocation.isNotBlank()) add(AppLocalization.tr("المكان: $liveLocation", "Location: $liveLocation"))
+                if (liveRemainingText.isNotBlank()) add(AppLocalization.tr("المتبقي: $liveRemainingText", "Balance: $liveRemainingText"))
+            }
+            val body = bodyParts.joinToString(" • ")
+
+            val builder = NotificationCompat.Builder(context, SessionReminderScheduler.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_studio_reminder)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setAutoCancel(true)
+                .setContentIntent(contentPendingIntent)
+
+            buildNotificationCallIntent(liveClientPhone)?.let { callIntent ->
+                val callPendingIntent = PendingIntent.getActivity(
+                    context,
+                    notifId + 1_000_000,
+                    callIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    R.drawable.ic_widget_call,
+                    AppLocalization.tr("اتصال بالعميل", "Call Client"),
+                    callPendingIntent
+                )
+            }
+
+            buildNotificationMapsIntent(context, liveLocation)?.let { mapsIntent ->
+                val mapsPendingIntent = PendingIntent.getActivity(
+                    context,
+                    notifId + 2_000_000,
+                    mapsIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    R.drawable.ic_widget_map,
+                    AppLocalization.tr("خرائط جوجل", "Google Maps"),
+                    mapsPendingIntent
+                )
+            }
+
+            val posted = runCatching {
+                NotificationManagerCompat.from(context).notify(notifId, builder.build())
+                true
+            }.getOrDefault(false)
+            if (posted && liveSessionMillis > 0L) {
+                SessionReminderScheduler.markReminderFired(context, bookingId, liveSessionMillis)
+            }
+            return posted
         }
     }
 
     override suspend fun doWork(): Result {
-        AppLocalization.load(applicationContext)
-        SessionReminderScheduler.ensureChannel(applicationContext)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                applicationContext,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return Result.success()
-        }
-
         val bookingId = inputData.getString(SessionReminderScheduler.EXTRA_BOOKING_ID) ?: "session_reminder"
-        val clientName = inputData.getString(SessionReminderScheduler.EXTRA_CLIENT_NAME)
-            ?: AppLocalization.tr("عميل", "Client")
+        val clientName = inputData.getString(SessionReminderScheduler.EXTRA_CLIENT_NAME).orEmpty()
         val clientPhone = inputData.getString(SessionReminderScheduler.EXTRA_CLIENT_PHONE).orEmpty()
-        val packageName = inputData.getString(SessionReminderScheduler.EXTRA_PACKAGE_NAME)
-            ?: AppLocalization.tr("سيشن تصوير", "Photo Session")
+        val packageName = inputData.getString(SessionReminderScheduler.EXTRA_PACKAGE_NAME).orEmpty()
         val sessionTimeText = inputData.getString(SessionReminderScheduler.EXTRA_SESSION_TIME_TEXT).orEmpty()
         val location = inputData.getString(SessionReminderScheduler.EXTRA_LOCATION).orEmpty()
         val remainingText = inputData.getString(SessionReminderScheduler.EXTRA_REMAINING_TEXT).orEmpty()
+        val sessionDateMillis = inputData.getLong(SessionReminderScheduler.EXTRA_SESSION_DATE_MILLIS, 0L)
 
-        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(SessionReminderScheduler.EXTRA_BOOKING_ID, bookingId)
-        }
-        val baseRequestCode = bookingId.hashCode()
-        val contentPendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            baseRequestCode,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        postVerifiedReminderNotification(
+            context = applicationContext,
+            bookingId = bookingId,
+            clientName = clientName,
+            clientPhone = clientPhone,
+            packageName = packageName,
+            sessionTimeText = sessionTimeText,
+            location = location,
+            remainingText = remainingText,
+            sessionDateMillis = sessionDateMillis
         )
-
-        val title = AppLocalization.tr("اقترب موعد سيشن: $clientName", "Upcoming Session: $clientName")
-        val bodyParts = buildList {
-            add(packageName)
-            if (sessionTimeText.isNotBlank()) add(AppLocalization.tr("الموعد: $sessionTimeText", "Time: $sessionTimeText"))
-            if (location.isNotBlank()) add(AppLocalization.tr("المكان: $location", "Location: $location"))
-            if (remainingText.isNotBlank()) add(AppLocalization.tr("المتبقي: $remainingText", "Balance: $remainingText"))
-        }
-        val body = bodyParts.joinToString(" • ")
-
-        val builder = NotificationCompat.Builder(applicationContext, SessionReminderScheduler.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_studio_reminder)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setAutoCancel(true)
-            .setContentIntent(contentPendingIntent)
-
-        buildNotificationCallIntent(clientPhone)?.let { callIntent ->
-            val callPendingIntent = PendingIntent.getActivity(
-                applicationContext,
-                (baseRequestCode * 31) + 1,
-                callIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_widget_call,
-                AppLocalization.tr("اتصال بالعميل", "Call Client"),
-                callPendingIntent
-            )
-        }
-
-        buildNotificationMapsIntent(applicationContext, location)?.let { mapsIntent ->
-            val mapsPendingIntent = PendingIntent.getActivity(
-                applicationContext,
-                (baseRequestCode * 31) + 2,
-                mapsIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_widget_map,
-                AppLocalization.tr("خرائط جوجل", "Google Maps"),
-                mapsPendingIntent
-            )
-        }
-
-        val notification = builder.build()
-
-        runCatching {
-            NotificationManagerCompat.from(applicationContext).notify(baseRequestCode, notification)
-        }
         return Result.success()
     }
 }

@@ -39,8 +39,10 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,12 +57,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -128,7 +132,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 
 private enum class StudioTab(
@@ -156,7 +159,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppLocalization.load(this)
         SessionReminderScheduler.ensureChannel(this)
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
 
         setContent {
             var themeStyle by remember { mutableStateOf(StudioThemePrefs.loadStyle(this)) }
@@ -230,6 +235,7 @@ class MainActivity : ComponentActivity() {
         val bookingId = intent?.getStringExtra(SessionReminderScheduler.EXTRA_BOOKING_ID)
         if (!bookingId.isNullOrBlank()) {
             notificationBookingIdFlow.value = bookingId
+            intent.removeExtra(SessionReminderScheduler.EXTRA_BOOKING_ID)
         }
     }
 }
@@ -246,10 +252,15 @@ fun AppContent(
     onLanguageChange: (AppLanguage) -> Unit = {}
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var sessionEpoch by rememberSaveable { mutableIntStateOf(0) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+            val nextUser = auth.currentUser
+            if (nextUser?.uid != currentUser?.uid) {
+                sessionEpoch += 1
+            }
+            currentUser = nextUser
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
@@ -258,7 +269,10 @@ fun AppContent(
     val user = currentUser
     if (user == null) {
         AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+            onAuthSuccess = {
+                sessionEpoch += 1
+                currentUser = Firebase.auth.currentUser
+            },
             appLanguage = appLanguage,
             onLanguageChange = onLanguageChange
         )
@@ -266,30 +280,87 @@ fun AppContent(
         val uid = user.uid
         val userEmail = user.email
         val appContext = LocalContext.current.applicationContext
+        val inviteScope = rememberCoroutineScope()
         val cachedSharedAccess = remember(uid) {
             StudioLocalSnapshotCache.loadSharedWorkspace(appContext, uid)
         }
-        val sharedAccessFlow = remember(uid, userEmail) {
+        val sharedAccessFlow = remember(uid, userEmail, sessionEpoch) {
             val databaseId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
             StudioRepository(db).observeSharedWorkspaceAccess(userEmail)
-                .onEach { access ->
-                    StudioLocalSnapshotCache.saveSharedWorkspace(appContext, uid, access)
-                }
         }
-        val sharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
+        val rawSharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
             initialValue = cachedSharedAccess
         )
-        val workspaceOwnerId = sharedAccess?.ownerUid?.takeIf { it.isNotBlank() } ?: uid
+        var inviteAcceptanceVersion by remember(uid) { mutableIntStateOf(0) }
+        val isInviteAccepted = remember(rawSharedAccess, uid, inviteAcceptanceVersion) {
+            val access = rawSharedAccess ?: return@remember false
+            access.accepted == true ||
+                StudioLocalSnapshotCache.isSharedWorkspaceAccepted(appContext, uid, access.ownerUid)
+        }
+        val activeSharedAccess = rawSharedAccess?.takeIf { isInviteAccepted }
+        val pendingWorkspaceInvite = rawSharedAccess?.takeIf { !isInviteAccepted }
+
+        LaunchedEffect(activeSharedAccess, uid) {
+            StudioLocalSnapshotCache.saveSharedWorkspace(appContext, uid, activeSharedAccess)
+        }
+
+        if (pendingWorkspaceInvite != null) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(tr("دعوة للانضمام إلى استوديو مشترك", "Shared Studio Invitation")) },
+                text = {
+                    val studioTitle = pendingWorkspaceInvite.studioName.ifBlank { tr("استوديو تصوير", "Photo Studio") }
+                    Text(
+                        tr(
+                            "دعاك ${pendingWorkspaceInvite.ownerEmail.ifBlank { "صاحب استوديو" }} للانضمام إلى \"$studioTitle\". هل توافق على ربط حسابك بهذا الاستوديو؟",
+                            "${pendingWorkspaceInvite.ownerEmail.ifBlank { "A studio owner" }} invited you to join \"$studioTitle\". Do you want to switch to this shared workspace?"
+                        )
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            StudioLocalSnapshotCache.markSharedWorkspaceAccepted(appContext, uid, pendingWorkspaceInvite.ownerUid, true)
+                            inviteAcceptanceVersion += 1
+                            inviteScope.launch {
+                                val databaseId = appContext.getString(R.string.firestore_database_id)
+                                val db = FirebaseFirestore.getInstance(databaseId)
+                                StudioRepository(db).acceptSharedWorkspaceInvite()
+                            }
+                        }
+                    ) {
+                        Text(tr("قبول والانضمام", "Accept & Join"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            inviteScope.launch {
+                                val databaseId = appContext.getString(R.string.firestore_database_id)
+                                val db = FirebaseFirestore.getInstance(databaseId)
+                                StudioRepository(db).leaveSharedWorkspace(ownerUid = pendingWorkspaceInvite.ownerUid)
+                            }
+                        }
+                    ) {
+                        Text(tr("رفض", "Decline"))
+                    }
+                }
+            )
+        }
+
+        val workspaceOwnerId = activeSharedAccess?.ownerUid?.takeIf { it.isNotBlank() } ?: uid
         val isSharedWorkspace = workspaceOwnerId != uid
 
-        key(uid, workspaceOwnerId) {
+        key(uid, workspaceOwnerId, sessionEpoch) {
             AuthenticatedStudioShell(
                 signedInUserId = uid,
                 workspaceOwnerId = workspaceOwnerId,
+                sessionEpoch = sessionEpoch,
+                onForceReloadSession = { sessionEpoch += 1 },
                 isSharedWorkspace = isSharedWorkspace,
-                sharedOwnerEmail = sharedAccess?.ownerEmail,
-                sharedStudioName = sharedAccess?.studioName,
+                sharedOwnerEmail = activeSharedAccess?.ownerEmail,
+                sharedStudioName = activeSharedAccess?.studioName,
                 userEmail = userEmail,
                 pendingNotificationBookingIdFlow = pendingNotificationBookingIdFlow,
                 onConsumeNotificationBookingId = onConsumeNotificationBookingId,
@@ -308,6 +379,8 @@ fun AppContent(
 private fun AuthenticatedStudioShell(
     signedInUserId: String,
     workspaceOwnerId: String,
+    sessionEpoch: Int,
+    onForceReloadSession: () -> Unit,
     isSharedWorkspace: Boolean,
     sharedOwnerEmail: String?,
     sharedStudioName: String?,
@@ -326,7 +399,7 @@ private fun AuthenticatedStudioShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: StudioViewModel = viewModel(
-        key = "${signedInUserId}_$workspaceOwnerId",
+        key = "${signedInUserId}_${workspaceOwnerId}_$sessionEpoch",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -366,7 +439,6 @@ private fun AuthenticatedStudioShell(
     val accessCodeStatus by viewModel.accessCodeStatus.collectAsStateWithLifecycle()
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
-    val studioPulse by viewModel.studioPulseState.collectAsStateWithLifecycle()
     val smartPriorityItems by viewModel.smartPriorityItemsState.collectAsStateWithLifecycle()
     val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
@@ -427,8 +499,11 @@ private fun AuthenticatedStudioShell(
     val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
 
-    // Keep local WorkManager reminders and Home Screen Widget synchronized off the UI thread
-    LaunchedEffect(allBookings, studioProfile.studioName, studioProfile.currency, appLanguage, workspaceOwnerId) {
+    // Keep local reminders and Home Screen Widget synchronized ONLY when bookings are loaded
+    // (never wiping the widget or cancelling reminders during UiState.Loading or UiState.Error).
+    val isBookingsLoaded = bookingsState is UiState.Success || bookingsState is UiState.Empty
+    LaunchedEffect(isBookingsLoaded, allBookings, studioProfile.studioName, studioProfile.currency, appLanguage, workspaceOwnerId) {
+        if (!isBookingsLoaded) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             NextSessionWidgetUpdater.updateFromBookings(
                 context = context,
@@ -444,29 +519,41 @@ private fun AuthenticatedStudioShell(
         }
     }
 
-    // Keep continuous 15-minute background widget & cloud auto-refresh scheduled (even without Google Sheets)
+    // Only schedule 15-minute background widget refresh if a home-screen widget is actually installed
     LaunchedEffect(workspaceOwnerId) {
         withContext(Dispatchers.IO) {
-            WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
-                context = context,
-                workspaceOwnerId = workspaceOwnerId
-            )
+            if (NextSessionWidgetUpdater.hasInstalledWidgets(context)) {
+                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
+                    context = context,
+                    workspaceOwnerId = workspaceOwnerId
+                )
+            } else {
+                WidgetBackgroundRefreshScheduler.cancelAll(context)
+            }
         }
     }
 
-    // Immediately flush latest orders to the Home Screen Widget when leaving the app
+    // Flush latest loaded bookings to the Home Screen Widget off the Main thread when leaving the app
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        NextSessionWidgetUpdater.updateFromBookings(
-            context = context,
-            bookings = allBookings,
-            studioName = studioProfile.studioName,
-            currency = studioProfile.currency,
-            workspaceOwnerId = workspaceOwnerId
-        )
-        WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
-            context = context,
-            workspaceOwnerId = workspaceOwnerId
-        )
+        if (!isBookingsLoaded) return@LifecycleEventEffect
+        val bookingsSnapshot = allBookings
+        val studioNameSnapshot = studioProfile.studioName
+        val currencySnapshot = studioProfile.currency
+        scope.launch(Dispatchers.IO) {
+            NextSessionWidgetUpdater.updateFromBookings(
+                context = context,
+                bookings = bookingsSnapshot,
+                studioName = studioNameSnapshot,
+                currency = currencySnapshot,
+                workspaceOwnerId = workspaceOwnerId
+            )
+            if (NextSessionWidgetUpdater.hasInstalledWidgets(context)) {
+                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
+                    context = context,
+                    workspaceOwnerId = workspaceOwnerId
+                )
+            }
+        }
     }
 
     // Keep WorkManager periodic Google Sheets background sync scheduled when configured
@@ -495,10 +582,29 @@ private fun AuthenticatedStudioShell(
         if (StudioTab.SETTINGS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.SETTINGS
     }
     var activeDetailBookingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeDetailOpenFinance by rememberSaveable { mutableStateOf(false) }
+    var seenActiveDetailBookingId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(bookingsState, activeDetailBookingId) {
         val targetId = activeDetailBookingId
-        if (targetId != null && bookingsState is UiState.Success && allBookings.none { it.id == targetId }) {
-            activeDetailBookingId = null
+        if (targetId == null) {
+            seenActiveDetailBookingId = null
+            return@LaunchedEffect
+        }
+        if (allBookings.any { it.id == targetId }) {
+            seenActiveDetailBookingId = targetId
+        } else if (bookingsState is UiState.Success || bookingsState is UiState.Empty) {
+            // If we already observed this booking and it vanished, close immediately (deleted);
+            // otherwise wait briefly for Firestore's live snapshot after cold-launch notification tap / createBooking.
+            if (seenActiveDetailBookingId == targetId) {
+                activeDetailBookingId = null
+                activeDetailOpenFinance = false
+            } else {
+                delay(4_000L)
+                if (activeDetailBookingId == targetId && allBookings.none { it.id == targetId }) {
+                    activeDetailBookingId = null
+                    activeDetailOpenFinance = false
+                }
+            }
         }
     }
     var isCreatingBooking by rememberSaveable { mutableStateOf(false) }
@@ -507,6 +613,7 @@ private fun AuthenticatedStudioShell(
     var prefillDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var prefillClientName by rememberSaveable { mutableStateOf("") }
     var prefillClientPhone by rememberSaveable { mutableStateOf("") }
+    var prefillClientPhone2 by rememberSaveable { mutableStateOf("") }
     var requestedManagementSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var autoOpenAddExpense by rememberSaveable { mutableStateOf(false) }
     var requestedBookingsViewMode by rememberSaveable { mutableStateOf<BookingsViewMode?>(null) }
@@ -539,6 +646,7 @@ private fun AuthenticatedStudioShell(
         prefillDateMillis = null
         prefillClientName = ""
         prefillClientPhone = ""
+        prefillClientPhone2 = ""
     }
 
     val openNewBookingEditor: () -> Unit = {
@@ -546,6 +654,7 @@ private fun AuthenticatedStudioShell(
         freshReceiptSerial = viewModel.generateReceiptNumber()
         editingBookingId = null
         activeDetailBookingId = null
+        activeDetailOpenFinance = false
         isCreatingBooking = true
     }
 
@@ -555,16 +664,20 @@ private fun AuthenticatedStudioShell(
         freshReceiptSerial = viewModel.generateReceiptNumber()
         editingBookingId = null
         activeDetailBookingId = null
+        activeDetailOpenFinance = false
         isCreatingBooking = true
     }
 
     val openNewBookingForClient: (String, String) -> Unit = { name, phone ->
         clearEditorPrefills()
         prefillClientName = name
-        prefillClientPhone = phone
+        val split = com.example.data.StudioPhoneUtils.splitBookingPhones(phone)
+        prefillClientPhone = split.first
+        prefillClientPhone2 = split.second
         freshReceiptSerial = viewModel.generateReceiptNumber()
         editingBookingId = null
         activeDetailBookingId = null
+        activeDetailOpenFinance = false
         isCreatingBooking = true
     }
 
@@ -634,15 +747,15 @@ private fun AuthenticatedStudioShell(
                             bookingsState = bookingsState,
                             profile = studioProfile,
                             kpis = kpis,
-                            allExpenses = allExpenses,
-                            precomputedPulse = studioPulse,
                             clockMillis = clockMillis,
                             hasNotificationPermission = hasNotifPermission,
                             isRefreshingFromSheet = isRefreshingFromSheet,
                             onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
+                            onRetry = onForceReloadSession,
                             onRequestNotificationPermission = requestNotifications,
                             onCreateNewBooking = openNewBookingEditor,
                             onOpenBooking = { booking ->
+                                activeDetailOpenFinance = false
                                 activeDetailBookingId = booking.id
                             },
                             onOpenCalendarTab = {
@@ -719,8 +832,10 @@ private fun AuthenticatedStudioShell(
                             onSearchQueryChange = viewModel::setSearchQuery,
                             onFilterChange = viewModel::setFilter,
                             onBookingClick = { bookingId ->
+                                activeDetailOpenFinance = false
                                 activeDetailBookingId = bookingId
                             },
+                            onRetry = onForceReloadSession,
                             onCreateBooking = openNewBookingEditor,
                             onCreateBookingForDate = openNewBookingForDate,
                             onViewModeChanged = { currentBookingsViewMode = it },
@@ -776,8 +891,14 @@ private fun AuthenticatedStudioShell(
                                 viewModel.deleteFollowUpTask(task)
                             },
                             onOpenBookingById = { bookingId ->
+                                activeDetailOpenFinance = false
                                 activeDetailBookingId = bookingId
                             },
+                            onOpenBookingFinanceById = { bookingId ->
+                                activeDetailOpenFinance = true
+                                activeDetailBookingId = bookingId
+                            },
+                            onRetry = onForceReloadSession,
                             modifier = constrainedModifier
                         )
                     }
@@ -826,13 +947,14 @@ private fun AuthenticatedStudioShell(
                                 autoOpenAddExpense = false
                             },
                             onBookingClick = { bookingId ->
+                                activeDetailOpenFinance = false
                                 activeDetailBookingId = bookingId
                             },
                             onCreateBookingForClient = openNewBookingForClient,
                             onSaveExpense = { expense -> viewModel.saveExpense(expense) },
                             onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
-                            onMarkPhotographerPaid = { bookingIds, name ->
-                                viewModel.markPhotographerPaid(bookingIds, name)
+                            onMarkPhotographerPaid = { bookingIds, name, paid ->
+                                viewModel.markPhotographerPaid(bookingIds, name, paid)
                             },
                             onFeedback = { msg -> viewModel.emitMessage(msg) },
                             onSavePackage = { pkg -> viewModel.savePackage(pkg) },
@@ -878,11 +1000,12 @@ private fun AuthenticatedStudioShell(
                                 }
                             },
                             onSignOut = {
+                                signOutGoogle(credentialManager, scope)
                                 SessionReminderScheduler.cancelAllScheduledReminders(context)
                                 GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
                                 NextSessionWidgetUpdater.clearOnSignOut(context)
                                 StudioLocalSnapshotCache.clearAll(context)
-                                signOutGoogle(credentialManager, scope)
+                                onForceReloadSession()
                             },
                             modifier = constrainedModifier
                         )
@@ -936,12 +1059,14 @@ private fun AuthenticatedStudioShell(
                                 isSaving = isSaving,
                                 prefillClientName = prefillClientName,
                                 prefillClientPhone = prefillClientPhone,
+                                prefillClientPhone2 = prefillClientPhone2,
                                 prefillDateMillis = prefillDateMillis,
                                 onSave = { newBooking, autoFollowUp ->
                                     viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
                                         isCreatingBooking = false
                                         clearEditorPrefills()
                                         freshReceiptSerial = viewModel.generateReceiptNumber()
+                                        activeDetailOpenFinance = false
                                         activeDetailBookingId = createdId
                                         selectTab(StudioTab.BOOKINGS)
                                     }
@@ -956,53 +1081,68 @@ private fun AuthenticatedStudioShell(
 
                         StudioOverlayMode.DETAIL -> {
                             activeDetailBooking?.let { detailBooking ->
-                                val linkedTasks = remember(allTasks, detailBooking.id) {
-                                    allTasks.filter { it.bookingId == detailBooking.id }
-                                }
-                                BookingDetailScreen(
-                                    booking = detailBooking,
-                                    linkedTasks = linkedTasks,
-                                    profile = studioProfile,
-                                    isSyncingSheets = isSyncingSheets,
-                                    isSaving = isSaving,
-                                    onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
-                                    onBack = { activeDetailBookingId = null },
-                                    onEditBooking = { bookingToEdit ->
-                                        editingBookingId = bookingToEdit.id
-                                    },
-                                    onRecordPayment = { booking, added, method ->
-                                        viewModel.recordPayment(booking, added, method)
-                                    },
-                                    onUpdateDelivery = { booking, stage, link ->
-                                        viewModel.updateBookingDelivery(booking, stage, link)
-                                    },
-                                    onReopenBooking = { booking ->
-                                        viewModel.reopenCompletedBooking(booking)
-                                    },
-                                    onAddFollowUpTask = { task ->
-                                        viewModel.saveFollowUpTask(task)
-                                    },
-                                    onToggleFollowUpTask = { task, done ->
-                                        viewModel.toggleFollowUpTaskDone(task, done)
-                                    },
-                                    onDeleteFollowUpTask = { task ->
-                                        viewModel.deleteFollowUpTask(task)
-                                    },
-                                    onUpdateStatus = { booking, status ->
-                                        viewModel.updateBookingStatus(booking, status)
-                                    },
-                                    onUpdateReminder = { id, minutes ->
-                                        viewModel.updateBookingReminder(id, minutes)
-                                    },
-                                    onDeleteBooking = { booking ->
-                                        SessionReminderScheduler.cancelReminder(context, booking.id)
-                                        viewModel.deleteBooking(booking) {
+                                key(detailBooking.id) {
+                                    val linkedTasks = remember(allTasks, detailBooking.id) {
+                                        allTasks.filter { it.bookingId == detailBooking.id }
+                                    }
+                                    BookingDetailScreen(
+                                        booking = detailBooking,
+                                        linkedTasks = linkedTasks,
+                                        profile = studioProfile,
+                                        isSyncingSheets = isSyncingSheets,
+                                        isSaving = isSaving,
+                                        openFinanceInitially = activeDetailOpenFinance,
+                                        onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                                        onBack = {
                                             activeDetailBookingId = null
-                                        }
-                                    },
-                                    onShareFeedback = { msg -> viewModel.emitMessage(msg) },
-                                    modifier = constrainedModifier
-                                )
+                                            activeDetailOpenFinance = false
+                                        },
+                                        onEditBooking = { bookingToEdit ->
+                                            editingBookingId = bookingToEdit.id
+                                        },
+                                        onDuplicateBooking = { sourceBooking ->
+                                            openNewBookingForClient(
+                                                sourceBooking.clientName,
+                                                com.example.data.StudioPhoneUtils.formatSheetPhoneColumn(
+                                                    sourceBooking.clientPhone,
+                                                    sourceBooking.clientPhone2
+                                                )
+                                            )
+                                        },
+                                        onRecordPayment = { booking, added, method ->
+                                            viewModel.recordPayment(booking, added, method)
+                                        },
+                                        onUpdateDelivery = { booking, stage, link ->
+                                            viewModel.updateBookingDelivery(booking, stage, link)
+                                        },
+                                        onReopenBooking = { booking ->
+                                            viewModel.reopenCompletedBooking(booking)
+                                        },
+                                        onAddFollowUpTask = { task ->
+                                            viewModel.saveFollowUpTask(task)
+                                        },
+                                        onToggleFollowUpTask = { task, done ->
+                                            viewModel.toggleFollowUpTaskDone(task, done)
+                                        },
+                                        onDeleteFollowUpTask = { task ->
+                                            viewModel.deleteFollowUpTask(task)
+                                        },
+                                        onUpdateStatus = { booking, status ->
+                                            viewModel.updateBookingStatus(booking, status)
+                                        },
+                                        onUpdateReminder = { id, minutes ->
+                                            viewModel.updateBookingReminder(id, minutes)
+                                        },
+                                        onDeleteBooking = { booking ->
+                                            viewModel.deleteBooking(booking) {
+                                                activeDetailBookingId = null
+                                                activeDetailOpenFinance = false
+                                            }
+                                        },
+                                        onShareFeedback = { msg -> viewModel.emitMessage(msg) },
+                                        modifier = constrainedModifier
+                                    )
+                                }
                             }
                         }
 

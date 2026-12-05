@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
-import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
 import com.example.data.BookingConflictDetector
 import com.example.data.BookingStatus
@@ -72,6 +71,7 @@ import com.example.data.CalendarDayCell
 import com.example.data.MonthCalendarData
 import com.example.data.MonthOverviewTile
 import com.example.data.StudioProfile
+import com.example.data.WhatsAppTemplates
 import com.example.data.YearCalendarSummary
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLanguage
@@ -102,6 +102,7 @@ fun LazyListScope.bookingCalendarItems(
     zoomMode: CalendarZoomMode,
     monthData: MonthCalendarData?,
     yearSummary: YearCalendarSummary?,
+    allBookings: List<Booking> = emptyList(),
     currency: String,
     profile: StudioProfile,
     confirmedOnly: Boolean,
@@ -165,6 +166,7 @@ fun LazyListScope.bookingCalendarItems(
             val selectedCell = monthData.days.getOrNull(selectedDayOfMonth - 1) ?: monthData.days.first()
             SelectedDayDetailsCard(
                 dayCell = selectedCell,
+                allBookings = allBookings,
                 currency = currency,
                 profile = profile,
                 confirmedOnly = confirmedOnly,
@@ -174,120 +176,6 @@ fun LazyListScope.bookingCalendarItems(
         }
     } else if (yearSummary != null) {
         item(key = "cal_yearly", contentType = "cal_yearly") {
-            YearlyOverviewSection(
-                summary = yearSummary,
-                currency = currency,
-                currentMonthZeroBased = displayedMonthZeroBased,
-                onSelectMonth = { targetMonth ->
-                    onMonthChange(displayedYear, targetMonth)
-                    onZoomModeChange(CalendarZoomMode.MONTHLY)
-                }
-            )
-        }
-    }
-}
-
-@Composable
-fun BookingCalendarSection(
-    bookings: List<Booking>,
-    currency: String,
-    displayedYear: Int,
-    displayedMonthZeroBased: Int,
-    selectedDayOfMonth: Int,
-    zoomMode: CalendarZoomMode,
-    clockMillis: Long = System.currentTimeMillis(),
-    profile: StudioProfile = StudioProfile(),
-    confirmedOnly: Boolean = false,
-    onToggleConfirmedOnly: (() -> Unit)? = null,
-    onZoomModeChange: (CalendarZoomMode) -> Unit,
-    onMonthChange: (year: Int, monthZeroBased: Int) -> Unit,
-    onDaySelect: (dayOfMonth: Int) -> Unit,
-    onJumpToToday: () -> Unit,
-    onBookingClick: (String) -> Unit,
-    onCreateBookingForDate: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val calendarBookings = remember(bookings, confirmedOnly) {
-        if (confirmedOnly) bookings.filter { it.statusEnum() == BookingStatus.CONFIRMED } else bookings
-    }
-    val todayStart = remember(clockMillis) { BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis) }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Calendar Navigation, Zoom & Filter Toolbar
-        CalendarToolbar(
-            displayedYear = displayedYear,
-            displayedMonthZeroBased = displayedMonthZeroBased,
-            zoomMode = zoomMode,
-            confirmedOnly = confirmedOnly,
-            onToggleConfirmedOnly = onToggleConfirmedOnly,
-            onZoomModeChange = onZoomModeChange,
-            onPrev = {
-                if (zoomMode == CalendarZoomMode.MONTHLY) {
-                    if (displayedMonthZeroBased == 0) {
-                        onMonthChange(displayedYear - 1, 11)
-                    } else {
-                        onMonthChange(displayedYear, displayedMonthZeroBased - 1)
-                    }
-                } else {
-                    onMonthChange(displayedYear - 1, displayedMonthZeroBased)
-                }
-            },
-            onNext = {
-                if (zoomMode == CalendarZoomMode.MONTHLY) {
-                    if (displayedMonthZeroBased == 11) {
-                        onMonthChange(displayedYear + 1, 0)
-                    } else {
-                        onMonthChange(displayedYear, displayedMonthZeroBased + 1)
-                    }
-                } else {
-                    onMonthChange(displayedYear + 1, displayedMonthZeroBased)
-                }
-            },
-            onJumpToToday = onJumpToToday
-        )
-
-        if (zoomMode == CalendarZoomMode.MONTHLY) {
-            val monthData = remember(calendarBookings, displayedYear, displayedMonthZeroBased, todayStart) {
-                BookingCalendarLogic.buildMonthGrid(
-                    year = displayedYear,
-                    monthZeroBased = displayedMonthZeroBased,
-                    bookings = calendarBookings,
-                    todayMillis = todayStart
-                )
-            }
-
-            // Month KPIs Strip
-            MonthKpisStrip(
-                monthData = monthData,
-                currency = currency
-            )
-
-            // RTL Saturday -> Friday Monthly Grid
-            MonthlyGridCard(
-                monthData = monthData,
-                selectedDayOfMonth = selectedDayOfMonth.coerceIn(1, monthData.days.size),
-                onDaySelect = onDaySelect
-            )
-
-            // Professional Selected Day Details Timeline
-            val selectedCell = monthData.days.getOrNull(selectedDayOfMonth - 1) ?: monthData.days.first()
-            SelectedDayDetailsCard(
-                dayCell = selectedCell,
-                currency = currency,
-                profile = profile,
-                confirmedOnly = confirmedOnly,
-                onBookingClick = onBookingClick,
-                onCreateBookingForDate = onCreateBookingForDate
-            )
-        } else {
-            val yearSummary = remember(calendarBookings, displayedYear) {
-                BookingCalendarLogic.buildYearlySummary(displayedYear, calendarBookings)
-            }
-
-            // Yearly Summary + 12-Month Grid
             YearlyOverviewSection(
                 summary = yearSummary,
                 currency = currency,
@@ -600,7 +488,9 @@ private fun MonthlyGridCard(
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
+    val crimson = semanticCrimsonColor()
     val studioTheme = LocalStudioTheme.current
+    val monthHasAnyConflict = remember(monthData.days) { monthData.days.any { it.hasConflict } }
 
     // Build flat list of nullable cells (leading blanks + days + trailing blanks to complete rows of 7)
     val paddedCells: List<CalendarDayCell?> = remember(monthData) {
@@ -658,6 +548,7 @@ private fun MonthlyGridCard(
                                 emerald = emerald,
                                 amber = amber,
                                 indigo = indigo,
+                                crimson = crimson,
                                 onDaySelect = onDaySelect,
                                 modifier = Modifier.weight(1f)
                             )
@@ -676,6 +567,9 @@ private fun MonthlyGridCard(
                 LegendDot(tr("مؤكد", "Confirmed"), emerald)
                 LegendDot(tr("عربون", "Pending"), amber)
                 LegendDot(tr("مكتمل", "Completed"), indigo)
+                if (monthHasAnyConflict) {
+                    LegendDot(tr("تعارض", "Conflict"), crimson)
+                }
             }
         }
     }
@@ -691,18 +585,21 @@ private fun CalendarDayCellTile(
     emerald: Color,
     amber: Color,
     indigo: Color,
+    crimson: Color,
     onDaySelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hasActive = cell.activeBookingsCount > 0
     val bgColor = when {
         isSelected -> accent
+        cell.hasConflict -> crimson.copy(alpha = 0.13f)
         hasActive -> accent.copy(alpha = 0.14f)
         isWeekendCol -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
         else -> Color.Transparent
     }
     val borderColor = when {
         isSelected -> accent
+        cell.hasConflict -> crimson.copy(alpha = 0.7f)
         cell.isToday -> accent
         hasActive -> accent.copy(alpha = 0.38f)
         else -> Color.Transparent
@@ -736,6 +633,17 @@ private fun CalendarDayCellTile(
             .testTag("calendar_day_${cell.dayOfMonth}"),
         contentAlignment = Alignment.Center
     ) {
+        if (cell.hasConflict) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) onAccent else crimson)
+                    .testTag("calendar_day_conflict_${cell.dayOfMonth}")
+            )
+        }
         if (cell.activeBookingsCount > 1) {
             Box(
                 modifier = Modifier
@@ -820,6 +728,7 @@ private fun LegendDot(label: String, color: Color) {
 @Composable
 private fun SelectedDayDetailsCard(
     dayCell: CalendarDayCell,
+    allBookings: List<Booking> = emptyList(),
     currency: String,
     profile: StudioProfile,
     confirmedOnly: Boolean,
@@ -968,10 +877,11 @@ private fun SelectedDayDetailsCard(
         }
 
         if (dayCell.activeBookingsCount > 0) {
-            val freeSlots = remember(dayCell.startOfDayMillis, dayCell.bookings) {
+            val conflictCheckPool = if (allBookings.isNotEmpty()) allBookings else dayCell.bookings
+            val freeSlots = remember(dayCell.startOfDayMillis, conflictCheckPool) {
                 BookingConflictDetector.suggestAvailableSlotsOnDay(
                     dayMillis = dayCell.startOfDayMillis,
-                    existingBookings = dayCell.bookings,
+                    existingBookings = conflictCheckPool,
                     maxSuggestions = 4
                 )
             }
@@ -1064,11 +974,12 @@ private fun SelectedDayDetailsCard(
                         hasPhone = bookingPhones.isNotEmpty(),
                         onClick = { onBookingClick(booking.id) },
                         onWhatsApp = {
+                            val smartMsg = WhatsAppTemplates.pickSmartWhatsAppMessage(booking, profile).message
                             dispatchPhoneAction(
                                 context = context,
                                 clientName = booking.clientName,
                                 phones = bookingPhones,
-                                whatsappMessage = ""
+                                whatsappMessage = smartMsg
                             ) { phonePickerRequest = it }
                         },
                         onCall = {

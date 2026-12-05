@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -142,9 +143,11 @@ fun BookingDetailScreen(
     profile: StudioProfile,
     isSyncingSheets: Boolean = false,
     isSaving: Boolean = false,
+    openFinanceInitially: Boolean = false,
     onSyncPendingNow: () -> Unit = {},
     onBack: () -> Unit,
     onEditBooking: (Booking) -> Unit,
+    onDuplicateBooking: ((Booking) -> Unit)? = null,
     onRecordPayment: (Booking, Double, PaymentMethod?) -> Unit,
     onUpdateDelivery: (Booking, DeliveryStage, String) -> Unit = { _, _, _ -> },
     onReopenBooking: (Booking) -> Unit,
@@ -176,15 +179,21 @@ fun BookingDetailScreen(
     val crimson = semanticCrimsonColor()
     val indigo = semanticIndigoColor()
 
-    var activeDetailTab by rememberSaveable(booking.id) { mutableStateOf(BookingDetailTab.RECEIPT) }
+    var activeDetailTab by rememberSaveable(booking.id, openFinanceInitially) {
+        mutableStateOf(
+            if (openFinanceInitially) BookingDetailTab.FINANCE_DELIVERY else BookingDetailTab.RECEIPT
+        )
+    }
     var isExportingReceipt by remember { mutableStateOf(false) }
-    var showPaymentDialog by rememberSaveable { mutableStateOf(false) }
-    var showCompleteConfirm by rememberSaveable { mutableStateOf(false) }
-    var showReopenConfirm by rememberSaveable { mutableStateOf(false) }
-    var showCancelConfirm by rememberSaveable { mutableStateOf(false) }
-    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
-    var showAddTaskDialog by rememberSaveable { mutableStateOf(false) }
-    var showWhatsAppTemplates by rememberSaveable { mutableStateOf(false) }
+    var showPaymentDialog by rememberSaveable(booking.id, openFinanceInitially) {
+        mutableStateOf(openFinanceInitially && canCollectPayment)
+    }
+    var showCompleteConfirm by rememberSaveable(booking.id) { mutableStateOf(false) }
+    var showReopenConfirm by rememberSaveable(booking.id) { mutableStateOf(false) }
+    var showCancelConfirm by rememberSaveable(booking.id) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(booking.id) { mutableStateOf(false) }
+    var showAddTaskDialog by rememberSaveable(booking.id) { mutableStateOf(false) }
+    var showWhatsAppTemplates by rememberSaveable(booking.id) { mutableStateOf(false) }
     var phonePickerRequest by remember { mutableStateOf<PhonePickerRequest?>(null) }
     var pendingWhatsAppVariants by remember { mutableStateOf<List<InstalledWhatsAppApp>?>(null) }
     val resolvedPhones = remember(booking.clientPhone, booking.clientPhone2) {
@@ -322,19 +331,21 @@ fun BookingDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = if (remainingAmount > 0.0) {
-                                tr("متبقي ${ReceiptGenerator.formatMoney(remainingAmount, currency)}", "Due ${ReceiptGenerator.formatMoney(remainingAmount, currency)}")
-                            } else {
-                                tr("خالص ✓", "Paid ✓")
-                            },
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (remainingAmount > 0.0) amber else emerald,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        if (status != BookingStatus.CANCELLED) {
+                            Text(
+                                text = if (remainingAmount > 0.0) {
+                                    tr("متبقي ${ReceiptGenerator.formatMoney(remainingAmount, currency)}", "Due ${ReceiptGenerator.formatMoney(remainingAmount, currency)}")
+                                } else {
+                                    tr("خالص ✓", "Paid ✓")
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (remainingAmount > 0.0) amber else emerald,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -541,6 +552,28 @@ fun BookingDetailScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (onDuplicateBooking != null) {
+                            OutlinedButton(
+                                onClick = { onDuplicateBooking(booking) },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .testTag("detail_duplicate_booking_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("حجز مناسبة أخرى لنفس العميل", "Book Another Event for This Client"),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,

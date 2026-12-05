@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,6 +94,7 @@ fun BookingsClientsScreen(
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (BookingFilter) -> Unit,
     onBookingClick: (String) -> Unit,
+    onRetry: () -> Unit = {},
     onCreateBooking: () -> Unit,
     onCreateBookingForDate: (Long) -> Unit = { onCreateBooking() },
     onViewModeChanged: (BookingsViewMode) -> Unit = {},
@@ -113,6 +116,8 @@ fun BookingsClientsScreen(
     var selectedDay by rememberSaveable { mutableIntStateOf(todayCal.get(Calendar.DAY_OF_MONTH)) }
     var filterListByCalendarMonth by rememberSaveable { mutableStateOf(false) }
     var calendarConfirmedOnly by rememberSaveable { mutableStateOf(false) }
+    val calendarListState = rememberLazyListState()
+    val bookingsListState = rememberLazyListState()
 
     LaunchedEffect(requestedViewMode) {
         if (requestedViewMode != null) {
@@ -140,27 +145,40 @@ fun BookingsClientsScreen(
             BookingFilter.CANCELLED
         )
     }
-    val filterCounts = remember(bookings, todayStartMillis) {
+    val filterCounts = remember(bookings, todayStartMillis, filterListByCalendarMonth, displayedYear, displayedMonth) {
+        val baseList = if (filterListByCalendarMonth) {
+            val cal = Calendar.getInstance()
+            bookings.filter { booking ->
+                if (booking.sessionDateMillis <= 0L) return@filter false
+                cal.timeInMillis = booking.sessionDateMillis
+                cal.get(Calendar.YEAR) == displayedYear && cal.get(Calendar.MONTH) == displayedMonth
+            }
+        } else {
+            bookings
+        }
         mapOf(
-            BookingFilter.ALL to bookings.size,
-            BookingFilter.CONFIRMED to bookings.count { it.statusEnum() == BookingStatus.CONFIRMED },
-            BookingFilter.UPCOMING to bookings.count {
+            BookingFilter.ALL to baseList.size,
+            BookingFilter.CONFIRMED to baseList.count { it.statusEnum() == BookingStatus.CONFIRMED },
+            BookingFilter.UPCOMING to baseList.count {
                 it.statusEnum().isEditable && it.sessionDateMillis >= todayStartMillis
             },
-            BookingFilter.PENDING to bookings.count { it.statusEnum() == BookingStatus.PENDING },
-            BookingFilter.IN_PROGRESS to bookings.count { it.statusEnum() == BookingStatus.IN_PROGRESS },
-            BookingFilter.BALANCE_DUE to bookings.count {
+            BookingFilter.PENDING to baseList.count { it.statusEnum() == BookingStatus.PENDING },
+            BookingFilter.IN_PROGRESS to baseList.count { it.statusEnum() == BookingStatus.IN_PROGRESS },
+            BookingFilter.BALANCE_DUE to baseList.count {
                 it.statusEnum() != BookingStatus.CANCELLED && it.remainingAmount() > 0.0
             },
-            BookingFilter.COMPLETED to bookings.count { it.statusEnum() == BookingStatus.COMPLETED },
-            BookingFilter.CANCELLED to bookings.count { it.statusEnum() == BookingStatus.CANCELLED }
+            BookingFilter.COMPLETED to baseList.count { it.statusEnum() == BookingStatus.COMPLETED },
+            BookingFilter.CANCELLED to baseList.count { it.statusEnum() == BookingStatus.CANCELLED }
         )
     }
     val calendarBookings = remember(bookings, calendarConfirmedOnly, viewMode) {
         if (viewMode != BookingsViewMode.CALENDAR) {
             emptyList()
         } else if (calendarConfirmedOnly) {
-            bookings.filter { it.statusEnum() == BookingStatus.CONFIRMED }
+            bookings.filter {
+                val st = it.statusEnum()
+                st == BookingStatus.CONFIRMED || st == BookingStatus.IN_PROGRESS
+            }
         } else {
             bookings
         }
@@ -205,6 +223,7 @@ fun BookingsClientsScreen(
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
+            state = if (viewMode == BookingsViewMode.CALENDAR) calendarListState else bookingsListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -282,12 +301,25 @@ fun BookingsClientsScreen(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.errorContainer
                         ) {
-                            Text(
-                                text = bookingsState.message,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(16.dp)
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = bookingsState.message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                OutlinedButton(
+                                    onClick = onRetry,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("bookings_retry_button")
+                                ) {
+                                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(tr("إعادة المحاولة", "Retry"))
+                                }
+                            }
                         }
                     }
                 }
@@ -301,6 +333,7 @@ fun BookingsClientsScreen(
                             zoomMode = zoomMode,
                             monthData = monthCalendarData,
                             yearSummary = yearCalendarSummary,
+                            allBookings = bookings,
                             currency = currency,
                             profile = profile,
                             confirmedOnly = calendarConfirmedOnly,
@@ -421,7 +454,15 @@ fun BookingsClientsScreen(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            if (selectedFilter == BookingFilter.CONFIRMED && bookings.isNotEmpty() && searchQuery.isBlank()) {
+                                            if (searchQuery.isNotBlank()) {
+                                                OutlinedButton(
+                                                    onClick = { onSearchQueryChange("") },
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text(tr("مسح البحث", "Clear Search"))
+                                                }
+                                            }
+                                            if (selectedFilter != BookingFilter.ALL && bookings.isNotEmpty()) {
                                                 OutlinedButton(
                                                     onClick = { onFilterChange(BookingFilter.ALL) },
                                                     shape = RoundedCornerShape(12.dp)

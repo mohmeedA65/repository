@@ -47,11 +47,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,6 +87,7 @@ import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -172,8 +173,10 @@ fun EditorialReceiptCard(
     val effectiveQrUrl = remember(profile.qrUrl) {
         ReceiptGenerator.resolveReceiptQrUrl(profile)
     }
-    val qrMatrix = remember(effectiveQrUrl) {
-        ReceiptGenerator.generateQrMatrix(effectiveQrUrl)
+    val qrMatrix by produceState<Array<BooleanArray>?>(initialValue = null, key1 = effectiveQrUrl) {
+        value = withContext(Dispatchers.Default) {
+            ReceiptGenerator.generateQrMatrix(effectiveQrUrl)
+        }
     }
     val (brandTitle, brandSubtitle) = remember(profile.studioName, profile.studioEnglishName) {
         ReceiptGenerator.resolveReceiptBrand(profile)
@@ -708,27 +711,24 @@ fun FullScreenReceiptViewerDialog(
 
     LaunchedEffect(booking, profile) {
         renderFailed = false
-        val newBitmap = runCatching {
+        val newBitmap = try {
             withContext(Dispatchers.Default) {
-                ReceiptGenerator.renderReceiptBitmap(context, booking, profile)
+                // Cap on-screen preview bitmap below 2048px (safely under 4096px GL_MAX_TEXTURE_SIZE);
+                // do NOT manually call Bitmap.recycle() while Compose RenderThread may still draw it.
+                ReceiptGenerator.renderReceiptBitmap(
+                    context = context,
+                    booking = booking,
+                    profile = profile,
+                    maxOutputHeightPx = 2048
+                )
             }
-        }.getOrNull()
-        val previous = renderedBitmap
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         renderedBitmap = newBitmap
         renderFailed = newBitmap == null
-        if (previous != null && previous != newBitmap && !previous.isRecycled) {
-            previous.recycle()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            val bmp = renderedBitmap
-            renderedBitmap = null
-            if (bmp != null && !bmp.isRecycled) {
-                bmp.recycle()
-            }
-        }
     }
 
     Dialog(

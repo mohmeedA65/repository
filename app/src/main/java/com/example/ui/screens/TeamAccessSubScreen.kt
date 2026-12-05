@@ -128,6 +128,7 @@ internal fun TeamAccessSubScreen(
     var showLeaveConfirm by rememberSaveable { mutableStateOf(false) }
     var showBroadcastDialog by rememberSaveable { mutableStateOf(false) }
     var broadcastVersionName by rememberSaveable { mutableStateOf("") }
+    var broadcastVersionCodeText by rememberSaveable { mutableStateOf("") }
     var broadcastApkUrl by rememberSaveable { mutableStateOf("") }
     var broadcastNotes by rememberSaveable { mutableStateOf("") }
 
@@ -382,9 +383,14 @@ internal fun TeamAccessSubScreen(
                         if (!isSharedWorkspace) {
                             OutlinedButton(
                                 onClick = {
+                                    val defaultCode = maxOf(
+                                        BuildConfig.VERSION_CODE,
+                                        workspaceSyncState?.latestAppVersionCode ?: BuildConfig.VERSION_CODE
+                                    )
                                     broadcastVersionName = workspaceSyncState?.latestAppVersionName
                                         ?.takeIf { it.isNotBlank() }
-                                        ?: "v${BuildConfig.VERSION_CODE + 1}"
+                                        ?: BuildConfig.VERSION_NAME
+                                    broadcastVersionCodeText = defaultCode.toString()
                                     broadcastApkUrl = workspaceSyncState?.latestApkUrl.orEmpty()
                                     broadcastNotes = workspaceSyncState?.updateNotes.orEmpty()
                                     showBroadcastDialog = true
@@ -994,6 +1000,15 @@ internal fun TeamAccessSubScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        value = broadcastVersionCodeText,
+                        onValueChange = { broadcastVersionCodeText = it.filter { ch -> ch.isDigit() }.take(7) },
+                        label = { Text(tr("رقم البناء (Version Code)", "Build Version Code")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("broadcast_version_code_input")
+                    )
+                    OutlinedTextField(
                         value = broadcastApkUrl,
                         onValueChange = { broadcastApkUrl = it.take(500) },
                         label = { Text(tr("رابط ملف الـ APK المباشر (https://...)", "Direct APK URL (https://...)")) },
@@ -1013,19 +1028,20 @@ internal fun TeamAccessSubScreen(
                 }
             },
             confirmButton = {
+                val parsedCode = broadcastVersionCodeText.toIntOrNull()?.coerceIn(1, 1_000_000)
                 Button(
                     onClick = {
-                        val nextCode = maxOf(BuildConfig.VERSION_CODE, workspaceSyncState?.latestAppVersionCode ?: 0) + 1
+                        val effectiveCode = parsedCode ?: BuildConfig.VERSION_CODE
                         onBroadcastAppUpdate(
                             broadcastVersionName,
-                            nextCode,
+                            effectiveCode,
                             broadcastApkUrl,
                             broadcastNotes
                         ) {
                             showBroadcastDialog = false
                         }
                     },
-                    enabled = broadcastApkUrl.isNotBlank() && !isBusy,
+                    enabled = broadcastApkUrl.isNotBlank() && parsedCode != null && !isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = studioTheme.accent,
                         contentColor = studioTheme.onAccent

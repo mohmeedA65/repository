@@ -32,12 +32,12 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
-import com.example.data.StudioPulseSummary
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.sync.GoogleSheetsSyncCoordinator
 import com.example.sync.SheetSyncResult
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
@@ -74,6 +74,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class BookingFilter(val arabicLabel: String, val englishLabel: String) {
@@ -192,7 +193,11 @@ class StudioViewModel(
     private val sheetsSyncClient: GoogleSheetsSyncClient = GoogleSheetsSyncClient()
 ) : ViewModel() {
 
-    private val syncMutex = Mutex()
+    private val syncMutex: Mutex
+        get() = GoogleSheetsSyncCoordinator.syncMutex
+
+    private val creatingBookingGuard = AtomicBoolean(false)
+    private val addingStartersGuard = AtomicBoolean(false)
 
     private val initialSnapshot: StudioCachedSnapshot? = appContext?.let { ctx ->
         StudioLocalSnapshotCache.load(ctx, currentUserId)
@@ -461,51 +466,6 @@ class StudioViewModel(
             initialValue = emptyList()
         )
 
-    private val dayAndCurrencyFlow: Flow<Triple<Long, String, Int>> = combine(
-        dayAnchorMillisFlow,
-        currencyFlow,
-        _languageVersion
-    ) { dayStart, currency, langVersion -> Triple(dayStart, currency, langVersion) }
-        .distinctUntilChanged()
-
-    val studioPulseState: StateFlow<StudioPulseSummary> = combine(
-        allBookingsFlow,
-        allExpensesFlow,
-        dayAndCurrencyFlow,
-        smartPriorityItemsState,
-        aggregatedClientsState
-    ) { bookings, expenses, (dayStart, currency, _), priorities, clients ->
-        val now = maxOf(dayStart, _clockMillis.value)
-        StudioIntelligenceEngine.computePulse(
-            bookings = bookings,
-            expenses = expenses,
-            currency = currency,
-            nowMillis = now,
-            precomputedPriorities = priorities,
-            precomputedClients = clients
-        )
-    }
-        .flowOn(Dispatchers.Default)
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = StudioPulseSummary(
-                todayCount = 0,
-                upcoming7DaysCount = 0,
-                unconfirmedCount = 0,
-                overdueDeliveryCount = 0,
-                unpaidBalanceCount = 0,
-                totalOverdueReceivables = 0.0,
-                readinessPercent = 100,
-                dailyGoalText = AppLocalization.tr(
-                    "الجدول هادئ حالياً — وقت ممتاز لمتابعة العملاء القدامى",
-                    "Schedule is clear right now — great time to reconnect with past clients"
-                ),
-                topPriority = null,
-                insights = emptyList()
-            )
-        )
-
     private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
@@ -516,7 +476,7 @@ class StudioViewModel(
     private var lastDirtyFlushAtMillis: Long = 0L
 
     @Volatile
-    private var lastAutoPullAtMillis: Long = System.currentTimeMillis()
+    private var lastAutoPullAtMillis: Long = 0L
 
     @Volatile
     private var skipAutoFetchForConfig: Pair<String, String>? = null
@@ -562,8 +522,28 @@ class StudioViewModel(
     init {
         loadPersistedReopenedIds()
 
+        // Restore persisted downloaded APK metadata across Android 11+ permission restarts
+        appContext?.let { ctx ->
+            StudioDeviceIdentity.loadPendingDownloadedApk(ctx)?.let { (savedPath, savedCode) ->
+                if (savedCode > BuildConfig.VERSION_CODE) {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        downloadedApkPath = savedPath,
+                        downloadedVersionCode = savedCode,
+                        downloadProgress = 100
+                    )
+                } else {
+                    StudioDeviceIdentity.clearPendingDownloadedApk(ctx)
+                }
+            }
+        }
+
         appContext?.let { ctx ->
             viewModelScope.launch {
+                var lastKnownBookings: List<Booking>? = initialSnapshot?.bookings
+                var lastKnownFollowUps: List<FollowUpTask>? = initialSnapshot?.followUps
+                var lastKnownPackages: List<StudioPackage>? = initialSnapshot?.packages
+                var lastKnownExpenses: List<StudioExpense>? = initialSnapshot?.expenses
+
                 combine(
                     bookingsState,
                     followUpsState,
@@ -578,24 +558,24 @@ class StudioViewModel(
                     if (!hasAnyLoaded) return@combine null
 
                     val bookingsList = when (bookingsSt) {
-                        is UiState.Success -> bookingsSt.data
-                        is UiState.Empty -> emptyList()
-                        else -> initialSnapshot?.bookings
+                        is UiState.Success -> { lastKnownBookings = bookingsSt.data; bookingsSt.data }
+                        is UiState.Empty -> { lastKnownBookings = emptyList(); emptyList() }
+                        else -> lastKnownBookings
                     }
                     val followUpsList = when (followUpsSt) {
-                        is UiState.Success -> followUpsSt.data
-                        is UiState.Empty -> emptyList()
-                        else -> initialSnapshot?.followUps
+                        is UiState.Success -> { lastKnownFollowUps = followUpsSt.data; followUpsSt.data }
+                        is UiState.Empty -> { lastKnownFollowUps = emptyList(); emptyList() }
+                        else -> lastKnownFollowUps
                     }
                     val packagesList = when (packagesSt) {
-                        is UiState.Success -> packagesSt.data
-                        is UiState.Empty -> emptyList()
-                        else -> initialSnapshot?.packages
+                        is UiState.Success -> { lastKnownPackages = packagesSt.data; packagesSt.data }
+                        is UiState.Empty -> { lastKnownPackages = emptyList(); emptyList() }
+                        else -> lastKnownPackages
                     }
                     val expensesList = when (expensesSt) {
-                        is UiState.Success -> expensesSt.data
-                        is UiState.Empty -> emptyList()
-                        else -> initialSnapshot?.expenses
+                        is UiState.Success -> { lastKnownExpenses = expensesSt.data; expensesSt.data }
+                        is UiState.Empty -> { lastKnownExpenses = emptyList(); emptyList() }
+                        else -> lastKnownExpenses
                     }
                     StudioCachedSnapshot(
                         savedAtMillis = System.currentTimeMillis(),
@@ -811,14 +791,17 @@ class StudioViewModel(
                 it.totalAmount > 0.0 &&
                 it.clientName.isNotBlank()
         }
-        if (hasDirtyBookings) {
+        val hasPendingDeletions = appContext?.let {
+            StudioLocalSnapshotCache.loadPendingSheetDeletions(it, currentUserId).isNotEmpty()
+        } == true
+        if (hasDirtyBookings || hasPendingDeletions) {
             if (now - lastDirtyFlushAtMillis >= 15_000L) {
                 lastDirtyFlushAtMillis = now
                 refreshFromGoogleSheets(manualTrigger = false)
             }
         } else {
             val lastPull = maxOf(lastAutoPullAtMillis, getLastSheetSyncMillis(sheetsUrl))
-            if (now - lastPull >= AUTO_SHEET_SYNC_INTERVAL_MS) {
+            if (lastPull == 0L || now - lastPull >= AUTO_SHEET_SYNC_INTERVAL_MS) {
                 lastAutoPullAtMillis = now
                 refreshFromGoogleSheets(manualTrigger = false)
             }
@@ -874,7 +857,7 @@ class StudioViewModel(
         val candidateStr = when {
             sheetNext != null -> maxOf(sheetNext, (maxLocalNumeric ?: 0L) + 1L).toString()
             maxLocalNumeric != null -> (maxLocalNumeric + 1L).toString()
-            else -> repository.generateReceiptNumber()
+            else -> repository.generateReceiptNumber(currentBookings.map { it.receiptNumber })
         }
         var candidateNum = StudioDigits.normalizeToLatin(candidateStr).trim().toLongOrNull()
         if (candidateNum != null) {
@@ -919,7 +902,11 @@ class StudioViewModel(
         val overdueTasks = tasks.count { it.isOverdue(now) }
         val pendingDeliveries = ExpenseAndTeamAnalytics.findPendingDeliveries(bookings, now)
         val urgentDeliveries = pendingDeliveries.count { it.isOverdue || it.isDueWithin3Days }
-        val pendingSyncCount = if (sheetsConfigured) bookings.count { it.pendingSync } else 0
+        val pendingSyncCount = if (sheetsConfigured) {
+            bookings.count { it.pendingSync && it.totalAmount > 0.0 && it.clientName.isNotBlank() }
+        } else {
+            0
+        }
         return StudioKpis(
             totalRevenue = totalRev,
             totalCollected = totalCollected,
@@ -1005,7 +992,8 @@ class StudioViewModel(
                 }
                 val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                 val deleted = studioProfile.value.deletedReceiptNumbers
-                val mergeRes = repository.importSheetBookings(fetchResult.bookings, currentList, deleted)
+                val reopenedSnapshot = synchronized(manuallyReopenedBookingIds) { manuallyReopenedBookingIds.toSet() }
+                val mergeRes = repository.importSheetBookings(fetchResult.bookings, currentList, deleted, reopenedSnapshot)
                 if (mergeRes.isFailure) {
                     val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
                         ?: AppLocalization.tr("تعذر حفظ بيانات Google Sheets في السحابة", "Failed to save Google Sheets data to cloud")
@@ -1079,182 +1067,100 @@ class StudioViewModel(
     }
 
     private suspend fun runGoogleSheetsSync(manualTrigger: Boolean) {
-            val profile = studioProfile.value
-            val sheetsUrl = profile.googleSheetsUrl.trim()
-            if (sheetsUrl.isBlank()) {
-                if (manualTrigger) {
-                    emitMessage(
-                        AppLocalization.tr(
-                            "أدخل رابط Google Sheets من تبويب الإعدادات لتفعيل المزامنة التلقائية",
-                            "Add your Google Sheets URL in Settings to enable auto-sync"
-                        )
+        val profile = studioProfile.value
+        val sheetsUrl = profile.googleSheetsUrl.trim()
+        if (sheetsUrl.isBlank()) {
+            if (manualTrigger) {
+                emitMessage(
+                    AppLocalization.tr(
+                        "أدخل رابط Google Sheets من تبويب الإعدادات لتفعيل المزامنة التلقائية",
+                        "Add your Google Sheets URL in Settings to enable auto-sync"
                     )
-                }
-                return
+                )
             }
-            val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
-            if (!isOnline) {
-                if (manualTrigger) {
-                    emitMessage(
-                        AppLocalization.tr(
-                            "لا يوجد اتصال بالإنترنت حالياً. بياناتك محفوظة محلياً بأمان.",
-                            "No internet connection right now. Your data is safely saved locally."
-                        )
+            return
+        }
+        val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
+        if (!isOnline) {
+            if (manualTrigger) {
+                emitMessage(
+                    AppLocalization.tr(
+                        "لا يوجد اتصال بالإنترنت حالياً. بياناتك محفوظة محلياً بأمان.",
+                        "No internet connection right now. Your data is safely saved locally."
                     )
-                }
-                return
+                )
             }
+            return
+        }
 
-            syncMutex.withLock {
-                val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                val toPush = currentList.filter {
-                    (it.pendingSync || !it.syncedToSheet) &&
-                        it.totalAmount > 0.0 &&
-                        it.clientName.isNotBlank()
+        val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+        val hasLocalPending = currentList.any {
+            (it.pendingSync || !it.syncedToSheet) && it.totalAmount > 0.0 && it.clientName.isNotBlank()
+        } || (appContext?.let { StudioLocalSnapshotCache.loadPendingSheetDeletions(it, currentUserId).isNotEmpty() } == true)
+        val showSyncingState = manualTrigger || hasLocalPending
+        if (showSyncingState) _isSyncingSheets.value = true
+        if (manualTrigger) _isRefreshingFromSheet.value = true
+
+        try {
+            val report = GoogleSheetsSyncCoordinator.syncWorkspace(
+                context = appContext,
+                workspaceOwnerId = currentUserId,
+                repository = repository,
+                syncClient = sheetsSyncClient,
+                profile = profile,
+                initialBookings = currentList,
+                nowMillis = System.currentTimeMillis()
+            )
+            report.nextReceiptId?.let { _nextReceiptIdFromSheet.value = it }
+            if (report.fetchSuccess) {
+                lastAutoPullAtMillis = System.currentTimeMillis()
+            }
+            val pushedOk = report.pushedCount
+            val deletedOk = report.deletionsDrainedCount
+            val pulledNew = report.pulledImportedCount
+            val pulledUpdated = report.pulledUpdatedCount
+
+            if (!report.fetchSuccess) {
+                val err = report.fetchMessage.ifBlank {
+                    AppLocalization.tr("تعذرت المزامنة مع Google Sheets", "Google Sheets sync failed")
                 }
-                val pendingDeletions = appContext?.let {
-                    StudioLocalSnapshotCache.loadPendingSheetDeletions(it, currentUserId)
-                }.orEmpty()
-                val showSyncingState = manualTrigger || toPush.isNotEmpty() || pendingDeletions.isNotEmpty()
-                if (showSyncingState) {
-                    _isSyncingSheets.value = true
+                _sheetsTestResult.value = SheetSyncResult(false, err)
+                if (manualTrigger) emitMessage(err)
+            } else {
+                val summary = if (AppLocalization.isEnglish()) {
+                    val parts = buildList {
+                        if (deletedOk > 0) add("deleted $deletedOk")
+                        if (pushedOk > 0) add("uploaded $pushedOk")
+                        if (pulledNew > 0) add("imported $pulledNew")
+                        if (pulledUpdated > 0) add("updated $pulledUpdated")
+                    }
+                    when {
+                        parts.isNotEmpty() -> "Google Sheets sync complete: ${parts.joinToString(" • ")} ✓"
+                        report.pushedFailedCount > 0 -> "Synced with Google Sheets (${report.pushedFailedCount} upload(s) failed)"
+                        else -> "Fully synced with Google Sheets (${report.fetchedRowCount} bookings) ✓"
+                    }
+                } else {
+                    val parts = buildList {
+                        if (deletedOk > 0) add("حذف $deletedOk")
+                        if (pushedOk > 0) add("رفع $pushedOk")
+                        if (pulledNew > 0) add("جلب $pulledNew")
+                        if (pulledUpdated > 0) add("تحديث $pulledUpdated")
+                    }
+                    when {
+                        parts.isNotEmpty() -> "اكتملت مزامنة Google Sheets: ${parts.joinToString(" • ")} ✓"
+                        report.pushedFailedCount > 0 -> "تمت المزامنة مع فشل رفع ${report.pushedFailedCount} حجز"
+                        else -> "البيانات محدثة بالكامل مع Google Sheets (${report.fetchedRowCount} حجز) ✓"
+                    }
                 }
-                if (manualTrigger) {
-                    _isRefreshingFromSheet.value = true
-                }
-                try {
-                    var deletedOk = 0
-                    var deleteError: String? = null
-                    for (pendingDel in pendingDeletions) {
-                        val delRes = sheetsSyncClient.deleteBooking(
-                            endpointUrl = sheetsUrl,
-                            receiptNumber = pendingDel.receiptNumber,
-                            clientName = pendingDel.clientName,
-                            occasionType = pendingDel.occasionType,
-                            sessionDateMillis = pendingDel.sessionDateMillis,
-                            profile = profile
-                        )
-                        if (delRes.success) {
-                            appContext?.let {
-                                StudioLocalSnapshotCache.removePendingSheetDeletion(
-                                    it,
-                                    currentUserId,
-                                    pendingDel.receiptNumber
-                                )
-                            }
-                            repository.removeDeletedReceiptNumber(studioProfile.value, pendingDel.receiptNumber)
-                            deletedOk++
-                        } else {
-                            deleteError = delRes.message
-                        }
-                    }
-
-                    var pushedOk = 0
-                    var pushError: String? = null
-                    for (booking in toPush) {
-                        val res = sheetsSyncClient.syncBooking(sheetsUrl, booking, profile)
-                        if (res.success) {
-                            repository.updateBookingSyncState(booking.id, pendingSync = false, syncedToSheet = true)
-                            pushedOk++
-                        } else {
-                            repository.updateBookingSyncState(booking.id, pendingSync = true, syncedToSheet = false)
-                            pushError = res.message
-                        }
-                    }
-
-                    val fetchResult = sheetsSyncClient.fetchAllBookings(
-                        endpointUrl = sheetsUrl,
-                        userId = currentUserId,
-                        secretToken = profile.googleSheetsSecret
-                    )
-                    var pulledNew = 0
-                    var pulledUpdated = 0
-                    var importError: String? = null
-                    if (fetchResult.success) {
-                        fetchResult.nextReceiptId?.let { nextId ->
-                            _nextReceiptIdFromSheet.value = nextId
-                        }
-                        val latestList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                        val mergeRes = repository.importSheetBookings(
-                            sheetBookings = fetchResult.bookings,
-                            existingBookings = latestList,
-                            deletedReceiptNumbers = studioProfile.value.deletedReceiptNumbers
-                        )
-                        if (mergeRes.isFailure) {
-                            importError = mergeRes.exceptionOrNull()?.localizedMessage
-                                ?: AppLocalization.tr("تعذر حفظ الحجوزات المستوردة في Firestore", "Failed to save imported bookings to Firestore")
-                        } else {
-                            val summary = mergeRes.getOrThrow()
-                            pulledNew = summary.importedCount
-                            pulledUpdated = summary.updatedCount
-                        }
-                    }
-
-                    val combinedWriteError = pushError ?: deleteError
-                    if (!fetchResult.success) {
-                        val err = combinedWriteError ?: fetchResult.message
-                        _sheetsTestResult.value = SheetSyncResult(false, err, fetchResult.httpCode)
-                        if (manualTrigger) emitMessage(err)
-                    } else if (importError != null) {
-                        _sheetsTestResult.value = SheetSyncResult(false, importError, fetchResult.httpCode)
-                        if (manualTrigger) emitMessage(importError)
-                    } else if (combinedWriteError != null) {
-                        _sheetsTestResult.value = SheetSyncResult(false, combinedWriteError)
-                        if (manualTrigger) {
-                            emitMessage(
-                                AppLocalization.tr(
-                                    "تم الجلب من الشيت، وتعذر مزامنة بعض التغييرات: $combinedWriteError",
-                                    "Pulled from Sheet, but some changes failed to sync: $combinedWriteError"
-                                )
-                            )
-                        }
-                    } else {
-                        recordSheetSyncNow(sheetsUrl)
-                        val summaryText = when {
-                            deletedOk > 0 && pushedOk == 0 && pulledNew == 0 && pulledUpdated == 0 ->
-                                AppLocalization.tr(
-                                    "تم حذف $deletedOk إيصال معلق من Google Sheets والتقويم ✓",
-                                    "Removed $deletedOk pending deleted receipt(s) from Google Sheets & Calendar ✓"
-                                )
-                            pushedOk > 0 && (pulledNew > 0 || pulledUpdated > 0) ->
-                                AppLocalization.tr(
-                                    "تم رفع $pushedOk حجز وجلب/تحديث ${pulledNew + pulledUpdated} حجز من Google Sheets ✓",
-                                    "Pushed $pushedOk and synced ${pulledNew + pulledUpdated} booking(s) with Google Sheets ✓"
-                                )
-                            pushedOk > 0 -> AppLocalization.tr(
-                                "تمت مزامنة $pushedOk حجز مع Google Sheets ✓",
-                                "Synced $pushedOk booking(s) to Google Sheets ✓"
-                            )
-                            pulledNew > 0 && pulledUpdated > 0 ->
-                                AppLocalization.tr(
-                                    "تم جلب $pulledNew حجز وتحديث $pulledUpdated حجز من Google Sheets ✓",
-                                    "Imported $pulledNew and updated $pulledUpdated booking(s) from Google Sheets ✓"
-                                )
-                            pulledNew > 0 -> AppLocalization.tr(
-                                "تم جلب $pulledNew حجز جديد من Google Sheets ✓",
-                                "Imported $pulledNew new booking(s) from Google Sheets ✓"
-                            )
-                            pulledUpdated > 0 -> AppLocalization.tr(
-                                "تم تحديث $pulledUpdated حجز من Google Sheets ✓",
-                                "Updated $pulledUpdated booking(s) from Google Sheets ✓"
-                            )
-                            else -> AppLocalization.tr(
-                                "البيانات محدثة بالكامل (${fetchResult.rowCount} حجز في الشيت) ✓",
-                                "Up to date (${fetchResult.rowCount} bookings in Sheet) ✓"
-                            )
-                        }
-                        _sheetsTestResult.value = SheetSyncResult(true, summaryText, fetchResult.httpCode)
-                        if (manualTrigger) emitMessage(summaryText)
-                    }
-                } finally {
-                    if (showSyncingState) {
-                        _isSyncingSheets.value = false
-                    }
-                    if (manualTrigger) {
-                        _isRefreshingFromSheet.value = false
-                    }
+                _sheetsTestResult.value = SheetSyncResult(report.pushedFailedCount == 0, summary, 200)
+                if (manualTrigger || pushedOk > 0 || deletedOk > 0 || pulledNew > 0 || pulledUpdated > 0) {
+                    emitMessage(summary)
                 }
             }
+        } finally {
+            if (showSyncingState) _isSyncingSheets.value = false
+            if (manualTrigger) _isRefreshingFromSheet.value = false
+        }
     }
 
     fun saveAndTestGoogleSheets(endpointUrl: String, secretToken: String) {
@@ -1349,113 +1255,120 @@ class StudioViewModel(
         autoCreateFollowUp: Boolean = true,
         onCreated: (String) -> Unit = {}
     ) {
+        if (!creatingBookingGuard.compareAndSet(false, true)) return
+        _isSaving.value = true
         viewModelScope.launch {
-            val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
-            val initialHistory = if (booking.depositAmount > 0.0 && booking.paymentHistory.isBlank()) {
-                PaymentHistoryCodec.serialize(
-                    listOf(
-                        PaymentRecord(
-                            amount = booking.depositAmount,
-                            method = booking.paymentMethod,
-                            dateMillis = System.currentTimeMillis(),
-                            note = if (booking.depositAmount >= booking.totalAmount && booking.totalAmount > 0.0) {
-                                AppLocalization.tr("سداد كامل عند الحجز", "Full payment on booking")
-                            } else {
-                                AppLocalization.tr("عربون الحجز", "Booking deposit")
-                            }
-                        )
-                    )
-                )
-            } else {
-                booking.paymentHistory
-            }
-            val pendingBooking = booking.copy(
-                paymentHistory = initialHistory,
-                pendingSync = hasSheets,
-                syncedToSheet = false
-            )
-            val result = withSavingState {
-                val res = repository.createBooking(pendingBooking)
-                res.onSuccess { newId ->
-                    if (autoCreateFollowUp) {
-                        val isDepositPending = booking.depositAmount <= 0.0 && booking.totalAmount > 0.0
-                        val stage = if (isDepositPending) FollowUpStage.DEPOSIT_REMINDER else FollowUpStage.BEFORE_EVENT
-                        val priority = if (isDepositPending) FollowUpPriority.HIGH else FollowUpPriority.MEDIUM
-                        val dueMillis = if (isDepositPending) {
-                            System.currentTimeMillis() + 24L * 60L * 60L * 1000L
-                        } else {
-                            (booking.sessionDateMillis - 24L * 60L * 60L * 1000L)
-                                .coerceAtLeast(System.currentTimeMillis() + 3_600_000L)
-                        }
-                        val note = if (isDepositPending) {
-                            AppLocalization.tr(
-                                "متابعة سداد العربون لتأكيد حجز ${booking.packageName}",
-                                "Follow up on deposit to confirm ${booking.packageName}"
-                            )
-                        } else {
-                            AppLocalization.tr(
-                                "تأكيد توقيت ومكان سيشن ${booking.packageName} قبل الموعد بـ 24 ساعة",
-                                "Confirm time & location for ${booking.packageName} 24h before session"
-                            )
-                        }
-                        repository.saveFollowUpTask(
-                            FollowUpTask(
-                                bookingId = newId,
-                                clientName = booking.clientName,
-                                clientPhone = booking.clientPhone,
-                                dueDateMillis = dueMillis,
-                                stage = stage.name,
-                                priority = priority.name,
-                                done = false,
-                                note = note
-                            )
-                        )
-                    }
-                    StudioDigits.normalizeToLatin(booking.receiptNumber).trim().toLongOrNull()?.let { usedId ->
-                        val currentNext = _nextReceiptIdFromSheet.value ?: 0L
-                        _nextReceiptIdFromSheet.value = maxOf(currentNext, usedId + 1L)
-                    }
-                    if (booking.receiptNumber.isNotBlank()) {
-                        repository.removeDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
-                    }
-                }
-                res
-            }
-            result.onSuccess { newId ->
-                emitMessage(
-                    if (hasSheets) {
-                        AppLocalization.tr(
-                            "تم حفظ الإيصال #${booking.receiptNumber} — جاري المزامنة مع Google Sheets...",
-                            "Receipt #${booking.receiptNumber} saved — syncing with Google Sheets..."
-                        )
-                    } else {
-                        AppLocalization.tr("تم حفظ الإيصال #${booking.receiptNumber} ✓", "Receipt #${booking.receiptNumber} saved ✓")
-                    }
-                )
-                onCreated(newId)
-                if (hasSheets) {
-                    viewModelScope.launch {
-                        val savedWithId = pendingBooking.copy(id = newId)
-                        val syncRes = syncBookingToSheetIfConfigured(savedWithId)
-                        if (syncRes != null) {
-                            emitMessage(
-                                if (syncRes.success) {
-                                    AppLocalization.tr(
-                                        "تمت مزامنة الإيصال #${booking.receiptNumber} مع Google Sheets ✓",
-                                        "Receipt #${booking.receiptNumber} synced to Google Sheets ✓"
-                                    )
+            try {
+                val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
+                val initialHistory = if (booking.depositAmount > 0.0 && booking.paymentHistory.isBlank()) {
+                    PaymentHistoryCodec.serialize(
+                        listOf(
+                            PaymentRecord(
+                                amount = booking.depositAmount,
+                                method = booking.paymentMethod,
+                                dateMillis = System.currentTimeMillis(),
+                                note = if (booking.depositAmount >= booking.totalAmount && booking.totalAmount > 0.0) {
+                                    AppLocalization.tr("سداد كامل عند الحجز", "Full payment on booking")
                                 } else {
-                                    AppLocalization.tr(
-                                        "تم الحفظ في التطبيق، وتعذر إرساله لـ Sheets: ${syncRes.message}",
-                                        "Saved in app, but failed to sync to Sheets: ${syncRes.message}"
-                                    )
+                                    AppLocalization.tr("عربون الحجز", "Booking deposit")
                                 }
                             )
+                        )
+                    )
+                } else {
+                    booking.paymentHistory
+                }
+                val pendingBooking = booking.copy(
+                    paymentHistory = initialHistory,
+                    pendingSync = hasSheets,
+                    syncedToSheet = false
+                )
+                val result = withSavingState {
+                    val res = repository.createBooking(pendingBooking)
+                    res.onSuccess { newId ->
+                        if (autoCreateFollowUp) {
+                            val isDepositPending = booking.depositAmount <= 0.0 && booking.totalAmount > 0.0
+                            val stage = if (isDepositPending) FollowUpStage.DEPOSIT_REMINDER else FollowUpStage.BEFORE_EVENT
+                            val priority = if (isDepositPending) FollowUpPriority.HIGH else FollowUpPriority.MEDIUM
+                            val dueMillis = if (isDepositPending) {
+                                System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+                            } else {
+                                (booking.sessionDateMillis - 24L * 60L * 60L * 1000L)
+                                    .coerceAtLeast(System.currentTimeMillis() + 3_600_000L)
+                            }
+                            val note = if (isDepositPending) {
+                                AppLocalization.tr(
+                                    "متابعة سداد العربون لتأكيد حجز ${booking.packageName}",
+                                    "Follow up on deposit to confirm ${booking.packageName}"
+                                )
+                            } else {
+                                AppLocalization.tr(
+                                    "تأكيد توقيت ومكان سيشن ${booking.packageName} قبل الموعد بـ 24 ساعة",
+                                    "Confirm time & location for ${booking.packageName} 24h before session"
+                                )
+                            }
+                            repository.saveFollowUpTask(
+                                FollowUpTask(
+                                    bookingId = newId,
+                                    clientName = booking.clientName,
+                                    clientPhone = booking.clientPhone,
+                                    dueDateMillis = dueMillis,
+                                    stage = stage.name,
+                                    priority = priority.name,
+                                    done = false,
+                                    note = note
+                                )
+                            )
+                        }
+                        StudioDigits.normalizeToLatin(booking.receiptNumber).trim().toLongOrNull()?.let { usedId ->
+                            val currentNext = _nextReceiptIdFromSheet.value ?: 0L
+                            _nextReceiptIdFromSheet.value = maxOf(currentNext, usedId + 1L)
+                        }
+                        if (booking.receiptNumber.isNotBlank()) {
+                            repository.removeDeletedReceiptNumber(studioProfile.value, booking.receiptNumber)
                         }
                     }
+                    res
                 }
-            }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("حدث خطأ أثناء حفظ الحجز", "Failed to save booking"))
+                result.onSuccess { newId ->
+                    emitMessage(
+                        if (hasSheets) {
+                            AppLocalization.tr(
+                                "تم حفظ الإيصال #${booking.receiptNumber} — جاري المزامنة مع Google Sheets...",
+                                "Receipt #${booking.receiptNumber} saved — syncing with Google Sheets..."
+                            )
+                        } else {
+                            AppLocalization.tr("تم حفظ الإيصال #${booking.receiptNumber} ✓", "Receipt #${booking.receiptNumber} saved ✓")
+                        }
+                    )
+                    onCreated(newId)
+                    if (hasSheets) {
+                        viewModelScope.launch {
+                            val savedWithId = pendingBooking.copy(id = newId)
+                            val syncRes = syncBookingToSheetIfConfigured(savedWithId)
+                            if (syncRes != null) {
+                                emitMessage(
+                                    if (syncRes.success) {
+                                        AppLocalization.tr(
+                                            "تمت مزامنة الإيصال #${booking.receiptNumber} مع Google Sheets ✓",
+                                            "Receipt #${booking.receiptNumber} synced to Google Sheets ✓"
+                                        )
+                                    } else {
+                                        AppLocalization.tr(
+                                            "تم الحفظ في التطبيق، وتعذر إرساله لـ Sheets: ${syncRes.message}",
+                                            "Saved in app, but failed to sync to Sheets: ${syncRes.message}"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }.onFailure { err ->
+                    emitMessage(err.message ?: AppLocalization.tr("حدث خطأ أثناء حفظ الحجز", "Failed to save booking"))
+                }
+            } finally {
+                creatingBookingGuard.set(false)
+                if (activeSaveCount.get() <= 0) _isSaving.value = false
             }
         }
     }
@@ -1685,12 +1598,6 @@ class StudioViewModel(
                         balanceCleared = false
                     )
                 }
-                if (hasSheets) {
-                    syncBookingToSheetIfConfigured(
-                        booking.copy(status = newStatus.name, pendingSync = true, syncedToSheet = false),
-                        notifyError = false
-                    )
-                }
                 val canUndo = newStatus.isEditable || (previousStatus == BookingStatus.COMPLETED && newStatus == BookingStatus.IN_PROGRESS)
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
@@ -1707,8 +1614,10 @@ class StudioViewModel(
                                     }
                                     repository.updateBookingStatus(booking.id, previousStatus, markPendingSync = hasSheets)
                                     if (hasSheets) {
+                                        val liveBooking = (bookingsState.value as? UiState.Success)?.data
+                                            ?.firstOrNull { it.id == booking.id } ?: booking
                                         syncBookingToSheetIfConfigured(
-                                            booking.copy(status = previousStatus.name),
+                                            liveBooking.copy(status = previousStatus.name),
                                             notifyError = false
                                         )
                                     }
@@ -1717,6 +1626,16 @@ class StudioViewModel(
                         } else null
                     )
                 )
+                if (hasSheets) {
+                    viewModelScope.launch {
+                        val liveBooking = (bookingsState.value as? UiState.Success)?.data
+                            ?.firstOrNull { it.id == booking.id } ?: booking
+                        syncBookingToSheetIfConfigured(
+                            liveBooking.copy(status = newStatus.name, pendingSync = true, syncedToSheet = false),
+                            notifyError = false
+                        )
+                    }
+                }
             }.onFailure { err ->
                 if (booking.id.isNotBlank() && previousStatus == BookingStatus.COMPLETED && newStatus.isEditable) {
                     markManuallyReopened(booking.id, false)
@@ -1782,6 +1701,7 @@ class StudioViewModel(
                     appContext?.let { ctx ->
                         StudioLocalSnapshotCache.enqueuePendingSheetDeletion(ctx, currentUserId, pendingDeletion)
                     }
+                    repository.enqueueCloudSheetDeletion(pendingDeletion)
                     val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
                     if (!isOnline) {
                         emitMessage(
@@ -1806,6 +1726,7 @@ class StudioViewModel(
                                 appContext?.let { ctx ->
                                     StudioLocalSnapshotCache.removePendingSheetDeletion(ctx, currentUserId, receiptNo)
                                 }
+                                repository.removeCloudSheetDeletion(receiptNo)
                                 repository.removeDeletedReceiptNumber(studioProfile.value, receiptNo)
                                 emitMessage(
                                     AppLocalization.tr(
@@ -1920,12 +1841,19 @@ class StudioViewModel(
     }
 
     fun addStarterPackages() {
+        if (!addingStartersGuard.compareAndSet(false, true)) return
+        _isSaving.value = true
         viewModelScope.launch {
-            val result = withSavingState { repository.addStarterPackages() }
-            result.onSuccess {
-                emitMessage(AppLocalization.tr("تم إضافة 4 باقات تصوير افتراضية بنجاح", "Added 4 starter packages ✓"))
-            }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر إضافة الباقات", "Failed to add packages"))
+            try {
+                val result = withSavingState { repository.addStarterPackages() }
+                result.onSuccess {
+                    emitMessage(AppLocalization.tr("تم إضافة 4 باقات تصوير افتراضية بنجاح", "Added 4 starter packages ✓"))
+                }.onFailure { err ->
+                    emitMessage(err.message ?: AppLocalization.tr("تعذر إضافة الباقات", "Failed to add packages"))
+                }
+            } finally {
+                addingStartersGuard.set(false)
+                if (activeSaveCount.get() <= 0) _isSaving.value = false
             }
         }
     }
@@ -1955,58 +1883,67 @@ class StudioViewModel(
         }
         viewModelScope.launch {
             val existing = studioProfile.value
-            val targetConfig = payload.googleSheetsUrl to payload.googleSheetsSecret
+            val resolvedSecret = if (payload.isDirectUrlOnly) existing.googleSheetsSecret else payload.googleSheetsSecret
+            val targetConfig = payload.googleSheetsUrl to resolvedSecret
             skipAutoFetchForConfig = targetConfig
 
-            val merged = existing.copy(
-                studioName = payload.studioName,
-                studioEnglishName = payload.studioEnglishName,
-                studioPhone = payload.studioPhone,
-                studioPhone2 = payload.studioPhone2,
-                studioAddress = payload.studioAddress,
-                qrUrl = payload.qrUrl,
-                googleSheetsUrl = payload.googleSheetsUrl,
-                googleSheetsSecret = payload.googleSheetsSecret,
-                currency = payload.currency,
-                receiptTheme = payload.receiptTheme,
-                receiptTerms = payload.receiptTerms
-            )
-            val saveRes = withSavingState { repository.saveStudioProfile(merged) }
-            if (saveRes.isFailure) {
+            val merged = if (payload.isDirectUrlOnly) {
+                existing.copy(googleSheetsUrl = payload.googleSheetsUrl)
+            } else {
+                existing.copy(
+                    studioName = payload.studioName,
+                    studioEnglishName = payload.studioEnglishName,
+                    studioPhone = payload.studioPhone,
+                    studioPhone2 = payload.studioPhone2,
+                    studioAddress = payload.studioAddress,
+                    qrUrl = payload.qrUrl,
+                    googleSheetsUrl = payload.googleSheetsUrl,
+                    googleSheetsSecret = payload.googleSheetsSecret,
+                    currency = payload.currency,
+                    receiptTheme = payload.receiptTheme,
+                    receiptTerms = payload.receiptTerms
+                )
+            }
+            try {
+                val saveRes = withSavingState { repository.saveStudioProfile(merged) }
+                if (saveRes.isFailure) {
+                    val errMsg = saveRes.exceptionOrNull()?.localizedMessage
+                        ?: AppLocalization.tr("تعذر حفظ إعدادات الربط", "Failed to save connection settings")
+                    val fullMsg = AppLocalization.tr("تعذر حفظ إعدادات الربط: $errMsg", "Failed to save connection settings: $errMsg")
+                    _accessCodeStatus.value = SheetSyncResult(false, fullMsg)
+                    emitMessage(fullMsg)
+                    return@launch
+                }
+                val pullOk = syncMutex.withLock {
+                    pullFromGoogleSheetsLocked(
+                        endpointUrl = payload.googleSheetsUrl,
+                        secretToken = resolvedSecret,
+                        manualTrigger = true
+                    )
+                }
+                val sheetRes = _sheetsTestResult.value
+                if (pullOk) {
+                    lastSyncedSheetConfig = targetConfig
+                    _accessCodeStatus.value = SheetSyncResult(
+                        success = true,
+                        message = sheetRes?.message ?: AppLocalization.tr("تم تفعيل الربط وجلب البيانات بنجاح ✓", "Connected and synced data ✓"),
+                        httpCode = sheetRes?.httpCode ?: 200
+                    )
+                    onLinked()
+                } else {
+                    _accessCodeStatus.value = SheetSyncResult(
+                        success = false,
+                        message = sheetRes?.message ?: AppLocalization.tr(
+                            "تم حفظ الرابط لكن تعذر جلب البيانات من Google Sheets (تحقق من الإنترنت)",
+                            "Link saved, but could not fetch data from Google Sheets (check internet)"
+                        ),
+                        httpCode = sheetRes?.httpCode ?: 0
+                    )
+                }
+            } finally {
                 if (skipAutoFetchForConfig == targetConfig) {
                     skipAutoFetchForConfig = null
                 }
-                val errMsg = saveRes.exceptionOrNull()?.localizedMessage
-                    ?: AppLocalization.tr("تعذر حفظ إعدادات الربط", "Failed to save connection settings")
-                val fullMsg = AppLocalization.tr("تعذر حفظ إعدادات الربط: $errMsg", "Failed to save connection settings: $errMsg")
-                _accessCodeStatus.value = SheetSyncResult(false, fullMsg)
-                emitMessage(fullMsg)
-                return@launch
-            }
-            val pullOk = syncMutex.withLock {
-                pullFromGoogleSheetsLocked(
-                    endpointUrl = payload.googleSheetsUrl,
-                    secretToken = payload.googleSheetsSecret,
-                    manualTrigger = true
-                )
-            }
-            val sheetRes = _sheetsTestResult.value
-            if (pullOk) {
-                _accessCodeStatus.value = SheetSyncResult(
-                    success = true,
-                    message = sheetRes?.message ?: AppLocalization.tr("تم تفعيل الربط وجلب البيانات بنجاح ✓", "Connected and synced data ✓"),
-                    httpCode = sheetRes?.httpCode ?: 200
-                )
-                onLinked()
-            } else {
-                _accessCodeStatus.value = SheetSyncResult(
-                    success = false,
-                    message = sheetRes?.message ?: AppLocalization.tr(
-                        "تم حفظ الرابط لكن تعذر جلب البيانات من Google Sheets (تحقق من الإنترنت)",
-                        "Link saved, but could not fetch data from Google Sheets (check internet)"
-                    ),
-                    httpCode = sheetRes?.httpCode ?: 0
-                )
             }
         }
     }
@@ -2050,8 +1987,11 @@ class StudioViewModel(
 
     fun leaveSharedWorkspace(onLeft: () -> Unit = {}) {
         viewModelScope.launch {
-            val result = withSavingState { repository.leaveSharedWorkspace() }
+            val result = withSavingState { repository.leaveSharedWorkspace(ownerUid = currentUserId) }
             result.onSuccess {
+                appContext?.let { ctx ->
+                    StudioLocalSnapshotCache.clearWorkspaceSnapshot(ctx, currentUserId)
+                }
                 emitMessage(
                     AppLocalization.tr(
                         "تمت مغادرة الاستوديو المشترك والعودة لحسابك الشخصي",
@@ -2090,51 +2030,48 @@ class StudioViewModel(
 
     fun triggerUnifiedSyncAcrossDevices() {
         viewModelScope.launch {
-            val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
-            if (sheetsUrl.isNotBlank()) {
-                runGoogleSheetsSync(manualTrigger = true)
-            }
-            val now = System.currentTimeMillis()
-            appContext?.let { ctx ->
-                val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-                val profileNow = studioProfile.value
-                NextSessionWidgetUpdater.updateFromBookings(
-                    context = ctx,
-                    bookings = currentBookings,
-                    studioName = profileNow.studioName,
-                    currency = profileNow.currency.ifBlank { "ج.م" },
-                    nowMillis = now,
-                    lastSyncedAtMillis = now,
-                    workspaceOwnerId = currentUserId
+            withSavingState {
+                val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
+                if (sheetsUrl.isNotBlank()) {
+                    runGoogleSheetsSync(manualTrigger = true)
+                }
+                val now = System.currentTimeMillis()
+                appContext?.let { ctx ->
+                    val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+                    val profileNow = studioProfile.value
+                    NextSessionWidgetUpdater.updateFromBookings(
+                        context = ctx,
+                        bookings = currentBookings,
+                        studioName = profileNow.studioName,
+                        currency = profileNow.currency.ifBlank { "ج.م" },
+                        nowMillis = now,
+                        lastSyncedAtMillis = now,
+                        workspaceOwnerId = currentUserId
+                    )
+                }
+                val publishRes = repository.publishWorkspaceSyncState(
+                    currentState = workspaceSyncState.value,
+                    triggeredByDeviceId = localDeviceId,
+                    triggeredByDeviceName = localDeviceName,
+                    incrementNonce = true
                 )
-            }
-            val currentAvail = _appUpdateState.value.availableUpdate
-            val publishRes = repository.publishWorkspaceSyncState(
-                currentState = workspaceSyncState.value,
-                triggeredByDeviceId = localDeviceId,
-                triggeredByDeviceName = localDeviceName,
-                incrementNonce = true,
-                latestAppVersionCode = currentAvail?.versionCode,
-                latestAppVersionName = currentAvail?.versionName,
-                latestApkUrl = currentAvail?.apkUrl,
-                updateNotes = currentAvail?.releaseNotes
-            )
-            registerCurrentDeviceHeartbeat(synced = true)
-            if (sheetsUrl.isBlank()) {
-                if (publishRes.isSuccess) {
-                    emitMessage(
-                        AppLocalization.tr(
-                            "تم إرسال التحديث الموحّد لجميع الأجهزة المتصلة ✓",
-                            "Unified sync broadcast sent to all connected devices ✓"
+                registerCurrentDeviceHeartbeat(synced = true)
+                if (sheetsUrl.isBlank()) {
+                    if (publishRes.isSuccess) {
+                        emitMessage(
+                            AppLocalization.tr(
+                                "تم إرسال التحديث الموحّد لجميع الأجهزة المتصلة ✓",
+                                "Unified sync broadcast sent to all connected devices ✓"
+                            )
                         )
-                    )
-                } else {
-                    emitMessage(
-                        AppLocalization.tr(
-                            "تم تحديث البيانات والويدجت محلياً ✓",
-                            "Local data and widget refreshed ✓"
+                    } else {
+                        emitMessage(
+                            AppLocalization.tr(
+                                "تم تحديث البيانات والويدجت محلياً ✓",
+                                "Local data and widget refreshed ✓"
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -2153,6 +2090,18 @@ class StudioViewModel(
 
     fun checkForAppUpdate(manual: Boolean = true) {
         if (_appUpdateState.value.isChecking || _appUpdateState.value.isDownloading) return
+        val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
+        if (!isOnline) {
+            if (manual) {
+                val offlineMsg = AppLocalization.tr(
+                    "لا يوجد اتصال بالإنترنت لفحص التحديثات حالياً",
+                    "No internet connection to check for updates right now"
+                )
+                _appUpdateState.value = _appUpdateState.value.copy(statusMessage = offlineMsg)
+                emitMessage(offlineMsg)
+            }
+            return
+        }
         viewModelScope.launch {
             _appUpdateState.value = _appUpdateState.value.copy(
                 isChecking = true,
@@ -2168,6 +2117,9 @@ class StudioViewModel(
             if (found != null) {
                 val currentState = _appUpdateState.value
                 val keepDownloaded = currentState.downloadedVersionCode == found.versionCode
+                if (!keepDownloaded) {
+                    appContext?.let { StudioDeviceIdentity.clearPendingDownloadedApk(it) }
+                }
                 _appUpdateState.value = currentState.copy(
                     isChecking = false,
                     availableUpdate = found,
@@ -2202,6 +2154,7 @@ class StudioViewModel(
                     )
                 }
             } else {
+                appContext?.let { StudioDeviceIdentity.clearPendingDownloadedApk(it) }
                 _appUpdateState.value = _appUpdateState.value.copy(
                     isChecking = false,
                     availableUpdate = null,
@@ -2251,10 +2204,17 @@ class StudioViewModel(
                 downloadedVersionCode = null,
                 statusMessage = AppLocalization.tr("جاري تحميل التحديث...", "Downloading update...")
             )
-            val downloadRes = AppUpdateManager.downloadApk(ctx, update.apkUrl) { pct ->
+            StudioDeviceIdentity.clearPendingDownloadedApk(ctx)
+            val downloadRes = AppUpdateManager.downloadApk(
+                context = ctx,
+                apkUrl = update.apkUrl,
+                expectedSha256 = update.sha256,
+                expectedSizeBytes = update.sizeBytes
+            ) { pct ->
                 _appUpdateState.value = _appUpdateState.value.copy(downloadProgress = pct)
             }
             downloadRes.onSuccess { apkFile ->
+                StudioDeviceIdentity.savePendingDownloadedApk(ctx, apkFile.absolutePath, update.versionCode)
                 _appUpdateState.value = _appUpdateState.value.copy(
                     isDownloading = false,
                     downloadProgress = 100,
@@ -2308,10 +2268,15 @@ class StudioViewModel(
     ) {
         val cleanUrl = apkUrl.trim()
         if (!AppUpdateManager.isValidApkDownloadUrl(cleanUrl)) {
-            emitMessage(AppLocalization.tr("يرجى إدخال رابط HTTPS صحيح لملف الـ APK", "Please enter a valid HTTPS APK URL"))
+            emitMessage(
+                AppLocalization.tr(
+                    "يرجى إدخال رابط GitHub Releases رسمي (https://github.com/mohmeedA65/repository/releases/...)",
+                    "Please enter an official GitHub Releases APK URL"
+                )
+            )
             return
         }
-        val safeCode = versionCode.coerceAtLeast(BuildConfig.VERSION_CODE + 1)
+        val safeCode = versionCode.coerceIn(BuildConfig.VERSION_CODE, 1_000_000)
         val cleanName = versionName.trim().ifBlank { "v$safeCode" }
         val cleanNotes = notes.trim().take(800)
         viewModelScope.launch {
@@ -2328,15 +2293,18 @@ class StudioViewModel(
                 )
             }
             res.onSuccess {
+                appContext?.let { StudioDeviceIdentity.clearPendingDownloadedApk(it) }
                 _appUpdateState.value = _appUpdateState.value.copy(
-                    availableUpdate = AppUpdateInfo(
-                        versionCode = safeCode,
-                        versionName = cleanName,
-                        apkUrl = cleanUrl,
-                        releaseNotes = cleanNotes,
-                        publishedAtMillis = System.currentTimeMillis(),
-                        source = "studio_owner"
-                    ),
+                    availableUpdate = if (safeCode > BuildConfig.VERSION_CODE) {
+                        AppUpdateInfo(
+                            versionCode = safeCode,
+                            versionName = cleanName,
+                            apkUrl = cleanUrl,
+                            releaseNotes = cleanNotes,
+                            publishedAtMillis = System.currentTimeMillis(),
+                            source = "studio_owner"
+                        )
+                    } else null,
                     downloadedApkPath = null,
                     downloadedVersionCode = null,
                     downloadProgress = 0

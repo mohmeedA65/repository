@@ -26,20 +26,25 @@ import com.example.R
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
-import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.sync.GoogleSheetsSyncCoordinator
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.i18n.AppLocalization
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
@@ -312,15 +317,22 @@ class StudioBackgroundWidgetWorker(
         val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
             ?.takeIf { it.isNotBlank() }
         if (signedInUid == null) {
-            NextSessionWidgetUpdater.pushUpdates(applicationContext, nowMillis)
+            NextSessionWidgetUpdater.pushUpdates(applicationContext, nowMillis, reloadFromCache = false)
             return Result.success()
         }
 
-        val workspaceOwnerId = inputData.getString(WidgetBackgroundRefreshScheduler.KEY_WORKSPACE_OWNER_ID)
-            ?.trim()
+        // Stop burning Firestore read quota 24/7 when no home-screen widget is installed
+        if (!forceSheetsSync && !NextSessionWidgetUpdater.hasInstalledWidgets(applicationContext)) {
+            WidgetBackgroundRefreshScheduler.cancelAll(applicationContext)
+            return Result.success()
+        }
+
+        // Always prefer active shared workspace over stale WorkManager inputData
+        val workspaceOwnerId = StudioLocalSnapshotCache.loadSharedWorkspace(applicationContext, signedInUid)
+            ?.ownerUid
             ?.takeIf { it.isNotBlank() }
-            ?: StudioLocalSnapshotCache.loadSharedWorkspace(applicationContext, signedInUid)
-                ?.ownerUid
+            ?: inputData.getString(WidgetBackgroundRefreshScheduler.KEY_WORKSPACE_OWNER_ID)
+                ?.trim()
                 ?.takeIf { it.isNotBlank() }
             ?: WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(applicationContext)
                 .takeIf { it.isNotBlank() }
@@ -352,142 +364,117 @@ class StudioBackgroundWidgetWorker(
                     effectiveProfile = storedProfile
                 }
 
+                val endpointUrl = effectiveProfile.googleSheetsUrl.trim()
+                val bgSheetsEnabled = GoogleSheetsSyncScheduler.isBackgroundSyncEnabled(applicationContext)
+                val lastSheetSync = if (GoogleSheetsSyncClient.isValidAppsScriptUrl(endpointUrl)) {
+                    StudioLocalSnapshotCache.getLastSheetSyncMillis(applicationContext, workspaceOwnerId, endpointUrl)
+                } else {
+                    0L
+                }
+                val shouldRunSheetsSync = GoogleSheetsSyncClient.isValidAppsScriptUrl(endpointUrl) &&
+                    (forceSheetsSync || (bgSheetsEnabled && (nowMillis - lastSheetSync) >= WidgetBackgroundRefreshScheduler.MIN_BACKGROUND_SHEETS_INTERVAL_MILLIS))
+
                 val bookingsCol = db.collection("users").document(workspaceOwnerId).collection("bookings")
-                val bookingsSnap = runCatching { bookingsCol.get(Source.SERVER).await() }
-                    .getOrElse { bookingsCol.get().await() }
+                // When we don't need a full Sheets sync, query ONLY active bookings to cut Firestore reads by >85%.
+                val bookingsSnap = if (shouldRunSheetsSync) {
+                    runCatching { bookingsCol.get(Source.SERVER).await() }
+                        .getOrElse { bookingsCol.get().await() }
+                } else {
+                    val activeQuery = bookingsCol.whereIn(
+                        "status",
+                        listOf(
+                            BookingStatus.PENDING.name,
+                            BookingStatus.CONFIRMED.name,
+                            BookingStatus.IN_PROGRESS.name
+                        )
+                    )
+                    runCatching { activeQuery.get(Source.SERVER).await() }
+                        .getOrElse { activeQuery.get().await() }
+                }
                 var cloudBookings = bookingsSnap.toObjects(
                     Booking::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
                 syncedFromCloud = true
 
-                // Automatically mark past-day active bookings as COMPLETED even while the app is closed,
-                // while respecting bookings manually reopened by the user.
-                val reopenedIds = StudioLocalSnapshotCache.loadReopenedBookingIds(
-                    applicationContext,
-                    workspaceOwnerId
-                )
-                val pastToComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
-                    bookings = cloudBookings,
-                    nowMillis = nowMillis,
-                    excludedBookingIds = reopenedIds
-                )
-                if (pastToComplete.isNotEmpty()) {
-                    val pastIds = pastToComplete.map { it.id }
-                    val hasSheets = GoogleSheetsSyncClient.isValidAppsScriptUrl(effectiveProfile.googleSheetsUrl)
-                    val completeRes = repository.autoCompletePastBookings(pastIds, markPendingSync = hasSheets)
-                    if (completeRes.isSuccess) {
-                        val pastIdSet = pastIds.toSet()
-                        autoCompletedCount = pastIds.size
-                        cloudBookings = cloudBookings.map { b ->
-                            if (b.id in pastIdSet) {
-                                b.copy(
-                                    status = BookingStatus.COMPLETED.name,
-                                    pendingSync = hasSheets,
-                                    syncedToSheet = false
-                                )
-                            } else {
-                                b
-                            }
-                        }
-                    }
-                }
-
-                // Sync with Google Sheets in background if configured
-                val endpointUrl = effectiveProfile.googleSheetsUrl.trim()
-                val secretToken = effectiveProfile.googleSheetsSecret.trim()
-                val bgSheetsEnabled = GoogleSheetsSyncScheduler.isBackgroundSyncEnabled(applicationContext)
-                if (GoogleSheetsSyncClient.isValidAppsScriptUrl(endpointUrl) && (forceSheetsSync || bgSheetsEnabled)) {
-                    val syncClient = GoogleSheetsSyncClient()
-                    val pendingDeletions = StudioLocalSnapshotCache.loadPendingSheetDeletions(
-                        applicationContext,
-                        workspaceOwnerId
+                if (shouldRunSheetsSync) {
+                    val report = GoogleSheetsSyncCoordinator.syncWorkspace(
+                        context = applicationContext,
+                        workspaceOwnerId = workspaceOwnerId,
+                        repository = repository,
+                        syncClient = GoogleSheetsSyncClient(),
+                        profile = effectiveProfile,
+                        initialBookings = cloudBookings,
+                        nowMillis = nowMillis
                     )
-                    for (pendingDel in pendingDeletions) {
-                        val delRes = syncClient.deleteBooking(
-                            endpointUrl = endpointUrl,
-                            receiptNumber = pendingDel.receiptNumber,
-                            clientName = pendingDel.clientName,
-                            occasionType = pendingDel.occasionType,
-                            sessionDateMillis = pendingDel.sessionDateMillis,
-                            profile = effectiveProfile
-                        )
-                        if (delRes.success) {
-                            StudioLocalSnapshotCache.removePendingSheetDeletion(
-                                applicationContext,
-                                workspaceOwnerId,
-                                pendingDel.receiptNumber
-                            )
-                            repository.removeDeletedReceiptNumber(effectiveProfile, pendingDel.receiptNumber)
-                        }
-                    }
-
-                    var pushedCount = 0
-                    val pushedIds = HashSet<String>()
-                    val pendingToPush = cloudBookings.filter { booking ->
-                        booking.pendingSync &&
-                            booking.clientName.isNotBlank() &&
-                            ReceiptPricingCalculator.calculate(booking).finalTotal > 0.0
-                    }
-                    for (booking in pendingToPush) {
-                        val pushRes = syncClient.syncBooking(endpointUrl, booking, effectiveProfile)
-                        if (pushRes.success) {
-                            repository.updateBookingSyncState(booking.id, pendingSync = false, syncedToSheet = true)
-                            pushedIds.add(booking.id)
-                            pushedCount++
-                        }
-                    }
-                    if (pushedIds.isNotEmpty()) {
-                        cloudBookings = cloudBookings.map { b ->
-                            if (b.id in pushedIds) b.copy(pendingSync = false, syncedToSheet = true) else b
-                        }
-                    }
-
-                    val lastSheetSync = StudioLocalSnapshotCache.getLastSheetSyncMillis(
-                        applicationContext,
-                        workspaceOwnerId,
-                        endpointUrl
-                    )
-                    val shouldPullSheets = forceSheetsSync ||
-                        (nowMillis - lastSheetSync) >= WidgetBackgroundRefreshScheduler.MIN_BACKGROUND_SHEETS_INTERVAL_MILLIS
-                    var pulledCount = 0
-                    if (shouldPullSheets) {
-                        val fetchRes = syncClient.fetchAllBookings(endpointUrl, workspaceOwnerId, secretToken)
-                        if (fetchRes.success) {
-                            val mergeRes = repository.importSheetBookings(
-                                sheetBookings = fetchRes.bookings,
-                                existingBookings = cloudBookings,
-                                deletedReceiptNumbers = effectiveProfile.deletedReceiptNumbers
-                            )
-                            mergeRes.onSuccess { summary ->
-                                pulledCount = summary.importedCount + summary.updatedCount
-                            }
-                            StudioLocalSnapshotCache.recordSheetSyncMillis(
-                                context = applicationContext,
-                                workspaceOwnerId = workspaceOwnerId,
-                                sheetsUrl = endpointUrl,
-                                nowMillis = nowMillis
-                            )
-                        }
-                    }
-
-                    if (pushedCount > 0 || pulledCount > 0) {
-                        cloudBookings = bookingsCol.get().await().toObjects(
+                    autoCompletedCount = report.autoCompletedCount
+                    cloudBookings = if (report.pushedCount > 0 || report.pulledImportedCount > 0 || report.pulledUpdatedCount > 0) {
+                        bookingsCol.get().await().toObjects(
                             Booking::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
+                    } else {
+                        report.updatedBookings
                     }
+                    finalBookings = cloudBookings
+                    StudioLocalSnapshotCache.saveBookingsAndProfile(
+                        context = applicationContext,
+                        workspaceOwnerId = workspaceOwnerId,
+                        bookings = finalBookings,
+                        profile = effectiveProfile
+                    )
+                } else {
+                    // Auto-complete past active bookings while respecting manually reopened IDs
+                    val reopenedIds = StudioLocalSnapshotCache.loadReopenedBookingIds(
+                        applicationContext,
+                        workspaceOwnerId
+                    )
+                    val pastToComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
+                        bookings = cloudBookings,
+                        nowMillis = nowMillis,
+                        excludedBookingIds = reopenedIds
+                    )
+                    if (pastToComplete.isNotEmpty()) {
+                        val pastIds = pastToComplete.map { it.id }
+                        val hasSheets = GoogleSheetsSyncClient.isValidAppsScriptUrl(endpointUrl)
+                        if (repository.autoCompletePastBookings(pastIds, markPendingSync = hasSheets).isSuccess) {
+                            val pastIdSet = pastIds.toSet()
+                            autoCompletedCount = pastIds.size
+                            cloudBookings = cloudBookings.map { b ->
+                                if (b.id in pastIdSet) {
+                                    b.copy(status = BookingStatus.COMPLETED.name, pendingSync = hasSheets, syncedToSheet = false)
+                                } else {
+                                    b
+                                }
+                            }
+                        }
+                    }
+                    // Merge active cloud bookings with cached completed/cancelled history so full local cache stays intact
+                    val activeById = cloudBookings.associateBy { it.id }
+                    val preservedInactive = finalBookings.filter { it.id !in activeById && !it.statusEnum().isEditable }
+                    finalBookings = (cloudBookings + preservedInactive)
+                        .distinctBy { it.id }
+                        .sortedBy { it.sessionDateMillis }
+                    StudioLocalSnapshotCache.saveBookingsAndProfile(
+                        context = applicationContext,
+                        workspaceOwnerId = workspaceOwnerId,
+                        bookings = finalBookings,
+                        profile = effectiveProfile
+                    )
                 }
-
-                finalBookings = cloudBookings
-                StudioLocalSnapshotCache.saveBookingsAndProfile(
-                    context = applicationContext,
-                    workspaceOwnerId = workspaceOwnerId,
-                    bookings = finalBookings,
-                    profile = effectiveProfile
-                )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    // Revoked shared-workspace member: immediately wipe stale confidential cache & widget
+                    StudioLocalSnapshotCache.clearWorkspaceSnapshot(applicationContext, workspaceOwnerId)
+                    if (workspaceOwnerId != signedInUid) {
+                        StudioLocalSnapshotCache.saveSharedWorkspace(applicationContext, signedInUid, null)
+                    }
+                    NextSessionWidgetUpdater.clearOnSignOut(applicationContext)
+                    return Result.success()
+                }
+                Log.w(TAG, "Background widget Firestore error fell back to local cache", e)
             } catch (e: Exception) {
                 Log.w(TAG, "Background widget cloud sync fell back to local cache", e)
             }
@@ -540,9 +527,28 @@ class WidgetBootAndTimeReceiver : BroadcastReceiver() {
             action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED
         ) {
-            NextSessionWidgetUpdater.pushUpdates(context)
-            WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
-            WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+            val appCtx = context.applicationContext ?: context
+            val pendingResult = goAsync()
+            val work = {
+                AppLocalization.load(appCtx)
+                runCatching { SessionReminderScheduler.rescheduleRemindersFromCache(appCtx) }
+                if (NextSessionWidgetUpdater.hasInstalledWidgets(appCtx)) {
+                    NextSessionWidgetUpdater.pushUpdates(appCtx)
+                    WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
+                    WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
+                }
+            }
+            if (pendingResult == null) {
+                work()
+            } else {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        work()
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
         }
     }
 }

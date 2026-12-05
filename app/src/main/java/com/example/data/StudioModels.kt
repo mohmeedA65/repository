@@ -538,15 +538,26 @@ object PaymentHistoryCodec {
     }
 
     fun serialize(records: List<PaymentRecord>): String {
-        return records
+        val serializedEntries = records
             .filter { it.amount > 0.0 }
-            .joinToString(RECORD_SEP) { rec ->
+            .map { rec ->
                 val safeAmt = if (rec.amount % 1.0 == 0.0) rec.amount.toLong().toString() else rec.amount.toString()
                 val safeNote = rec.note.replace(RECORD_SEP, " ").replace(FIELD_SEP, " ").trim().take(80)
                 val safeMethod = PaymentMethod.fromRaw(rec.method).name
                 "${rec.dateMillis}$FIELD_SEP$safeAmt$FIELD_SEP$safeMethod$FIELD_SEP$safeNote"
             }
-            .take(4000)
+        // Keep the newest complete entries within the 4000-char Firestore limit without chopping mid-record
+        val keptReversed = ArrayList<String>(serializedEntries.size)
+        var totalLen = 0
+        for (i in serializedEntries.lastIndex downTo 0) {
+            val entry = serializedEntries[i]
+            val addedLen = if (keptReversed.isEmpty()) entry.length else entry.length + RECORD_SEP.length
+            if (totalLen + addedLen > 4000) break
+            keptReversed.add(entry)
+            totalLen += addedLen
+        }
+        keptReversed.reverse()
+        return keptReversed.joinToString(RECORD_SEP)
     }
 
     fun append(raw: String, record: PaymentRecord): String {
@@ -989,6 +1000,7 @@ data class SharedWorkspaceAccess(
     val studioName: String = "",
     val role: String = "FULL_ACCESS",
     val active: Boolean = true,
+    val accepted: Boolean? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -1036,7 +1048,8 @@ data class StudioAccessPayload(
     val currency: String = "ج.م",
     val receiptTheme: String = ReceiptTheme.CLASSIC.name,
     val receiptTerms: String = DEFAULT_RECEIPT_TERMS,
-    val ownerEmail: String = ""
+    val ownerEmail: String = "",
+    val isDirectUrlOnly: Boolean = false
 )
 
 object StudioAccessLinkCodec {
@@ -1086,57 +1099,103 @@ object StudioAccessLinkCodec {
         return PREFIX + encodeBase64Url(serialized.encodeToByteArray())
     }
 
+    private fun isBase64UrlChar(ch: Char): Boolean =
+        ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
+            ch == '-' || ch == '_' || ch == '=' || ch == '+' || ch == '/'
+
+    private fun parseEncodedAccessPayload(encoded: String): StudioAccessPayload? {
+        if (encoded.isEmpty()) return null
+        val decodedText = runCatching { decodeBase64Url(encoded)?.decodeToString() }.getOrNull() ?: return null
+        val map = LinkedHashMap<String, String>()
+        for (line in decodedText.split('\n')) {
+            val eqIdx = line.indexOf('=')
+            if (eqIdx <= 0) continue
+            val key = line.substring(0, eqIdx)
+            val value = unescapeValue(line.substring(eqIdx + 1))
+            map[key] = value
+        }
+        if (map["v"] != "1") return null
+        val sheetsUrl = map["su"].orEmpty().trim()
+        if (sheetsUrl.isBlank()) return null
+        return StudioAccessPayload(
+            studioName = map["sn"].orEmpty().ifBlank { "استوديو فاروق" },
+            studioEnglishName = map["se"].orEmpty().ifBlank { DEFAULT_STUDIO_BRAND_SUBTITLE },
+            studioPhone = map["p1"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_1 },
+            studioPhone2 = map["p2"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_2 },
+            studioAddress = map["ad"].orEmpty(),
+            qrUrl = map["qr"].orEmpty().ifBlank { DEFAULT_STUDIO_QR_URL },
+            googleSheetsUrl = sheetsUrl,
+            googleSheetsSecret = map["ss"].orEmpty(),
+            currency = map["cu"].orEmpty().ifBlank { "ج.م" },
+            receiptTheme = ReceiptTheme.fromRaw(map["th"].orEmpty()).name,
+            receiptTerms = map["tr"].orEmpty().ifBlank { DEFAULT_RECEIPT_TERMS },
+            ownerEmail = map["oe"].orEmpty(),
+            isDirectUrlOnly = false
+        )
+    }
+
     fun decode(rawInput: String): StudioAccessPayload? {
         val sanitized = rawInput.replace(INVISIBLE_MARKS_REGEX, "").trim()
         if (sanitized.isEmpty()) return null
 
         val prefixIdx = sanitized.indexOf(PREFIX, ignoreCase = true)
         if (prefixIdx >= 0) {
-            val encodedBuilder = StringBuilder()
-            for (i in (prefixIdx + PREFIX.length) until sanitized.length) {
-                val ch = sanitized[i]
-                when {
-                    ch.isWhitespace() -> continue
-                    ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
-                        ch == '-' || ch == '_' || ch == '=' || ch == '+' || ch == '/' -> encodedBuilder.append(ch)
-                    else -> break
+            val afterPrefix = sanitized.substring(prefixIdx + PREFIX.length)
+            // Split into lines so wrapped multi-line Base64 codes join cleanly, while inline
+            // trailing words/timestamps (e.g. "FAROUK-STUDIO-V1:abc... 10:45 PM") stop at space.
+            val lines = afterPrefix.split('\n', '\r')
+            val segments = ArrayList<String>()
+            for ((lineIdx, rawLine) in lines.withIndex()) {
+                val trimmedLine = rawLine.trim()
+                if (trimmedLine.isEmpty()) {
+                    if (segments.isNotEmpty()) break
+                    continue
+                }
+                val segBuilder = StringBuilder()
+                var hitInlineStop = false
+                for (ch in trimmedLine) {
+                    if (isBase64UrlChar(ch)) {
+                        segBuilder.append(ch)
+                    } else {
+                        hitInlineStop = true
+                        break
+                    }
+                }
+                val seg = segBuilder.toString()
+                if (seg.isEmpty()) break
+                segments.add(seg)
+                if (hitInlineStop) break
+                // If line 0 already decodes cleanly and next line isn't needed, we still check below
+                if (lineIdx >= 8) break
+            }
+            // Prefer the shortest prefix of line segments that decodes cleanly if a trailing sign-off
+            // line (e.g. "\nThanks") was pasted after a complete code; otherwise join wrapped lines.
+            for (count in 1..segments.size) {
+                val candidate = segments.subList(0, count).joinToString("")
+                val parsed = parseEncodedAccessPayload(candidate)
+                if (parsed != null) {
+                    // Check if joining the next line also yields a valid payload (true line wrap)
+                    if (count < segments.size) {
+                        val extended = segments.subList(0, count + 1).joinToString("")
+                        val extendedParsed = parseEncodedAccessPayload(extended)
+                        if (extendedParsed != null &&
+                            extendedParsed.googleSheetsUrl.startsWith("https://", ignoreCase = true) &&
+                            extendedParsed.googleSheetsUrl.length > parsed.googleSheetsUrl.length
+                        ) {
+                            continue
+                        }
+                    }
+                    return parsed
                 }
             }
-            val encoded = encodedBuilder.toString()
-            if (encoded.isEmpty()) return null
-            val decodedText = runCatching { decodeBase64Url(encoded)?.decodeToString() }.getOrNull() ?: return null
-            val map = LinkedHashMap<String, String>()
-            for (line in decodedText.split('\n')) {
-                val eqIdx = line.indexOf('=')
-                if (eqIdx <= 0) continue
-                val key = line.substring(0, eqIdx)
-                val value = unescapeValue(line.substring(eqIdx + 1))
-                map[key] = value
-            }
-            if (map["v"] != "1") return null
-            val sheetsUrl = map["su"].orEmpty().trim()
-            if (sheetsUrl.isBlank()) return null
-            return StudioAccessPayload(
-                studioName = map["sn"].orEmpty().ifBlank { "استوديو فاروق" },
-                studioEnglishName = map["se"].orEmpty().ifBlank { DEFAULT_STUDIO_BRAND_SUBTITLE },
-                studioPhone = map["p1"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_1 },
-                studioPhone2 = map["p2"].orEmpty().ifBlank { DEFAULT_STUDIO_PHONE_2 },
-                studioAddress = map["ad"].orEmpty(),
-                qrUrl = map["qr"].orEmpty().ifBlank { DEFAULT_STUDIO_QR_URL },
-                googleSheetsUrl = sheetsUrl,
-                googleSheetsSecret = map["ss"].orEmpty(),
-                currency = map["cu"].orEmpty().ifBlank { "ج.م" },
-                receiptTheme = ReceiptTheme.fromRaw(map["th"].orEmpty()).name,
-                receiptTerms = map["tr"].orEmpty().ifBlank { DEFAULT_RECEIPT_TERMS },
-                ownerEmail = map["oe"].orEmpty()
-            )
+            return null
         }
 
         val directUrl = APPS_SCRIPT_URL_REGEX.find(sanitized)?.value
             ?.trimEnd('.', ',', ')', ']', '،')
             ?.trim()
         if (!directUrl.isNullOrBlank()) {
-            return StudioAccessPayload(googleSheetsUrl = directUrl)
+            return StudioAccessPayload(googleSheetsUrl = directUrl, isDirectUrlOnly = true)
         }
         return null
     }

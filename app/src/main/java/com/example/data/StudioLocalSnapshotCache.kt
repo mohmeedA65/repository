@@ -40,6 +40,7 @@ object StudioLocalSnapshotCache {
     private const val KEY_SHARED_STUDIO_NAME_PREFIX = "shared_studio_name_"
     private const val KEY_SHARED_ROLE_PREFIX = "shared_role_"
     private const val KEY_SHARED_ACTIVE_PREFIX = "shared_active_"
+    private const val KEY_ACCEPTED_WORKSPACES_PREFIX = "accepted_workspaces_"
 
     private val ioLock = Any()
 
@@ -120,13 +121,14 @@ object StudioLocalSnapshotCache {
                 val file = snapshotFile(context, workspaceOwnerId)
                 if (file.exists() && file.isFile) {
                     val root = JSONObject(file.readText(Charsets.UTF_8))
+                    // Only deserialize preserved collections; bookings & profile are replaced below
                     StudioCachedSnapshot(
                         savedAtMillis = root.optLong("savedAtMillis", 0L),
-                        bookings = root.optJSONArray("bookings")?.let { parseBookings(it) },
+                        bookings = null,
                         followUps = root.optJSONArray("followUps")?.let { parseFollowUps(it) },
                         packages = root.optJSONArray("packages")?.let { parsePackages(it) },
                         expenses = root.optJSONArray("expenses")?.let { parseExpenses(it) },
-                        profile = root.optJSONObject("profile")?.let { parseProfile(it, workspaceOwnerId) }
+                        profile = null
                     )
                 } else {
                     null
@@ -339,6 +341,44 @@ object StudioLocalSnapshotCache {
         prefs.edit().putString(pendingDeletionsKey(workspaceOwnerId), arr.toString()).apply()
     }
 
+    fun isSharedWorkspaceAccepted(context: Context, signedInUid: String, ownerUid: String): Boolean {
+        if (signedInUid.isBlank() || ownerUid.isBlank()) return false
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedAccepted = prefs.getStringSet("$KEY_ACCEPTED_WORKSPACES_PREFIX${safeKey(signedInUid)}", emptySet()).orEmpty()
+        if (ownerUid in savedAccepted) return true
+        // Backward compatibility: an already-active locally cached shared workspace stays accepted
+        val cachedOwner = prefs.getString("$KEY_SHARED_UID_PREFIX${safeKey(signedInUid)}", null)
+        val cachedActive = prefs.getBoolean("$KEY_SHARED_ACTIVE_PREFIX${safeKey(signedInUid)}", false)
+        return cachedActive && cachedOwner == ownerUid
+    }
+
+    fun markSharedWorkspaceAccepted(context: Context, signedInUid: String, ownerUid: String, accepted: Boolean = true) {
+        if (signedInUid.isBlank() || ownerUid.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "$KEY_ACCEPTED_WORKSPACES_PREFIX${safeKey(signedInUid)}"
+        val current = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+        if (accepted) current.add(ownerUid) else current.remove(ownerUid)
+        prefs.edit().putStringSet(key, current).apply()
+    }
+
+    fun clearWorkspaceSnapshot(context: Context, workspaceOwnerId: String) {
+        if (workspaceOwnerId.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        synchronized(ioLock) {
+            runCatching { snapshotFile(appCtx, workspaceOwnerId).delete() }
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(pendingDeletionsKey(workspaceOwnerId))
+                .apply()
+            appCtx.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove("$REOPENED_KEY_PREFIX$workspaceOwnerId")
+                .apply()
+        }
+    }
+
     fun clearAll(context: Context) {
         val appCtx = context.applicationContext ?: context
         synchronized(ioLock) {
@@ -352,6 +392,10 @@ object StudioLocalSnapshotCache {
                 Log.w(TAG, "Failed to delete cached snapshot files", err)
             }
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+            appCtx.getSharedPreferences(REOPENED_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .clear()
                 .apply()

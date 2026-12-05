@@ -19,6 +19,10 @@ import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -279,8 +283,16 @@ object NextSessionWidgetUpdater {
         )
     }
 
+    fun hasInstalledWidgets(context: Context): Boolean {
+        val appWidgetManager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return false
+        val component = ComponentName(context, NextSessionWidgetProvider::class.java)
+        val widgetIds = runCatching { appWidgetManager.getAppWidgetIds(component) }.getOrNull()
+        return !widgetIds.isNullOrEmpty()
+    }
+
     fun clearOnSignOut(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        WidgetBackgroundRefreshScheduler.saveWorkspaceOwnerId(context, null)
         WidgetBackgroundRefreshScheduler.cancelAll(context)
         pushUpdates(context, reloadFromCache = false)
     }
@@ -477,11 +489,29 @@ object NextSessionWidgetUpdater {
 }
 
 class NextSessionWidgetProvider : AppWidgetProvider() {
+    private fun runAsyncOffMain(block: () -> Unit) {
+        val pendingResult = goAsync()
+        if (pendingResult == null) {
+            block()
+            return
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                block()
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        NextSessionWidgetUpdater.pushUpdates(context)
-        WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
-        WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+        val appCtx = context.applicationContext ?: context
+        runAsyncOffMain {
+            NextSessionWidgetUpdater.pushUpdates(appCtx)
+            WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
+            WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
+        }
     }
 
     override fun onUpdate(
@@ -490,29 +520,37 @@ class NextSessionWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        NextSessionWidgetUpdater.pushUpdates(context)
-        WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
-        WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+        val appCtx = context.applicationContext ?: context
+        runAsyncOffMain {
+            NextSessionWidgetUpdater.pushUpdates(appCtx)
+            WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
+            WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
+        val appCtx = context.applicationContext ?: context
         when (intent.action) {
             ACTION_REFRESH_WIDGET -> {
-                NextSessionWidgetUpdater.pushUpdates(context)
-                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
-                WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = true)
+                runAsyncOffMain {
+                    NextSessionWidgetUpdater.pushUpdates(appCtx)
+                    WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
+                    WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = true)
+                }
             }
             ACTION_SCHEDULED_REFRESH -> {
-                NextSessionWidgetUpdater.pushUpdates(context)
-                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
-                WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = false)
+                runAsyncOffMain {
+                    NextSessionWidgetUpdater.pushUpdates(appCtx)
+                    WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
+                    WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
+                }
             }
         }
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetBackgroundRefreshScheduler.cancelTransitionAlarm(context)
+        WidgetBackgroundRefreshScheduler.cancelAll(context)
     }
 }

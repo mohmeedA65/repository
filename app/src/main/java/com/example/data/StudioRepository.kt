@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.Locale
@@ -236,10 +237,18 @@ class StudioRepository(
         awaitClose { registration.remove() }
     }
 
-    fun generateReceiptNumber(): String {
+    fun generateReceiptNumber(existingReceiptNumbers: Collection<String> = emptyList()): String {
         val yearShort = Calendar.getInstance().get(Calendar.YEAR) % 100
-        val suffix = Random.nextInt(1000, 9999)
-        return "FS-$yearShort$suffix"
+        val existingNorm = existingReceiptNumbers.mapTo(HashSet()) { normalizeReceiptKey(it) }
+        repeat(24) {
+            val suffix = Random.nextInt(100_000, 999_999)
+            val candidate = "FS-$yearShort$suffix"
+            if (normalizeReceiptKey(candidate) !in existingNorm) {
+                return candidate
+            }
+        }
+        val tsTail = (System.currentTimeMillis() % 1_000_000L).toString().padStart(6, '0')
+        return "FS-$yearShort$tsTail"
     }
 
     suspend fun createBooking(booking: Booking): Result<String> {
@@ -380,13 +389,24 @@ class StudioRepository(
     suspend fun importSheetBookings(
         sheetBookings: List<Booking>,
         existingBookings: List<Booking>,
-        deletedReceiptNumbers: Collection<String> = emptyList()
+        deletedReceiptNumbers: Collection<String> = emptyList(),
+        excludedReopenedIds: Set<String> = emptySet()
     ): Result<SheetImportSummary> {
         if (sheetBookings.isEmpty()) return Result.success(SheetImportSummary())
         return try {
             val uid = requireUserId()
             val colRef = db.collection("users").document(uid).collection("bookings")
-            val resolvedExisting = if (existingBookings.isNotEmpty()) {
+            val freshServerBookings = if (isNetworkAvailable()) {
+                runCatching {
+                    colRef.get(Source.SERVER).await().toObjects(
+                        Booking::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            val resolvedExisting = freshServerBookings ?: if (existingBookings.isNotEmpty()) {
                 existingBookings
             } else {
                 colRef.get().await().toObjects(
@@ -397,9 +417,11 @@ class StudioRepository(
             val existingByReceipt = resolvedExisting
                 .filter { it.receiptNumber.isNotBlank() }
                 .associateBy { normalizeReceiptKey(it.receiptNumber) }
+                .toMutableMap()
             val existingById = resolvedExisting
                 .filter { it.id.isNotBlank() }
                 .associateBy { it.id }
+                .toMutableMap()
 
             val importable = filterImportableSheetRows(sheetBookings, deletedReceiptNumbers)
             var importedCount = 0
@@ -416,8 +438,10 @@ class StudioRepository(
                 }
             }
 
+            val processedReceiptKeys = HashSet<String>(importable.size)
             for (sheetRow in importable) {
                 val key = normalizeReceiptKey(sheetRow.receiptNumber)
+                if (key.isNotBlank() && !processedReceiptKeys.add(key)) continue
                 val detDocId = deterministicSheetDocId(sheetRow.receiptNumber)
                 val existing = existingByReceipt[key] ?: existingById[detDocId]
 
@@ -491,7 +515,11 @@ class StudioRepository(
                     ).ifBlank { existing.packageName }.take(120)
 
                     val sheetTerminalStatus = sheetRow.statusEnum().let {
-                        if (it == BookingStatus.CANCELLED || it == BookingStatus.COMPLETED) it else null
+                        if (it == BookingStatus.CANCELLED || (it == BookingStatus.COMPLETED && existing.id !in excludedReopenedIds)) {
+                            it
+                        } else {
+                            null
+                        }
                     }
                     val statusChanged = sheetTerminalStatus != null && sheetTerminalStatus != existing.statusEnum()
                     val depositChanged = abs(sheetRow.depositAmount - existing.depositAmount) > 0.01
@@ -633,51 +661,11 @@ class StudioRepository(
         }
     }
 
-    suspend fun recordPayment(
-        bookingId: String,
-        newDepositAmount: Double,
-        newStatus: BookingStatus,
-        paymentMethod: PaymentMethod? = null,
-        paymentHistory: String? = null,
-        isCompletedBooking: Boolean = false,
-        markPendingSync: Boolean = true
-    ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
-        return try {
-            val uid = requireUserId()
-            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
-            val docRef = db.collection("users").document(uid)
-                .collection("bookings").document(bookingId)
-            docPath = docRef.path
-            val payload = mutableMapOf<String, Any>(
-                "depositAmount" to newDepositAmount.coerceIn(0.0, 100_000_000.0),
-                "pendingSync" to markPendingSync,
-                "syncedToSheet" to false,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!isCompletedBooking) {
-                payload["status"] = newStatus.name
-            }
-            if (paymentMethod != null) {
-                payload["paymentMethod"] = paymentMethod.name
-            }
-            if (paymentHistory != null) {
-                payload["paymentHistory"] = paymentHistory.trim().take(4000)
-            }
-            docRef.update(payload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
-
     /**
      * Atomically applies a payment delta inside a Firestore transaction when online,
      * preventing concurrent devices from overwriting each other's deposits or payment history.
-     * Falls back to an offline-queued write when disconnected.
+     * Falls back to an offline-queued write ONLY when disconnected before starting a transaction,
+     * so a slow in-flight transaction can never race against a fallback update and double-charge.
      */
     suspend fun recordPaymentAtomic(
         booking: Booking,
@@ -712,7 +700,7 @@ class StudioRepository(
             }
 
             if (isNetworkAvailable()) {
-                val txBooking = withTimeoutOrNull(5_000L) {
+                val txBooking = withTimeout(15_000L) {
                     db.runTransaction { tx ->
                         val snap = tx.get(docRef)
                         val live = snap.toObject(Booking::class.java) ?: booking
@@ -740,9 +728,7 @@ class StudioRepository(
                         )
                     }.await()
                 }
-                if (txBooking != null) {
-                    return Result.success(txBooking)
-                }
+                return Result.success(txBooking)
             }
 
             val fallbackMutation = PaymentHistoryCodec.applyPaymentDelta(
@@ -951,36 +937,6 @@ class StudioRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updateFollowUp(
-        bookingId: String,
-        followUpNote: String,
-        followUpDone: Boolean
-    ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
-        return try {
-            val uid = requireUserId()
-            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
-            val docRef = db.collection("users").document(uid)
-                .collection("bookings").document(bookingId)
-            docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "followUpNote" to followUpNote.trim().take(500),
-                    "followUpDone" to followUpDone,
-                    "pendingSync" to true,
-                    "syncedToSheet" to false,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -1312,7 +1268,7 @@ class StudioRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
 
-            val exists = documentExistsOfflineSafe(docRef)
+            val exists = profile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
                 docRef.update(updatePayload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             } else {
@@ -1340,7 +1296,7 @@ class StudioRepository(
             docPath = docRef.path
             val cleanUrl = url.trim().take(500)
             val cleanSecret = secret.trim().take(200)
-            val exists = documentExistsOfflineSafe(docRef)
+            val exists = fallbackProfile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
                 docRef.update(
                     mapOf(
@@ -1382,7 +1338,7 @@ class StudioRepository(
                 .filter { it.isNotBlank() }
                 .distinct()
                 .takeLast(500)
-            val exists = documentExistsOfflineSafe(docRef)
+            val exists = currentProfile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
                 if (currentProfile.deletedReceiptNumbers.size >= 490) {
                     docRef.update(
@@ -1498,9 +1454,12 @@ class StudioRepository(
         val registration = db.collection("studio_access").document(cleanEmail)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    // Fail silently if rules are not yet deployed or user has no shared workspace
-                    trySend(null)
-                    close()
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        error.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    ) {
+                        trySend(null)
+                        close()
+                    }
                     return@addSnapshotListener
                 }
                 val access = if (snapshot != null && snapshot.exists()) {
@@ -1529,8 +1488,12 @@ class StudioRepository(
         val registration = db.collection("users").document(ownerUid).collection("members")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(emptyList())
-                    close()
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        error.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    ) {
+                        trySend(emptyList())
+                        close()
+                    }
                     return@addSnapshotListener
                 }
                 val members = snapshot?.toObjects(
@@ -1649,10 +1612,13 @@ class StudioRepository(
                 .collection("members").document(cleanEmail)
             val accessRef = db.collection("studio_access").document(cleanEmail)
 
-            db.batch().apply {
-                delete(memberRef)
-                delete(accessRef)
-            }.commit().await()
+            memberRef.delete().await()
+            runCatching {
+                val accessSnap = accessRef.get().await()
+                if (accessSnap.exists() && accessSnap.getString("ownerUid") == ownerUid) {
+                    accessRef.delete().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1661,18 +1627,110 @@ class StudioRepository(
         }
     }
 
-    suspend fun leaveSharedWorkspace(): Result<Unit> {
+    suspend fun acceptSharedWorkspaceInvite(): Result<Unit> {
         return try {
             val signedInEmail = StudioAccessLinkCodec.normalizeEmail(auth.currentUser?.email.orEmpty())
             require(StudioAccessLinkCodec.isValidEmail(signedInEmail)) {
                 AppLocalization.tr("تعذر تحديد البريد الإلكتروني للحساب الحالي.", "Unable to determine current account email.")
             }
-            db.collection("studio_access").document(signedInEmail).delete().await()
+            db.collection("studio_access").document(signedInEmail)
+                .update(
+                    mapOf(
+                        "accepted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun leaveSharedWorkspace(ownerUid: String = ""): Result<Unit> {
+        return try {
+            val signedInEmail = StudioAccessLinkCodec.normalizeEmail(auth.currentUser?.email.orEmpty())
+            require(StudioAccessLinkCodec.isValidEmail(signedInEmail)) {
+                AppLocalization.tr("تعذر تحديد البريد الإلكتروني للحساب الحالي.", "Unable to determine current account email.")
+            }
+            val accessRef = db.collection("studio_access").document(signedInEmail)
+            val resolvedOwnerUid = ownerUid.trim().ifBlank {
+                runCatching { accessRef.get().await().getString("ownerUid").orEmpty() }.getOrDefault("")
+            }
+            if (resolvedOwnerUid.isNotBlank() && resolvedOwnerUid != auth.currentUser?.uid) {
+                runCatching {
+                    db.collection("users").document(resolvedOwnerUid)
+                        .collection("members").document(signedInEmail)
+                        .delete()
+                        .await()
+                }
+            }
+            runCatching { accessRef.delete().await() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- CLOUD SHEET DELETION OUTBOX (CROSS-DEVICE SYNC) ---
+
+    suspend fun enqueueCloudSheetDeletion(deletion: PendingSheetDeletion): Result<Unit> {
+        val normReceipt = normalizeReceiptKey(deletion.receiptNumber)
+        if (normReceipt.isBlank()) return Result.success(Unit)
+        return try {
+            val uid = requireUserId()
+            val docId = "del_" + normReceipt.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
+            val docRef = db.collection("users").document(uid).collection("sheet_outbox").document(docId)
+            docRef.set(
+                mapOf(
+                    "receiptNumber" to deletion.receiptNumber.trim().take(40),
+                    "clientName" to deletion.clientName.trim().take(100),
+                    "occasionType" to deletion.occasionType.trim().take(80),
+                    "sessionDateMillis" to deletion.sessionDateMillis.coerceAtLeast(0L),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadCloudSheetDeletions(): List<PendingSheetDeletion> {
+        return try {
+            val uid = requireUserId()
+            val snap = db.collection("users").document(uid).collection("sheet_outbox").get().await()
+            snap.documents.mapNotNull { doc ->
+                val receipt = doc.getString("receiptNumber").orEmpty().trim()
+                if (receipt.isBlank()) null else PendingSheetDeletion(
+                    receiptNumber = receipt,
+                    clientName = doc.getString("clientName").orEmpty(),
+                    occasionType = doc.getString("occasionType").orEmpty(),
+                    sessionDateMillis = doc.getLong("sessionDateMillis") ?: 0L
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun removeCloudSheetDeletion(receiptNumber: String) {
+        val normReceipt = normalizeReceiptKey(receiptNumber)
+        if (normReceipt.isBlank()) return
+        runCatching {
+            val uid = requireUserId()
+            val docId = "del_" + normReceipt.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
+            db.collection("users").document(uid).collection("sheet_outbox").document(docId)
+                .delete()
+                .awaitWriteOrLocalQueue("users/$uid/sheet_outbox/$docId", OperationType.DELETE)
         }
     }
 
@@ -1688,8 +1746,12 @@ class StudioRepository(
         val registration = db.collection("users").document(uid).collection("devices")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(emptyList())
-                    close()
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        error.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    ) {
+                        trySend(emptyList())
+                        close()
+                    }
                     return@addSnapshotListener
                 }
                 val devices = snapshot?.toObjects(
@@ -1761,8 +1823,12 @@ class StudioRepository(
             .collection("sync_state").document("live")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(null)
-                    close()
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        error.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    ) {
+                        trySend(null)
+                        close()
+                    }
                     return@addSnapshotListener
                 }
                 val state = if (snapshot != null && snapshot.exists()) {
@@ -1790,6 +1856,7 @@ class StudioRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
+            val isOwner = auth.currentUser?.uid == uid
             val now = System.currentTimeMillis()
             val docRef = db.collection("users").document(uid)
                 .collection("sync_state").document("live")
@@ -1798,15 +1865,53 @@ class StudioRepository(
             } else {
                 currentState?.syncNonce ?: 0L
             }
+            val wantsReleaseUpdate = latestAppVersionCode != null ||
+                latestAppVersionName != null ||
+                latestApkUrl != null ||
+                updateNotes != null
+
+            val exists = currentState != null || documentExistsOfflineSafe(docRef)
+            if (exists && (!isOwner || !wantsReleaseUpdate)) {
+                val pulseOnly = mapOf(
+                    "syncNonce" to nextNonce,
+                    "triggeredByDeviceId" to triggeredByDeviceId.trim().take(128),
+                    "triggeredByDeviceName" to triggeredByDeviceName.trim().take(120),
+                    "lastSyncAtMillis" to now,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(pulseOnly).awaitWriteOrLocalQueue(docRef.path, OperationType.UPDATE)
+                return Result.success(Unit)
+            }
+
+            val resolvedCode = if (isOwner) {
+                (latestAppVersionCode ?: currentState?.latestAppVersionCode ?: 0).coerceIn(0, 1_000_000)
+            } else {
+                0
+            }
+            val resolvedName = if (isOwner) {
+                (latestAppVersionName ?: currentState?.latestAppVersionName.orEmpty()).trim().take(40)
+            } else {
+                ""
+            }
+            val resolvedUrl = if (isOwner) {
+                (latestApkUrl ?: currentState?.latestApkUrl.orEmpty()).trim().take(500)
+            } else {
+                ""
+            }
+            val resolvedNotes = if (isOwner) {
+                (updateNotes ?: currentState?.updateNotes.orEmpty()).trim().take(1000)
+            } else {
+                ""
+            }
             val payload = mapOf(
                 "syncNonce" to nextNonce,
                 "triggeredByDeviceId" to triggeredByDeviceId.trim().take(128),
                 "triggeredByDeviceName" to triggeredByDeviceName.trim().take(120),
                 "lastSyncAtMillis" to now,
-                "latestAppVersionCode" to (latestAppVersionCode ?: currentState?.latestAppVersionCode ?: 0).coerceAtLeast(0),
-                "latestAppVersionName" to (latestAppVersionName ?: currentState?.latestAppVersionName.orEmpty()).trim().take(40),
-                "latestApkUrl" to (latestApkUrl ?: currentState?.latestApkUrl.orEmpty()).trim().take(500),
-                "updateNotes" to (updateNotes ?: currentState?.updateNotes.orEmpty()).trim().take(1000),
+                "latestAppVersionCode" to resolvedCode,
+                "latestAppVersionName" to resolvedName,
+                "latestApkUrl" to resolvedUrl,
+                "updateNotes" to resolvedNotes,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)

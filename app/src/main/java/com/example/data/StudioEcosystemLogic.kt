@@ -432,9 +432,20 @@ object ClientCrmAggregator {
             val candidateCancelled = candidate.statusEnum() == BookingStatus.CANCELLED
             val isSameRealDayDup = candidate.sessionDateMillis >= 86_400_000L &&
                 kept.any { existing ->
-                    existing.sessionDateMillis >= 86_400_000L &&
-                        (existing.statusEnum() == BookingStatus.CANCELLED) == candidateCancelled &&
-                        BookingAutoLifecycleLogic.isSameLocalDay(existing.sessionDateMillis, candidate.sessionDateMillis)
+                    val existingReceipt = StudioDigits.normalizeToLatin(existing.receiptNumber).trim().lowercase(Locale.US)
+                    val distinctReceipts = receiptKey.isNotBlank() && existingReceipt.isNotBlank() && receiptKey != existingReceipt
+                    val distinctExplicitTimes = candidate.hasExplicitTime && existing.hasExplicitTime &&
+                        kotlin.math.abs(candidate.sessionDateMillis - existing.sessionDateMillis) >= 60_000L
+                    val distinctPackagesOrTotals =
+                        !candidate.packageName.trim().equals(existing.packageName.trim(), ignoreCase = true) ||
+                            kotlin.math.abs(candidate.totalAmount - existing.totalAmount) > 0.01
+                    if (distinctReceipts && (distinctExplicitTimes || distinctPackagesOrTotals)) {
+                        false
+                    } else {
+                        existing.sessionDateMillis >= 86_400_000L &&
+                            (existing.statusEnum() == BookingStatus.CANCELLED) == candidateCancelled &&
+                            BookingAutoLifecycleLogic.isSameLocalDay(existing.sessionDateMillis, candidate.sessionDateMillis)
+                    }
                 }
             if (isSameRealDayDup) {
                 if (receiptKey.isNotBlank()) seenReceiptKeys.add(receiptKey)
@@ -453,16 +464,31 @@ object ClientCrmAggregator {
             val phoneKeys = b.resolvedPhones()
                 .map { normalizePhoneKey(it) }
                 .filter { it.length >= 8 }
-            val matchedPhoneGroup = phoneKeys.firstNotNullOfOrNull { phoneKeyToGroup[it] }
+            val matchedGroups = phoneKeys.mapNotNull { phoneKeyToGroup[it] }.distinct()
             val nameKey = StudioArabicSearch.normalize(b.clientName)
             val groupKey = when {
-                matchedPhoneGroup != null -> matchedPhoneGroup
+                matchedGroups.isNotEmpty() -> {
+                    val primary = matchedGroups.first()
+                    // Transitively merge secondary phone groups into the primary group
+                    for (other in matchedGroups.drop(1)) {
+                        val moved = grouped.remove(other).orEmpty()
+                        if (moved.isNotEmpty()) {
+                            grouped.getOrPut(primary) { mutableListOf() }.addAll(moved)
+                        }
+                        val iter = phoneKeyToGroup.entries.iterator()
+                        while (iter.hasNext()) {
+                            val entry = iter.next()
+                            if (entry.value == other) entry.setValue(primary)
+                        }
+                    }
+                    primary
+                }
                 phoneKeys.isNotEmpty() -> "p:${phoneKeys.first()}"
                 nameKey.isNotBlank() -> "n:$nameKey"
                 else -> continue
             }
             for (pk in phoneKeys) {
-                phoneKeyToGroup.putIfAbsent(pk, groupKey)
+                phoneKeyToGroup[pk] = groupKey
             }
             grouped.getOrPut(groupKey) { mutableListOf() }.add(b)
         }
@@ -552,7 +578,8 @@ data class PhotographerPayoutSummary(
     val totalFees: Double,
     val paidFees: Double,
     val unpaidFees: Double,
-    val unpaidBookingIds: List<String>
+    val unpaidBookingIds: List<String>,
+    val paidBookingIds: List<String> = emptyList()
 )
 
 @Immutable
@@ -657,11 +684,13 @@ object ExpenseAndTeamAnalytics {
             var paid = 0.0
             var unpaid = 0.0
             val unpaidIds = mutableListOf<String>()
+            val paidIds = mutableListOf<String>()
             for (b in list) {
                 val fee = b.photographerFee.coerceAtLeast(0.0)
                 total += fee
                 if (b.photographerPaid) {
                     paid += fee
+                    if (b.id.isNotBlank()) paidIds.add(b.id)
                 } else {
                     unpaid += fee
                     if (b.id.isNotBlank()) unpaidIds.add(b.id)
@@ -673,7 +702,8 @@ object ExpenseAndTeamAnalytics {
                 totalFees = total,
                 paidFees = paid,
                 unpaidFees = unpaid,
-                unpaidBookingIds = unpaidIds
+                unpaidBookingIds = unpaidIds,
+                paidBookingIds = paidIds
             )
         }.sortedWith(
             compareByDescending<PhotographerPayoutSummary> { it.unpaidFees }
@@ -712,19 +742,30 @@ object ExpenseAndTeamAnalytics {
     fun parseDeliveryDateMillis(raw: String): Long? {
         val clean = StudioDigits.normalizeToLatin(raw).trim()
         if (clean.isBlank()) return null
-        val patterns = listOf("yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy")
+        val patterns = when {
+            Regex("^\\d{4}-\\d{1,2}-\\d{1,2}$").matches(clean) -> listOf("yyyy-M-d")
+            Regex("^\\d{4}/\\d{1,2}/\\d{1,2}$").matches(clean) -> listOf("yyyy/M/d")
+            Regex("^\\d{1,2}/\\d{1,2}/\\d{4}$").matches(clean) -> listOf("d/M/yyyy")
+            Regex("^\\d{1,2}-\\d{1,2}-\\d{4}$").matches(clean) -> listOf("d-M-yyyy")
+            Regex("^\\d{1,2}/\\d{1,2}/\\d{2}$").matches(clean) -> listOf("d/M/yy")
+            Regex("^\\d{1,2}-\\d{1,2}-\\d{2}$").matches(clean) -> listOf("d-M-yy")
+            else -> listOf("yyyy-MM-dd", "d/M/yyyy", "d-M-yyyy")
+        }
         for (p in patterns) {
             try {
                 val fmt = SimpleDateFormat(p, Locale.US).apply { isLenient = false }
                 val date = fmt.parse(clean)
                 if (date != null) {
-                    return Calendar.getInstance().apply {
+                    val cal = Calendar.getInstance().apply {
                         time = date
                         set(Calendar.HOUR_OF_DAY, 23)
                         set(Calendar.MINUTE, 59)
                         set(Calendar.SECOND, 0)
                         set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
+                    }
+                    if (cal.get(Calendar.YEAR) in 2000..2150) {
+                        return cal.timeInMillis
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -1279,8 +1320,9 @@ object StudioIntelligenceEngine {
     ): List<SmartPriorityItem> {
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
-        val twoDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 2)
-        val sevenDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 7)
+        val dayAfterTomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 2)
+        val twoDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 3) - 1L
+        val sevenDaysEnd = BookingAutoLifecycleLogic.addLocalDays(todayStart, 8) - 1L
 
         return bookings.mapNotNull { b ->
             val status = b.statusEnum()
@@ -1297,7 +1339,7 @@ object StudioIntelligenceEngine {
             }
 
             val isToday = status.isEditable && b.sessionDateMillis in todayStart until tomorrowStart
-            val isTomorrow = status.isEditable && b.sessionDateMillis in tomorrowStart until twoDaysEnd
+            val isTomorrow = status.isEditable && b.sessionDateMillis in tomorrowStart until dayAfterTomorrowStart
             val isApproaching48h = status.isEditable && b.sessionDateMillis in todayStart..twoDaysEnd
             val isUpcoming7Days = status.isEditable &&
                 !isApproaching48h &&
@@ -1536,11 +1578,13 @@ object StudioIntelligenceEngine {
             )
         }
 
+        val overdueDeliveries = ExpenseAndTeamAnalytics.findPendingDeliveries(bookings, nowMillis).count { it.isOverdue }
+
         return StudioPulseSummary(
             todayCount = todayCount,
             upcoming7DaysCount = upcoming7,
             unconfirmedCount = unconfirmed,
-            overdueDeliveryCount = 0,
+            overdueDeliveryCount = overdueDeliveries,
             unpaidBalanceCount = pastUnpaid.size,
             totalOverdueReceivables = totalOverdueReceivables,
             readinessPercent = readinessPercent,

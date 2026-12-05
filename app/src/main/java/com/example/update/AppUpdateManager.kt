@@ -1,20 +1,32 @@
 package com.example.update
 
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.data.WorkspaceSyncState
+import com.example.notifications.SessionReminderScheduler
+import com.example.ui.i18n.AppLocalization
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -26,7 +38,9 @@ data class AppUpdateInfo(
     val apkUrl: String,
     val releaseNotes: String = "",
     val publishedAtMillis: Long = 0L,
-    val source: String = "github"
+    val source: String = "github",
+    val sha256: String = "",
+    val sizeBytes: Long = 0L
 )
 
 enum class ApkInstallResult {
@@ -56,6 +70,8 @@ object StudioDeviceIdentity {
     private const val PREFS_NAME = "farouk_studio_device_identity"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+    private const val KEY_PENDING_APK_PATH = "pending_apk_path"
+    private const val KEY_PENDING_APK_VERSION_CODE = "pending_apk_version_code"
 
     fun getOrCreateDeviceId(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -94,6 +110,33 @@ object StudioDeviceIdentity {
             .putLong(KEY_LAST_UPDATE_CHECK_MS, millis)
             .apply()
     }
+
+    fun savePendingDownloadedApk(context: Context, apkPath: String, versionCode: Int) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PENDING_APK_PATH, apkPath)
+            .putInt(KEY_PENDING_APK_VERSION_CODE, versionCode)
+            .apply()
+    }
+
+    fun loadPendingDownloadedApk(context: Context): Pair<String, Int>? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val path = prefs.getString(KEY_PENDING_APK_PATH, null)?.trim().orEmpty()
+        val code = prefs.getInt(KEY_PENDING_APK_VERSION_CODE, 0)
+        if (path.isEmpty() || code <= 0) return null
+        val file = File(path)
+        return if (file.exists() && file.length() >= 50_000L) (path to code) else null
+    }
+
+    fun clearPendingDownloadedApk(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PENDING_APK_PATH)
+            .remove(KEY_PENDING_APK_VERSION_CODE)
+            .apply()
+    }
 }
 
 object AppUpdateManager {
@@ -105,20 +148,29 @@ object AppUpdateManager {
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val AUTO_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
     private const val MIN_VALID_APK_BYTES = 50_000L
+    private const val UPDATE_READY_NOTIFICATION_ID = 9951
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
     fun isValidApkDownloadUrl(rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()
-        if (trimmed.length < 12 || trimmed.length > 500) return false
-        return trimmed.startsWith("https://", ignoreCase = true) && !trimmed.contains(" ")
+        if (trimmed.length < 12 || trimmed.length > 500 || trimmed.contains(" ")) return false
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+        val host = parsed.host.lowercase(Locale.US)
+        val path = parsed.encodedPath
+        return when {
+            host == "github.com" -> path.startsWith("/$GITHUB_OWNER/$GITHUB_REPO/releases/", ignoreCase = true)
+            host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com" -> true
+            else -> false
+        }
     }
 
     fun parseUpdateManifestJson(rawJson: String): AppUpdateInfo? {
@@ -129,6 +181,9 @@ object AppUpdateManager {
             val apkUrl = obj.optString("apkUrl", "").trim()
             val releaseNotes = obj.optString("releaseNotes", "").trim().take(800)
             val publishedAt = obj.optLong("publishedAtMillis", 0L).coerceAtLeast(0L)
+            val sha256 = obj.optString("sha256", "").trim().lowercase(Locale.US)
+                .takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }.orEmpty()
+            val sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L)
             if (versionCode <= 0 || !isValidApkDownloadUrl(apkUrl)) return null
             AppUpdateInfo(
                 versionCode = versionCode,
@@ -136,7 +191,9 @@ object AppUpdateManager {
                 apkUrl = apkUrl,
                 releaseNotes = releaseNotes,
                 publishedAtMillis = publishedAt,
-                source = "github"
+                source = "github",
+                sha256 = sha256,
+                sizeBytes = sizeBytes
             )
         }.getOrNull()
     }
@@ -249,24 +306,56 @@ object AppUpdateManager {
         }.getOrNull()
     }
 
+    private fun hasValidZipHeader(file: File): Boolean {
+        return runCatching {
+            FileInputStream(file).use { fis ->
+                val header = ByteArray(4)
+                fis.read(header) == 4 &&
+                    header[0] == 0x50.toByte() &&
+                    header[1] == 0x4B.toByte() &&
+                    header[2] == 0x03.toByte() &&
+                    header[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun verifyApkPackageMatches(context: Context, apkFile: File): Boolean {
+        val pm = context.packageManager
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        }.getOrNull() ?: return false
+        return pkgInfo.packageName == context.packageName
+    }
+
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
+        expectedSha256: String = "",
+        expectedSizeBytes: Long = 0L,
         onProgress: (Int) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(isValidApkDownloadUrl(apkUrl)) { "Invalid APK URL" }
-            val updatesDir = File(context.applicationContext.cacheDir, "updates").apply { mkdirs() }
+        val updatesDir = File(context.applicationContext.cacheDir, "updates").apply { mkdirs() }
+        val partFile = File(updatesDir, "FaroukStudio-update.apk.part")
+        val targetFile = File(updatesDir, "FaroukStudio-update.apk")
+        var activeCall: okhttp3.Call? = null
+        try {
+            require(isValidApkDownloadUrl(apkUrl)) { "Untrusted or invalid APK URL" }
             updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
 
-            val targetFile = File(updatesDir, "FaroukStudio-update.apk")
             val request = Request.Builder()
                 .url(apkUrl.trim())
                 .header("User-Agent", "FaroukStudio-Android")
                 .get()
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
+            val call = httpClient.newCall(request)
+            activeCall = call
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IllegalStateException("HTTP ${response.code}")
                 }
@@ -274,14 +363,16 @@ object AppUpdateManager {
                 val totalBytes = body.contentLength()
                 var downloadedBytes = 0L
                 var lastReportedPct = -1
+                val digest = MessageDigest.getInstance("SHA-256")
 
                 body.byteStream().use { input ->
-                    FileOutputStream(targetFile).use { output ->
+                    FileOutputStream(partFile).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             downloadedBytes += read
                             if (totalBytes > 0L) {
                                 val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
@@ -294,18 +385,51 @@ object AppUpdateManager {
                         output.flush()
                     }
                 }
-                if (targetFile.length() < MIN_VALID_APK_BYTES) {
-                    runCatching { targetFile.delete() }
-                    throw IllegalStateException("Downloaded file is not a valid APK")
+                if (partFile.length() < MIN_VALID_APK_BYTES) {
+                    throw IllegalStateException("Downloaded file is too small to be a valid APK")
+                }
+                if (totalBytes > 0L && downloadedBytes != totalBytes) {
+                    throw IllegalStateException("Incomplete APK download ($downloadedBytes / $totalBytes bytes)")
+                }
+                if (expectedSizeBytes > 0L && downloadedBytes != expectedSizeBytes) {
+                    throw IllegalStateException("APK size mismatch ($downloadedBytes vs expected $expectedSizeBytes)")
+                }
+                if (!hasValidZipHeader(partFile)) {
+                    throw IllegalStateException("Downloaded file is not a valid APK archive")
+                }
+                val cleanExpectedSha = expectedSha256.trim().lowercase(Locale.US)
+                if (cleanExpectedSha.isNotEmpty()) {
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (actualSha != cleanExpectedSha) {
+                        throw IllegalStateException("APK SHA-256 checksum mismatch")
+                    }
+                }
+                if (!verifyApkPackageMatches(context.applicationContext, partFile)) {
+                    throw IllegalStateException("APK package identifier does not match this app")
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
                 }
                 onProgress(100)
-                targetFile
+                Result.success(targetFile)
             }
+        } catch (e: CancellationException) {
+            runCatching { activeCall?.cancel() }
+            runCatching { partFile.delete() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { partFile.delete() }
+            Result.failure(e)
         }
     }
 
     fun installApk(context: Context, apkFile: File): ApkInstallResult {
-        if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES) {
+        if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES || !hasValidZipHeader(apkFile)) {
+            return ApkInstallResult.FAILED
+        }
+        if (!verifyApkPackageMatches(context, apkFile)) {
             return ApkInstallResult.FAILED
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -315,10 +439,13 @@ object AppUpdateManager {
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}")
             ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(settingsIntent) }
-            return ApkInstallResult.NEEDS_INSTALL_PERMISSION
+            val opened = runCatching {
+                context.startActivity(settingsIntent)
+                true
+            }.getOrDefault(false)
+            return if (opened) ApkInstallResult.NEEDS_INSTALL_PERMISSION else ApkInstallResult.FAILED
         }
 
         return runCatching {
@@ -330,7 +457,30 @@ object AppUpdateManager {
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            // Post a tappable notification fallback on Android 14+ in case Background Activity Launch
+            // restrictions suppress startActivity while the user briefly switched apps during download.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                context !is Activity &&
+                SessionReminderScheduler.hasNotificationPermission(context)
+            ) {
+                SessionReminderScheduler.ensureChannel(context)
+                val pi = PendingIntent.getActivity(
+                    context,
+                    UPDATE_READY_NOTIFICATION_ID,
+                    installIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(context, SessionReminderScheduler.CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_studio_reminder)
+                    .setContentTitle(AppLocalization.tr("التحديث جاهز للتثبيت", "Update Ready to Install"))
+                    .setContentText(AppLocalization.tr("اضغط لتثبيت أحدث إصدار من استوديو فاروق", "Tap to install the latest Farouk Studio update"))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+                runCatching { NotificationManagerCompat.from(context).notify(UPDATE_READY_NOTIFICATION_ID, notif) }
             }
             context.startActivity(installIntent)
             ApkInstallResult.LAUNCHED

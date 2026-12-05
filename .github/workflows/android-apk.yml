@@ -46,6 +46,7 @@ jobs:
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
             echo "Restored persistent debug.keystore from secret."
           elif [ ! -f debug.keystore ]; then
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not configured; generating a fallback debug.keystore. Configure DEBUG_KEYSTORE_BASE64 in GitHub Secrets so cache eviction after 7 days never rotates the APK signature."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -57,7 +58,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
             echo "Generated debug.keystore (will be cached across future CI runs)."
           else
-            echo "Reusing cached debug.keystore for consistent app update signatures."
+            echo "::warning::Reusing cached debug.keystore (set DEBUG_KEYSTORE_BASE64 secret to prevent 7-day cache eviction)."
           fi
 
       - name: Restore google-services.json if secret configured
@@ -118,7 +119,6 @@ jobs:
 
       - name: Publish Unified App Update Release
         if: github.ref == 'refs/heads/main'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
@@ -126,17 +126,29 @@ jobs:
           REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing (GOOGLE_SERVICES_JSON secret not configured). Skipping public latest-app release to avoid shipping an APK without Firebase config."
+            exit 0
+          fi
           mkdir -p dist
           APK_SRC=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
           cp "$APK_SRC" dist/FaroukStudio-latest.apk
           COMMIT_MSG=$(git log -1 --pretty=%s)
           export COMMIT_MSG
           python3 - <<'PY'
-          import json, os, time
+          import hashlib, json, os, time
+          apk_path = "dist/FaroukStudio-latest.apk"
+          h = hashlib.sha256()
+          with open(apk_path, "rb") as f:
+              for chunk in iter(lambda: f.read(65536), b""):
+                  h.update(chunk)
+          size_bytes = os.path.getsize(apk_path)
           manifest = {
               "versionCode": int(os.environ["VERSION_CODE"]),
               "versionName": os.environ["VERSION_NAME"],
               "apkUrl": f"https://github.com/{os.environ['REPO']}/releases/download/latest-app/FaroukStudio-latest.apk",
+              "sha256": h.hexdigest(),
+              "sizeBytes": size_bytes,
               "releaseNotes": os.environ.get("COMMIT_MSG", "Unified Farouk Studio Update"),
               "publishedAtMillis": int(time.time() * 1000),
               "commitSha": os.environ.get("COMMIT_SHA", "")[:12],

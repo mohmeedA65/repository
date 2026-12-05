@@ -14,9 +14,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.Booking
-import com.example.data.BookingAutoLifecycleLogic
-import com.example.data.BookingStatus
-import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
@@ -27,6 +24,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
@@ -70,7 +68,6 @@ object GoogleSheetsSyncScheduler {
         val input = Data.Builder()
             .putString(KEY_WORKSPACE_OWNER_ID, cleanOwner)
             .putString(KEY_SHEETS_URL, cleanUrl)
-            .putString(KEY_SHEETS_SECRET, sheetsSecret.trim())
             .build()
 
         return PeriodicWorkRequestBuilder<GoogleSheetsPeriodicSyncWorker>(
@@ -184,18 +181,26 @@ class GoogleSheetsPeriodicSyncWorker(
                 .collection("settings").document("studio")
                 .get()
                 .await()
-            val storedProfile = profileSnap.toObject(
-                StudioProfile::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ) ?: StudioProfile(
-                userId = workspaceOwnerId,
-                googleSheetsUrl = inputData.getString(GoogleSheetsSyncScheduler.KEY_SHEETS_URL).orEmpty(),
-                googleSheetsSecret = inputData.getString(GoogleSheetsSyncScheduler.KEY_SHEETS_SECRET).orEmpty()
-            )
-            val endpointUrl = storedProfile.googleSheetsUrl.trim()
-                .ifBlank { inputData.getString(GoogleSheetsSyncScheduler.KEY_SHEETS_URL).orEmpty().trim() }
+            val storedProfile = if (profileSnap.exists()) {
+                profileSnap.toObject(
+                    StudioProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: StudioProfile(userId = workspaceOwnerId)
+            } else {
+                StudioProfile(
+                    userId = workspaceOwnerId,
+                    googleSheetsUrl = inputData.getString(GoogleSheetsSyncScheduler.KEY_SHEETS_URL).orEmpty()
+                )
+            }
+            // When the Firestore studio profile document exists, treat its googleSheetsUrl and secret
+            // as authoritative so disconnecting Google Sheets immediately cancels periodic sync.
+            val endpointUrl = if (profileSnap.exists()) {
+                storedProfile.googleSheetsUrl.trim()
+            } else {
+                storedProfile.googleSheetsUrl.trim()
+                    .ifBlank { inputData.getString(GoogleSheetsSyncScheduler.KEY_SHEETS_URL).orEmpty().trim() }
+            }
             val secretToken = storedProfile.googleSheetsSecret.trim()
-                .ifBlank { inputData.getString(GoogleSheetsSyncScheduler.KEY_SHEETS_SECRET).orEmpty().trim() }
 
             if (!GoogleSheetsSyncClient.isValidAppsScriptUrl(endpointUrl)) {
                 GoogleSheetsSyncScheduler.cancelPeriodicSync(applicationContext)
@@ -207,94 +212,26 @@ class GoogleSheetsPeriodicSyncWorker(
             )
 
             val bookingsCol = db.collection("users").document(workspaceOwnerId).collection("bookings")
-            var initialBookings = bookingsCol.get().await()
+            val initialBookings = bookingsCol.get().await()
                 .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
-            val autoCompleteNow = System.currentTimeMillis()
-            val reopenedIds = StudioLocalSnapshotCache.loadReopenedBookingIds(
-                applicationContext,
-                workspaceOwnerId
+            val report = GoogleSheetsSyncCoordinator.syncWorkspace(
+                context = applicationContext,
+                workspaceOwnerId = workspaceOwnerId,
+                repository = repository,
+                syncClient = syncClient,
+                profile = effectiveProfile,
+                initialBookings = initialBookings,
+                nowMillis = System.currentTimeMillis()
             )
-            val pastToComplete = BookingAutoLifecycleLogic.findPastActiveBookingsToComplete(
-                bookings = initialBookings,
-                nowMillis = autoCompleteNow,
-                excludedBookingIds = reopenedIds
-            )
-            if (pastToComplete.isNotEmpty()) {
-                val pastIds = pastToComplete.map { it.id }
-                if (repository.autoCompletePastBookings(pastIds, markPendingSync = true).isSuccess) {
-                    val pastIdSet = pastIds.toSet()
-                    initialBookings = initialBookings.map { b ->
-                        if (b.id in pastIdSet) {
-                            b.copy(status = BookingStatus.COMPLETED.name, pendingSync = true, syncedToSheet = false)
-                        } else {
-                            b
-                        }
-                    }
-                }
-            }
+            val pushedOk = report.pushedCount
+            val pulledCount = report.pulledImportedCount + report.pulledUpdatedCount
 
-            val pendingDeletions = StudioLocalSnapshotCache.loadPendingSheetDeletions(
-                applicationContext,
-                workspaceOwnerId
-            )
-            for (pendingDel in pendingDeletions) {
-                val delRes = syncClient.deleteBooking(
-                    endpointUrl = endpointUrl,
-                    receiptNumber = pendingDel.receiptNumber,
-                    clientName = pendingDel.clientName,
-                    occasionType = pendingDel.occasionType,
-                    sessionDateMillis = pendingDel.sessionDateMillis,
-                    profile = effectiveProfile
-                )
-                if (delRes.success) {
-                    StudioLocalSnapshotCache.removePendingSheetDeletion(
-                        applicationContext,
-                        workspaceOwnerId,
-                        pendingDel.receiptNumber
-                    )
-                    repository.removeDeletedReceiptNumber(effectiveProfile, pendingDel.receiptNumber)
-                }
-            }
-
-            var pushedOk = 0
-            val pushedIds = HashSet<String>()
-            val pendingToPush = initialBookings.filter { booking ->
-                booking.pendingSync &&
-                    booking.clientName.isNotBlank() &&
-                    ReceiptPricingCalculator.calculate(booking).finalTotal > 0.0
-            }
-            for (booking in pendingToPush) {
-                val pushRes = syncClient.syncBooking(endpointUrl, booking, effectiveProfile)
-                if (pushRes.success) {
-                    repository.updateBookingSyncState(booking.id, pendingSync = false, syncedToSheet = true)
-                    pushedIds.add(booking.id)
-                    pushedOk++
-                }
-            }
-
-            val existingForMerge = initialBookings.map { b ->
-                if (b.id in pushedIds) b.copy(pendingSync = false, syncedToSheet = true) else b
-            }
-
-            val fetchRes = syncClient.fetchAllBookings(endpointUrl, workspaceOwnerId, secretToken)
-            var pulledCount = 0
-            if (fetchRes.success) {
-                val mergeRes = repository.importSheetBookings(
-                    sheetBookings = fetchRes.bookings,
-                    existingBookings = existingForMerge,
-                    deletedReceiptNumbers = effectiveProfile.deletedReceiptNumbers
-                )
-                mergeRes.onSuccess { summary ->
-                    pulledCount = summary.importedCount + summary.updatedCount
-                }
-            }
-
-            val finalBookings = if (pushedOk > 0 || pulledCount > 0) {
+            val finalBookings = if (pushedOk > 0 || pulledCount > 0 || report.autoCompletedCount > 0) {
                 bookingsCol.get().await()
                     .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else {
-                existingForMerge
+                report.updatedBookings
             }
 
             val currency = effectiveProfile.currency.ifBlank { "ج.م" }
@@ -305,14 +242,6 @@ class GoogleSheetsPeriodicSyncWorker(
                 bookings = finalBookings,
                 profile = effectiveProfile
             )
-            if (fetchRes.success) {
-                StudioLocalSnapshotCache.recordSheetSyncMillis(
-                    context = applicationContext,
-                    workspaceOwnerId = workspaceOwnerId,
-                    sheetsUrl = endpointUrl,
-                    nowMillis = nowMillis
-                )
-            }
             SessionReminderScheduler.syncReminders(applicationContext, finalBookings, currency, nowMillis)
             NextSessionWidgetUpdater.updateFromBookings(
                 context = applicationContext,
@@ -325,24 +254,37 @@ class GoogleSheetsPeriodicSyncWorker(
             )
 
             val summaryText = when {
-                !fetchRes.success -> fetchRes.message
+                !report.fetchSuccess -> report.fetchMessage
                 pushedOk > 0 && pulledCount > 0 -> AppLocalization.tr(
                     "تم رفع $pushedOk وجلب/تحديث $pulledCount حجز",
                     "Pushed $pushedOk and pulled/updated $pulledCount booking(s)"
                 )
                 pushedOk > 0 -> AppLocalization.tr("تم رفع $pushedOk حجز معلق", "Pushed $pushedOk pending booking(s)")
                 pulledCount > 0 -> AppLocalization.tr("تم جلب/تحديث $pulledCount حجز", "Pulled/updated $pulledCount booking(s)")
-                else -> AppLocalization.tr("البيانات محدّثة (${fetchRes.rowCount} حجز)", "Up to date (${fetchRes.rowCount} bookings)")
+                else -> AppLocalization.tr("البيانات محدّثة (${report.fetchedRowCount} حجز)", "Up to date (${report.fetchedRowCount} bookings)")
             }
             GoogleSheetsSyncScheduler.recordSyncResult(
                 context = applicationContext,
-                success = fetchRes.success,
+                success = report.fetchSuccess,
                 summary = summaryText,
                 nowMillis = nowMillis
             )
             Result.success()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                StudioLocalSnapshotCache.clearWorkspaceSnapshot(applicationContext, workspaceOwnerId)
+                GoogleSheetsSyncScheduler.cancelPeriodicSync(applicationContext)
+                return Result.success()
+            }
+            Log.w(TAG, "Background periodic sync Firestore error (attempt=$runAttemptCount)", e)
+            GoogleSheetsSyncScheduler.recordSyncResult(
+                context = applicationContext,
+                success = false,
+                summary = e.localizedMessage ?: AppLocalization.tr("تعذرت المزامنة الخلفية", "Background sync failed")
+            )
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
         } catch (e: Exception) {
             Log.w(TAG, "Background periodic sync failed (attempt=$runAttemptCount)", e)
             GoogleSheetsSyncScheduler.recordSyncResult(

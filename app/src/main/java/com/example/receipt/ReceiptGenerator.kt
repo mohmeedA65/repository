@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -44,6 +45,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -53,6 +55,7 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 data class ReceiptPalette(
@@ -196,35 +199,44 @@ object ReceiptGenerator {
         return numberFormatTl.get()!!.format(clean)
     }
 
+    private fun formatWithCurrentTz(tl: ThreadLocal<SimpleDateFormat>, date: Date): String {
+        val fmt = tl.get()!!
+        val tz = TimeZone.getDefault()
+        if (fmt.timeZone.id != tz.id || fmt.timeZone.rawOffset != tz.rawOffset) {
+            fmt.timeZone = tz
+        }
+        return fmt.format(date)
+    }
+
     fun formatSessionDate(millis: Long): String {
         if (millis <= 0L) return AppLocalization.tr("غير محدد", "Not set")
         val fmt = if (AppLocalization.isEnglish()) fullDateFmtEnTl else fullDateFmtTl
-        return fmt.get()!!.format(Date(millis))
+        return formatWithCurrentTz(fmt, Date(millis))
     }
 
     fun formatSessionShortDate(millis: Long): String {
         if (millis <= 0L) return AppLocalization.tr("غير محدد", "Not set")
         val fmt = if (AppLocalization.isEnglish()) shortDateFmtEnTl else shortDateFmtTl
-        return fmt.get()!!.format(Date(millis))
+        return formatWithCurrentTz(fmt, Date(millis))
     }
 
     fun formatSessionIsoDate(millis: Long): String {
         if (millis <= 0L) return ""
-        return isoDateFmtTl.get()!!.format(Date(millis))
+        return formatWithCurrentTz(isoDateFmtTl, Date(millis))
     }
 
     fun formatIssueDate(date: Date? = null): String {
-        return issueDateFmtTl.get()!!.format(date ?: Date())
+        return formatWithCurrentTz(issueDateFmtTl, date ?: Date())
     }
 
     fun formatSessionTime(millis: Long): String {
         if (millis <= 0L) return "--:--"
-        return timeFmtTl.get()!!.format(Date(millis))
+        return formatWithCurrentTz(timeFmtTl, Date(millis))
     }
 
     fun formatEventDateTime(booking: Booking): String {
         if (booking.sessionDateMillis <= 0L) return ""
-        val d = eventDateFmtTl.get()!!.format(Date(booking.sessionDateMillis))
+        val d = formatWithCurrentTz(eventDateFmtTl, Date(booking.sessionDateMillis))
         if (!booking.hasExplicitTime) return d
         val t = formatSessionTime(booking.sessionDateMillis)
         return listOf(d, t).filter { it.isNotBlank() }.joinToString(" · ")
@@ -380,6 +392,9 @@ object ReceiptGenerator {
         return intent
     }
 
+    private fun encodeUrlQueryText(text: String): String =
+        URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
     fun buildWhatsAppDirectUrl(phone: String, message: String = ""): String {
         val normalizedPhone = normalizeWhatsAppPhone(phone)
         val trimmedMessage = message.trim()
@@ -387,13 +402,13 @@ object ReceiptGenerator {
             if (trimmedMessage.isEmpty()) {
                 "https://wa.me/$normalizedPhone"
             } else {
-                "https://wa.me/$normalizedPhone?text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+                "https://wa.me/$normalizedPhone?text=${encodeUrlQueryText(trimmedMessage)}"
             }
         } else {
             if (trimmedMessage.isEmpty()) {
                 "https://wa.me/"
             } else {
-                "https://wa.me/?text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+                "https://wa.me/?text=${encodeUrlQueryText(trimmedMessage)}"
             }
         }
     }
@@ -405,13 +420,13 @@ object ReceiptGenerator {
             if (trimmedMessage.isEmpty()) {
                 "whatsapp://send?phone=$normalizedPhone"
             } else {
-                "whatsapp://send?phone=$normalizedPhone&text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+                "whatsapp://send?phone=$normalizedPhone&text=${encodeUrlQueryText(trimmedMessage)}"
             }
         } else {
             if (trimmedMessage.isEmpty()) {
                 "whatsapp://send"
             } else {
-                "whatsapp://send?text=${URLEncoder.encode(trimmedMessage, "UTF-8")}"
+                "whatsapp://send?text=${encodeUrlQueryText(trimmedMessage)}"
             }
         }
     }
@@ -594,7 +609,9 @@ object ReceiptGenerator {
                     .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                 val file = File(receiptsDir, "receipt_${safeSerial.ifBlank { "booking" }}_${System.currentTimeMillis()}.png")
                 FileOutputStream(file).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                        AppLocalization.tr("فشل ضغط صورة الإيصال", "Failed to encode receipt image")
+                    }
                     out.flush()
                 }
                 FileProvider.getUriForFile(
@@ -626,7 +643,7 @@ object ReceiptGenerator {
         booking: Booking,
         profile: StudioProfile
     ): Boolean {
-        return runCatching {
+        return try {
             val uri = exportReceiptPngToCacheAsync(context, booking, profile)
             val shareIntent = buildImageOnlyReceiptShareIntent(uri)
             withContext(Dispatchers.Main) {
@@ -638,7 +655,11 @@ object ReceiptGenerator {
                 )
             }
             true
-        }.getOrDefault(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun resolveWhatsAppApps(installedPackages: Set<String>): List<InstalledWhatsAppApp> = buildList {
@@ -659,15 +680,29 @@ object ReceiptGenerator {
         val pm = context.packageManager
         val detected = buildSet {
             for (pkg in listOf(WHATSAPP_PACKAGE, WHATSAPP_BUSINESS_PACKAGE)) {
-                val installed = runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
+                val pkgInfo = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                }.getOrNull()
+                val installedAndEnabled = (pkgInfo != null && pkgInfo.applicationInfo?.enabled != false) ||
                     runCatching { pm.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
-                if (installed) {
+                if (installedAndEnabled) {
                     add(pkg)
                 }
             }
             runCatching {
                 val queryIntent = Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send"))
-                pm.queryIntentActivities(queryIntent, 0).forEach { resolveInfo ->
+                val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(queryIntent, 0)
+                }
+                resolved.forEach { resolveInfo ->
                     val pkg = resolveInfo.activityInfo?.packageName
                     if (pkg == WHATSAPP_PACKAGE || pkg == WHATSAPP_BUSINESS_PACKAGE) {
                         add(pkg)
@@ -680,7 +715,7 @@ object ReceiptGenerator {
 
     /**
      * 1-tap Share Receipt lossless HD PNG image directly to WhatsApp (or WhatsApp Business)
-     * with no accompanying text, falling back to the system image-only chooser if WhatsApp is not installed.
+     * with no accompanying text, falling back to the system image-only chooser if WhatsApp is unavailable.
      */
     suspend fun shareReceiptToWhatsAppAsync(
         context: Context,
@@ -688,18 +723,24 @@ object ReceiptGenerator {
         profile: StudioProfile,
         targetPackage: String? = null
     ): Boolean {
-        return runCatching {
+        return try {
             val uri = exportReceiptPngToCacheAsync(context, booking, profile)
             val resolvedPackage = targetPackage?.takeIf { it.isNotBlank() }
                 ?: getInstalledWhatsAppApps(context).firstOrNull()?.packageName
             withContext(Dispatchers.Main) {
-                if (resolvedPackage != null) {
-                    val waIntent = applySafeActivityFlags(
-                        context,
-                        buildImageOnlyReceiptShareIntent(uri, targetPackage = resolvedPackage)
-                    )
-                    context.startActivity(waIntent)
+                val openedDirect = if (resolvedPackage != null) {
+                    runCatching {
+                        val waIntent = applySafeActivityFlags(
+                            context,
+                            buildImageOnlyReceiptShareIntent(uri, targetPackage = resolvedPackage)
+                        )
+                        context.startActivity(waIntent)
+                        true
+                    }.getOrDefault(false)
                 } else {
+                    false
+                }
+                if (!openedDirect) {
                     val fallbackIntent = buildImageOnlyReceiptShareIntent(uri)
                     context.startActivity(
                         applySafeActivityFlags(
@@ -710,7 +751,11 @@ object ReceiptGenerator {
                 }
             }
             true
-        }.getOrDefault(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -722,11 +767,12 @@ object ReceiptGenerator {
         booking: Booking,
         profile: StudioProfile
     ): Result<String> {
-        return runCatching {
+        return try {
             val bitmap = withContext(Dispatchers.Default) {
                 renderReceiptBitmap(context, booking, profile)
             }
-            withContext(Dispatchers.IO) {
+            Result.success(
+                withContext(Dispatchers.IO) {
                 try {
                     val safeSerial = StudioDigits.normalizeToLatin(booking.receiptNumber)
                         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -785,17 +831,24 @@ object ReceiptGenerator {
                     bitmap.recycle()
                 }
             }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
     /**
      * Renders a crisp, print-grade PNG matching `ReceiptPaper.tsx` (Classic & Editorial themes)
      * with Android StaticLayout RTL Arabic shaping so zero letters break or disconnect.
+     * Pass [maxOutputHeightPx] > 0 for on-screen GPU-safe Compose previews (below GL_MAX_TEXTURE_SIZE).
      */
     fun renderReceiptBitmap(
         context: Context,
         booking: Booking,
-        profile: StudioProfile
+        profile: StudioProfile,
+        maxOutputHeightPx: Int = 0
     ): Bitmap {
         val theme = profile.receiptThemeEnum()
         val p = paletteFor(theme)
@@ -950,15 +1003,22 @@ object ReceiptGenerator {
         val measuredLogicalHeight = (baseBeforeNotesY + 28f + preHeaderLayout.height + 18f + totalBulletsH + 28f + 28f + addressReserve).toInt()
         val baseLogicalHeight = (baseOutputHeight / hdScale).toInt()
         val height = maxOf(baseLogicalHeight, measuredLogicalHeight).coerceIn(1430, 4000)
-        val outputHeight = (height * hdScale).toInt()
+        val rawOutputHeight = (height * hdScale).toInt()
+        val effectiveScale = if (maxOutputHeightPx > 0 && rawOutputHeight > maxOutputHeightPx) {
+            maxOutputHeightPx.toFloat() / height.toFloat()
+        } else {
+            hdScale
+        }
+        val finalOutputWidth = (width * effectiveScale).toInt().coerceAtLeast(320)
+        val finalOutputHeight = (height * effectiveScale).toInt().coerceAtLeast(480)
 
-        val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888).apply {
+        val bitmap = Bitmap.createBitmap(finalOutputWidth, finalOutputHeight, Bitmap.Config.ARGB_8888).apply {
             density = RECEIPT_EXPORT_DENSITY_DPI
         }
         val canvas = Canvas(bitmap)
         canvas.drawColor(p.bg)
         canvas.save()
-        canvas.scale(hdScale, hdScale)
+        canvas.scale(effectiveScale, effectiveScale)
 
         // Subtle outer sheet frame hugging the receipt perimeter (matches reference template)
         val frameInset = 3f
@@ -1029,9 +1089,8 @@ object ReceiptGenerator {
             val fittedCurrPaint = TextPaint(currPaint)
 
             if (currencyText.isNotBlank()) {
-                val estCurrW = fittedCurrPaint.measureText(currencyText)
                 while (
-                    fittedNumPaint.measureText(amountText) + currGap + estCurrW > safeAvailableW &&
+                    fittedNumPaint.measureText(amountText) + currGap + fittedCurrPaint.measureText(currencyText) > safeAvailableW &&
                     fittedNumPaint.textSize > 16f
                 ) {
                     fittedNumPaint.textSize = (fittedNumPaint.textSize - 1.5f).coerceAtLeast(16f)
@@ -1173,20 +1232,27 @@ object ReceiptGenerator {
                 maxLines = 1
             )
         } else {
+            canvas.save()
+            canvas.clipRect(titleBoxLeft, headerTop, titleBoxLeft + maxTitleW, headerTop + 72f)
             canvas.drawText(brandTitle, titleBoxLeft, headerTop + 53f, titlePaint)
+            canvas.restore()
         }
 
+        val isArabicSubtitle = brandSubtitle.any { it in '\u0600'..'\u06FF' }
         val subPaint = TextPaint(CRISP_TEXT_FLAGS).apply {
             color = p.muted
             textSize = 21f
             typeface = tajawal
             textAlign = Paint.Align.CENTER
-            letterSpacing = 0.06f
+            letterSpacing = if (isArabicSubtitle) 0f else 0.06f
         }
         while (subPaint.measureText(brandSubtitle) > (centerAreaWidth - 12f) && subPaint.textSize > 14f) {
             subPaint.textSize -= 1f
         }
+        canvas.save()
+        canvas.clipRect(centerAreaLeft, headerTop + 66f, centerAreaRight, headerTop + 116f)
         canvas.drawText(brandSubtitle, centerX, headerTop + 98f, subPaint)
+        canvas.restore()
 
         cursorY = headerTop + qrSize + 28f
         canvas.drawLine(innerLeft, cursorY, innerRight, cursorY, solidDividerPaint)
@@ -1207,12 +1273,16 @@ object ReceiptGenerator {
         val metaColW = 165f
         // Right side (RTL start): Receipt ID
         drawRtlText("رقم الإيصال:", innerRight - metaColW, cursorY, metaColW, metaLabelPaint, Layout.Alignment.ALIGN_NORMAL, 1)
+        val fittedReceiptValPaint = autoFitTextSize(booking.receiptNumber.ifBlank { "---" }, metaValPaint, metaColW - 8f, minTextSize = 14f)
+        canvas.save()
+        canvas.clipRect(innerRight - metaColW, cursorY + 34f, innerRight, cursorY + 74f)
         canvas.drawText(
             booking.receiptNumber.ifBlank { "---" },
             innerRight - metaColW / 2f,
             cursorY + 62f,
-            metaValPaint
+            fittedReceiptValPaint
         )
+        canvas.restore()
         canvas.drawLine(innerRight - metaColW, cursorY + 74f, innerRight, cursorY + 74f, dottedPaint)
 
         // Left side (RTL end): Issue Date (dd/MM/yyyy)
@@ -1426,7 +1496,8 @@ object ReceiptGenerator {
             strokeWidth = 2f
         }
         val notesTop = cursorY
-        val notesBottom = (height - margin - addressReserve).coerceAtLeast(notesTop + 250f)
+        val maxNotesBottom = (height - margin - addressReserve).coerceAtLeast(notesTop + 120f)
+        val notesBottom = maxNotesBottom
         val notesRect = RectF(innerLeft, notesTop, innerRight, notesBottom)
         canvas.drawRoundRect(notesRect, 18f, 18f, notesBgPaint)
         canvas.drawRoundRect(notesRect, 18f, 18f, notesBorderPaint)
