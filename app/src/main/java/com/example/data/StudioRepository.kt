@@ -577,7 +577,7 @@ class StudioRepository(
                                 totalAmount = sheetRow.totalAmount.coerceAtLeast(existing.totalAmount)
                             ).trim().take(4000)
                         }
-                        if (statusChanged && sheetTerminalStatus != null) {
+                        if (statusChanged) {
                             updates["status"] = sheetTerminalStatus.name
                         }
                         batch.update(docRef, updates)

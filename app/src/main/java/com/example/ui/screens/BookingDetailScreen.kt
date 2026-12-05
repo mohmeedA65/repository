@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.AddTask
-import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
@@ -493,7 +493,7 @@ fun BookingDetailScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier.weight(1f).height(46.dp).testTag("detail_wa_templates_button")
                             ) {
-                                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(17.dp))
+                                Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null, tint = emerald, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = tr("قوالب واتساب", "WhatsApp Templates"),

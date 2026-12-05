@@ -16,13 +16,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -275,7 +275,7 @@ fun BookingsClientsScreen(
                                 icon = if (mode == BookingsViewMode.CALENDAR) {
                                     Icons.Outlined.CalendarMonth
                                 } else {
-                                    Icons.Outlined.FormatListBulleted
+                                    Icons.AutoMirrored.Outlined.FormatListBulleted
                                 },
                                 tag = "bookings_mode_${mode.name.lowercase()}"
                             )

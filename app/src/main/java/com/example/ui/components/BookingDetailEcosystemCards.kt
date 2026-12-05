@@ -22,9 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoFixHigh
-import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Save
@@ -417,7 +417,7 @@ fun WhatsAppTemplatesSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Outlined.Chat, contentDescription = null, tint = emerald)
+                Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null, tint = emerald)
                 Text(
                     text = tr("قوالب واتساب السريعة", "Quick WhatsApp Templates"),
                     style = MaterialTheme.typography.titleLarge,

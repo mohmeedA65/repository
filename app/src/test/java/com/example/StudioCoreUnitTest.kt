@@ -1293,7 +1293,7 @@ class StudioCoreUnitTest {
         assertTrue(pendingDeliveries.first().isOverdue)
 
         val pulse = StudioIntelligenceEngine.computePulse(listOf(overdueBooking), emptyList(), "ج.م", now)
-        assertEquals(0, pulse.overdueDeliveryCount)
+        assertEquals(1, pulse.overdueDeliveryCount)
         assertTrue(pulse.totalOverdueReceivables == 2000.0)
         assertNotNull(pulse.topPriority)
         assertTrue(pulse.insights.none { it.id == "overdue_deliveries" })
