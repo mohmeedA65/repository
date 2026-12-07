@@ -2,13 +2,18 @@ package com.example.notifications
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -20,6 +25,7 @@ import androidx.work.WorkManager
 import com.example.MainActivity
 import com.example.R
 import com.example.data.Booking
+import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.StudioLocalSnapshotCache
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
@@ -34,7 +40,11 @@ import java.util.concurrent.TimeUnit
 
 object SessionReminderScheduler {
     const val CHANNEL_ID = "farouk_studio_session_reminders"
+    const val URGENT_CALL_CHANNEL_ID = "farouk_studio_urgent_shoot_call_v1"
     const val WORK_TAG_PREFIX = "session_reminder_"
+
+    const val ACTION_ACK_REMINDER = "com.example.notifications.ACTION_ACK_REMINDER"
+    const val ACTION_DISMISS_REMINDER = "com.example.notifications.ACTION_DISMISS_REMINDER"
 
     const val EXTRA_BOOKING_ID = "extra_booking_id"
     const val EXTRA_CLIENT_NAME = "extra_client_name"
@@ -44,11 +54,16 @@ object SessionReminderScheduler {
     const val EXTRA_LOCATION = "extra_location"
     const val EXTRA_REMAINING_TEXT = "extra_remaining_text"
     const val EXTRA_SESSION_DATE_MILLIS = "extra_session_date_millis"
+    const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+    const val EXTRA_IS_TEST_ALERT = "extra_is_test_alert"
+    const val EXTRA_URGENCY_HEADLINE = "extra_urgency_headline"
 
     private const val PREFS_NAME = "studio_reminders_prefs"
     private const val KEY_SCHEDULED_IDS = "scheduled_booking_ids"
     private const val KEY_FP_PREFIX = "fp_"
     private const val KEY_FIRED_SESSION_PREFIX = "fired_session_"
+    private const val KEY_ACK_SESSION_PREFIX = "ack_session_"
+    private const val KEY_CALL_STYLE_ALERTS_ENABLED = "call_style_alerts_enabled"
     private const val MAX_ALARM_LEAD_MILLIS = 7L * 24L * 60L * 60L * 1000L
     private const val NOTIFICATION_ID_BASE = 200_000
     private val SHORT_WINDOW_FALLBACK_MINUTES = longArrayOf(120L, 60L)
@@ -74,6 +89,100 @@ object SessionReminderScheduler {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getLong("$KEY_FIRED_SESSION_PREFIX$bookingId", 0L)
         return firedAt == sessionDateMillis
+    }
+
+    fun clearReminderFired(context: Context, bookingId: String) {
+        if (bookingId.isBlank()) return
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove("$KEY_FIRED_SESSION_PREFIX$bookingId")
+            .apply()
+    }
+
+    fun markReminderAcknowledged(context: Context, bookingId: String, sessionDateMillis: Long) {
+        if (bookingId.isBlank() || sessionDateMillis <= 0L) return
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("$KEY_ACK_SESSION_PREFIX$bookingId", sessionDateMillis)
+            .putLong("$KEY_FIRED_SESSION_PREFIX$bookingId", sessionDateMillis)
+            .apply()
+    }
+
+    fun wasReminderAcknowledged(context: Context, bookingId: String, sessionDateMillis: Long): Boolean {
+        if (bookingId.isBlank() || sessionDateMillis <= 0L) return false
+        val ackAt = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("$KEY_ACK_SESSION_PREFIX$bookingId", 0L)
+        return ackAt == sessionDateMillis
+    }
+
+    fun isCallStyleAlertsEnabled(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        return appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CALL_STYLE_ALERTS_ENABLED, true)
+    }
+
+    fun setCallStyleAlertsEnabled(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext ?: context
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CALL_STYLE_ALERTS_ENABLED, enabled)
+            .apply()
+    }
+
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        val appCtx = context.applicationContext ?: context
+        val manager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        return runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false)
+    }
+
+    fun openFullScreenIntentSettings(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fullScreenIntent = Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:${appCtx.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { appCtx.startActivity(fullScreenIntent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val notifSettings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { appCtx.startActivity(notifSettings); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        val detailsIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${appCtx.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { appCtx.startActivity(detailsIntent); true }.getOrDefault(false)
+    }
+
+    fun computeOrderUrgencyHeadline(
+        sessionDateMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        isEnglish: Boolean = AppLocalization.isEnglish()
+    ): String {
+        if (sessionDateMillis <= 0L) {
+            return if (isEnglish) "Upcoming Shoot Order!" else "عندك أوردر قادم!"
+        }
+        val tomorrowAnchor = BookingAutoLifecycleLogic.addLocalDays(nowMillis, 1)
+        return when {
+            BookingAutoLifecycleLogic.isSameLocalDay(sessionDateMillis, nowMillis) ->
+                if (isEnglish) "You Have a Shoot TODAY!" else "عندك أوردر النهاردة!"
+            BookingAutoLifecycleLogic.isSameLocalDay(sessionDateMillis, tomorrowAnchor) ->
+                if (isEnglish) "You Have a Shoot TOMORROW!" else "عندك أوردر بكرة!"
+            else ->
+                if (isEnglish) "Upcoming Shoot Reminder!" else "تذكير بموعد أوردر قريب!"
+        }
     }
 
     /**
@@ -132,6 +241,38 @@ object SessionReminderScheduler {
                 ).apply {
                     description = context.getString(R.string.notification_channel_desc)
                     enableVibration(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    fun ensureUrgentCallChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (manager.getNotificationChannel(URGENT_CALL_CHANNEL_ID) == null) {
+                val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val channel = NotificationChannel(
+                    URGENT_CALL_CHANNEL_ID,
+                    AppLocalization.tr("تنبيه الأوردرات كالمكالمة", "Urgent Incoming-Call Shoot Alerts"),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = AppLocalization.tr(
+                        "نافذة منبثقة فورية بملء الشاشة لتذكيرك بمواعيد التصوير",
+                        "Full-screen incoming-call style popup alerts for upcoming shoots"
+                    )
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 450L, 350L, 450L)
+                    if (ringtoneUri != null) {
+                        setSound(ringtoneUri, audioAttrs)
+                    }
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -368,6 +509,118 @@ object SessionReminderScheduler {
         }
         wm.cancelAllWorkByTag(WORK_TAG_PREFIX)
         prefs.edit().clear().apply()
+    }
+
+    fun scheduleSnoozeReminder(
+        context: Context,
+        bookingId: String,
+        clientName: String,
+        clientPhone: String,
+        packageName: String,
+        sessionTimeText: String,
+        location: String,
+        remainingText: String,
+        sessionDateMillis: Long,
+        snoozeMinutes: Long = 60L
+    ) {
+        if (bookingId.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        clearReminderFired(appCtx, bookingId)
+        val delayMillis = snoozeMinutes.coerceIn(5L, 720L) * 60_000L
+        val triggerAtMillis = System.currentTimeMillis() + delayMillis
+
+        val inputData = Data.Builder()
+            .putString(EXTRA_BOOKING_ID, bookingId)
+            .putString(EXTRA_CLIENT_NAME, clientName)
+            .putString(EXTRA_CLIENT_PHONE, clientPhone)
+            .putString(EXTRA_PACKAGE_NAME, packageName)
+            .putString(EXTRA_SESSION_TIME_TEXT, sessionTimeText)
+            .putString(EXTRA_LOCATION, location)
+            .putString(EXTRA_REMAINING_TEXT, remainingText)
+            .putLong(EXTRA_SESSION_DATE_MILLIS, sessionDateMillis)
+            .build()
+
+        val workRequest = OneTimeWorkRequestBuilder<SessionReminderWorker>()
+            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            .setInputData(inputData)
+            .addTag(WORK_TAG_PREFIX)
+            .addTag(uniqueWorkName(bookingId))
+            .build()
+        WorkManager.getInstance(appCtx).enqueueUniqueWork(
+            uniqueWorkName(bookingId),
+            ExistingWorkPolicy.REPLACE,
+            workRequest
+        )
+
+        val pi = buildAlarmPendingIntent(appCtx, bookingId) {
+            putExtra(EXTRA_CLIENT_NAME, clientName)
+            putExtra(EXTRA_CLIENT_PHONE, clientPhone)
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
+            putExtra(EXTRA_SESSION_TIME_TEXT, sessionTimeText)
+            putExtra(EXTRA_LOCATION, location)
+            putExtra(EXTRA_REMAINING_TEXT, remainingText)
+            putExtra(EXTRA_SESSION_DATE_MILLIS, sessionDateMillis)
+        }
+        val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        runCatching {
+            am?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+        }
+    }
+
+    fun sendTestCallStyleAlert(context: Context, studioName: String): Boolean {
+        val appCtx = context.applicationContext ?: context
+        ensureUrgentCallChannel(appCtx)
+        val studioLabel = studioName.ifBlank { AppLocalization.tr("استوديو فاروق", "Farouk Studio") }
+        val sampleHeadline = AppLocalization.tr("عندك أوردر بكرة!", "You Have a Shoot TOMORROW!")
+        val sampleClient = AppLocalization.tr("عميل تجريبي • $studioLabel", "Sample Client • $studioLabel")
+        val samplePackage = AppLocalization.tr("باقة الزفاف الكاملة", "Full Wedding Package")
+        val sampleTime = AppLocalization.tr("غداً • 04:00 م", "Tomorrow • 04:00 PM")
+        val sampleLocation = AppLocalization.tr("قصر البارون", "Baron Palace")
+        val sampleRemaining = AppLocalization.tr("3,500 ج.م", "3,500 EGP")
+
+        val alarmIntent = Intent(context, ShootAlarmActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_BOOKING_ID, "test_call_alert")
+            putExtra(EXTRA_CLIENT_NAME, sampleClient)
+            putExtra(EXTRA_CLIENT_PHONE, "")
+            putExtra(EXTRA_PACKAGE_NAME, samplePackage)
+            putExtra(EXTRA_SESSION_TIME_TEXT, sampleTime)
+            putExtra(EXTRA_LOCATION, sampleLocation)
+            putExtra(EXTRA_REMAINING_TEXT, sampleRemaining)
+            putExtra(EXTRA_SESSION_DATE_MILLIS, System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
+            putExtra(EXTRA_NOTIFICATION_ID, 9902)
+            putExtra(EXTRA_IS_TEST_ALERT, true)
+            putExtra(EXTRA_URGENCY_HEADLINE, sampleHeadline)
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            val fullScreenPi = PendingIntent.getActivity(
+                appCtx,
+                9902,
+                alarmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(appCtx, URGENT_CALL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_studio_reminder)
+                .setContentTitle("📞 $sampleHeadline — $sampleClient")
+                .setContentText("$samplePackage • $sampleTime • $sampleLocation")
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setFullScreenIntent(fullScreenPi, true)
+                .setContentIntent(fullScreenPi)
+                .build()
+            runCatching { NotificationManagerCompat.from(appCtx).notify(9902, notif) }
+        }
+
+        return runCatching {
+            context.startActivity(alarmIntent)
+            true
+        }.getOrDefault(false)
     }
 
     fun sendTestNotification(context: Context, studioName: String): Boolean {

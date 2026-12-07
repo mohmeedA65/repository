@@ -342,6 +342,7 @@ fun StudioManagementScreen(
                 NotificationsAccountSubScreen(
                     userEmail = userEmail,
                     hasNotificationPermission = hasNotificationPermission,
+                    studioName = profile.studioName,
                     isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
                     deviceMemberName = deviceMemberName,
                     hasForegroundLocationPermission = hasForegroundLocationPermission,

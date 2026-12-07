@@ -2981,6 +2981,35 @@ class StudioCoreUnitTest {
         assertEquals(30.0290, arabicComma!!.lat, 0.0001)
         assertEquals(31.2599, arabicComma.lng, 0.0001)
     }
+
+    @Test
+    fun `order urgency headline identifies today tomorrow and upcoming orders in Arabic and English`() {
+        val now = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 8, 10)
+        val todayShoot = BookingAutoLifecycleLogic.addLocalDays(now, 0) + 6 * 3_600_000L
+        val tomorrowShoot = BookingAutoLifecycleLogic.addLocalDays(now, 1) + 4 * 3_600_000L
+        val nextWeekShoot = BookingAutoLifecycleLogic.addLocalDays(now, 4)
+
+        assertEquals(
+            "عندك أوردر النهاردة!",
+            SessionReminderScheduler.computeOrderUrgencyHeadline(todayShoot, now, isEnglish = false)
+        )
+        assertEquals(
+            "You Have a Shoot TODAY!",
+            SessionReminderScheduler.computeOrderUrgencyHeadline(todayShoot, now, isEnglish = true)
+        )
+        assertEquals(
+            "عندك أوردر بكرة!",
+            SessionReminderScheduler.computeOrderUrgencyHeadline(tomorrowShoot, now, isEnglish = false)
+        )
+        assertEquals(
+            "You Have a Shoot TOMORROW!",
+            SessionReminderScheduler.computeOrderUrgencyHeadline(tomorrowShoot, now, isEnglish = true)
+        )
+        assertEquals(
+            "تذكير بموعد أوردر قريب!",
+            SessionReminderScheduler.computeOrderUrgencyHeadline(nextWeekShoot, now, isEnglish = false)
+        )
+    }
 }
 
 

@@ -650,4 +650,26 @@ class ExampleRobolectricTest {
     val arabicCoordsIntent = ReceiptGenerator.buildGoogleMapsAppIntent("٣٠.٠٤٤٤، ٣١.٢٣٥٧")!!
     assertEquals("geo:30.0444,31.2357?q=30.0444,31.2357", arabicCoordsIntent.data.toString())
   }
+
+  @Test
+  fun `call style alerts preference acknowledgement and fired reset persist cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    context.getSharedPreferences("studio_reminders_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+
+    assertTrue(SessionReminderScheduler.isCallStyleAlertsEnabled(context))
+    SessionReminderScheduler.setCallStyleAlertsEnabled(context, false)
+    assertFalse(SessionReminderScheduler.isCallStyleAlertsEnabled(context))
+    SessionReminderScheduler.setCallStyleAlertsEnabled(context, true)
+    assertTrue(SessionReminderScheduler.isCallStyleAlertsEnabled(context))
+
+    val sessionAt = 1_796_700_000_000L
+    assertFalse(SessionReminderScheduler.wasReminderAcknowledged(context, "bk_ack_1", sessionAt))
+    SessionReminderScheduler.markReminderAcknowledged(context, "bk_ack_1", sessionAt)
+    assertTrue(SessionReminderScheduler.wasReminderAcknowledged(context, "bk_ack_1", sessionAt))
+    assertTrue(SessionReminderScheduler.wasReminderFiredForSession(context, "bk_ack_1", sessionAt))
+
+    SessionReminderScheduler.clearReminderFired(context, "bk_ack_1")
+    assertFalse(SessionReminderScheduler.wasReminderFiredForSession(context, "bk_ack_1", sessionAt))
+    context.getSharedPreferences("studio_reminders_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+  }
 }

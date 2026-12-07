@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.CloudSync
@@ -37,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +75,7 @@ import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
+import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
@@ -1203,6 +1206,7 @@ internal fun GoogleSheetsSubScreen(
 internal fun NotificationsAccountSubScreen(
     userEmail: String?,
     hasNotificationPermission: Boolean,
+    studioName: String = "",
     isLocationAutoTrackingEnabled: Boolean = true,
     deviceMemberName: String = "",
     hasForegroundLocationPermission: Boolean = false,
@@ -1218,12 +1222,23 @@ internal fun NotificationsAccountSubScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
     var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
     var memberNameDraft by rememberSaveable(deviceMemberName) { mutableStateOf(deviceMemberName) }
+    var callStyleEnabled by remember {
+        mutableStateOf(SessionReminderScheduler.isCallStyleAlertsEnabled(context))
+    }
+    var canUseFullScreen by remember {
+        mutableStateOf(SessionReminderScheduler.canUseFullScreenIntent(context))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        callStyleEnabled = SessionReminderScheduler.isCallStyleAlertsEnabled(context)
+        canUseFullScreen = SessionReminderScheduler.canUseFullScreenIntent(context)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1480,6 +1495,102 @@ internal fun NotificationsAccountSubScreen(
                             ) {
                                 Text(tr("تجربة إشعار الآن", "Send Test Alert"), maxLines = 1, softWrap = false)
                             }
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr(
+                                        "تنبيه الأوردر بنافذة منبثقة كالمكالمة",
+                                        "Incoming-Call Style Order Alerts"
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = tr(
+                                        "يفتح شاشة منبثقة كاملة برنين وتأكيد «تمام، عارف» أو إغلاق أو غفوة ساعة.",
+                                        "Opens a full-screen ringing popup with Got It ✓, Dismiss, and Snooze 1h."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = callStyleEnabled,
+                                onCheckedChange = { enabled ->
+                                    callStyleEnabled = enabled
+                                    SessionReminderScheduler.setCallStyleAlertsEnabled(context, enabled)
+                                },
+                                modifier = Modifier.testTag("settings_call_style_alerts_switch")
+                            )
+                        }
+
+                        if (callStyleEnabled && !canUseFullScreen) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = amber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "على Android 14+ يلزم السماح بظهور التنبيه بملء الشاشة والشاشة مقفلة.",
+                                            "On Android 14+, enable Full-Screen Notifications so the popup wakes over lock screen."
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = amber
+                                    )
+                                    OutlinedButton(
+                                        onClick = { SessionReminderScheduler.openFullScreenIntentSettings(context) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, amber),
+                                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("تفعيل إذن ملء الشاشة (Android 14+)", "Enable Full-Screen Intent"),
+                                            color = amber,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { SessionReminderScheduler.sendTestCallStyleAlert(context, studioName) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = studioTheme.accent,
+                                contentColor = studioTheme.onAccent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("send_test_call_alert_button")
+                        ) {
+                            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tr("تجربة تنبيه المكالمة الآن 📞", "Test Call-Style Alert Now 📞"),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
