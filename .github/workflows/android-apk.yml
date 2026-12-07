@@ -83,6 +83,66 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk-v1-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-sdk-v1-
+
+      - name: Pre-fetch Robolectric Android 16 SDK jar with mirror fallback
+        run: |
+          set -euo pipefail
+          SDK_VER="16-robolectric-13921718-i7"
+          DEST="$HOME/.m2/repository/org/robolectric/android-all-instrumented/${SDK_VER}"
+          mkdir -p "$DEST"
+
+          download_file() {
+            local file="$1"
+            for base in \
+              "https://maven-central.storage-download.googleapis.com/maven2" \
+              "https://repo1.maven.org/maven2"; do
+              local url="${base}/org/robolectric/android-all-instrumented/${SDK_VER}/${file}"
+              echo "Fetching ${file} from ${base}..."
+              if curl -fSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 300 \
+                -o "$DEST/${file}.tmp" "$url"; then
+                mv "$DEST/${file}.tmp" "$DEST/${file}"
+                return 0
+              fi
+              rm -f "$DEST/${file}.tmp"
+            done
+            echo "ERROR: Failed to download ${file} from all Maven mirrors."
+            return 1
+          }
+
+          verify_jar_sha512() {
+            [ -s "$DEST/android-all-instrumented-${SDK_VER}.jar" ] || return 1
+            [ -s "$DEST/android-all-instrumented-${SDK_VER}.jar.sha512" ] || return 1
+            local expected actual
+            expected=$(tr '[:upper:]' '[:lower:]' < "$DEST/android-all-instrumented-${SDK_VER}.jar.sha512" | awk '{print $1}')
+            actual=$(sha512sum "$DEST/android-all-instrumented-${SDK_VER}.jar" | awk '{print $1}')
+            [ -n "$expected" ] && [ "$expected" = "$actual" ]
+          }
+
+          for f in \
+            "android-all-instrumented-${SDK_VER}.jar.sha512" \
+            "android-all-instrumented-${SDK_VER}.pom" \
+            "android-all-instrumented-${SDK_VER}.pom.sha512" \
+            "android-all-instrumented-${SDK_VER}.jar"; do
+            if [ ! -s "$DEST/$f" ]; then
+              download_file "$f"
+            fi
+          done
+
+          if ! verify_jar_sha512; then
+            echo "Cached Robolectric jar failed SHA-512 verification; re-downloading fresh copy..."
+            rm -f "$DEST/android-all-instrumented-${SDK_VER}.jar"
+            download_file "android-all-instrumented-${SDK_VER}.jar"
+            verify_jar_sha512
+          fi
+          echo "Robolectric SDK ${SDK_VER} verified and ready in local Maven cache."
+
       - name: Run unit tests
         env:
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
