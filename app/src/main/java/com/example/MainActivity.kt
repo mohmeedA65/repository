@@ -473,12 +473,16 @@ private fun AuthenticatedStudioShell(
     var hasBackgroundLocationPermission by remember {
         mutableStateOf(LocationTrackingPrefs.hasBackgroundLocationPermission(context))
     }
+    var isDeviceLocationEnabled by remember {
+        mutableStateOf(LocationTrackingPrefs.isDeviceLocationEnabled(context))
+    }
     var showBackgroundLocationRationale by rememberSaveable { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasNotifPermission = SessionReminderScheduler.hasNotificationPermission(context)
         hasForegroundLocationPermission = LocationTrackingPrefs.hasFineLocationPermission(context)
         hasBackgroundLocationPermission = LocationTrackingPrefs.hasBackgroundLocationPermission(context)
+        isDeviceLocationEnabled = LocationTrackingPrefs.isDeviceLocationEnabled(context)
         viewModel.onAppResumed()
     }
 
@@ -496,11 +500,13 @@ private fun AuthenticatedStudioShell(
                 )
             )
         } else {
-            viewModel.emitMessage(
-                AppLocalization.tr(
+            viewModel.emitMessageWithAction(
+                message = AppLocalization.tr(
                     "اختر «السماح طوال الوقت» من إعدادات أذونات الموقع ليتم التسجيل التلقائي والهاتف مغلق.",
                     "Select \"Allow all the time\" in Location permissions so arrival/departure tracks automatically."
-                )
+                ),
+                actionLabel = AppLocalization.tr("إعدادات التطبيق", "App Settings"),
+                onAction = { LocationTrackingPrefs.openAppLocationPermissionSettings(context) }
             )
         }
     }
@@ -1133,6 +1139,7 @@ private fun AuthenticatedStudioShell(
                             deviceMemberName = deviceMemberName,
                             hasForegroundLocationPermission = hasForegroundLocationPermission,
                             hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                            isDeviceLocationEnabled = isDeviceLocationEnabled,
                             onToggleLocationAutoTracking = { enabled ->
                                 viewModel.setLocationAutoTrackingEnabled(enabled)
                             },
@@ -1140,6 +1147,7 @@ private fun AuthenticatedStudioShell(
                                 viewModel.setDeviceMemberName(name)
                             },
                             onRequestLocationPermissions = requestLocationPermissions,
+                            onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
                             onRequestNotificationPermission = requestNotifications,
                             onSendTestNotification = {
                                 if (!hasNotifPermission) {
@@ -1322,6 +1330,11 @@ private fun AuthenticatedStudioShell(
                                                 checkOutMillis = checkOut,
                                                 isOnSite = onSite
                                             )
+                                        },
+                                        isDeviceLocationEnabled = isDeviceLocationEnabled,
+                                        onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
+                                        onUseCurrentLocation = { targetBooking, radius ->
+                                            viewModel.useCurrentLocationForBookingVenue(targetBooking, radius)
                                         },
                                         modifier = constrainedModifier
                                     )

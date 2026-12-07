@@ -93,7 +93,7 @@ object ReceiptGenerator {
 
     private const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
     private val LOCATION_HTTP_URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
-    private val LOCATION_LAT_LNG_REGEX = Regex("""^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$""")
+    private val LOCATION_LAT_LNG_REGEX = Regex("""^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,،]\s*(-?\d{1,3}(?:\.\d+)?)\s*$""")
 
     private val LEGACY_RECEIPT_TERMS =
         "العربون لتأكيد حجز الموعد وغير قابل للاسترداد عند الإلغاء قبل السيشن بأقل من 48 ساعة.\n" +
@@ -520,11 +520,12 @@ object ReceiptGenerator {
                 setPackage(GOOGLE_MAPS_PACKAGE)
             }
         }
-        val latLngMatch = LOCATION_LAT_LNG_REGEX.matchEntire(trimmed)
+        val normalizedDigits = StudioDigits.normalizeToLatin(trimmed).trim()
+        val latLngMatch = LOCATION_LAT_LNG_REGEX.matchEntire(normalizedDigits)
         if (latLngMatch != null) {
             val lat = latLngMatch.groupValues[1].toDoubleOrNull()
             val lng = latLngMatch.groupValues[2].toDoubleOrNull()
-            if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+            if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)) {
                 val coords = "${latLngMatch.groupValues[1]},${latLngMatch.groupValues[2]}"
                 return Intent(Intent.ACTION_VIEW, Uri.parse("geo:$coords?q=$coords")).apply {
                     setPackage(GOOGLE_MAPS_PACKAGE)
@@ -553,11 +554,12 @@ object ReceiptGenerator {
                 }
             }
             else -> {
-                val latLngMatch = LOCATION_LAT_LNG_REGEX.matchEntire(trimmed)
+                val normalizedDigits = StudioDigits.normalizeToLatin(trimmed).trim()
+                val latLngMatch = LOCATION_LAT_LNG_REGEX.matchEntire(normalizedDigits)
                 if (latLngMatch != null) {
                     val lat = latLngMatch.groupValues[1].toDoubleOrNull()
                     val lng = latLngMatch.groupValues[2].toDoubleOrNull()
-                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)) {
                         "${latLngMatch.groupValues[1]},${latLngMatch.groupValues[2]}"
                     } else {
                         trimmed
@@ -571,6 +573,33 @@ object ReceiptGenerator {
         return Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
     }
 
+    internal fun buildBookingGoogleMapsAppIntent(booking: Booking): Intent? {
+        if (booking.hasResolvedVenueCoordinates()) {
+            val lat = booking.venueLat!!
+            val lng = booking.venueLng!!
+            val label = booking.location.trim()
+            val geoUri = if (label.isNotEmpty()) {
+                "geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})"
+            } else {
+                "geo:$lat,$lng?q=$lat,$lng"
+            }
+            return Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)).apply {
+                setPackage(GOOGLE_MAPS_PACKAGE)
+            }
+        }
+        return buildGoogleMapsAppIntent(booking.location)
+    }
+
+    internal fun buildBookingGoogleMapsWebIntent(booking: Booking): Intent? {
+        if (booking.hasResolvedVenueCoordinates()) {
+            val lat = booking.venueLat!!
+            val lng = booking.venueLng!!
+            val webUrl = "https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode("$lat,$lng", "UTF-8")}"
+            return Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
+        }
+        return buildGoogleMapsWebIntent(booking.location)
+    }
+
     fun openLocationInGoogleMaps(context: Context, location: String): Boolean {
         val appIntent = buildGoogleMapsAppIntent(location) ?: return false
         val launchedApp = runCatching {
@@ -580,6 +609,21 @@ object ReceiptGenerator {
         if (launchedApp) return true
 
         val webIntent = buildGoogleMapsWebIntent(location) ?: return false
+        return runCatching {
+            context.startActivity(applySafeActivityFlags(context, webIntent))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openBookingLocationInGoogleMaps(context: Context, booking: Booking): Boolean {
+        val appIntent = buildBookingGoogleMapsAppIntent(booking) ?: return false
+        val launchedApp = runCatching {
+            context.startActivity(applySafeActivityFlags(context, appIntent))
+            true
+        }.getOrDefault(false)
+        if (launchedApp) return true
+
+        val webIntent = buildBookingGoogleMapsWebIntent(booking) ?: return false
         return runCatching {
             context.startActivity(applySafeActivityFlags(context, webIntent))
             true

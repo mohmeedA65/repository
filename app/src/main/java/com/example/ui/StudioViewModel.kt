@@ -2123,7 +2123,7 @@ class StudioViewModel(
                                     venueRadiusMeters = resolved.radiusMeters
                                 )
                             }
-                        } else {
+                        } else if (GoogleSheetsSyncClient.isNetworkAvailable(ctx)) {
                             LocationTrackingPrefs.markGeocodeFailed(ctx, booking.location, nowMillis)
                         }
                     } catch (ce: CancellationException) {
@@ -2208,18 +2208,18 @@ class StudioViewModel(
         viewModelScope.launch {
             val safeRadius = radiusMeters.coerceIn(100, 2000)
             val resolved = withContext(Dispatchers.IO) {
-                EgyptVenueResolver.parseGoogleMapsUrlOrCoords(cleanInput, defaultRadiusMeters = safeRadius)
-                    ?: if (ctx != null) {
-                        EgyptVenueResolver.resolveLocation(ctx, cleanInput)?.copy(radiusMeters = safeRadius)
-                    } else {
-                        EgyptVenueResolver.resolveEgyptianLandmark(cleanInput)?.copy(radiusMeters = safeRadius)
-                    }
+                if (ctx != null) {
+                    EgyptVenueResolver.resolveLocation(ctx, cleanInput, defaultRadiusMeters = safeRadius)
+                } else {
+                    EgyptVenueResolver.parseGoogleMapsUrlOrCoords(cleanInput, defaultRadiusMeters = safeRadius)
+                        ?: EgyptVenueResolver.resolveEgyptianLandmark(cleanInput)?.copy(radiusMeters = safeRadius)
+                }
             }
             if (resolved == null) {
                 emitMessage(
                     AppLocalization.tr(
-                        "تعذر استخراج إحداثيات من المدخل. الصق رابط Google Maps يحتوي على @lat,lng أو اكتب الإحداثيات مثل 30.0290, 31.2599",
-                        "Could not parse coordinates. Paste a Google Maps link with @lat,lng or enter coordinates like 30.0290, 31.2599"
+                        "تعذر استخراج إحداثيات من المدخل. الصق رابط Google Maps (المختصر maps.app.goo.gl أو الطويل) أو اكتب الإحداثيات مثل 30.0290, 31.2599",
+                        "Could not parse coordinates. Paste a Google Maps link (short maps.app.goo.gl or full) or enter coordinates like 30.0290, 31.2599"
                     )
                 )
                 onDone(false)
@@ -2250,6 +2250,69 @@ class StudioViewModel(
                     AppLocalization.tr(
                         "تم تحديد موقع اللوكيشن وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
                         "Venue pin saved & automatic geofence armed (${safeRadius}m) ✓"
+                    )
+                )
+                onDone(true)
+            }.onFailure { err ->
+                emitMessage(
+                    err.message ?: AppLocalization.tr("تعذر حفظ إحداثيات اللوكيشن", "Failed to save venue coordinates")
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun useCurrentLocationForBookingVenue(
+        booking: Booking,
+        radiusMeters: Int = 250,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        val ctx = appContext ?: return
+        if (booking.id.isBlank()) {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val safeRadius = radiusMeters.coerceIn(100, 2000)
+            val coords = withContext(Dispatchers.IO) {
+                EgyptVenueResolver.fetchCurrentDeviceLocation(ctx)
+            }
+            if (coords == null) {
+                emitMessageWithAction(
+                    message = AppLocalization.tr(
+                        "تعذر تحديد موقعك الحالي. تأكد من تشغيل خدمة الموقع (GPS) ومنح الإذن.",
+                        "Could not get your current GPS location. Ensure GPS is turned on and permission is granted."
+                    ),
+                    actionLabel = AppLocalization.tr("إعدادات GPS", "GPS Settings"),
+                    onAction = { LocationTrackingPrefs.openDeviceLocationSettings(ctx) }
+                )
+                onDone(false)
+                return@launch
+            }
+            val (lat, lng) = coords
+            val saveRes = withSavingState {
+                repository.updateBookingVenueCoordinates(
+                    bookingId = booking.id,
+                    lat = lat,
+                    lng = lng,
+                    radiusMeters = safeRadius
+                )
+            }
+            saveRes.onSuccess {
+                LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
+                StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
+                    context = ctx,
+                    workspaceOwnerId = currentUserId,
+                    bookingId = booking.id,
+                    venueLat = lat,
+                    venueLng = lng,
+                    venueRadiusMeters = safeRadius
+                )
+                triggerVenueGeofenceRefresh(forceReRegister = true)
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم حفظ موقعك الحالي وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
+                        "Current GPS location saved & geofence armed (${safeRadius}m) ✓"
                     )
                 )
                 onDone(true)
@@ -2456,6 +2519,20 @@ class StudioViewModel(
 
     fun emitMessage(message: String) {
         _snackbarEvents.tryEmit(SnackbarEvent(message = message))
+    }
+
+    fun emitMessageWithAction(
+        message: String,
+        actionLabel: String,
+        onAction: () -> Unit
+    ) {
+        _snackbarEvents.tryEmit(
+            SnackbarEvent(
+                message = message,
+                actionLabel = actionLabel,
+                onAction = onAction
+            )
+        )
     }
 
     // --- UNIFIED MULTI-DEVICE SYNC & IN-APP UPDATER ---

@@ -1207,9 +1207,11 @@ internal fun NotificationsAccountSubScreen(
     deviceMemberName: String = "",
     hasForegroundLocationPermission: Boolean = false,
     hasBackgroundLocationPermission: Boolean = false,
+    isDeviceLocationEnabled: Boolean = true,
     onToggleLocationAutoTracking: (Boolean) -> Unit = {},
     onSaveDeviceMemberName: (String) -> Unit = {},
     onRequestLocationPermissions: () -> Unit = {},
+    onOpenLocationSettings: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
     onSignOut: () -> Unit,
@@ -1375,6 +1377,42 @@ internal fun NotificationsAccountSubScreen(
                                             } else {
                                                 tr("تفعيل «السماح طوال الوقت» (الخطوة 2)", "Enable \"Allow All the Time\" (Step 2)")
                                             },
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isLocationAutoTrackingEnabled && !isDeviceLocationEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = amber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "خدمة الموقع (GPS) مغلقة على الهاتف — شغّلها ليعمل التتبع التلقائي للوكيشن.",
+                                            "Device GPS location is turned off — enable it for automatic venue tracking."
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = amber
+                                    )
+                                    OutlinedButton(
+                                        onClick = onOpenLocationSettings,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, amber),
+                                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("فتح إعدادات الموقع (GPS)", "Open GPS Settings"),
+                                            color = amber,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }

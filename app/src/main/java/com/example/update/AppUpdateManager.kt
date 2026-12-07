@@ -1,5 +1,6 @@
 package com.example.update
 
+import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
@@ -11,6 +12,7 @@ import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.WorkspaceSyncState
@@ -480,7 +482,12 @@ object AppUpdateManager {
                     .setAutoCancel(true)
                     .setContentIntent(pi)
                     .build()
-                runCatching { NotificationManagerCompat.from(context).notify(UPDATE_READY_NOTIFICATION_ID, notif) }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching { NotificationManagerCompat.from(context).notify(UPDATE_READY_NOTIFICATION_ID, notif) }
+                }
             }
             context.startActivity(installIntent)
             ApkInstallResult.LAUNCHED

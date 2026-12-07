@@ -1,17 +1,26 @@
 package com.example.location
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
 import android.os.Build
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLDecoder
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 data class ResolvedVenueLocation(
@@ -327,10 +336,39 @@ object EgyptVenueResolver {
         "حديق", "بارك", "قلع", "اهرام", "منتزه", "متحف", "مول", "park", "citadel", "pyramid", "garden", "museum"
     )
 
-    private val MAPS_AT_COORDS_REGEX = Regex("""@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)""")
-    private val MAPS_QUERY_COORDS_REGEX = Regex("""(?:[?&](?:q|query|ll|destination)=)(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)""", RegexOption.IGNORE_CASE)
-    private val MAPS_3D4D_COORDS_REGEX = Regex("""!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)""")
-    private val PLAIN_COORDS_REGEX = Regex("""^\s*(-?\d{1,2}\.\d+)\s*[,،\s]\s*(-?\d{1,3}\.\d+)\s*$""")
+    private const val MAPS_HTTP_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+
+    private val mapsHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(6L, TimeUnit.SECONDS)
+            .readTimeout(6L, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val MAPS_AT_COORDS_REGEX =
+        Regex("""@(-?\d{1,2}\.\d+)(?:,|%2C)(-?\d{1,3}\.\d+)""", RegexOption.IGNORE_CASE)
+    private val MAPS_QUERY_COORDS_REGEX =
+        Regex("""(?:[?&](?:q|query|ll|destination|center)=)(-?\d{1,2}\.\d+)\s*(?:,|%2C)\s*(-?\d{1,3}\.\d+)""", RegexOption.IGNORE_CASE)
+    private val MAPS_3D4D_COORDS_REGEX =
+        Regex("""!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)""")
+    private val MAPS_EMBEDDED_ARRAY_COORDS_REGEX =
+        Regex("""\[null,null,(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})\]""")
+    private val PLAIN_COORDS_REGEX =
+        Regex("""^\s*(-?\d{1,2}\.\d+)\s*[,،\s]\s*(-?\d{1,3}\.\d+)\s*$""")
+    private val EMBEDDED_COMMA_COORDS_REGEX =
+        Regex("""(-?\d{1,2}\.\d{3,})\s*[,،]\s*(-?\d{1,3}\.\d{3,})""")
+    private val GOOGLE_MAPS_URL_REGEX =
+        Regex(
+            """https?://(?:maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|(?:www\.|maps\.)?google\.com(?:\.[a-z]{2})?/maps)\S*""",
+            RegexOption.IGNORE_CASE
+        )
+    private val MAPS_PLACE_PATH_REGEX =
+        Regex("""/maps/place/([^/?#]+)""", RegexOption.IGNORE_CASE)
+    private val MAPS_QUERY_TEXT_REGEX =
+        Regex("""[?&](?:q|query)=([^&#]+)""", RegexOption.IGNORE_CASE)
 
     fun isValidCoordinates(lat: Double, lng: Double): Boolean =
         !lat.isNaN() && !lng.isNaN() &&
@@ -349,19 +387,54 @@ object EgyptVenueResolver {
         }
     }
 
+    fun extractGoogleMapsUrl(rawInput: String): String? {
+        val clean = rawInput.trim()
+        if (clean.isEmpty()) return null
+        return GOOGLE_MAPS_URL_REGEX.find(clean)?.value
+            ?.trimEnd('.', ',', ')', ']', '،', '؛')
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun extractPlaceNameFromMapsUrl(url: String): String? {
+        val clean = url.trim()
+        if (clean.isEmpty()) return null
+        val rawSegment = MAPS_PLACE_PATH_REGEX.find(clean)?.groupValues?.getOrNull(1)
+            ?: MAPS_QUERY_TEXT_REGEX.find(clean)?.groupValues?.getOrNull(1)
+            ?: return null
+        val decoded = runCatching {
+            URLDecoder.decode(rawSegment.replace("+", " "), "UTF-8")
+        }.getOrDefault(rawSegment.replace("+", " ")).trim()
+        if (decoded.isEmpty()) return null
+        val normDigits = StudioDigits.normalizeToLatin(decoded).trim()
+        if (PLAIN_COORDS_REGEX.matchEntire(normDigits) != null) return null
+        return decoded.take(150)
+    }
+
     /**
-     * Parses raw GPS coordinates or any standard Google Maps URL (`@lat,lng`, `q=lat,lng`, `!3d..!4d..`).
+     * Parses raw GPS coordinates or any standard Google Maps URL (`@lat,lng`, `q=lat,lng`, `center=lat%2Clng`, `!3d..!4d..`).
      */
     fun parseGoogleMapsUrlOrCoords(
         rawInput: String,
         defaultRadiusMeters: Int? = null
+    ): ResolvedVenueLocation? =
+        parseMapsCoordinatesInternal(rawInput, defaultRadiusMeters, allowStandalonePlain = true)
+
+    private fun parseMapsCoordinatesInternal(
+        rawInput: String,
+        defaultRadiusMeters: Int?,
+        allowStandalonePlain: Boolean
     ): ResolvedVenueLocation? {
         val clean = StudioDigits.normalizeToLatin(rawInput).trim()
         if (clean.isEmpty()) return null
         val match = MAPS_3D4D_COORDS_REGEX.find(clean)
             ?: MAPS_AT_COORDS_REGEX.find(clean)
             ?: MAPS_QUERY_COORDS_REGEX.find(clean)
-            ?: PLAIN_COORDS_REGEX.matchEntire(clean)
+            ?: MAPS_EMBEDDED_ARRAY_COORDS_REGEX.find(clean)
+            ?: if (allowStandalonePlain) {
+                PLAIN_COORDS_REGEX.matchEntire(clean) ?: EMBEDDED_COMMA_COORDS_REGEX.find(clean)
+            } else {
+                null
+            }
             ?: return null
         val lat = match.groupValues[1].toDoubleOrNull() ?: return null
         val lng = match.groupValues[2].toDoubleOrNull() ?: return null
@@ -373,6 +446,48 @@ object EgyptVenueResolver {
             matchedName = clean.take(80),
             source = "maps_link"
         )
+    }
+
+    private suspend fun expandAndParseMapsUrl(
+        url: String,
+        defaultRadiusMeters: Int? = null
+    ): Pair<ResolvedVenueLocation?, String?> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", MAPS_HTTP_USER_AGENT)
+                .get()
+                .build()
+            mapsHttpClient.newCall(request).execute().use { response ->
+                val finalUrl = response.request.url.toString()
+                parseMapsCoordinatesInternal(finalUrl, defaultRadiusMeters, allowStandalonePlain = false)?.let { resolved ->
+                    return@withContext resolved to null
+                }
+                val placeHint = extractPlaceNameFromMapsUrl(finalUrl)
+                val bodySnippet = response.body?.let { body ->
+                    body.charStream().use { reader ->
+                        val buffer = CharArray(4096)
+                        val sb = StringBuilder()
+                        while (sb.length < 65_536) {
+                            val read = reader.read(buffer, 0, minOf(buffer.size, 65_536 - sb.length))
+                            if (read <= 0) break
+                            sb.append(buffer, 0, read)
+                        }
+                        sb.toString()
+                    }
+                }.orEmpty()
+                if (bodySnippet.isNotEmpty()) {
+                    parseMapsCoordinatesInternal(bodySnippet, defaultRadiusMeters, allowStandalonePlain = false)?.let { resolved ->
+                        return@withContext resolved to placeHint
+                    }
+                }
+                null to placeHint
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null to null
+        }
     }
 
     /**
@@ -409,32 +524,51 @@ object EgyptVenueResolver {
 
     /**
      * 2-Layer Egypt-aware resolver:
-     * 1) Direct Google Maps URL / coordinates OR built-in Egyptian landmarks table (instant, offline).
+     * 1) Direct Google Maps URL / coordinates (expanding short `maps.app.goo.gl` links) OR built-in Egyptian landmarks table.
      * 2) Android [Geocoder] biased to Egypt (`"$location، مصر"` / `"$location, Egypt"`).
      */
     suspend fun resolveLocation(
         context: Context,
-        rawLocation: String
+        rawLocation: String,
+        defaultRadiusMeters: Int? = null
     ): ResolvedVenueLocation? = withContext(Dispatchers.IO) {
         val clean = rawLocation.trim()
         if (clean.length < 2) return@withContext null
 
-        parseGoogleMapsUrlOrCoords(clean)?.let { return@withContext it }
-        resolveEgyptianLandmark(clean)?.let { return@withContext it }
+        parseGoogleMapsUrlOrCoords(clean, defaultRadiusMeters)?.let { return@withContext it }
+
+        var queryText = clean
+        val mapsUrl = extractGoogleMapsUrl(clean)
+        if (mapsUrl != null) {
+            val (expandedCoords, placeHint) = expandAndParseMapsUrl(mapsUrl, defaultRadiusMeters)
+            if (expandedCoords != null) return@withContext expandedCoords
+            val fallbackHint = placeHint?.takeIf { it.isNotBlank() }
+                ?: clean.replace(mapsUrl, " ").trim().takeIf { it.length >= 2 }
+                ?: return@withContext null
+            queryText = fallbackHint
+        }
+
+        resolveEgyptianLandmark(queryText)?.let { landmark ->
+            return@withContext if (defaultRadiusMeters != null) {
+                landmark.copy(radiusMeters = defaultRadiusMeters.coerceIn(50, 5000))
+            } else {
+                landmark
+            }
+        }
 
         if (!runCatching { Geocoder.isPresent() }.getOrDefault(false)) {
             return@withContext null
         }
 
-        val hasEgyptHint = clean.contains("مصر") || clean.contains("egypt", ignoreCase = true)
+        val hasEgyptHint = queryText.contains("مصر") || queryText.contains("egypt", ignoreCase = true)
         val queries = if (hasEgyptHint) {
-            listOf(clean)
+            listOf(queryText)
         } else {
-            listOf("$clean، مصر", "$clean, Egypt")
+            listOf("$queryText، مصر", "$queryText, Egypt")
         }
 
         val arLocale = Locale.forLanguageTag("ar-EG")
-        val inferredRadius = inferRadiusMeters(clean)
+        val resolvedRadius = defaultRadiusMeters?.coerceIn(50, 5000) ?: inferRadiusMeters(queryText)
         var nonEgyptFallback: ResolvedVenueLocation? = null
 
         for (query in queries) {
@@ -446,8 +580,8 @@ object EgyptVenueResolver {
                 val candidate = ResolvedVenueLocation(
                     lat = lat,
                     lng = lng,
-                    radiusMeters = inferredRadius,
-                    matchedName = addr.featureName?.takeIf { it.isNotBlank() } ?: clean,
+                    radiusMeters = resolvedRadius,
+                    matchedName = addr.featureName?.takeIf { it.isNotBlank() } ?: queryText,
                     source = "geocoder"
                 )
                 if (isInsideEgyptBounds(lat, lng) || addr.countryCode.equals("EG", ignoreCase = true)) {
@@ -460,6 +594,38 @@ object EgyptVenueResolver {
         }
         nonEgyptFallback
     }
+
+    @SuppressLint("MissingPermission")
+    suspend fun fetchCurrentDeviceLocation(context: Context): Pair<Double, Double>? =
+        withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext ?: context
+            if (!LocationTrackingPrefs.hasForegroundLocationPermission(appCtx) ||
+                !LocationTrackingPrefs.isDeviceLocationEnabled(appCtx)
+            ) {
+                return@withContext null
+            }
+            val client = LocationServices.getFusedLocationProviderClient(appCtx)
+            val cts = CancellationTokenSource()
+            try {
+                val current = withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token).await()
+                    }.getOrNull()
+                }
+                val resolvedLocation = current ?: runCatching { client.lastLocation.await() }.getOrNull()
+                    ?: return@withContext null
+                val lat = resolvedLocation.latitude
+                val lng = resolvedLocation.longitude
+                if (!isValidCoordinates(lat, lng)) return@withContext null
+                lat to lng
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            } finally {
+                cts.cancel()
+            }
+        }
 
     private suspend fun geocodeQuery(
         context: Context,

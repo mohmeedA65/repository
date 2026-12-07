@@ -2,9 +2,14 @@ package com.example.location
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.example.data.LocationSession
 import com.example.data.StudioLocalSnapshotCache
 import com.example.update.StudioDeviceIdentity
@@ -39,7 +44,7 @@ object LocationTrackingPrefs {
     private const val KEY_ARMED_META_JSON = "armed_geofences_meta_json"
     private const val KEY_PENDING_SESSIONS_JSON = "pending_location_sessions_json"
     private const val KEY_FAILED_GEOCODE_PREFIX = "failed_geocode_"
-    private const val FAILED_GEOCODE_TTL_MILLIS = 6L * 60L * 60L * 1000L
+    private const val FAILED_GEOCODE_TTL_MILLIS = 30L * 60L * 1000L
 
     private val lock = Any()
 
@@ -116,6 +121,31 @@ object LocationTrackingPrefs {
 
     fun hasFullGeofencePermission(context: Context): Boolean =
         hasFineLocationPermission(context) && hasBackgroundLocationPermission(context)
+
+    fun isDeviceLocationEnabled(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        return runCatching {
+            val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return@runCatching true
+            LocationManagerCompat.isLocationEnabled(lm)
+        }.getOrDefault(true)
+    }
+
+    fun openDeviceLocationSettings(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { appCtx.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    fun openAppLocationPermissionSettings(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${appCtx.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { appCtx.startActivity(intent); true }.getOrDefault(false)
+    }
 
     /**
      * CRITICAL: Resolves the active studio workspace owner UID (linked shared workspace

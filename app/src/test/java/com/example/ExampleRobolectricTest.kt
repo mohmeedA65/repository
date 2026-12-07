@@ -627,4 +627,27 @@ class ExampleRobolectricTest {
     LocationTrackingPrefs.clearOnSignOut(context)
     WidgetBackgroundRefreshScheduler.cancelAll(context)
   }
+
+  @Test
+  fun `booking maps intent prioritizes resolved venue coordinates and supports Arabic digits`() {
+    val resolvedBooking = Booking(
+      id = "b_coords",
+      location = "القلعة",
+      venueLat = 30.029,
+      venueLng = 31.2599
+    )
+    val appIntent = ReceiptGenerator.buildBookingGoogleMapsAppIntent(resolvedBooking)!!
+    assertEquals("com.google.android.apps.maps", appIntent.`package`)
+    assertTrue(appIntent.data.toString().startsWith("geo:30.029,31.2599?q=30.029,31.2599"))
+
+    val webIntent = ReceiptGenerator.buildBookingGoogleMapsWebIntent(resolvedBooking)!!
+    assertNull(webIntent.`package`)
+    assertEquals(
+      "https://www.google.com/maps/search/?api=1&query=30.029%2C31.2599",
+      webIntent.data.toString()
+    )
+
+    val arabicCoordsIntent = ReceiptGenerator.buildGoogleMapsAppIntent("٣٠.٠٤٤٤، ٣١.٢٣٥٧")!!
+    assertEquals("geo:30.0444,31.2357?q=30.0444,31.2357", arabicCoordsIntent.data.toString())
+  }
 }

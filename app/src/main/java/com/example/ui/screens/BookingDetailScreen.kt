@@ -168,6 +168,9 @@ fun BookingDetailScreen(
     onManualCheckIn: (Booking) -> Unit = {},
     onManualCheckOut: (Booking) -> Unit = {},
     onEditManualSession: (Booking, Long, Long, Long, Boolean) -> Unit = { _, _, _, _, _ -> },
+    isDeviceLocationEnabled: Boolean = true,
+    onOpenLocationSettings: () -> Unit = {},
+    onUseCurrentLocation: ((Booking, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -541,10 +544,10 @@ fun BookingDetailScreen(
                             }
                         }
 
-                        if (booking.location.isNotBlank()) {
+                        if (booking.location.isNotBlank() || booking.hasResolvedVenueCoordinates()) {
                             OutlinedButton(
                                 onClick = {
-                                    val ok = ReceiptGenerator.openLocationInGoogleMaps(context, booking.location)
+                                    val ok = ReceiptGenerator.openBookingLocationInGoogleMaps(context, booking)
                                     if (!ok) {
                                         onShareFeedback(
                                             AppLocalization.tr("تعذر فتح الموقع على خرائط جوجل", "Could not open location in Google Maps")
@@ -561,7 +564,10 @@ fun BookingDetailScreen(
                                 Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = indigo, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = tr("خرائط جوجل: ${booking.location.trim()}", "Google Maps: ${booking.location.trim()}"),
+                                    text = tr(
+                                        "خرائط جوجل: ${booking.location.trim().ifBlank { tr("الموقع المحدد", "Pinned Location") }}",
+                                        "Google Maps: ${booking.location.trim().ifBlank { tr("الموقع المحدد", "Pinned Location") }}"
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -581,7 +587,10 @@ fun BookingDetailScreen(
                                 onSaveVenueCoordinates = onSaveVenueCoordinates,
                                 onManualCheckIn = onManualCheckIn,
                                 onManualCheckOut = onManualCheckOut,
-                                onEditManualSession = onEditManualSession
+                                onEditManualSession = onEditManualSession,
+                                isDeviceLocationEnabled = isDeviceLocationEnabled,
+                                onOpenLocationSettings = onOpenLocationSettings,
+                                onUseCurrentLocation = onUseCurrentLocation
                             )
                         }
 

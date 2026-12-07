@@ -159,18 +159,7 @@ object SessionReminderScheduler {
             booking.sessionDateMillis > nowMillis
     }
 
-    fun buildReminderWorkRequest(
-        booking: Booking,
-        currency: String,
-        nowMillis: Long = System.currentTimeMillis()
-    ): OneTimeWorkRequest? {
-        if (!shouldScheduleReminder(booking, nowMillis)) return null
-        val delayMillis = computeReminderDelayMillis(
-            sessionDateMillis = booking.sessionDateMillis,
-            reminderMinutesBefore = booking.reminderMinutesBefore,
-            nowMillis = nowMillis
-        ) ?: return null
-
+    private fun buildReminderInputData(booking: Booking, currency: String): Data {
         val dateLocale = if (AppLocalization.isEnglish()) Locale.US else Locale.forLanguageTag("ar")
         val sessionTimeText = if (booking.hasExplicitTime) {
             SimpleDateFormat("EEE d MMM • hh:mm a", dateLocale)
@@ -186,7 +175,7 @@ object SessionReminderScheduler {
             AppLocalization.tr("مدفوع بالكامل", "Paid in full")
         }
 
-        val inputData = Data.Builder()
+        return Data.Builder()
             .putString(EXTRA_BOOKING_ID, booking.id)
             .putString(EXTRA_CLIENT_NAME, booking.clientName)
             .putString(EXTRA_CLIENT_PHONE, booking.primaryPhone())
@@ -196,6 +185,21 @@ object SessionReminderScheduler {
             .putString(EXTRA_REMAINING_TEXT, remainingText)
             .putLong(EXTRA_SESSION_DATE_MILLIS, booking.sessionDateMillis)
             .build()
+    }
+
+    fun buildReminderWorkRequest(
+        booking: Booking,
+        currency: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): OneTimeWorkRequest? {
+        if (!shouldScheduleReminder(booking, nowMillis)) return null
+        val delayMillis = computeReminderDelayMillis(
+            sessionDateMillis = booking.sessionDateMillis,
+            reminderMinutesBefore = booking.reminderMinutesBefore,
+            nowMillis = nowMillis
+        ) ?: return null
+
+        val inputData = buildReminderInputData(booking, currency)
 
         return OneTimeWorkRequestBuilder<SessionReminderWorker>()
             .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
@@ -324,7 +328,7 @@ object SessionReminderScheduler {
         // Schedule a Doze-resilient AlarmManager backup for near-term shoots (<= 7 days)
         if (delayMillis <= MAX_ALARM_LEAD_MILLIS) {
             val triggerAtMillis = nowMillis + delayMillis
-            val input = workRequest.workSpec.input
+            val input = buildReminderInputData(booking, currency)
             val pi = buildAlarmPendingIntent(context, booking.id) {
                 putExtra(EXTRA_CLIENT_NAME, input.getString(EXTRA_CLIENT_NAME).orEmpty())
                 putExtra(EXTRA_CLIENT_PHONE, input.getString(EXTRA_CLIENT_PHONE).orEmpty())
@@ -404,6 +408,12 @@ object SessionReminderScheduler {
             .setContentIntent(contentPendingIntent)
             .build()
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
         return runCatching {
             NotificationManagerCompat.from(context).notify(9901, notification)
             true

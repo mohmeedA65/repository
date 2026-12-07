@@ -2953,6 +2953,34 @@ class StudioCoreUnitTest {
         val invalidCode = StudioAccessLinkCodec.encode(invalidProfile)
         assertNull(StudioAccessLinkCodec.decode(invalidCode))
     }
+
+    @Test
+    fun `extractGoogleMapsUrl and url-encoded coordinate parsing handle short links and captions`() {
+        val shortCaption = "مكان السيشن https://maps.app.goo.gl/XyZ987AbCdEf، نتجمع الساعة 4"
+        assertEquals("https://maps.app.goo.gl/XyZ987AbCdEf", EgyptVenueResolver.extractGoogleMapsUrl(shortCaption))
+
+        val legacyShort = "https://goo.gl/maps/abc123)"
+        assertEquals("https://goo.gl/maps/abc123", EgyptVenueResolver.extractGoogleMapsUrl(legacyShort))
+        assertNull(EgyptVenueResolver.extractGoogleMapsUrl("القلعة بدون رابط"))
+
+        val placeUrl = "https://www.google.com/maps/place/Baron+Empain+Palace/@30.0867%2C31.3303,17z"
+        assertEquals("Baron Empain Palace", EgyptVenueResolver.extractPlaceNameFromMapsUrl(placeUrl))
+        assertNull(EgyptVenueResolver.extractPlaceNameFromMapsUrl("https://maps.google.com/?q=30.0290,31.2599"))
+
+        val centerUrl = EgyptVenueResolver.parseGoogleMapsUrlOrCoords(
+            "https://maps.google.com/maps/api/staticmap?center=30.0407%2C31.2647&zoom=15",
+            defaultRadiusMeters = 400
+        )
+        assertNotNull(centerUrl)
+        assertEquals(30.0407, centerUrl!!.lat, 0.0001)
+        assertEquals(31.2647, centerUrl.lng, 0.0001)
+        assertEquals(400, centerUrl.radiusMeters)
+
+        val arabicComma = EgyptVenueResolver.parseGoogleMapsUrlOrCoords("٣٠.٠٢٩٠، ٣١.٢٥٩٩")
+        assertNotNull(arabicComma)
+        assertEquals(30.0290, arabicComma!!.lat, 0.0001)
+        assertEquals(31.2599, arabicComma.lng, 0.0001)
+    }
 }
 
 

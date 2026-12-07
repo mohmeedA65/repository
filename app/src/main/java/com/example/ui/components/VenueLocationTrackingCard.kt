@@ -17,7 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.GpsFixed
+import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StopCircle
@@ -46,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -129,6 +132,9 @@ fun VenueLocationTrackingCard(
     onManualCheckIn: (Booking) -> Unit,
     onManualCheckOut: (Booking) -> Unit,
     onEditManualSession: (Booking, Long, Long, Long, Boolean) -> Unit,
+    isDeviceLocationEnabled: Boolean = true,
+    onOpenLocationSettings: () -> Unit = {},
+    onUseCurrentLocation: ((Booking, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -318,6 +324,58 @@ fun VenueLocationTrackingCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = amber
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Alert if device GPS hardware/location switch is turned off
+            if (isAutoTrackingEnabled && !isDeviceLocationEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = amber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOff,
+                            contentDescription = null,
+                            tint = amber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = tr(
+                                "خدمة الموقع (GPS) مغلقة على الهاتف — شغّلها ليعمل التتبع التلقائي.",
+                                "Device GPS location is turned off — turn it on for automatic tracking."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = onOpenLocationSettings,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = amber,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("venue_open_gps_settings_button")
+                        ) {
+                            Text(
+                                text = tr("تشغيل GPS", "Turn On GPS"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -577,6 +635,9 @@ fun VenueLocationTrackingCard(
     if (showPinDialog) {
         VenuePinInputDialog(
             booking = booking,
+            hasForegroundLocationPermission = hasForegroundLocationPermission,
+            onRequestLocationPermissions = onRequestLocationPermissions,
+            onUseCurrentLocation = onUseCurrentLocation,
             onDismiss = { showPinDialog = false },
             onSave = { rawInput, radius ->
                 showPinDialog = false
@@ -594,7 +655,11 @@ fun VenueLocationTrackingCard(
                 val now = System.currentTimeMillis()
                 val checkIn = localSession?.checkInMillis?.takeIf { it > 0L }
                     ?: (now - totalMinutes * 60_000L)
-                val checkOut = if (localSession?.isOnSite == true) 0L else now
+                val checkOut = if (localSession?.isOnSite == true) {
+                    0L
+                } else {
+                    localSession?.checkOutMillis?.takeIf { it > 0L } ?: now
+                }
                 onEditManualSession(
                     booking,
                     totalMinutes,
@@ -610,9 +675,13 @@ fun VenueLocationTrackingCard(
 @Composable
 private fun VenuePinInputDialog(
     booking: Booking,
+    hasForegroundLocationPermission: Boolean,
+    onRequestLocationPermissions: () -> Unit,
+    onUseCurrentLocation: ((Booking, Int) -> Unit)?,
     onDismiss: () -> Unit,
     onSave: (String, Int) -> Unit
 ) {
+    val context = LocalContext.current
     val initialInput = remember(booking.id, booking.venueLat, booking.venueLng) {
         if (booking.hasResolvedVenueCoordinates()) {
             "${booking.venueLat}, ${booking.venueLng}"
@@ -632,17 +701,74 @@ private fun VenuePinInputDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = tr(
-                        "الصق رابط Google Maps أو الإحداثيات (مثل 30.0290, 31.2599) أو اسم القاعة مع المدينة:",
-                        "Paste a Google Maps link, coordinates (e.g. 30.0290, 31.2599), or full venue name:"
+                        "الصق أي رابط Google Maps (المختصر maps.app.goo.gl أو الطويل) أو الإحداثيات أو اسم المكان، أو استخدم موقعك الحالي:",
+                        "Paste any Google Maps link (short maps.app.goo.gl or full), coordinates, or venue name — or use your current GPS:"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onUseCurrentLocation != null) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!hasForegroundLocationPermission) {
+                                    onDismiss()
+                                    onRequestLocationPermissions()
+                                } else {
+                                    onDismiss()
+                                    onUseCurrentLocation(booking, selectedRadius)
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("venue_use_current_gps_button")
+                        ) {
+                            Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = tr("موقعي الحالي", "Current GPS"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (booking.location.isNotBlank() || booking.hasResolvedVenueCoordinates()) {
+                                ReceiptGenerator.openBookingLocationInGoogleMaps(context, booking)
+                            } else {
+                                ReceiptGenerator.openLocationInGoogleMaps(context, "30.0444,31.2357")
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("venue_open_maps_picker_button")
+                    ) {
+                        Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = tr("فتح الخريطة", "Open Maps"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = rawInput,
                     onValueChange = { rawInput = it.take(400) },
                     label = { Text(tr("رابط Google Maps أو الإحداثيات", "Google Maps Link or Coordinates")) },
-                    placeholder = { Text("https://maps.google.com/@30.0290,31.2599...") },
+                    placeholder = { Text("https://maps.app.goo.gl/... أو 30.0290, 31.2599") },
                     singleLine = false,
                     maxLines = 3,
                     shape = RoundedCornerShape(12.dp),

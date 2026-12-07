@@ -371,7 +371,7 @@ fun BookingListCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, booking.location) }
+                            .clickable { ReceiptGenerator.openBookingLocationInGoogleMaps(context, booking) }
                             .padding(vertical = 2.dp, horizontal = 2.dp)
                             .testTag("booking_maps_${booking.id}"),
                         verticalAlignment = Alignment.CenterVertically,

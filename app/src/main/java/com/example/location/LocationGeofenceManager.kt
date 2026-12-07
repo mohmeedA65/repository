@@ -97,6 +97,11 @@ object LocationGeofenceManager {
             disarmAllGeofences(appCtx)
             return 0
         }
+        if (!LocationTrackingPrefs.hasFullGeofencePermission(appCtx) ||
+            !LocationTrackingPrefs.isDeviceLocationEnabled(appCtx)
+        ) {
+            return 0
+        }
 
         val eligible = bookings
             .filter { LocationSessionEngine.isEligibleForTodayGeofence(it, nowMillis) }
@@ -185,7 +190,8 @@ object LocationGeofenceManager {
     suspend fun rearmGeofencesFromCache(context: Context): Int {
         val appCtx = context.applicationContext ?: context
         if (!LocationTrackingPrefs.isAutoTrackingEnabled(appCtx) ||
-            !LocationTrackingPrefs.hasFineLocationPermission(appCtx)
+            !LocationTrackingPrefs.hasFullGeofencePermission(appCtx) ||
+            !LocationTrackingPrefs.isDeviceLocationEnabled(appCtx)
         ) {
             return 0
         }

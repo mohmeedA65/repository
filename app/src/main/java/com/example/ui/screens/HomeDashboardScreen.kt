@@ -866,7 +866,7 @@ private fun NextSessionSpotlightCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { ReceiptGenerator.openLocationInGoogleMaps(context, nextSession.location) }
+                                .clickable { ReceiptGenerator.openBookingLocationInGoogleMaps(context, nextSession) }
                                 .padding(vertical = 2.dp, horizontal = 4.dp)
                                 .testTag("spotlight_open_maps_button")
                         ) {
