@@ -90,12 +90,18 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
             val cachedBooking = StudioLocalSnapshotCache.load(context, workspaceOwnerId)
                 ?.bookings
                 ?.firstOrNull { it.id == bookingId }
-            val existingSession = LocationTrackingPrefs.findPendingSession(
+            val pendingSession = LocationTrackingPrefs.findPendingSession(
                 context = context,
                 workspaceOwnerId = workspaceOwnerId,
                 bookingId = bookingId,
                 memberKey = memberKey
-            ) ?: cachedBooking?.locationSessions?.get(memberKey)
+            )
+            val cachedSession = cachedBooking?.locationSessions?.get(memberKey)
+            val existingSession = when {
+                pendingSession != null && cachedSession != null ->
+                    if (pendingSession.lastUpdatedMillis >= cachedSession.lastUpdatedMillis) pendingSession else cachedSession
+                else -> pendingSession ?: cachedSession
+            }
 
             val wasOnSite = existingSession?.isOnSite == true
             val updatedSession = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
@@ -114,11 +120,14 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
                 )
             }
 
-            // Avoid duplicate notification noise if transition was a no-op
+            // Ignore no-op transitions (duplicate ENTER while already on-site, or spurious EXIT while never checked in)
             val isMeaningfulChange = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
                 !wasOnSite && updatedSession.isOnSite
             } else {
                 wasOnSite && !updatedSession.isOnSite
+            }
+            if (!isMeaningfulChange) {
+                continue
             }
 
             // 1. Update local snapshot + offline queue immediately
@@ -144,22 +153,20 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
                 ?: cachedBooking?.location.orEmpty()
             val clientLabel = meta?.clientName?.takeIf { it.isNotBlank() }
                 ?: cachedBooking?.clientName.orEmpty()
-            if (isMeaningfulChange) {
-                if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
-                    LocationGeofenceManager.postArrivalNotification(
-                        context = context,
-                        bookingId = bookingId,
-                        locationName = locationLabel,
-                        clientName = clientLabel
-                    )
-                } else {
-                    LocationGeofenceManager.postDepartureNotification(
-                        context = context,
-                        bookingId = bookingId,
-                        locationName = locationLabel,
-                        totalMinutes = updatedSession.totalMinutes
-                    )
-                }
+            if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
+                LocationGeofenceManager.postArrivalNotification(
+                    context = context,
+                    bookingId = bookingId,
+                    locationName = locationLabel,
+                    clientName = clientLabel
+                )
+            } else {
+                LocationGeofenceManager.postDepartureNotification(
+                    context = context,
+                    bookingId = bookingId,
+                    locationName = locationLabel,
+                    totalMinutes = updatedSession.totalMinutes
+                )
             }
 
             // 3. Push immediately to shared Firestore workspace; fall back to WorkManager if offline

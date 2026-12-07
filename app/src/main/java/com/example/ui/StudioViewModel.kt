@@ -37,11 +37,13 @@ import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
 import com.example.location.EgyptVenueResolver
+import com.example.location.GeofenceRuntimeSnapshot
 import com.example.location.LocationGeofenceManager
 import com.example.location.LocationSessionEngine
 import com.example.location.LocationSessionSyncScheduler
 import com.example.location.LocationTrackingPrefs
 import com.example.location.PendingLocationSessionUpdate
+import com.example.location.ProximityAction
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
@@ -71,6 +73,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
@@ -336,7 +339,18 @@ class StudioViewModel(
     )
     val deviceMemberName: StateFlow<String> = _deviceMemberName.asStateFlow()
 
+    private val _geofenceRuntime = MutableStateFlow(
+        appContext?.let { LocationTrackingPrefs.loadRuntimeSnapshot(it) } ?: GeofenceRuntimeSnapshot()
+    )
+    val geofenceRuntime: StateFlow<GeofenceRuntimeSnapshot> = _geofenceRuntime.asStateFlow()
+
+    private val _isCheckingProximity = MutableStateFlow(false)
+    val isCheckingProximity: StateFlow<Boolean> = _isCheckingProximity.asStateFlow()
+
     private val inFlightGeocodeIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private val venueGeofenceMutex = Mutex()
+    @Volatile
+    private var lastAutoProximityCheckAtMillis: Long = 0L
 
     val connectedDevices: StateFlow<List<ConnectedDevice>> = repository.observeConnectedDevices(currentUserId)
         .catch { emit(emptyList()) }
@@ -801,17 +815,21 @@ class StudioViewModel(
             }
 
             // Automatic zero-effort venue geocoding & GPS geofence arming
+            // Uses conflate() + collect (NOT collectLatest) so saving one booking's coordinates
+            // never cancels in-flight geocoding or Play Services geofence registration for other bookings.
+            LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appContext, currentUserId)
             viewModelScope.launch {
                 if (LocationTrackingPrefs.loadPendingLocationUpdates(appContext).isNotEmpty()) {
                     LocationSessionSyncScheduler.enqueueDrain(appContext)
                 }
-                allBookingsFlow
+                combine(allBookingsFlow, dayAnchorMillisFlow) { bookings, _ -> bookings }
                     .distinctUntilChangedBy { list ->
                         list.map {
-                            "${it.id}|${it.location.trim()}|${it.venueLat}|${it.venueLng}|${it.venueRadiusMeters}|${it.status}|${it.sessionDateMillis}"
+                            "${it.id}|${it.location.trim()}|${it.venueLat}|${it.venueLng}|${it.venueRadiusMeters}|${it.status}|${it.sessionDateMillis}|${it.activeOnSiteSessions().isNotEmpty()}"
                         }
                     }
-                    .collectLatest { bookings ->
+                    .conflate()
+                    .collect { bookings ->
                         delay(250L)
                         resolveAndArmVenueGeofencesLocked(bookings, forceReRegister = false)
                     }
@@ -824,9 +842,10 @@ class StudioViewModel(
         _clockMillis.value = now
         if (appContext != null) {
             registerCurrentDeviceHeartbeat(synced = false)
+            LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appContext, currentUserId)
             _locationAutoTrackingEnabled.value = LocationTrackingPrefs.isAutoTrackingEnabled(appContext)
             _deviceMemberName.value = LocationTrackingPrefs.getMemberDisplayName(appContext, localDeviceName)
-            triggerVenueGeofenceRefresh(forceReRegister = false)
+            triggerVenueGeofenceRefresh(forceReRegister = false, checkProximity = true)
         }
         val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
         if (sheetsUrl.isBlank()) return
@@ -1439,16 +1458,17 @@ class StudioViewModel(
             if (locationChanged && booking.location.isNotBlank()) {
                 appContext?.let { LocationTrackingPrefs.clearGeocodeFailure(it, booking.location) }
             }
+            val shouldClearCoords = locationChanged && !booking.hasResolvedVenueCoordinates()
             val pendingBooking = booking.copy(
                 status = promotedStatus,
                 paymentHistory = reconciledHistory,
-                venueLat = if (locationChanged) null else booking.venueLat,
-                venueLng = if (locationChanged) null else booking.venueLng,
+                venueLat = if (shouldClearCoords) null else booking.venueLat,
+                venueLng = if (shouldClearCoords) null else booking.venueLng,
                 pendingSync = hasSheets,
                 syncedToSheet = false
             )
             val result = withSavingState {
-                val res = repository.updateBooking(pendingBooking, clearVenueCoordinates = locationChanged)
+                val res = repository.updateBooking(pendingBooking, clearVenueCoordinates = shouldClearCoords)
                 res.onSuccess {
                     if (pendingBooking.id.isNotBlank()) {
                         val movedToTodayOrFuture = pendingBooking.sessionDateMillis >= BookingAutoLifecycleLogic.startOfTodayMillis()
@@ -2069,23 +2089,32 @@ class StudioViewModel(
 
     // --- ZERO-EFFORT GPS GEOFENCE TRACKING ---
 
-    fun triggerVenueGeofenceRefresh(forceReRegister: Boolean = false) {
+    fun triggerVenueGeofenceRefresh(
+        forceReRegister: Boolean = false,
+        checkProximity: Boolean = false
+    ) {
         val ctx = appContext ?: return
         viewModelScope.launch {
             if (LocationTrackingPrefs.loadPendingLocationUpdates(ctx).isNotEmpty()) {
                 LocationSessionSyncScheduler.enqueueDrain(ctx)
             }
             val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
-            resolveAndArmVenueGeofencesLocked(currentList, forceReRegister = forceReRegister)
+            resolveAndArmVenueGeofencesLocked(
+                bookings = currentList,
+                forceReRegister = forceReRegister,
+                runProximityCheck = checkProximity
+            )
         }
     }
 
     private suspend fun resolveAndArmVenueGeofencesLocked(
         bookings: List<Booking>,
-        forceReRegister: Boolean
-    ) {
-        val ctx = appContext ?: return
+        forceReRegister: Boolean,
+        runProximityCheck: Boolean = false
+    ) = venueGeofenceMutex.withLock {
+        val ctx = appContext ?: return@withLock
         val nowMillis = System.currentTimeMillis()
+        LocationTrackingPrefs.saveActiveWorkspaceOwnerId(ctx, currentUserId)
         val updatedList = bookings.toMutableList()
 
         val candidates = bookings.filter { b ->
@@ -2145,6 +2174,254 @@ class StudioViewModel(
                 nowMillis = nowMillis,
                 forceReRegister = forceReRegister
             )
+            _geofenceRuntime.value = LocationTrackingPrefs.loadRuntimeSnapshot(ctx)
+        }
+
+        if (runProximityCheck) {
+            runAutoProximityCheckIfEligible(updatedList, force = forceReRegister)
+        }
+    }
+
+    private suspend fun runAutoProximityCheckIfEligible(
+        bookings: List<Booking>,
+        force: Boolean = false
+    ) {
+        val ctx = appContext ?: return
+        if (!LocationTrackingPrefs.isAutoTrackingEnabled(ctx) ||
+            !LocationTrackingPrefs.hasForegroundLocationPermission(ctx) ||
+            !LocationTrackingPrefs.isDeviceLocationEnabled(ctx)
+        ) {
+            return
+        }
+        val nowMillis = System.currentTimeMillis()
+        if (!force && (nowMillis - lastAutoProximityCheckAtMillis) < AUTO_PROXIMITY_COOLDOWN_MS) {
+            return
+        }
+        val eligibleToday = bookings.filter { LocationSessionEngine.isEligibleForTodayGeofence(it, nowMillis) }
+        if (eligibleToday.isEmpty()) return
+
+        lastAutoProximityCheckAtMillis = nowMillis
+        val fix = withContext(Dispatchers.IO) {
+            EgyptVenueResolver.fetchCurrentDeviceLocationFix(ctx)
+        } ?: return
+
+        val memberKey = locationMemberKey
+        val memberName = _deviceMemberName.value
+        for (booking in eligibleToday) {
+            val existing = booking.locationSessions[memberKey]
+            val eval = LocationSessionEngine.evaluateProximityAction(
+                booking = booking,
+                deviceLat = fix.lat,
+                deviceLng = fix.lng,
+                accuracyMeters = fix.accuracyMeters,
+                isCurrentlyOnSite = existing?.isOnSite == true
+            ) ?: continue
+
+            when (eval.action) {
+                ProximityAction.ENTER -> {
+                    val updated = LocationSessionEngine.applyEnter(
+                        existing = existing,
+                        deviceId = memberKey,
+                        memberName = memberName,
+                        nowMillis = nowMillis
+                    )
+                    LocationGeofenceManager.postArrivalNotification(
+                        context = ctx,
+                        bookingId = booking.id,
+                        locationName = booking.location,
+                        clientName = booking.clientName
+                    )
+                    persistAndSyncLocationSession(
+                        booking = booking,
+                        memberKey = memberKey,
+                        session = updated,
+                        successMessage = AppLocalization.tr(
+                            "📍 وصلت إلى ${booking.location.ifBlank { "اللوكيشن" }} — بدأ حساب الوقت تلقائياً ✓",
+                            "📍 Arrived at ${booking.location.ifBlank { "venue" }} — timer started automatically ✓"
+                        )
+                    )
+                }
+                ProximityAction.EXIT -> {
+                    val updated = LocationSessionEngine.applyExit(
+                        existing = existing,
+                        deviceId = memberKey,
+                        memberName = memberName,
+                        nowMillis = nowMillis
+                    )
+                    LocationGeofenceManager.postDepartureNotification(
+                        context = ctx,
+                        bookingId = booking.id,
+                        locationName = booking.location,
+                        totalMinutes = updated.totalMinutes
+                    )
+                    val formatted = LocationSessionEngine.formatDurationLocalized(
+                        totalMinutes = updated.totalMinutes,
+                        isEnglish = AppLocalization.isEnglish()
+                    )
+                    persistAndSyncLocationSession(
+                        booking = booking,
+                        memberKey = memberKey,
+                        session = updated,
+                        successMessage = AppLocalization.tr(
+                            "✅ غادرت ${booking.location.ifBlank { "اللوكيشن" }} — مدة التواجد: $formatted",
+                            "✅ Left ${booking.location.ifBlank { "venue" }} — total time on-site: $formatted"
+                        )
+                    )
+                }
+                ProximityAction.NONE -> Unit
+            }
+        }
+    }
+
+    fun checkCurrentProximityForBooking(booking: Booking) {
+        val ctx = appContext ?: return
+        if (booking.id.isBlank() || !booking.hasResolvedVenueCoordinates()) {
+            emitMessage(
+                AppLocalization.tr(
+                    "حدّد إحداثيات اللوكيشن أولاً لتفعيل فحص المسافة والوصول بالـ GPS.",
+                    "Set the venue coordinates first to check GPS distance and arrival."
+                )
+            )
+            return
+        }
+        if (!LocationTrackingPrefs.isDeviceLocationEnabled(ctx)) {
+            emitMessageWithAction(
+                message = AppLocalization.tr(
+                    "خدمة الموقع (GPS) مغلقة على الهاتف — شغّلها أولاً.",
+                    "Device GPS is turned off — enable it first."
+                ),
+                actionLabel = AppLocalization.tr("إعدادات GPS", "GPS Settings"),
+                onAction = { LocationTrackingPrefs.openDeviceLocationSettings(ctx) }
+            )
+            return
+        }
+        if (!LocationTrackingPrefs.hasForegroundLocationPermission(ctx)) {
+            emitMessage(
+                AppLocalization.tr(
+                    "يرجى منح إذن الموقع أولاً للتحقق من تواجدك في اللوكيشن.",
+                    "Please grant location permission first to verify venue arrival."
+                )
+            )
+            return
+        }
+        if (_isCheckingProximity.value) return
+        viewModelScope.launch {
+            _isCheckingProximity.value = true
+            try {
+                val fix = withContext(Dispatchers.IO) {
+                    EgyptVenueResolver.fetchCurrentDeviceLocationFix(ctx)
+                }
+                if (fix == null) {
+                    emitMessageWithAction(
+                        message = AppLocalization.tr(
+                            "تعذر التقاط إشارة GPS الآن — تأكد من تشغيل الموقع أو تحرك قرب نافذة.",
+                            "Could not acquire a GPS fix right now — check GPS or move near a window."
+                        ),
+                        actionLabel = AppLocalization.tr("إعدادات GPS", "GPS Settings"),
+                        onAction = { LocationTrackingPrefs.openDeviceLocationSettings(ctx) }
+                    )
+                    return@launch
+                }
+                val nowMillis = System.currentTimeMillis()
+                val memberKey = locationMemberKey
+                val memberName = _deviceMemberName.value
+                val latestBooking = (bookingsState.value as? UiState.Success)?.data
+                    ?.firstOrNull { it.id == booking.id } ?: booking
+                val existing = latestBooking.locationSessions[memberKey]
+                val isCurrentlyOnSite = existing?.isOnSite == true
+                val eval = LocationSessionEngine.evaluateProximityAction(
+                    booking = latestBooking,
+                    deviceLat = fix.lat,
+                    deviceLng = fix.lng,
+                    accuracyMeters = fix.accuracyMeters,
+                    isCurrentlyOnSite = isCurrentlyOnSite
+                ) ?: return@launch
+
+                val isEnglish = AppLocalization.isEnglish()
+                val distanceLabel = LocationSessionEngine.formatDistanceLocalized(eval.distanceMeters, isEnglish)
+                val radiusLabel = LocationSessionEngine.formatDistanceLocalized(eval.radiusMeters.toDouble(), isEnglish)
+
+                if (fix.accuracyMeters > LocationSessionEngine.MAX_TRUSTED_PROXIMITY_ACCURACY_METERS) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "إشارة GPS ضعيفة حالياً (دقة ${fix.accuracyMeters.toInt()}م • المسافة $distanceLabel). جرب في مكان مفتوح أو استخدم التسجيل اليدوي.",
+                            "GPS accuracy is currently weak (${fix.accuracyMeters.toInt()}m • distance $distanceLabel). Try outdoors or use Manual Check-In."
+                        )
+                    )
+                    return@launch
+                }
+
+                when (eval.action) {
+                    ProximityAction.ENTER -> {
+                        val updated = LocationSessionEngine.applyEnter(
+                            existing = existing,
+                            deviceId = memberKey,
+                            memberName = memberName,
+                            nowMillis = nowMillis
+                        )
+                        persistAndSyncLocationSession(
+                            booking = latestBooking,
+                            memberKey = memberKey,
+                            session = updated,
+                            successMessage = AppLocalization.tr(
+                                "🟢 أنت داخل نطاق اللوكيشن (على بُعد $distanceLabel) — بدأ حساب الوقت ✓",
+                                "🟢 Inside venue radius ($distanceLabel away) — timer started ✓"
+                            )
+                        )
+                    }
+                    ProximityAction.EXIT -> {
+                        val updated = LocationSessionEngine.applyExit(
+                            existing = existing,
+                            deviceId = memberKey,
+                            memberName = memberName,
+                            nowMillis = nowMillis
+                        )
+                        val formatted = LocationSessionEngine.formatDurationLocalized(updated.totalMinutes, isEnglish)
+                        persistAndSyncLocationSession(
+                            booking = latestBooking,
+                            memberKey = memberKey,
+                            session = updated,
+                            successMessage = AppLocalization.tr(
+                                "✅ أنت خارج النطاق ($distanceLabel) — تم إيقاف العداد ($formatted)",
+                                "✅ Outside venue radius ($distanceLabel) — timer stopped ($formatted)"
+                            )
+                        )
+                    }
+                    ProximityAction.NONE -> {
+                        if (isCurrentlyOnSite) {
+                            emitMessage(
+                                AppLocalization.tr(
+                                    "🟢 ما زلت داخل نطاق اللوكيشن (على بُعد $distanceLabel • النطاق $radiusLabel)",
+                                    "🟢 Still inside venue radius ($distanceLabel away • radius $radiusLabel)"
+                                )
+                            )
+                        } else {
+                            emitMessage(
+                                AppLocalization.tr(
+                                    "📍 أنت على بُعد $distanceLabel من اللوكيشن (يبدأ تلقائياً عند الدخول داخل $radiusLabel)",
+                                    "📍 You are $distanceLabel from the venue (auto-starts within $radiusLabel)"
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                _isCheckingProximity.value = false
+            }
+        }
+    }
+
+    private fun formatLocationSyncError(err: Throwable, fallbackAr: String, fallbackEn: String): String {
+        val firestoreError = generateSequence(err) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return if (firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+            AppLocalization.tr(
+                "رفض Firestore الحفظ (PERMISSION_DENIED) — تأكد من نشر أحدث قواعد firestore.rules على مشروع Firebase.",
+                "Firestore rejected the update (PERMISSION_DENIED) — deploy the latest firestore.rules to your Firebase project."
+            )
+        } else {
+            err.message ?: AppLocalization.tr(fallbackAr, fallbackEn)
         }
     }
 
@@ -2154,7 +2431,7 @@ class StudioViewModel(
         _locationAutoTrackingEnabled.value = enabled
         viewModelScope.launch {
             if (enabled) {
-                triggerVenueGeofenceRefresh(forceReRegister = true)
+                triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
                 emitMessage(
                     AppLocalization.tr(
                         "تم تفعيل تتبع اللوكيشن التلقائي على هذا الجهاز ✓",
@@ -2164,6 +2441,7 @@ class StudioViewModel(
             } else {
                 withContext(Dispatchers.IO) {
                     LocationGeofenceManager.disarmAllGeofences(ctx)
+                    _geofenceRuntime.value = LocationTrackingPrefs.loadRuntimeSnapshot(ctx)
                 }
                 emitMessage(
                     AppLocalization.tr(
@@ -2245,7 +2523,7 @@ class StudioViewModel(
                         venueRadiusMeters = safeRadius
                     )
                 }
-                triggerVenueGeofenceRefresh(forceReRegister = true)
+                triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
                 emitMessage(
                     AppLocalization.tr(
                         "تم تحديد موقع اللوكيشن وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
@@ -2255,7 +2533,11 @@ class StudioViewModel(
                 onDone(true)
             }.onFailure { err ->
                 emitMessage(
-                    err.message ?: AppLocalization.tr("تعذر حفظ إحداثيات اللوكيشن", "Failed to save venue coordinates")
+                    formatLocationSyncError(
+                        err,
+                        "تعذر حفظ إحداثيات اللوكيشن",
+                        "Failed to save venue coordinates"
+                    )
                 )
                 onDone(false)
             }
@@ -2308,7 +2590,7 @@ class StudioViewModel(
                     venueLng = lng,
                     venueRadiusMeters = safeRadius
                 )
-                triggerVenueGeofenceRefresh(forceReRegister = true)
+                triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
                 emitMessage(
                     AppLocalization.tr(
                         "تم حفظ موقعك الحالي وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
@@ -2318,7 +2600,11 @@ class StudioViewModel(
                 onDone(true)
             }.onFailure { err ->
                 emitMessage(
-                    err.message ?: AppLocalization.tr("تعذر حفظ إحداثيات اللوكيشن", "Failed to save venue coordinates")
+                    formatLocationSyncError(
+                        err,
+                        "تعذر حفظ إحداثيات اللوكيشن",
+                        "Failed to save venue coordinates"
+                    )
                 )
                 onDone(false)
             }
@@ -2451,7 +2737,8 @@ class StudioViewModel(
             }.onFailure { err ->
                 appContext?.let { ctx -> LocationSessionSyncScheduler.enqueueDrain(ctx) }
                 emitMessage(
-                    err.message ?: AppLocalization.tr(
+                    formatLocationSyncError(
+                        err,
                         "تم الحفظ محلياً وسيتم المزامنة تلقائياً عند توفر الإنترنت",
                         "Saved locally and will sync automatically once online"
                     )
@@ -2857,5 +3144,6 @@ class StudioViewModel(
         const val TAG = "StudioViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
         const val AUTO_SHEET_SYNC_INTERVAL_MS = 15L * 60L * 1000L
+        const val AUTO_PROXIMITY_COOLDOWN_MS = 25_000L
     }
 }

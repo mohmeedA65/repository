@@ -31,6 +31,12 @@ data class ResolvedVenueLocation(
     val source: String = "landmark"
 )
 
+data class DeviceLocationFix(
+    val lat: Double,
+    val lng: Double,
+    val accuracyMeters: Float = 0f
+)
+
 object EgyptVenueResolver {
     const val LARGE_LANDMARK_RADIUS_METERS = 400
     const val STANDARD_VENUE_RADIUS_METERS = 250
@@ -595,8 +601,27 @@ object EgyptVenueResolver {
         nonEgyptFallback
     }
 
+    fun distanceMetersBetween(
+        lat1: Double,
+        lng1: Double,
+        lat2: Double,
+        lng2: Double
+    ): Double {
+        val earthRadiusMeters = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val radLat1 = Math.toRadians(lat1)
+        val radLat2 = Math.toRadians(lat2)
+        val sinHalfLat = kotlin.math.sin(dLat / 2.0)
+        val sinHalfLng = kotlin.math.sin(dLng / 2.0)
+        val a = sinHalfLat * sinHalfLat +
+            kotlin.math.cos(radLat1) * kotlin.math.cos(radLat2) * sinHalfLng * sinHalfLng
+        val c = 2.0 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt((1.0 - a).coerceAtLeast(0.0)))
+        return earthRadiusMeters * c
+    }
+
     @SuppressLint("MissingPermission")
-    suspend fun fetchCurrentDeviceLocation(context: Context): Pair<Double, Double>? =
+    suspend fun fetchCurrentDeviceLocationFix(context: Context): DeviceLocationFix? =
         withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext ?: context
             if (!LocationTrackingPrefs.hasForegroundLocationPermission(appCtx) ||
@@ -617,7 +642,12 @@ object EgyptVenueResolver {
                 val lat = resolvedLocation.latitude
                 val lng = resolvedLocation.longitude
                 if (!isValidCoordinates(lat, lng)) return@withContext null
-                lat to lng
+                val accuracy = if (resolvedLocation.hasAccuracy()) {
+                    resolvedLocation.accuracy.coerceAtLeast(0f)
+                } else {
+                    0f
+                }
+                DeviceLocationFix(lat = lat, lng = lng, accuracyMeters = accuracy)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
@@ -626,6 +656,10 @@ object EgyptVenueResolver {
                 cts.cancel()
             }
         }
+
+    @SuppressLint("MissingPermission")
+    suspend fun fetchCurrentDeviceLocation(context: Context): Pair<Double, Double>? =
+        fetchCurrentDeviceLocationFix(context)?.let { it.lat to it.lng }
 
     private suspend fun geocodeQuery(
         context: Context,

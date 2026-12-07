@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.LocationSession
 import com.example.data.StudioDigits
+import com.example.location.GeofenceArmStatus
+import com.example.location.GeofenceRuntimeSnapshot
 import com.example.location.LocationSessionEngine
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.LocalAppLanguage
@@ -135,6 +138,9 @@ fun VenueLocationTrackingCard(
     isDeviceLocationEnabled: Boolean = true,
     onOpenLocationSettings: () -> Unit = {},
     onUseCurrentLocation: ((Booking, Int) -> Unit)? = null,
+    geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
+    isCheckingProximity: Boolean = false,
+    onCheckProximityNow: ((Booking) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -243,6 +249,38 @@ fun VenueLocationTrackingCard(
 
             // Auto-resolved geofence status OR subtle optional Google Maps pin button
             if (booking.hasResolvedVenueCoordinates()) {
+                val isArmedNow = booking.id in geofenceRuntime.armedBookingIds &&
+                    geofenceRuntime.status == GeofenceArmStatus.ARMED
+                val isEligibleToday = LocationSessionEngine.isEligibleForTodayGeofence(booking, nowMillis)
+                val statusTint = when {
+                    isArmedNow -> emerald
+                    !isAutoTrackingEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                    geofenceRuntime.status == GeofenceArmStatus.ERROR && isEligibleToday -> amber
+                    !isEligibleToday -> indigo
+                    else -> studioTheme.accent
+                }
+                val venueSummaryText = when {
+                    isArmedNow -> tr(
+                        "التتبع التلقائي مُسلّح ونشط الآن (${booking.venueRadiusMeters}م) • ${booking.location.ifBlank { "اللوكيشن" }}",
+                        "Geofence armed & active now (${booking.venueRadiusMeters}m) • ${booking.location.ifBlank { "Venue" }}"
+                    )
+                    !isAutoTrackingEnabled -> tr(
+                        "التتبع التلقائي متوقف من الإعدادات (النطاق المحفوظ ${booking.venueRadiusMeters}م)",
+                        "Auto-tracking is off in Settings (pin saved: ${booking.venueRadiusMeters}m)"
+                    )
+                    !isEligibleToday -> tr(
+                        "الإحداثيات جاهزة (${booking.venueRadiusMeters}م) — سيُفعّل التتبع تلقائياً يوم التصوير",
+                        "Pin ready (${booking.venueRadiusMeters}m) — auto-arms on shoot day"
+                    )
+                    hasForegroundLocationPermission && !hasBackgroundLocationPermission -> tr(
+                        "نطاق GPS جاهز عند فتح التطبيق (${booking.venueRadiusMeters}م) • فعّل «السماح دائماً» للخلفية",
+                        "GPS ready while app is open (${booking.venueRadiusMeters}m) • enable Always for background"
+                    )
+                    else -> tr(
+                        "نطاق GPS محفوظ (${booking.venueRadiusMeters}م) • ${booking.location.ifBlank { "اللوكيشن" }}",
+                        "GPS pin saved (${booking.venueRadiusMeters}m) • ${booking.location.ifBlank { "Venue" }}"
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -256,17 +294,14 @@ fun VenueLocationTrackingCard(
                         Icon(
                             imageVector = Icons.Outlined.CheckCircle,
                             contentDescription = null,
-                            tint = emerald,
+                            tint = statusTint,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = tr(
-                                "نطاق GPS جاهز تلقائياً (${booking.venueRadiusMeters}م) • ${booking.location.ifBlank { "اللوكيشن" }}",
-                                "GPS geofence ready (${booking.venueRadiusMeters}m) • ${booking.location.ifBlank { "Venue" }}"
-                            ),
+                            text = venueSummaryText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -284,7 +319,96 @@ fun VenueLocationTrackingCard(
                         )
                     }
                 }
-            } else if (booking.location.isNotBlank()) {
+
+                if (isAutoTrackingEnabled &&
+                    isEligibleToday &&
+                    geofenceRuntime.status == GeofenceArmStatus.ERROR &&
+                    geofenceRuntime.errorDetail.isNotBlank()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = amber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = geofenceRuntime.errorDetail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onOpenLocationSettings,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = tr("إعدادات الموقع", "Location"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = amber
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onCheckProximityNow != null) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!hasForegroundLocationPermission) {
+                                onRequestLocationPermissions()
+                            } else if (!isDeviceLocationEnabled) {
+                                onOpenLocationSettings()
+                            } else {
+                                onCheckProximityNow(booking)
+                            }
+                        },
+                        enabled = !isCheckingProximity,
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, indigo.copy(alpha = 0.55f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .testTag("venue_check_gps_proximity_button")
+                    ) {
+                        if (isCheckingProximity) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = indigo,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.MyLocation,
+                                contentDescription = null,
+                                tint = indigo,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isCheckingProximity) {
+                                tr("جاري فحص موقعك بالـ GPS...", "Checking GPS position...")
+                            } else {
+                                tr("فحص وجودي في اللوكيشن الآن (GPS)", "Check My GPS Arrival Now")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = indigo,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = amber.copy(alpha = 0.10f),
@@ -299,10 +423,17 @@ fun VenueLocationTrackingCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = tr(
-                                "تعذر تحديد إحداثيات «${booking.location.trim()}» تلقائياً.",
-                                "Couldn't auto-resolve coordinates for \"${booking.location.trim()}\"."
-                            ),
+                            text = if (booking.location.isNotBlank()) {
+                                tr(
+                                    "تعذر تحديد إحداثيات «${booking.location.trim()}» تلقائياً.",
+                                    "Couldn't auto-resolve coordinates for \"${booking.location.trim()}\"."
+                                )
+                            } else {
+                                tr(
+                                    "حدّد موقع اللوكيشن (رابط خرائط أو موقعك الحالي) لتفعيل التتبع التلقائي.",
+                                    "Pin the shoot venue (Maps link or Current GPS) to enable auto-tracking."
+                                )
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -320,7 +451,7 @@ fun VenueLocationTrackingCard(
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = tr("لصق رابط خرائط", "Set Maps Pin"),
+                                text = tr("تحديد الموقع", "Set Pin"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = amber
@@ -766,7 +897,7 @@ private fun VenuePinInputDialog(
                 }
                 OutlinedTextField(
                     value = rawInput,
-                    onValueChange = { rawInput = it.take(400) },
+                    onValueChange = { rawInput = it.take(1000) },
                     label = { Text(tr("رابط Google Maps أو الإحداثيات", "Google Maps Link or Coordinates")) },
                     placeholder = { Text("https://maps.app.goo.gl/... أو 30.0290, 31.2599") },
                     singleLine = false,

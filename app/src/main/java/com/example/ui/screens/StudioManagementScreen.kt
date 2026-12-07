@@ -68,6 +68,7 @@ import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
+import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
@@ -159,6 +160,7 @@ fun StudioManagementScreen(
     hasForegroundLocationPermission: Boolean = false,
     hasBackgroundLocationPermission: Boolean = false,
     isDeviceLocationEnabled: Boolean = true,
+    geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
     onToggleLocationAutoTracking: (Boolean) -> Unit = {},
     onSaveDeviceMemberName: (String) -> Unit = {},
     onRequestLocationPermissions: () -> Unit = {},
@@ -348,6 +350,7 @@ fun StudioManagementScreen(
                     hasForegroundLocationPermission = hasForegroundLocationPermission,
                     hasBackgroundLocationPermission = hasBackgroundLocationPermission,
                     isDeviceLocationEnabled = isDeviceLocationEnabled,
+                    geofenceRuntime = geofenceRuntime,
                     onToggleLocationAutoTracking = onToggleLocationAutoTracking,
                     onSaveDeviceMemberName = onSaveDeviceMemberName,
                     onRequestLocationPermissions = onRequestLocationPermissions,

@@ -17,6 +17,8 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
+import com.example.location.ArmedGeofenceMeta
+import com.example.location.GeofenceArmStatus
 import com.example.location.LocationTrackingPrefs
 import com.example.location.PendingLocationSessionUpdate
 import com.example.notifications.SessionReminderScheduler
@@ -671,5 +673,42 @@ class ExampleRobolectricTest {
     SessionReminderScheduler.clearReminderFired(context, "bk_ack_1")
     assertFalse(SessionReminderScheduler.wasReminderFiredForSession(context, "bk_ack_1", sessionAt))
     context.getSharedPreferences("studio_reminders_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+  }
+
+  @Test
+  fun `location tracking prefs retains workspace owner without widget and clears armed fingerprint on GPS off`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    LocationTrackingPrefs.clearOnSignOut(context)
+    WidgetBackgroundRefreshScheduler.cancelAll(context)
+
+    // Saving owner directly in LocationTrackingPrefs survives WidgetBackgroundRefreshScheduler.cancelAll
+    LocationTrackingPrefs.saveActiveWorkspaceOwnerId(context, "owner_no_widget_77")
+    WidgetBackgroundRefreshScheduler.cancelAll(context)
+    assertEquals("owner_no_widget_77", LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(context))
+
+    // Armed geofences persist armed booking IDs and status
+    val meta = ArmedGeofenceMeta(
+      bookingId = "bk_armed_1",
+      workspaceOwnerId = "owner_no_widget_77",
+      clientName = "سارة",
+      location = "القلعة",
+      lat = 30.0290,
+      lng = 31.2599,
+      radiusMeters = 400
+    )
+    LocationTrackingPrefs.saveArmedGeofences(context, "fp_1", listOf(meta), nowMillis = 1_796_700_000_000L)
+    val armedSnap = LocationTrackingPrefs.loadRuntimeSnapshot(context)
+    assertEquals(GeofenceArmStatus.ARMED, armedSnap.status)
+    assertEquals(setOf("bk_armed_1"), armedSnap.armedBookingIds)
+    assertEquals("fp_1", LocationTrackingPrefs.getArmedFingerprint(context))
+
+    // Turning GPS off MUST wipe stale armedFingerprint so re-enabling GPS always re-registers Play Services geofences
+    LocationTrackingPrefs.saveRuntimeStatus(context, GeofenceArmStatus.GPS_OFF)
+    val gpsOffSnap = LocationTrackingPrefs.loadRuntimeSnapshot(context)
+    assertEquals(GeofenceArmStatus.GPS_OFF, gpsOffSnap.status)
+    assertTrue(gpsOffSnap.armedBookingIds.isEmpty())
+    assertEquals("", LocationTrackingPrefs.getArmedFingerprint(context))
+
+    LocationTrackingPrefs.clearOnSignOut(context)
   }
 }

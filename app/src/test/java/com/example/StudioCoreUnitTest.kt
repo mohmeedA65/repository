@@ -9,6 +9,7 @@ import com.example.data.ClientCrmAggregator
 import com.example.data.DeliveryStage
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.ExpenseCategory
+import com.example.data.LocationSession
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
@@ -28,6 +29,7 @@ import com.example.data.StudioRepository
 import com.example.data.WhatsAppTemplates
 import com.example.location.EgyptVenueResolver
 import com.example.location.LocationSessionEngine
+import com.example.location.ProximityAction
 import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -3009,6 +3011,151 @@ class StudioCoreUnitTest {
             "تذكير بموعد أوردر قريب!",
             SessionReminderScheduler.computeOrderUrgencyHeadline(nextWeekShoot, now, isEnglish = false)
         )
+    }
+
+    @Test
+    fun `firestore CustomClassMapper round-trips LocationSession isOnSite true inside Booking`() {
+        val session = LocationSession(
+            deviceId = "dev_test_1",
+            memberName = "أحمد فاروق",
+            checkInMillis = 1_796_700_000_000L,
+            checkOutMillis = 0L,
+            totalMinutes = 15L,
+            isOnSite = true,
+            segmentStartMillis = 1_796_700_900_000L,
+            lastUpdatedMillis = 1_796_700_900_000L
+        )
+
+        val restoredSession = com.google.firebase.firestore.util.CustomClassMapper.convertToCustomClass(
+            session.toFirestoreMap(),
+            LocationSession::class.java,
+            null
+        )
+        assertNotNull("LocationSession must deserialize from Firestore map", restoredSession)
+        assertTrue("LocationSession.isOnSite MUST remain true after Firestore deserialization", restoredSession.isOnSite)
+        assertEquals("أحمد فاروق", restoredSession.memberName)
+        assertEquals(15L, restoredSession.totalMinutes)
+        assertEquals(1_796_700_900_000L, restoredSession.segmentStartMillis)
+
+        // Also confirm direct POJO serialization uses "isOnSite" (never JavaBean "onSite")
+        @Suppress("UNCHECKED_CAST")
+        val plain = com.google.firebase.firestore.util.CustomClassMapper.convertToPlainJavaTypes(session) as Map<String, Any?>
+        assertEquals(true, plain["isOnSite"])
+        assertFalse(plain.containsKey("onSite"))
+    }
+
+    @Test
+    fun `pending bookings and midnight active shoots stay eligible for auto-geocode and geofencing`() {
+        val today10am = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 8, 10)
+        val pendingToday = Booking(
+            id = "b_pending",
+            location = "قصر البارون",
+            sessionDateMillis = today10am + 4 * 3_600_000L,
+            status = BookingStatus.PENDING.name
+        )
+        assertTrue(LocationSessionEngine.isEligibleForAutoGeocode(pendingToday, today10am))
+        val pendingResolved = pendingToday.copy(venueLat = 30.0867, venueLng = 31.3303, venueRadiusMeters = 250)
+        assertTrue(LocationSessionEngine.isEligibleForTodayGeofence(pendingResolved, today10am))
+
+        // Wedding started yesterday at 9:00 PM -> at 1:30 AM today it is within 12h midnight carryover
+        val yesterday9pm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 7, 21)
+        val today130am = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 8, 1) + 30 * 60_000L
+        val lateNightWedding = Booking(
+            id = "b_late",
+            location = "قاعة الماسة",
+            sessionDateMillis = yesterday9pm,
+            status = BookingStatus.CONFIRMED.name,
+            venueLat = 30.0622,
+            venueLng = 31.3204,
+            venueRadiusMeters = 250
+        )
+        assertTrue(LocationSessionEngine.isEligibleForTodayGeofence(lateNightWedding, today130am))
+
+        // After auto-complete at midnight, if a photographer is STILL on-site, geofence MUST remain armed so EXIT fires
+        val completedStillOnSite = lateNightWedding.copy(
+            status = BookingStatus.COMPLETED.name,
+            locationSessions = mapOf(
+                "dev_1" to LocationSessionEngine.applyEnter(null, "dev_1", "أحمد", yesterday9pm)
+            )
+        )
+        val nextDayNoon = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 8, 12)
+        assertTrue(LocationSessionEngine.isEligibleForTodayGeofence(completedStillOnSite, nextDayNoon))
+        val completedOffSite = completedStillOnSite.copy(
+            locationSessions = mapOf(
+                "dev_1" to LocationSessionEngine.applyExit(
+                    completedStillOnSite.locationSessions["dev_1"],
+                    "dev_1",
+                    "أحمد",
+                    today130am
+                )
+            )
+        )
+        assertFalse(LocationSessionEngine.isEligibleForTodayGeofence(completedOffSite, nextDayNoon))
+    }
+
+    @Test
+    fun `proximity evaluator enforces enter radius, 150m exit hysteresis, poor-accuracy guard, and daily arm scheduling`() {
+        val venueBooking = Booking(
+            id = "b_citadel",
+            location = "القلعة",
+            venueLat = 30.0290,
+            venueLng = 31.2599,
+            venueRadiusMeters = 250,
+            status = BookingStatus.CONFIRMED.name
+        )
+
+        // Exact venue center -> 0m -> ENTER when off-site, NONE when already on-site
+        assertEquals(0.0, EgyptVenueResolver.distanceMetersBetween(30.0290, 31.2599, 30.0290, 31.2599), 0.5)
+        val enterRes = LocationSessionEngine.evaluateProximityAction(
+            booking = venueBooking,
+            deviceLat = 30.0295,
+            deviceLng = 31.2599,
+            accuracyMeters = 15f,
+            isCurrentlyOnSite = false
+        )!!
+        assertEquals(ProximityAction.ENTER, enterRes.action)
+        assertTrue(enterRes.distanceMeters in 40.0..70.0)
+
+        // Slight drift to ~310m (outside 250m radius, inside 250+150=400m hysteresis) -> stays NONE when on-site!
+        val driftRes = LocationSessionEngine.evaluateProximityAction(
+            booking = venueBooking,
+            deviceLat = 30.0318, // ~311m north
+            deviceLng = 31.2599,
+            accuracyMeters = 20f,
+            isCurrentlyOnSite = true
+        )!!
+        assertEquals(ProximityAction.NONE, driftRes.action)
+
+        // Genuine departure ~550m away -> EXIT
+        val exitRes = LocationSessionEngine.evaluateProximityAction(
+            booking = venueBooking,
+            deviceLat = 30.0340, // ~555m north
+            deviceLng = 31.2599,
+            accuracyMeters = 25f,
+            isCurrentlyOnSite = true
+        )!!
+        assertEquals(ProximityAction.EXIT, exitRes.action)
+
+        // Very poor GPS accuracy (>350m) never causes spurious ENTER or EXIT
+        val poorAccRes = LocationSessionEngine.evaluateProximityAction(
+            booking = venueBooking,
+            deviceLat = 30.0290,
+            deviceLng = 31.2599,
+            accuracyMeters = 500f,
+            isCurrentlyOnSite = false
+        )!!
+        assertEquals(ProximityAction.NONE, poorAccRes.action)
+
+        // Next daily geofence arming targets 00:05 AM of future shoot day
+        val dec8TenAm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 8, 10)
+        val dec10Shoot = venueBooking.copy(
+            sessionDateMillis = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 10, 18)
+        )
+        val delayMs = LocationSessionEngine.computeNextGeofenceArmDelayMillis(listOf(dec10Shoot), dec8TenAm)
+        assertNotNull(delayMs)
+        val expectedTrigger = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 10, 0) + 5L * 60_000L
+        assertEquals(expectedTrigger - dec8TenAm, delayMs!!)
+        assertNull(LocationSessionEngine.computeNextGeofenceArmDelayMillis(emptyList(), dec8TenAm))
     }
 }
 

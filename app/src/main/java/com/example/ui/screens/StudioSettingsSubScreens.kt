@@ -75,6 +75,8 @@ import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
+import com.example.location.GeofenceArmStatus
+import com.example.location.GeofenceRuntimeSnapshot
 import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -1212,6 +1214,7 @@ internal fun NotificationsAccountSubScreen(
     hasForegroundLocationPermission: Boolean = false,
     hasBackgroundLocationPermission: Boolean = false,
     isDeviceLocationEnabled: Boolean = true,
+    geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
     onToggleLocationAutoTracking: (Boolean) -> Unit = {},
     onSaveDeviceMemberName: (String) -> Unit = {},
     onRequestLocationPermissions: () -> Unit = {},
@@ -1430,6 +1433,59 @@ internal fun NotificationsAccountSubScreen(
                                             color = amber,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isLocationAutoTrackingEnabled && fullReady && isDeviceLocationEnabled) {
+                            val isError = geofenceRuntime.status == GeofenceArmStatus.ERROR
+                            val statusColor = if (isError) amber else emerald
+                            val summaryText = when (geofenceRuntime.status) {
+                                GeofenceArmStatus.ARMED -> tr(
+                                    "النطاقات الجغرافية النشطة اليوم: ${geofenceRuntime.armedBookingIds.size} حجز ✓",
+                                    "Active armed geofences today: ${geofenceRuntime.armedBookingIds.size} booking(s) ✓"
+                                )
+                                GeofenceArmStatus.ERROR -> geofenceRuntime.errorDetail.ifBlank {
+                                    tr(
+                                        "تعذر تفعيل النطاق الجغرافي (رمز ${geofenceRuntime.errorCode})",
+                                        "Failed to register geofence (code ${geofenceRuntime.errorCode})"
+                                    )
+                                }
+                                else -> tr(
+                                    "النظام جاهز — سيُفعّل النطاق تلقائياً عند وجود حجز اليوم بإحداثيات محددة ✓",
+                                    "System ready — auto-arms automatically on days with pinned bookings ✓"
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = statusColor.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = summaryText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = statusColor
+                                    )
+                                    if (isError) {
+                                        OutlinedButton(
+                                            onClick = onOpenLocationSettings,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, amber),
+                                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                                        ) {
+                                            Text(
+                                                text = tr("فتح إعدادات دقة الموقع (GPS)", "Open Location Accuracy Settings"),
+                                                color = amber,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }

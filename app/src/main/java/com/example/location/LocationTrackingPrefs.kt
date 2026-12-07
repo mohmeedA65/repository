@@ -36,12 +36,36 @@ data class PendingLocationSessionUpdate(
     val session: LocationSession
 )
 
+enum class GeofenceArmStatus {
+    IDLE,
+    ARMED,
+    NO_TODAY_VENUES,
+    DISABLED,
+    MISSING_FINE_PERMISSION,
+    MISSING_BACKGROUND_PERMISSION,
+    GPS_OFF,
+    ERROR
+}
+
+data class GeofenceRuntimeSnapshot(
+    val status: GeofenceArmStatus = GeofenceArmStatus.IDLE,
+    val armedBookingIds: Set<String> = emptySet(),
+    val armedAtMillis: Long = 0L,
+    val errorCode: Int = 0,
+    val errorDetail: String = ""
+)
+
 object LocationTrackingPrefs {
     private const val PREFS_NAME = "farouk_location_tracking_prefs"
     private const val KEY_AUTO_TRACKING_ENABLED = "auto_tracking_enabled"
     private const val KEY_MEMBER_NAME = "member_display_name"
+    private const val KEY_ACTIVE_WORKSPACE_OWNER_ID = "active_workspace_owner_id"
     private const val KEY_ARMED_FINGERPRINT = "armed_geofences_fingerprint"
     private const val KEY_ARMED_META_JSON = "armed_geofences_meta_json"
+    private const val KEY_ARMED_AT_MILLIS = "armed_geofences_at_millis"
+    private const val KEY_ARM_STATUS = "geofence_arm_status"
+    private const val KEY_ARM_ERROR_CODE = "geofence_arm_error_code"
+    private const val KEY_ARM_ERROR_DETAIL = "geofence_arm_error_detail"
     private const val KEY_PENDING_SESSIONS_JSON = "pending_location_sessions_json"
     private const val KEY_FAILED_GEOCODE_PREFIX = "failed_geocode_"
     private const val FAILED_GEOCODE_TTL_MILLIS = 30L * 60L * 1000L
@@ -147,9 +171,17 @@ object LocationTrackingPrefs {
         return runCatching { appCtx.startActivity(intent); true }.getOrDefault(false)
     }
 
+    fun saveActiveWorkspaceOwnerId(context: Context, workspaceOwnerId: String?) {
+        val clean = workspaceOwnerId?.trim().orEmpty()
+        if (clean.isNotEmpty()) {
+            prefs(context).edit().putString(KEY_ACTIVE_WORKSPACE_OWNER_ID, clean).apply()
+        }
+    }
+
     /**
      * CRITICAL: Resolves the active studio workspace owner UID (linked shared workspace
-     * via Direct Gmail Access or Team Link Code first, falling back to signed-in UID).
+     * via Direct Gmail Access or Team Link Code first, then persisted location workspace owner,
+     * then widget workspace owner, falling back to signed-in UID).
      */
     fun resolveActiveWorkspaceOwnerId(context: Context): String {
         val appCtx = context.applicationContext ?: context
@@ -163,6 +195,11 @@ object LocationTrackingPrefs {
                 .orEmpty()
             if (sharedOwner.isNotEmpty()) return sharedOwner
         }
+        val persistedLocationOwner = prefs(appCtx)
+            .getString(KEY_ACTIVE_WORKSPACE_OWNER_ID, "")
+            .orEmpty()
+            .trim()
+        if (persistedLocationOwner.isNotEmpty()) return persistedLocationOwner
         val savedOwner = WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(appCtx).trim()
         if (savedOwner.isNotEmpty()) return savedOwner
         return signedInUid
@@ -171,10 +208,55 @@ object LocationTrackingPrefs {
     fun getArmedFingerprint(context: Context): String =
         prefs(context).getString(KEY_ARMED_FINGERPRINT, "").orEmpty()
 
+    fun getArmedAtMillis(context: Context): Long =
+        prefs(context).getLong(KEY_ARMED_AT_MILLIS, 0L)
+
+    fun saveRuntimeStatus(
+        context: Context,
+        status: GeofenceArmStatus,
+        errorCode: Int = 0,
+        errorDetail: String = "",
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        synchronized(lock) {
+            val editor = prefs(context).edit()
+                .putString(KEY_ARM_STATUS, status.name)
+                .putInt(KEY_ARM_ERROR_CODE, errorCode)
+                .putString(KEY_ARM_ERROR_DETAIL, errorDetail.take(240))
+            if (status != GeofenceArmStatus.ARMED) {
+                editor.remove(KEY_ARMED_FINGERPRINT)
+                editor.remove(KEY_ARMED_META_JSON)
+                editor.remove(KEY_ARMED_AT_MILLIS)
+            } else {
+                editor.putLong(KEY_ARMED_AT_MILLIS, nowMillis)
+            }
+            editor.apply()
+        }
+    }
+
+    fun loadRuntimeSnapshot(context: Context): GeofenceRuntimeSnapshot = synchronized(lock) {
+        val p = prefs(context)
+        val rawStatus = p.getString(KEY_ARM_STATUS, GeofenceArmStatus.IDLE.name).orEmpty()
+        val status = GeofenceArmStatus.entries.firstOrNull { it.name == rawStatus } ?: GeofenceArmStatus.IDLE
+        val armedIds = if (status == GeofenceArmStatus.ARMED) {
+            loadAllArmedGeofences(context).mapTo(LinkedHashSet()) { it.bookingId }
+        } else {
+            emptySet()
+        }
+        GeofenceRuntimeSnapshot(
+            status = status,
+            armedBookingIds = armedIds,
+            armedAtMillis = p.getLong(KEY_ARMED_AT_MILLIS, 0L),
+            errorCode = p.getInt(KEY_ARM_ERROR_CODE, 0),
+            errorDetail = p.getString(KEY_ARM_ERROR_DETAIL, "").orEmpty()
+        )
+    }
+
     fun saveArmedGeofences(
         context: Context,
         fingerprint: String,
-        metaList: List<ArmedGeofenceMeta>
+        metaList: List<ArmedGeofenceMeta>,
+        nowMillis: Long = System.currentTimeMillis()
     ) {
         synchronized(lock) {
             val arr = JSONArray().apply {
@@ -195,6 +277,10 @@ object LocationTrackingPrefs {
             prefs(context).edit()
                 .putString(KEY_ARMED_FINGERPRINT, fingerprint)
                 .putString(KEY_ARMED_META_JSON, arr.toString())
+                .putLong(KEY_ARMED_AT_MILLIS, nowMillis)
+                .putString(KEY_ARM_STATUS, GeofenceArmStatus.ARMED.name)
+                .putInt(KEY_ARM_ERROR_CODE, 0)
+                .remove(KEY_ARM_ERROR_DETAIL)
                 .apply()
         }
     }
@@ -235,6 +321,7 @@ object LocationTrackingPrefs {
             prefs(context).edit()
                 .remove(KEY_ARMED_FINGERPRINT)
                 .remove(KEY_ARMED_META_JSON)
+                .remove(KEY_ARMED_AT_MILLIS)
                 .apply()
         }
     }
@@ -312,8 +399,13 @@ object LocationTrackingPrefs {
     fun clearOnSignOut(context: Context) {
         synchronized(lock) {
             prefs(context).edit()
+                .remove(KEY_ACTIVE_WORKSPACE_OWNER_ID)
                 .remove(KEY_ARMED_FINGERPRINT)
                 .remove(KEY_ARMED_META_JSON)
+                .remove(KEY_ARMED_AT_MILLIS)
+                .remove(KEY_ARM_STATUS)
+                .remove(KEY_ARM_ERROR_CODE)
+                .remove(KEY_ARM_ERROR_DETAIL)
                 .remove(KEY_PENDING_SESSIONS_JSON)
                 .apply()
         }

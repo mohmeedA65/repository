@@ -7,6 +7,18 @@ import com.example.data.LocationSession
 import java.util.Locale
 import kotlin.math.roundToLong
 
+enum class ProximityAction {
+    NONE,
+    ENTER,
+    EXIT
+}
+
+data class ProximityCheckResult(
+    val action: ProximityAction,
+    val distanceMeters: Double,
+    val radiusMeters: Int
+)
+
 object LocationSessionEngine {
     /**
      * If a photographer exits and re-enters within 2 minutes, treat the gap as GPS drift
@@ -14,6 +26,9 @@ object LocationSessionEngine {
      */
     const val DRIFT_SMOOTHING_WINDOW_MILLIS = 2L * 60L * 1000L
     const val MAX_SINGLE_SEGMENT_MILLIS = 18L * 60L * 60L * 1000L
+    const val MIDNIGHT_CARRYOVER_WINDOW_MILLIS = 12L * 60L * 60L * 1000L
+    const val MAX_TRUSTED_PROXIMITY_ACCURACY_METERS = 350f
+    const val EXIT_HYSTERESIS_METERS = 150.0
     private const val MIN_SEGMENT_DURATION_MILLIS = 30_000L
 
     private val INVALID_KEY_CHARS_REGEX = Regex("[^a-zA-Z0-9_\\-]")
@@ -213,7 +228,8 @@ object LocationSessionEngine {
 
     /**
      * Bookings eligible for background location-to-coordinates auto-resolution:
-     * active (CONFIRMED / IN_PROGRESS) for today or upcoming days, non-blank location, missing coords.
+     * any editable booking (PENDING / CONFIRMED / IN_PROGRESS) for today or upcoming days,
+     * with non-blank location and missing coordinates.
      */
     fun isEligibleForAutoGeocode(
         booking: Booking,
@@ -221,15 +237,16 @@ object LocationSessionEngine {
     ): Boolean {
         if (booking.id.isBlank() || booking.location.isBlank()) return false
         if (booking.hasResolvedVenueCoordinates()) return false
-        val status = booking.statusEnum()
-        if (status != BookingStatus.CONFIRMED && status != BookingStatus.IN_PROGRESS) return false
+        if (!booking.statusEnum().isEditable) return false
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         return booking.sessionDateMillis >= todayStart
     }
 
     /**
      * Bookings eligible for arming live Android Geofences right now:
-     * today's confirmed or in-progress bookings with resolved coordinates.
+     * - Today's PENDING / CONFIRMED / IN_PROGRESS bookings with resolved coordinates
+     * - Late-night shoots that started within the last 12 hours (midnight carryover)
+     * - Any non-cancelled booking that currently has an active on-site session (so EXIT still fires after midnight)
      */
     fun isEligibleForTodayGeofence(
         booking: Booking,
@@ -237,7 +254,88 @@ object LocationSessionEngine {
     ): Boolean {
         if (booking.id.isBlank() || !booking.hasResolvedVenueCoordinates()) return false
         val status = booking.statusEnum()
-        if (status != BookingStatus.CONFIRMED && status != BookingStatus.IN_PROGRESS) return false
-        return BookingAutoLifecycleLogic.isSameLocalDay(booking.sessionDateMillis, nowMillis)
+        if (status == BookingStatus.CANCELLED) return false
+        if (booking.activeOnSiteSessions().isNotEmpty()) return true
+        if (!status.isEditable) return false
+        if (BookingAutoLifecycleLogic.isSameLocalDay(booking.sessionDateMillis, nowMillis)) return true
+        val elapsedSinceStart = nowMillis - booking.sessionDateMillis
+        return booking.sessionDateMillis > 0L && elapsedSinceStart in 0L..MIDNIGHT_CARRYOVER_WINDOW_MILLIS
+    }
+
+    /**
+     * Evaluates a direct GPS fix against a booking's venue pin with accuracy-aware enter tolerance
+     * and 150m exit hysteresis to prevent GPS indoor drift false exits.
+     */
+    fun evaluateProximityAction(
+        booking: Booking,
+        deviceLat: Double,
+        deviceLng: Double,
+        accuracyMeters: Float = 0f,
+        isCurrentlyOnSite: Boolean
+    ): ProximityCheckResult? {
+        if (!booking.hasResolvedVenueCoordinates()) return null
+        val venueLat = booking.venueLat ?: return null
+        val venueLng = booking.venueLng ?: return null
+        val safeRadius = booking.venueRadiusMeters.coerceIn(100, 2000)
+        val distance = EgyptVenueResolver.distanceMetersBetween(deviceLat, deviceLng, venueLat, venueLng)
+        if (accuracyMeters > MAX_TRUSTED_PROXIMITY_ACCURACY_METERS) {
+            return ProximityCheckResult(ProximityAction.NONE, distance, safeRadius)
+        }
+        val effectiveAccuracy = accuracyMeters.coerceIn(0f, 150f).toDouble()
+        val enterThreshold = safeRadius + (effectiveAccuracy * 0.5).coerceAtMost(75.0)
+        val exitThreshold = safeRadius + maxOf(EXIT_HYSTERESIS_METERS, effectiveAccuracy)
+        val action = when {
+            !isCurrentlyOnSite && distance <= enterThreshold -> ProximityAction.ENTER
+            isCurrentlyOnSite && distance >= exitThreshold -> ProximityAction.EXIT
+            else -> ProximityAction.NONE
+        }
+        return ProximityCheckResult(
+            action = action,
+            distanceMeters = distance,
+            radiusMeters = safeRadius
+        )
+    }
+
+    /**
+     * Computes delay until 00:05 AM local time on the next calendar day when geofences need
+     * arming (next upcoming booking day) or rollover disarming (tomorrow if today has active geofences).
+     */
+    fun computeNextGeofenceArmDelayMillis(
+        bookings: List<Booking>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+        val tomorrowStart = BookingAutoLifecycleLogic.addLocalDays(todayStart, 1)
+        val hasTodayEligible = bookings.any { isEligibleForTodayGeofence(it, nowMillis) }
+        val earliestFutureDayStart = bookings
+            .asSequence()
+            .filter {
+                it.id.isNotBlank() &&
+                    it.hasResolvedVenueCoordinates() &&
+                    it.statusEnum().isEditable &&
+                    it.sessionDateMillis >= tomorrowStart
+            }
+            .map { BookingAutoLifecycleLogic.startOfTodayMillis(it.sessionDateMillis) }
+            .minOrNull()
+
+        val targetDayStart = when {
+            hasTodayEligible && earliestFutureDayStart != null -> minOf(tomorrowStart, earliestFutureDayStart)
+            hasTodayEligible -> tomorrowStart
+            earliestFutureDayStart != null -> earliestFutureDayStart
+            else -> return null
+        }
+        val targetTriggerMillis = targetDayStart + 5L * 60L * 1000L // 00:05 AM local time
+        return (targetTriggerMillis - nowMillis).coerceAtLeast(60_000L)
+    }
+
+    fun formatDistanceLocalized(distanceMeters: Double, isEnglish: Boolean): String {
+        val safe = distanceMeters.coerceAtLeast(0.0)
+        return if (safe < 1000.0) {
+            val meters = safe.roundToLong()
+            if (isEnglish) "${meters}m" else "${meters} م"
+        } else {
+            val km = String.format(Locale.US, "%.1f", safe / 1000.0)
+            if (isEnglish) "${km} km" else "$km كم"
+        }
     }
 }

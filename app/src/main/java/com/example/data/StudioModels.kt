@@ -8,6 +8,7 @@ import com.example.ui.i18n.AppLocalization
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -740,6 +741,8 @@ data class LocationSession(
     val checkInMillis: Long = 0L,
     val checkOutMillis: Long = 0L,
     val totalMinutes: Long = 0L,
+    @get:PropertyName("isOnSite")
+    @field:PropertyName("isOnSite")
     val isOnSite: Boolean = false,
     val segmentStartMillis: Long = 0L,
     val lastUpdatedMillis: Long = 0L

@@ -13,17 +13,27 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
 import com.example.data.Booking
 import com.example.data.StudioLocalSnapshotCache
 import com.example.notifications.SessionReminderScheduler
 import com.example.ui.i18n.AppLocalization
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.TimeUnit
 
 object LocationGeofenceManager {
     private const val TAG = "LocationGeofenceMgr"
@@ -33,6 +43,9 @@ object LocationGeofenceManager {
     private const val GEOFENCE_PENDING_INTENT_REQUEST_CODE = 61021
     private const val NOTIFICATION_ID_BASE = 300_000
     private const val MAX_ARMED_GEOFENCES = 20
+    private const val STALE_REARM_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
+
+    private val armMutex = Mutex()
 
     fun geofenceRequestIdForBooking(bookingId: String): String = "$GEOFENCE_ID_PREFIX$bookingId"
 
@@ -88,19 +101,45 @@ object LocationGeofenceManager {
         workspaceOwnerId: String,
         nowMillis: Long = System.currentTimeMillis(),
         forceReRegister: Boolean = false
-    ): Int {
+    ): Int = armMutex.withLock {
         val appCtx = context.applicationContext ?: context
-        if (workspaceOwnerId.isBlank() ||
-            !LocationTrackingPrefs.isAutoTrackingEnabled(appCtx) ||
-            !LocationTrackingPrefs.hasFineLocationPermission(appCtx)
-        ) {
-            disarmAllGeofences(appCtx)
-            return 0
+        if (workspaceOwnerId.isNotBlank()) {
+            LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appCtx, workspaceOwnerId)
         }
-        if (!LocationTrackingPrefs.hasFullGeofencePermission(appCtx) ||
-            !LocationTrackingPrefs.isDeviceLocationEnabled(appCtx)
-        ) {
-            return 0
+        if (workspaceOwnerId.isBlank()) {
+            disarmAllGeofencesInternal(appCtx, GeofenceArmStatus.IDLE)
+            VenueGeofenceArmScheduler.cancel(appCtx)
+            return@withLock 0
+        }
+        if (!LocationTrackingPrefs.isAutoTrackingEnabled(appCtx)) {
+            disarmAllGeofencesInternal(appCtx, GeofenceArmStatus.DISABLED)
+            VenueGeofenceArmScheduler.cancel(appCtx)
+            return@withLock 0
+        }
+        if (!LocationTrackingPrefs.hasFineLocationPermission(appCtx)) {
+            disarmAllGeofencesInternal(appCtx, GeofenceArmStatus.MISSING_FINE_PERMISSION)
+            VenueGeofenceArmScheduler.cancel(appCtx)
+            return@withLock 0
+        }
+        if (!LocationTrackingPrefs.hasFullGeofencePermission(appCtx)) {
+            // Clear stale fingerprint so granting Background Location later always triggers fresh registration
+            LocationTrackingPrefs.saveRuntimeStatus(
+                context = appCtx,
+                status = GeofenceArmStatus.MISSING_BACKGROUND_PERMISSION,
+                nowMillis = nowMillis
+            )
+            VenueGeofenceArmScheduler.cancel(appCtx)
+            return@withLock 0
+        }
+        if (!LocationTrackingPrefs.isDeviceLocationEnabled(appCtx)) {
+            // Android clears Play Services geofences whenever GPS is turned off — never keep stale armed state
+            LocationTrackingPrefs.saveRuntimeStatus(
+                context = appCtx,
+                status = GeofenceArmStatus.GPS_OFF,
+                nowMillis = nowMillis
+            )
+            VenueGeofenceArmScheduler.scheduleNextArm(appCtx, bookings, nowMillis)
+            return@withLock 0
         }
 
         val eligible = bookings
@@ -110,9 +149,16 @@ object LocationGeofenceManager {
 
         if (eligible.isEmpty()) {
             if (LocationTrackingPrefs.getArmedFingerprint(appCtx).isNotEmpty()) {
-                disarmAllGeofences(appCtx)
+                disarmAllGeofencesInternal(appCtx, GeofenceArmStatus.NO_TODAY_VENUES)
+            } else {
+                LocationTrackingPrefs.saveRuntimeStatus(
+                    context = appCtx,
+                    status = GeofenceArmStatus.NO_TODAY_VENUES,
+                    nowMillis = nowMillis
+                )
             }
-            return 0
+            VenueGeofenceArmScheduler.scheduleNextArm(appCtx, bookings, nowMillis)
+            return@withLock 0
         }
 
         val metaList = eligible.mapNotNull { b ->
@@ -129,11 +175,21 @@ object LocationGeofenceManager {
                 radiusMeters = radius
             )
         }
+        if (metaList.isEmpty()) {
+            disarmAllGeofencesInternal(appCtx, GeofenceArmStatus.NO_TODAY_VENUES)
+            VenueGeofenceArmScheduler.scheduleNextArm(appCtx, bookings, nowMillis)
+            return@withLock 0
+        }
+
         val fingerprint = metaList.joinToString(";") {
             "${it.workspaceOwnerId}|${it.bookingId}|${it.lat}|${it.lng}|${it.radiusMeters}"
         }
-        if (!forceReRegister && fingerprint == LocationTrackingPrefs.getArmedFingerprint(appCtx)) {
-            return metaList.size
+        val lastArmedAt = LocationTrackingPrefs.getArmedAtMillis(appCtx)
+        val isStale = lastArmedAt <= 0L || (nowMillis - lastArmedAt) >= STALE_REARM_INTERVAL_MILLIS
+        val currentlyArmed = LocationTrackingPrefs.loadRuntimeSnapshot(appCtx).status == GeofenceArmStatus.ARMED
+        if (!forceReRegister && !isStale && currentlyArmed && fingerprint == LocationTrackingPrefs.getArmedFingerprint(appCtx)) {
+            VenueGeofenceArmScheduler.scheduleNextArm(appCtx, bookings, nowMillis)
+            return@withLock metaList.size
         }
 
         val geofences = metaList.map { meta ->
@@ -141,7 +197,7 @@ object LocationGeofenceManager {
                 .setRequestId(geofenceRequestIdForBooking(meta.bookingId))
                 .setCircularRegion(meta.lat, meta.lng, meta.radiusMeters.toFloat())
                 .setExpirationDuration(24L * 60L * 60L * 1000L)
-                .setNotificationResponsiveness(30_000)
+                .setNotificationResponsiveness(15_000)
                 .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
                 .build()
         }
@@ -154,23 +210,75 @@ object LocationGeofenceManager {
         val client = LocationServices.getGeofencingClient(appCtx)
         val pendingIntent = buildGeofencePendingIntent(appCtx)
 
-        return try {
+        return@withLock try {
             runCatching { client.removeGeofences(pendingIntent).await() }
             client.addGeofences(request, pendingIntent).await()
-            LocationTrackingPrefs.saveArmedGeofences(appCtx, fingerprint, metaList)
+            LocationTrackingPrefs.saveArmedGeofences(appCtx, fingerprint, metaList, nowMillis)
+            VenueGeofenceArmScheduler.scheduleNextArm(appCtx, bookings, nowMillis)
             metaList.size
         } catch (ce: CancellationException) {
             throw ce
         } catch (se: SecurityException) {
             Log.w(TAG, "Missing location permission while arming geofences", se)
+            LocationTrackingPrefs.saveRuntimeStatus(
+                context = appCtx,
+                status = GeofenceArmStatus.MISSING_BACKGROUND_PERMISSION,
+                errorCode = GeofenceStatusCodes.GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION,
+                errorDetail = se.message.orEmpty(),
+                nowMillis = nowMillis
+            )
+            0
+        } catch (ae: ApiException) {
+            Log.w(TAG, "Play Services geofence registration failed code=${ae.statusCode}", ae)
+            LocationTrackingPrefs.saveRuntimeStatus(
+                context = appCtx,
+                status = GeofenceArmStatus.ERROR,
+                errorCode = ae.statusCode,
+                errorDetail = formatGeofenceApiError(ae.statusCode),
+                nowMillis = nowMillis
+            )
             0
         } catch (e: Exception) {
             Log.w(TAG, "Failed to register venue geofences", e)
+            LocationTrackingPrefs.saveRuntimeStatus(
+                context = appCtx,
+                status = GeofenceArmStatus.ERROR,
+                errorCode = -1,
+                errorDetail = e.localizedMessage.orEmpty(),
+                nowMillis = nowMillis
+            )
             0
         }
     }
 
+    fun formatGeofenceApiError(statusCode: Int): String = when (statusCode) {
+        GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE -> AppLocalization.tr(
+            "خدمة النطاق الجغرافي غير متاحة — فعّل «دقة موقع Google» من إعدادات الموقع بالهاتف.",
+            "Geofencing unavailable — enable Google Location Accuracy in phone Location settings."
+        )
+        GeofenceStatusCodes.GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION -> AppLocalization.tr(
+            "يلزم منح إذن الموقع «السماح طوال الوقت» ليعمل التتبع في الخلفية.",
+            "\"Allow all the time\" location permission is required for background geofencing."
+        )
+        GeofenceStatusCodes.GEOFENCE_TOO_MANY_GEOFENCES -> AppLocalization.tr(
+            "تم تجاوز الحد الأقصى للنطاقات الجغرافية على الهاتف.",
+            "Device geofence limit reached."
+        )
+        else -> AppLocalization.tr(
+            "تعذر تفعيل النطاق الجغرافي (رمز $statusCode) — تأكد من خدمات Google Play والموقع.",
+            "Failed to register geofence (code $statusCode) — check Google Play Services & GPS."
+        )
+    }
+
     suspend fun disarmAllGeofences(context: Context) {
+        armMutex.withLock {
+            val appCtx = context.applicationContext ?: context
+            disarmAllGeofencesInternal(appCtx, GeofenceArmStatus.DISABLED)
+            VenueGeofenceArmScheduler.cancel(appCtx)
+        }
+    }
+
+    private suspend fun disarmAllGeofencesInternal(context: Context, nextStatus: GeofenceArmStatus) {
         val appCtx = context.applicationContext ?: context
         try {
             val client = LocationServices.getGeofencingClient(appCtx)
@@ -181,6 +289,7 @@ object LocationGeofenceManager {
             Log.w(TAG, "Failed to remove geofences", e)
         } finally {
             LocationTrackingPrefs.clearArmedGeofences(appCtx)
+            LocationTrackingPrefs.saveRuntimeStatus(appCtx, nextStatus)
         }
     }
 
@@ -282,5 +391,64 @@ object LocationGeofenceManager {
         runCatching {
             NotificationManagerCompat.from(context).notify(notifId, notification)
         }
+    }
+}
+
+/**
+ * Schedules a zero-network, battery-friendly WorkManager trigger at 00:05 AM on the next shoot day
+ * so today's venue geofences arm automatically even if the user never opens the app and has no widget.
+ */
+object VenueGeofenceArmScheduler {
+    const val UNIQUE_WORK_NAME = "farouk_daily_venue_geofence_arm"
+
+    fun scheduleNextArm(
+        context: Context,
+        bookings: List<Booking>,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val appCtx = context.applicationContext ?: context
+        if (!LocationTrackingPrefs.isAutoTrackingEnabled(appCtx) ||
+            !LocationTrackingPrefs.hasFullGeofencePermission(appCtx)
+        ) {
+            cancel(appCtx)
+            return
+        }
+        val delayMillis = LocationSessionEngine.computeNextGeofenceArmDelayMillis(bookings, nowMillis)
+        if (delayMillis == null) {
+            cancel(appCtx)
+            return
+        }
+        val req = OneTimeWorkRequestBuilder<VenueGeofenceArmWorker>()
+            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            .addTag(UNIQUE_WORK_NAME)
+            .build()
+        runCatching {
+            WorkManager.getInstance(appCtx).enqueueUniqueWork(
+                UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                req
+            )
+        }
+    }
+
+    fun cancel(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        runCatching {
+            WorkManager.getInstance(appCtx).cancelUniqueWork(UNIQUE_WORK_NAME)
+        }
+    }
+}
+
+class VenueGeofenceArmWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        LocationGeofenceManager.rearmGeofencesFromCache(applicationContext)
+        if (LocationTrackingPrefs.loadPendingLocationUpdates(applicationContext).isNotEmpty()) {
+            runCatching { LocationSessionSyncScheduler.enqueueDrain(applicationContext) }
+        }
+        return Result.success()
     }
 }

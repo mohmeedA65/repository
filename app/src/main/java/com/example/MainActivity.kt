@@ -448,6 +448,8 @@ private fun AuthenticatedStudioShell(
     val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
     val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
     val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
+    val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
+    val isCheckingProximity by viewModel.isCheckingProximity.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -492,7 +494,7 @@ private fun AuthenticatedStudioShell(
         hasForegroundLocationPermission = LocationTrackingPrefs.hasFineLocationPermission(context)
         hasBackgroundLocationPermission = granted || LocationTrackingPrefs.hasBackgroundLocationPermission(context)
         if (hasBackgroundLocationPermission) {
-            viewModel.triggerVenueGeofenceRefresh(forceReRegister = true)
+            viewModel.triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
             viewModel.emitMessage(
                 AppLocalization.tr(
                     "تم تفعيل تتبع اللوكيشن التلقائي في الخلفية بنجاح ✓",
@@ -517,7 +519,7 @@ private fun AuthenticatedStudioShell(
         hasForegroundLocationPermission = LocationTrackingPrefs.hasFineLocationPermission(context)
         hasBackgroundLocationPermission = LocationTrackingPrefs.hasBackgroundLocationPermission(context)
         if (hasForegroundLocationPermission) {
-            viewModel.triggerVenueGeofenceRefresh(forceReRegister = true)
+            viewModel.triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocationPermission) {
                 showBackgroundLocationRationale = true
             } else {
@@ -556,7 +558,7 @@ private fun AuthenticatedStudioShell(
                 showBackgroundLocationRationale = true
             }
             else -> {
-                viewModel.triggerVenueGeofenceRefresh(forceReRegister = true)
+                viewModel.triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
                 viewModel.emitMessage(
                     AppLocalization.tr(
                         "تتبع اللوكيشن التلقائي مفعّل وجاهز ✓",
@@ -1140,6 +1142,7 @@ private fun AuthenticatedStudioShell(
                             hasForegroundLocationPermission = hasForegroundLocationPermission,
                             hasBackgroundLocationPermission = hasBackgroundLocationPermission,
                             isDeviceLocationEnabled = isDeviceLocationEnabled,
+                            geofenceRuntime = geofenceRuntime,
                             onToggleLocationAutoTracking = { enabled ->
                                 viewModel.setLocationAutoTrackingEnabled(enabled)
                             },
@@ -1335,6 +1338,11 @@ private fun AuthenticatedStudioShell(
                                         onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
                                         onUseCurrentLocation = { targetBooking, radius ->
                                             viewModel.useCurrentLocationForBookingVenue(targetBooking, radius)
+                                        },
+                                        geofenceRuntime = geofenceRuntime,
+                                        isCheckingProximity = isCheckingProximity,
+                                        onCheckProximityNow = { targetBooking ->
+                                            viewModel.checkCurrentProximityForBooking(targetBooking)
                                         },
                                         modifier = constrainedModifier
                                     )

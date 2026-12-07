@@ -94,6 +94,7 @@ import com.example.data.PaymentMethod
 import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioProfile
+import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -171,6 +172,9 @@ fun BookingDetailScreen(
     isDeviceLocationEnabled: Boolean = true,
     onOpenLocationSettings: () -> Unit = {},
     onUseCurrentLocation: ((Booking, Int) -> Unit)? = null,
+    geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
+    isCheckingProximity: Boolean = false,
+    onCheckProximityNow: ((Booking) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -576,7 +580,7 @@ fun BookingDetailScreen(
                             }
                         }
 
-                        if (booking.location.isNotBlank() || booking.hasAnyLocationActivity()) {
+                        if (status != BookingStatus.CANCELLED || booking.hasAnyLocationActivity()) {
                             VenueLocationTrackingCard(
                                 booking = booking,
                                 localMemberKey = localMemberKey,
@@ -590,7 +594,10 @@ fun BookingDetailScreen(
                                 onEditManualSession = onEditManualSession,
                                 isDeviceLocationEnabled = isDeviceLocationEnabled,
                                 onOpenLocationSettings = onOpenLocationSettings,
-                                onUseCurrentLocation = onUseCurrentLocation
+                                onUseCurrentLocation = onUseCurrentLocation,
+                                geofenceRuntime = geofenceRuntime,
+                                isCheckingProximity = isCheckingProximity,
+                                onCheckProximityNow = onCheckProximityNow
                             )
                         }
 

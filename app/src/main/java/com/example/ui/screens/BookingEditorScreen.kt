@@ -101,6 +101,7 @@ import com.example.data.StudioDigits
 import com.example.data.StudioPackage
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
+import com.example.location.EgyptVenueResolver
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.components.EditorialReceiptCard
@@ -201,6 +202,9 @@ fun BookingEditorScreen(
     }
     var packageName by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.packageName ?: "") }
     var location by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.location ?: "") }
+    var pastedVenueLat by rememberSaveable(editorKey) { mutableStateOf<Double?>(null) }
+    var pastedVenueLng by rememberSaveable(editorKey) { mutableStateOf<Double?>(null) }
+    var pastedVenueRadius by rememberSaveable(editorKey) { mutableStateOf<Int?>(null) }
     var deliveryDate by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.deliveryDate ?: "") }
     var selectedPackageDeliveryDays by rememberSaveable(editorKey) { mutableIntStateOf(0) }
     var lastPresetPrintCost by rememberSaveable(editorKey) { mutableStateOf("") }
@@ -388,6 +392,24 @@ fun BookingEditorScreen(
         val trimmedLocation = location.trim()
         val locationUnchanged = existingBooking != null &&
             trimmedLocation.equals(existingBooking.location.trim(), ignoreCase = true)
+        val immediateResolved = when {
+            pastedVenueLat != null && pastedVenueLng != null -> Triple(
+                pastedVenueLat,
+                pastedVenueLng,
+                pastedVenueRadius ?: EgyptVenueResolver.inferRadiusMeters(trimmedLocation)
+            )
+            locationUnchanged && existingBooking.hasResolvedVenueCoordinates() -> Triple(
+                existingBooking.venueLat,
+                existingBooking.venueLng,
+                existingBooking.venueRadiusMeters
+            )
+            trimmedLocation.isNotEmpty() -> {
+                val quick = EgyptVenueResolver.parseGoogleMapsUrlOrCoords(trimmedLocation)
+                    ?: EgyptVenueResolver.resolveEgyptianLandmark(trimmedLocation)
+                if (quick != null) Triple(quick.lat, quick.lng, quick.radiusMeters) else null
+            }
+            else -> null
+        }
         return Booking(
             id = existingBooking?.id ?: "",
             userId = existingBooking?.userId ?: profile.userId,
@@ -418,9 +440,9 @@ fun BookingEditorScreen(
             galleryLink = existingBooking?.galleryLink ?: "",
             paymentHistory = existingBooking?.paymentHistory ?: "",
             photographerPaid = existingBooking?.photographerPaid ?: false,
-            venueLat = if (locationUnchanged) existingBooking.venueLat else null,
-            venueLng = if (locationUnchanged) existingBooking.venueLng else null,
-            venueRadiusMeters = existingBooking?.venueRadiusMeters ?: 250,
+            venueLat = immediateResolved?.first,
+            venueLng = immediateResolved?.second,
+            venueRadiusMeters = immediateResolved?.third ?: (existingBooking?.venueRadiusMeters ?: 250),
             locationSessions = existingBooking?.locationSessions ?: emptyMap(),
             pendingSync = true,
             syncedToSheet = false
@@ -966,7 +988,29 @@ fun BookingEditorScreen(
 
             OutlinedTextField(
                 value = location,
-                onValueChange = { location = it.take(200) },
+                onValueChange = { raw ->
+                    val parsed = if (raw.length > 200 || EgyptVenueResolver.extractGoogleMapsUrl(raw) != null) {
+                        EgyptVenueResolver.parseGoogleMapsUrlOrCoords(raw)
+                    } else {
+                        null
+                    }
+                    if (parsed != null) {
+                        pastedVenueLat = parsed.lat
+                        pastedVenueLng = parsed.lng
+                        pastedVenueRadius = parsed.radiusMeters
+                        location = if (raw.length > 200) {
+                            EgyptVenueResolver.extractPlaceNameFromMapsUrl(raw)?.take(200)
+                                ?: "${parsed.lat}, ${parsed.lng}"
+                        } else {
+                            raw.take(200)
+                        }
+                    } else {
+                        pastedVenueLat = null
+                        pastedVenueLng = null
+                        pastedVenueRadius = null
+                        location = raw.take(200)
+                    }
+                },
                 label = { Text(tr("مكان التصوير / القاعة", "Location / Venue")) },
                 leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
                 singleLine = true,
