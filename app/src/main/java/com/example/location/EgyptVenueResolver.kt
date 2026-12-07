@@ -352,7 +352,10 @@ object EgyptVenueResolver {
     /**
      * Parses raw GPS coordinates or any standard Google Maps URL (`@lat,lng`, `q=lat,lng`, `!3d..!4d..`).
      */
-    fun parseGoogleMapsUrlOrCoords(rawInput: String): ResolvedVenueLocation? {
+    fun parseGoogleMapsUrlOrCoords(
+        rawInput: String,
+        defaultRadiusMeters: Int? = null
+    ): ResolvedVenueLocation? {
         val clean = StudioDigits.normalizeToLatin(rawInput).trim()
         if (clean.isEmpty()) return null
         val match = MAPS_3D4D_COORDS_REGEX.find(clean)
@@ -366,7 +369,7 @@ object EgyptVenueResolver {
         return ResolvedVenueLocation(
             lat = lat,
             lng = lng,
-            radiusMeters = inferRadiusMeters(clean),
+            radiusMeters = defaultRadiusMeters?.coerceIn(50, 5000) ?: inferRadiusMeters(clean),
             matchedName = clean.take(80),
             source = "maps_link"
         )

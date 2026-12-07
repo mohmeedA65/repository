@@ -2845,7 +2845,7 @@ class StudioCoreUnitTest {
 
     @Test
     fun `location session engine handles enter exit 2-minute drift smoothing same-day reentry and multi-member isolation`() {
-        val t0 = 1_796_500_000_000L
+        val t0 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 7, 10)
         val min = 60_000L
 
         // 1. Enter at t0
@@ -2868,7 +2868,7 @@ class StudioCoreUnitTest {
         val s3 = LocationSessionEngine.applyEnter(s2, "dev_a", "أحمد", t0 + 31 * min + 30_000L)
         assertTrue(s3.isOnSite)
         assertEquals(t0, s3.checkInMillis)
-        // Exit 10 min after t0 + 30 -> total should include the smoothed 1.5m drift seamlessly (~40m)
+        // Exit 10 min after t0 + 30 -> total should include the smoothed 1.5m drift seamlessly (40m)
         val s4 = LocationSessionEngine.applyExit(s3, "dev_a", "أحمد", t0 + 40 * min)
         assertFalse(s4.isOnSite)
         assertEquals(40L, s4.totalMinutes)
@@ -2881,7 +2881,8 @@ class StudioCoreUnitTest {
         val s6 = LocationSessionEngine.applyExit(s5, "dev_a", "أحمد", t0 + 75 * min)
         assertFalse(s6.isOnSite)
         assertEquals(60L, s6.totalMinutes)
-        assertEquals("1 ساعة", LocationSessionEngine.formatDurationLocalized(60L, isEnglish = false))
+        assertEquals("ساعة واحدة", LocationSessionEngine.formatDurationLocalized(60L, isEnglish = false))
+        assertEquals("1 ساعة و15 دقيقة", LocationSessionEngine.formatDurationLocalized(75L, isEnglish = false))
         assertEquals("1h 15m", LocationSessionEngine.formatDurationLocalized(75L, isEnglish = true))
 
         // 5. Multi-device isolation on Booking.locationSessions
