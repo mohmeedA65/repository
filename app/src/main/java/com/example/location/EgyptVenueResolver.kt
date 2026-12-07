@@ -1,0 +1,496 @@
+package com.example.location
+
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import android.os.Build
+import com.example.data.StudioArabicSearch
+import com.example.data.StudioDigits
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+import kotlin.coroutines.resume
+
+data class ResolvedVenueLocation(
+    val lat: Double,
+    val lng: Double,
+    val radiusMeters: Int,
+    val matchedName: String = "",
+    val source: String = "landmark"
+)
+
+object EgyptVenueResolver {
+    const val LARGE_LANDMARK_RADIUS_METERS = 400
+    const val STANDARD_VENUE_RADIUS_METERS = 250
+
+    private data class LandmarkEntry(
+        val canonicalName: String,
+        val lat: Double,
+        val lng: Double,
+        val radiusMeters: Int,
+        val aliases: List<String>
+    )
+
+    private val EGYPT_LANDMARKS: List<LandmarkEntry> = listOf(
+        // Major outdoor landmarks (400m–450m)
+        LandmarkEntry(
+            canonicalName = "قلعة صلاح الدين",
+            lat = 30.0290,
+            lng = 31.2599,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("قلعة صلاح الدين", "القلعة", "قلعه صلاح الدين", "القلعه", "saladin citadel", "cairo citadel", "citadel")
+        ),
+        LandmarkEntry(
+            canonicalName = "حديقة الأزهر",
+            lat = 30.0407,
+            lng = 31.2647,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("حديقة الأزهر", "حديقه الازهر", "الأزهر بارك", "الازهر بارك", "al azhar park", "azhar park")
+        ),
+        LandmarkEntry(
+            canonicalName = "أهرامات الجيزة",
+            lat = 29.9792,
+            lng = 31.1342,
+            radiusMeters = 450,
+            aliases = listOf("أهرامات الجيزة", "اهرامات الجيزه", "الأهرامات", "الاهرامات", "الهرم", "pyramids", "giza pyramids")
+        ),
+        LandmarkEntry(
+            canonicalName = "حديقة الميريلاند",
+            lat = 30.0956,
+            lng = 31.3208,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("حديقة الميريلاند", "الميريلاند", "ميريلاند", "merryland park", "merryland")
+        ),
+        LandmarkEntry(
+            canonicalName = "فاميلي بارك",
+            lat = 30.0757,
+            lng = 31.5030,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("فاميلي بارك", "حديقة الأسرة", "حديقه الاسره", "family park", "rehab family park")
+        ),
+        LandmarkEntry(
+            canonicalName = "شارع المعز",
+            lat = 30.0505,
+            lng = 31.2615,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("شارع المعز", "المعز لدين الله", "المعز", "al muizz", "muizz street", "el moez")
+        ),
+        LandmarkEntry(
+            canonicalName = "الحديقة الدولية",
+            lat = 30.0493,
+            lng = 31.3372,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("الحديقة الدولية", "الحديقه الدوليه", "international park")
+        ),
+        LandmarkEntry(
+            canonicalName = "القناطر الخيرية",
+            lat = 30.1931,
+            lng = 31.1342,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("القناطر الخيرية", "القناطر", "el qanater", "qanater")
+        ),
+        LandmarkEntry(
+            canonicalName = "المتحف المصري الكبير",
+            lat = 29.9949,
+            lng = 31.1194,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("المتحف المصري الكبير", "المتحف الكبير", "grand egyptian museum")
+        ),
+        LandmarkEntry(
+            canonicalName = "قصر المنتزه",
+            lat = 31.2885,
+            lng = 30.0160,
+            radiusMeters = 450,
+            aliases = listOf("حدائق المنتزه", "قصر المنتزه", "المنتزه", "montaza palace", "montaza")
+        ),
+        LandmarkEntry(
+            canonicalName = "قلعة قايتباي",
+            lat = 31.2140,
+            lng = 29.8856,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("قلعة قايتباي", "قلعه قايتباي", "قايتباي", "qaitbay citadel", "qaitbay")
+        ),
+        LandmarkEntry(
+            canonicalName = "مكتبة الإسكندرية",
+            lat = 31.2089,
+            lng = 29.9092,
+            radiusMeters = 350,
+            aliases = listOf("مكتبة الإسكندرية", "مكتبه الاسكندريه", "bibliotheca alexandrina")
+        ),
+        LandmarkEntry(
+            canonicalName = "كايرو فيستيفال سيتي",
+            lat = 30.0294,
+            lng = 31.4079,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("كايرو فيستيفال سيتي", "كايرو فيستيفال", "cairo festival city", "cfc")
+        ),
+        LandmarkEntry(
+            canonicalName = "حديقة الأورمان",
+            lat = 30.0289,
+            lng = 31.2130,
+            radiusMeters = LARGE_LANDMARK_RADIUS_METERS,
+            aliases = listOf("حديقة الأورمان", "حديقه الاورمان", "الأورمان", "orman garden", "orman park")
+        ),
+        LandmarkEntry(
+            canonicalName = "حديقة الحرية",
+            lat = 30.0443,
+            lng = 31.2249,
+            radiusMeters = 350,
+            aliases = listOf("حديقة الحرية", "حديقه الحريه", "al horreya garden")
+        ),
+
+        // Palaces, cultural venues, major hotels & wedding halls (250m)
+        LandmarkEntry(
+            canonicalName = "قصر البارون",
+            lat = 30.0867,
+            lng = 31.3303,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("قصر البارون", "البارون", "baron empain palace", "baron palace")
+        ),
+        LandmarkEntry(
+            canonicalName = "قصر عابدين",
+            lat = 30.0422,
+            lng = 31.2485,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("قصر عابدين", "عابدين", "abdeen palace")
+        ),
+        LandmarkEntry(
+            canonicalName = "قصر محمد علي بالمنيل",
+            lat = 30.0268,
+            lng = 31.2292,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("قصر محمد علي", "قصر المنيل", "manial palace", "mohamed ali palace")
+        ),
+        LandmarkEntry(
+            canonicalName = "قصر الأمير طاز",
+            lat = 30.0329,
+            lng = 31.2554,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("قصر الأمير طاز", "قصر الامير طاز", "الامير طاز", "prince taz palace")
+        ),
+        LandmarkEntry(
+            canonicalName = "بيت السحيمي",
+            lat = 30.0528,
+            lng = 31.2625,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("بيت السحيمي", "السحيمي", "bayt al suhaymi", "suhaymi")
+        ),
+        LandmarkEntry(
+            canonicalName = "قصر عائشة فهمي",
+            lat = 30.0643,
+            lng = 31.2189,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("قصر عائشة فهمي", "قصر عائشه فهمي", "aisha fahmy palace")
+        ),
+        LandmarkEntry(
+            canonicalName = "دار الأوبرا المصرية",
+            lat = 30.0426,
+            lng = 31.2241,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دار الأوبرا المصرية", "دار الاوبرا", "الأوبرا", "cairo opera house", "opera house")
+        ),
+        LandmarkEntry(
+            canonicalName = "فندق الماسة",
+            lat = 30.0622,
+            lng = 31.3204,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("قاعة الماسة", "قاعه الماسه", "فندق الماسة", "فندق الماسه", "الماسة", "al masa hotel", "al masa")
+        ),
+        LandmarkEntry(
+            canonicalName = "فندق نايل ريتز كارلتون",
+            lat = 30.0459,
+            lng = 31.2323,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("نايل ريتز كارلتون", "ريتز كارلتون", "nile ritz carlton", "ritz carlton")
+        ),
+        LandmarkEntry(
+            canonicalName = "فورسيزونز نايل بلازا",
+            lat = 30.0363,
+            lng = 31.2295,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("فورسيزونز نايل بلازا", "فور سيزونز نايل بلازا", "نايل بلازا", "four seasons nile plaza")
+        ),
+        LandmarkEntry(
+            canonicalName = "فورسيزونز فرست ريزيدنس",
+            lat = 30.0238,
+            lng = 31.2170,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("فورسيزونز الجيزة", "فرست ريزيدنس", "four seasons first residence")
+        ),
+        LandmarkEntry(
+            canonicalName = "فندق ماريوت الزمالك",
+            lat = 30.0569,
+            lng = 31.2245,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("ماريوت الزمالك", "فندق ماريوت الزمالك", "cairo marriott", "marriott zamalek")
+        ),
+        LandmarkEntry(
+            canonicalName = "جي دبليو ماريوت",
+            lat = 30.0748,
+            lng = 31.4342,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("جي دبليو ماريوت", "jw marriott")
+        ),
+        LandmarkEntry(
+            canonicalName = "فيرمونت نايل سيتي",
+            lat = 30.0715,
+            lng = 31.2278,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("فيرمونت نايل سيتي", "فيرمونت", "fairmont nile city", "fairmont")
+        ),
+        LandmarkEntry(
+            canonicalName = "كمبينسكي النيل",
+            lat = 30.0385,
+            lng = 31.2305,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("كمبينسكي النيل", "كمبينسكي", "kempinski nile", "kempinski")
+        ),
+        LandmarkEntry(
+            canonicalName = "دوسيت ثاني ليك فيو",
+            lat = 30.0258,
+            lng = 31.4631,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دوسيت ثاني", "دوسيت", "dusit thani")
+        ),
+        LandmarkEntry(
+            canonicalName = "رويال مكسيم بالاس كمبينسكي",
+            lat = 30.0439,
+            lng = 31.4694,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("رويال مكسيم", "royal maxim")
+        ),
+        LandmarkEntry(
+            canonicalName = "دار الدفاع الجوي",
+            lat = 30.0216,
+            lng = 31.3666,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دار الدفاع الجوي", "الدفاع الجوي", "air defense house")
+        ),
+        LandmarkEntry(
+            canonicalName = "دار القوات الجوية",
+            lat = 30.0764,
+            lng = 31.3220,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دار القوات الجوية", "القوات الجوية", "air force house")
+        ),
+        LandmarkEntry(
+            canonicalName = "دار المشاة",
+            lat = 30.0789,
+            lng = 31.3212,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دار المشاة", "دار المشاه", "infantry house")
+        ),
+        LandmarkEntry(
+            canonicalName = "دار الحرس الجمهوري",
+            lat = 30.0825,
+            lng = 31.3237,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دار الحرس الجمهوري", "الحرس الجمهوري")
+        ),
+        LandmarkEntry(
+            canonicalName = "نادي الشرطة بالجزيرة",
+            lat = 30.0562,
+            lng = 31.2295,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("دار الشرطة", "نادي الشرطة", "نادي الشرطه")
+        ),
+        LandmarkEntry(
+            canonicalName = "سان ستيفانو جراند بلازا",
+            lat = 31.2456,
+            lng = 29.9669,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("سان ستيفانو", "فورسيزونز سان ستيفانو", "san stefano")
+        ),
+        LandmarkEntry(
+            canonicalName = "ساقية الصاوي",
+            lat = 30.0628,
+            lng = 31.2194,
+            radiusMeters = STANDARD_VENUE_RADIUS_METERS,
+            aliases = listOf("ساقية الصاوي", "ساقيه الصاوي", "el sawy culturewheel")
+        )
+    )
+
+    private val NORMALIZED_LANDMARK_INDEX: List<Pair<String, LandmarkEntry>> by lazy {
+        EGYPT_LANDMARKS
+            .flatMap { entry ->
+                entry.aliases.map { alias -> StudioArabicSearch.normalize(alias) to entry }
+            }
+            .filter { it.first.isNotEmpty() }
+            // Match longest/most-specific alias first (e.g., "فورسيزونز نايل بلازا" before shorter aliases)
+            .sortedByDescending { it.first.length }
+    }
+
+    private val LARGE_OUTDOOR_HINTS = listOf(
+        "حديق", "بارك", "قلع", "اهرام", "منتزه", "متحف", "مول", "park", "citadel", "pyramid", "garden", "museum"
+    )
+
+    private val MAPS_AT_COORDS_REGEX = Regex("""@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)""")
+    private val MAPS_QUERY_COORDS_REGEX = Regex("""(?:[?&](?:q|query|ll|destination)=)(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)""", RegexOption.IGNORE_CASE)
+    private val MAPS_3D4D_COORDS_REGEX = Regex("""!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)""")
+    private val PLAIN_COORDS_REGEX = Regex("""^\s*(-?\d{1,2}\.\d+)\s*[,،\s]\s*(-?\d{1,3}\.\d+)\s*$""")
+
+    fun isValidCoordinates(lat: Double, lng: Double): Boolean =
+        !lat.isNaN() && !lng.isNaN() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            !(lat == 0.0 && lng == 0.0)
+
+    fun isInsideEgyptBounds(lat: Double, lng: Double): Boolean =
+        lat in 21.5..32.0 && lng in 24.5..37.2
+
+    fun inferRadiusMeters(rawLocation: String): Int {
+        val norm = StudioArabicSearch.normalize(rawLocation)
+        return if (LARGE_OUTDOOR_HINTS.any { norm.contains(it) }) {
+            LARGE_LANDMARK_RADIUS_METERS
+        } else {
+            STANDARD_VENUE_RADIUS_METERS
+        }
+    }
+
+    /**
+     * Parses raw GPS coordinates or any standard Google Maps URL (`@lat,lng`, `q=lat,lng`, `!3d..!4d..`).
+     */
+    fun parseGoogleMapsUrlOrCoords(rawInput: String): ResolvedVenueLocation? {
+        val clean = StudioDigits.normalizeToLatin(rawInput).trim()
+        if (clean.isEmpty()) return null
+        val match = MAPS_3D4D_COORDS_REGEX.find(clean)
+            ?: MAPS_AT_COORDS_REGEX.find(clean)
+            ?: MAPS_QUERY_COORDS_REGEX.find(clean)
+            ?: PLAIN_COORDS_REGEX.matchEntire(clean)
+            ?: return null
+        val lat = match.groupValues[1].toDoubleOrNull() ?: return null
+        val lng = match.groupValues[2].toDoubleOrNull() ?: return null
+        if (!isValidCoordinates(lat, lng)) return null
+        return ResolvedVenueLocation(
+            lat = lat,
+            lng = lng,
+            radiusMeters = inferRadiusMeters(clean),
+            matchedName = clean.take(80),
+            source = "maps_link"
+        )
+    }
+
+    /**
+     * Layer 1: Fast offline lookup for popular Egyptian photo-shoot landmarks and major wedding venues.
+     */
+    fun resolveEgyptianLandmark(rawLocation: String): ResolvedVenueLocation? {
+        val normInput = StudioArabicSearch.normalize(rawLocation)
+        if (normInput.length < 3) return null
+        for ((normAlias, entry) in NORMALIZED_LANDMARK_INDEX) {
+            if (normInput == normAlias || containsWholePhrase(normInput, normAlias)) {
+                return ResolvedVenueLocation(
+                    lat = entry.lat,
+                    lng = entry.lng,
+                    radiusMeters = entry.radiusMeters,
+                    matchedName = entry.canonicalName,
+                    source = "landmark"
+                )
+            }
+        }
+        return null
+    }
+
+    private fun containsWholePhrase(haystack: String, needle: String): Boolean {
+        if (needle.length >= 5) {
+            return haystack.contains(needle)
+        }
+        val idx = haystack.indexOf(needle)
+        if (idx < 0) return false
+        val beforeOk = idx == 0 || !haystack[idx - 1].isLetterOrDigit()
+        val afterIdx = idx + needle.length
+        val afterOk = afterIdx >= haystack.length || !haystack[afterIdx].isLetterOrDigit()
+        return beforeOk && afterOk
+    }
+
+    /**
+     * 2-Layer Egypt-aware resolver:
+     * 1) Direct Google Maps URL / coordinates OR built-in Egyptian landmarks table (instant, offline).
+     * 2) Android [Geocoder] biased to Egypt (`"$location، مصر"` / `"$location, Egypt"`).
+     */
+    suspend fun resolveLocation(
+        context: Context,
+        rawLocation: String
+    ): ResolvedVenueLocation? = withContext(Dispatchers.IO) {
+        val clean = rawLocation.trim()
+        if (clean.length < 2) return@withContext null
+
+        parseGoogleMapsUrlOrCoords(clean)?.let { return@withContext it }
+        resolveEgyptianLandmark(clean)?.let { return@withContext it }
+
+        if (!runCatching { Geocoder.isPresent() }.getOrDefault(false)) {
+            return@withContext null
+        }
+
+        val hasEgyptHint = clean.contains("مصر") || clean.contains("egypt", ignoreCase = true)
+        val queries = if (hasEgyptHint) {
+            listOf(clean)
+        } else {
+            listOf("$clean، مصر", "$clean, Egypt")
+        }
+
+        val arLocale = Locale.forLanguageTag("ar-EG")
+        val inferredRadius = inferRadiusMeters(clean)
+        var nonEgyptFallback: ResolvedVenueLocation? = null
+
+        for (query in queries) {
+            val addresses = geocodeQuery(context, query, arLocale)
+            for (addr in addresses) {
+                val lat = addr.latitude
+                val lng = addr.longitude
+                if (!isValidCoordinates(lat, lng)) continue
+                val candidate = ResolvedVenueLocation(
+                    lat = lat,
+                    lng = lng,
+                    radiusMeters = inferredRadius,
+                    matchedName = addr.featureName?.takeIf { it.isNotBlank() } ?: clean,
+                    source = "geocoder"
+                )
+                if (isInsideEgyptBounds(lat, lng) || addr.countryCode.equals("EG", ignoreCase = true)) {
+                    return@withContext candidate
+                }
+                if (nonEgyptFallback == null) {
+                    nonEgyptFallback = candidate
+                }
+            }
+        }
+        nonEgyptFallback
+    }
+
+    private suspend fun geocodeQuery(
+        context: Context,
+        query: String,
+        locale: Locale
+    ): List<Address> {
+        return try {
+            val geocoder = Geocoder(context.applicationContext ?: context, locale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                withTimeoutOrNull(6_000L) {
+                    suspendCancellableCoroutine { cont ->
+                        geocoder.getFromLocationName(
+                            query,
+                            3,
+                            object : Geocoder.GeocodeListener {
+                                override fun onGeocode(addresses: MutableList<Address>) {
+                                    if (cont.isActive) cont.resume(addresses.toList())
+                                }
+
+                                override fun onError(errorMessage: String?) {
+                                    if (cont.isActive) cont.resume(emptyList())
+                                }
+                            }
+                        )
+                    }
+                }.orEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocationName(query, 3).orEmpty()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}

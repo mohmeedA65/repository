@@ -17,6 +17,7 @@ import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
+import com.example.data.LocationSession
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
@@ -35,6 +36,12 @@ import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
+import com.example.location.EgyptVenueResolver
+import com.example.location.LocationGeofenceManager
+import com.example.location.LocationSessionEngine
+import com.example.location.LocationSessionSyncScheduler
+import com.example.location.LocationTrackingPrefs
+import com.example.location.PendingLocationSessionUpdate
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
@@ -47,6 +54,9 @@ import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.update.StudioDeviceIdentity
 import com.example.widget.NextSessionWidgetUpdater
+import com.example.widget.WidgetBackgroundRefreshScheduler
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +72,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -312,6 +323,20 @@ class StudioViewModel(
 
     val localDeviceId: String = appContext?.let { StudioDeviceIdentity.getOrCreateDeviceId(it) } ?: "local_device"
     val localDeviceName: String = StudioDeviceIdentity.getDeviceDisplayName()
+    val locationMemberKey: String = appContext?.let { LocationTrackingPrefs.getMemberKey(it) }
+        ?: LocationSessionEngine.sanitizeMemberKey(localDeviceId)
+
+    private val _locationAutoTrackingEnabled = MutableStateFlow(
+        appContext?.let { LocationTrackingPrefs.isAutoTrackingEnabled(it) } ?: true
+    )
+    val locationAutoTrackingEnabled: StateFlow<Boolean> = _locationAutoTrackingEnabled.asStateFlow()
+
+    private val _deviceMemberName = MutableStateFlow(
+        appContext?.let { LocationTrackingPrefs.getMemberDisplayName(it, localDeviceName) } ?: localDeviceName
+    )
+    val deviceMemberName: StateFlow<String> = _deviceMemberName.asStateFlow()
+
+    private val inFlightGeocodeIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     val connectedDevices: StateFlow<List<ConnectedDevice>> = repository.observeConnectedDevices(currentUserId)
         .catch { emit(emptyList()) }
@@ -774,6 +799,23 @@ class StudioViewModel(
                     checkForAppUpdate(manual = false)
                 }
             }
+
+            // Automatic zero-effort venue geocoding & GPS geofence arming
+            viewModelScope.launch {
+                if (LocationTrackingPrefs.loadPendingLocationUpdates(appContext).isNotEmpty()) {
+                    LocationSessionSyncScheduler.enqueueDrain(appContext)
+                }
+                allBookingsFlow
+                    .distinctUntilChangedBy { list ->
+                        list.map {
+                            "${it.id}|${it.location.trim()}|${it.venueLat}|${it.venueLng}|${it.venueRadiusMeters}|${it.status}|${it.sessionDateMillis}"
+                        }
+                    }
+                    .collectLatest { bookings ->
+                        delay(250L)
+                        resolveAndArmVenueGeofencesLocked(bookings, forceReRegister = false)
+                    }
+            }
         }
     }
 
@@ -782,6 +824,9 @@ class StudioViewModel(
         _clockMillis.value = now
         if (appContext != null) {
             registerCurrentDeviceHeartbeat(synced = false)
+            _locationAutoTrackingEnabled.value = LocationTrackingPrefs.isAutoTrackingEnabled(appContext)
+            _deviceMemberName.value = LocationTrackingPrefs.getMemberDisplayName(appContext, localDeviceName)
+            triggerVenueGeofenceRefresh(forceReRegister = false)
         }
         val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
         if (sheetsUrl.isBlank()) return
@@ -1389,14 +1434,21 @@ class StudioViewModel(
             } else {
                 booking.status
             }
+            val locationChanged = existing != null &&
+                !booking.location.trim().equals(existing.location.trim(), ignoreCase = true)
+            if (locationChanged && booking.location.isNotBlank()) {
+                appContext?.let { LocationTrackingPrefs.clearGeocodeFailure(it, booking.location) }
+            }
             val pendingBooking = booking.copy(
                 status = promotedStatus,
                 paymentHistory = reconciledHistory,
+                venueLat = if (locationChanged) null else booking.venueLat,
+                venueLng = if (locationChanged) null else booking.venueLng,
                 pendingSync = hasSheets,
                 syncedToSheet = false
             )
             val result = withSavingState {
-                val res = repository.updateBooking(pendingBooking)
+                val res = repository.updateBooking(pendingBooking, clearVenueCoordinates = locationChanged)
                 res.onSuccess {
                     if (pendingBooking.id.isNotBlank()) {
                         val movedToTodayOrFuture = pendingBooking.sessionDateMillis >= BookingAutoLifecycleLogic.startOfTodayMillis()
@@ -1872,7 +1924,13 @@ class StudioViewModel(
     fun applyStudioAccessCode(rawInput: String, onLinked: () -> Unit = {}) {
         _accessCodeStatus.value = null
         val payload = StudioAccessLinkCodec.decode(rawInput)
-        if (payload == null || !GoogleSheetsSyncClient.isValidAppsScriptUrl(payload.googleSheetsUrl)) {
+        val hasCloudWorkspaceToken = payload != null &&
+            payload.ownerUid.isNotBlank() &&
+            payload.teamLinkToken.length >= 16
+        val hasValidSheetsUrl = payload != null &&
+            GoogleSheetsSyncClient.isValidAppsScriptUrl(payload.googleSheetsUrl)
+
+        if (payload == null || (!hasCloudWorkspaceToken && !hasValidSheetsUrl)) {
             val msg = AppLocalization.tr(
                 "كود الصلاحية غير صالح أو غير مكتمل؛ تأكد من نسخ الكود بالكامل.",
                 "Invalid or incomplete access code. Make sure you copied the full code."
@@ -1882,6 +1940,52 @@ class StudioViewModel(
             return
         }
         viewModelScope.launch {
+            val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+            var cloudJoinFailureNote: String? = null
+            if (hasCloudWorkspaceToken && signedInUid.isNotBlank() && payload.ownerUid != signedInUid) {
+                val joinRes = withSavingState {
+                    repository.joinWorkspaceViaTeamLinkToken(
+                        ownerUid = payload.ownerUid,
+                        ownerEmail = payload.ownerEmail,
+                        studioName = payload.studioName,
+                        teamLinkToken = payload.teamLinkToken,
+                        memberLabel = _deviceMemberName.value
+                    )
+                }
+                if (joinRes.isSuccess) {
+                    val sharedAccess = joinRes.getOrNull()
+                    if (sharedAccess != null && appContext != null) {
+                        StudioLocalSnapshotCache.saveSharedWorkspace(appContext, signedInUid, sharedAccess)
+                        StudioLocalSnapshotCache.markSharedWorkspaceAccepted(
+                            context = appContext,
+                            signedInUid = signedInUid,
+                            ownerUid = sharedAccess.ownerUid,
+                            accepted = true
+                        )
+                        WidgetBackgroundRefreshScheduler.saveWorkspaceOwnerId(appContext, sharedAccess.ownerUid)
+                    }
+                    val okMsg = AppLocalization.tr(
+                        "تم ربط الجهاز بمساحة الاستوديو المشتركة بنجاح! جاري مزامنة جميع الحجوزات وتتبع اللوكيشن لحظياً ✓",
+                        "Device linked to the shared studio workspace! Syncing all bookings & live GPS tracking ✓"
+                    )
+                    _accessCodeStatus.value = SheetSyncResult(success = true, message = okMsg, httpCode = 200)
+                    emitMessage(okMsg)
+                    onLinked()
+                    return@launch
+                } else {
+                    cloudJoinFailureNote = joinRes.exceptionOrNull()?.localizedMessage
+                    if (!hasValidSheetsUrl) {
+                        val failMsg = cloudJoinFailureNote ?: AppLocalization.tr(
+                            "تعذر ربط الجهاز بمساحة الاستوديو المشتركة",
+                            "Failed to join the shared studio workspace"
+                        )
+                        _accessCodeStatus.value = SheetSyncResult(false, failMsg)
+                        emitMessage(failMsg)
+                        return@launch
+                    }
+                }
+            }
+
             val existing = studioProfile.value
             val resolvedSecret = if (payload.isDirectUrlOnly) existing.googleSheetsSecret else payload.googleSheetsSecret
             val targetConfig = payload.googleSheetsUrl to resolvedSecret
@@ -1924,9 +2028,10 @@ class StudioViewModel(
                 val sheetRes = _sheetsTestResult.value
                 if (pullOk) {
                     lastSyncedSheetConfig = targetConfig
+                    val baseOk = sheetRes?.message ?: AppLocalization.tr("تم تفعيل الربط وجلب البيانات بنجاح ✓", "Connected and synced data ✓")
                     _accessCodeStatus.value = SheetSyncResult(
                         success = true,
-                        message = sheetRes?.message ?: AppLocalization.tr("تم تفعيل الربط وجلب البيانات بنجاح ✓", "Connected and synced data ✓"),
+                        message = if (cloudJoinFailureNote.isNullOrBlank()) baseOk else "$baseOk ($cloudJoinFailureNote)",
                         httpCode = sheetRes?.httpCode ?: 200
                     )
                     onLinked()
@@ -1944,6 +2049,350 @@ class StudioViewModel(
                 if (skipAutoFetchForConfig == targetConfig) {
                     skipAutoFetchForConfig = null
                 }
+            }
+        }
+    }
+
+    fun ensureTeamLinkToken(
+        forceRotate: Boolean = false,
+        onReady: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.ensureTeamLinkToken(studioProfile.value, forceRotate = forceRotate)
+            res.onSuccess { token ->
+                if (token.isNotBlank()) onReady(token)
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to ensure teamLinkToken", err)
+            }
+        }
+    }
+
+    // --- ZERO-EFFORT GPS GEOFENCE TRACKING ---
+
+    fun triggerVenueGeofenceRefresh(forceReRegister: Boolean = false) {
+        val ctx = appContext ?: return
+        viewModelScope.launch {
+            if (LocationTrackingPrefs.loadPendingLocationUpdates(ctx).isNotEmpty()) {
+                LocationSessionSyncScheduler.enqueueDrain(ctx)
+            }
+            val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+            resolveAndArmVenueGeofencesLocked(currentList, forceReRegister = forceReRegister)
+        }
+    }
+
+    private suspend fun resolveAndArmVenueGeofencesLocked(
+        bookings: List<Booking>,
+        forceReRegister: Boolean
+    ) {
+        val ctx = appContext ?: return
+        val nowMillis = System.currentTimeMillis()
+        val updatedList = bookings.toMutableList()
+
+        val candidates = bookings.filter { b ->
+            LocationSessionEngine.isEligibleForAutoGeocode(b, nowMillis) &&
+                !LocationTrackingPrefs.wasGeocodeRecentlyFailed(ctx, b.location, nowMillis) &&
+                inFlightGeocodeIds.add(b.id)
+        }
+
+        if (candidates.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                for (booking in candidates) {
+                    try {
+                        val resolved = EgyptVenueResolver.resolveLocation(ctx, booking.location)
+                        if (resolved != null) {
+                            LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
+                            StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
+                                context = ctx,
+                                workspaceOwnerId = currentUserId,
+                                bookingId = booking.id,
+                                venueLat = resolved.lat,
+                                venueLng = resolved.lng,
+                                venueRadiusMeters = resolved.radiusMeters
+                            )
+                            repository.updateBookingVenueCoordinates(
+                                bookingId = booking.id,
+                                lat = resolved.lat,
+                                lng = resolved.lng,
+                                radiusMeters = resolved.radiusMeters
+                            )
+                            val idx = updatedList.indexOfFirst { it.id == booking.id }
+                            if (idx >= 0) {
+                                updatedList[idx] = updatedList[idx].copy(
+                                    venueLat = resolved.lat,
+                                    venueLng = resolved.lng,
+                                    venueRadiusMeters = resolved.radiusMeters
+                                )
+                            }
+                        } else {
+                            LocationTrackingPrefs.markGeocodeFailed(ctx, booking.location, nowMillis)
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Auto-geocode failed for booking ${booking.id}", e)
+                    } finally {
+                        inFlightGeocodeIds.remove(booking.id)
+                    }
+                }
+            }
+        }
+
+        withContext(Dispatchers.IO) {
+            LocationGeofenceManager.armTodayGeofences(
+                context = ctx,
+                bookings = updatedList,
+                workspaceOwnerId = currentUserId,
+                nowMillis = nowMillis,
+                forceReRegister = forceReRegister
+            )
+        }
+    }
+
+    fun setLocationAutoTrackingEnabled(enabled: Boolean) {
+        val ctx = appContext ?: return
+        LocationTrackingPrefs.setAutoTrackingEnabled(ctx, enabled)
+        _locationAutoTrackingEnabled.value = enabled
+        viewModelScope.launch {
+            if (enabled) {
+                triggerVenueGeofenceRefresh(forceReRegister = true)
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم تفعيل تتبع اللوكيشن التلقائي على هذا الجهاز ✓",
+                        "Automatic venue GPS tracking enabled on this device ✓"
+                    )
+                )
+            } else {
+                withContext(Dispatchers.IO) {
+                    LocationGeofenceManager.disarmAllGeofences(ctx)
+                }
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم إيقاف تتبع اللوكيشن التلقائي على هذا الجهاز",
+                        "Automatic venue GPS tracking disabled on this device"
+                    )
+                )
+            }
+        }
+    }
+
+    fun setDeviceMemberName(name: String) {
+        val ctx = appContext ?: return
+        LocationTrackingPrefs.setMemberDisplayName(ctx, name)
+        _deviceMemberName.value = LocationTrackingPrefs.getMemberDisplayName(ctx, localDeviceName)
+        emitMessage(
+            AppLocalization.tr(
+                "تم حفظ اسم المصور على هذا الجهاز: ${_deviceMemberName.value} ✓",
+                "Saved photographer name for this device: ${_deviceMemberName.value} ✓"
+            )
+        )
+    }
+
+    fun setBookingVenueCoordinatesFromInput(
+        booking: Booking,
+        rawInput: String,
+        radiusMeters: Int = 250,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        val ctx = appContext
+        val cleanInput = rawInput.trim()
+        if (booking.id.isBlank() || cleanInput.isBlank()) {
+            emitMessage(
+                AppLocalization.tr(
+                    "يرجى لصق رابط خرائط جوجل أو إدخال الإحداثيات أو اسم اللوكيشن.",
+                    "Please paste a Google Maps link, coordinates, or venue name."
+                )
+            )
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val safeRadius = radiusMeters.coerceIn(100, 2000)
+            val resolved = withContext(Dispatchers.IO) {
+                EgyptVenueResolver.parseGoogleMapsUrlOrCoords(cleanInput, defaultRadiusMeters = safeRadius)
+                    ?: if (ctx != null) {
+                        EgyptVenueResolver.resolveLocation(ctx, cleanInput)?.copy(radiusMeters = safeRadius)
+                    } else {
+                        EgyptVenueResolver.resolveEgyptianLandmark(cleanInput)?.copy(radiusMeters = safeRadius)
+                    }
+            }
+            if (resolved == null) {
+                emitMessage(
+                    AppLocalization.tr(
+                        "تعذر استخراج إحداثيات من المدخل. الصق رابط Google Maps يحتوي على @lat,lng أو اكتب الإحداثيات مثل 30.0290, 31.2599",
+                        "Could not parse coordinates. Paste a Google Maps link with @lat,lng or enter coordinates like 30.0290, 31.2599"
+                    )
+                )
+                onDone(false)
+                return@launch
+            }
+            val saveRes = withSavingState {
+                repository.updateBookingVenueCoordinates(
+                    bookingId = booking.id,
+                    lat = resolved.lat,
+                    lng = resolved.lng,
+                    radiusMeters = safeRadius
+                )
+            }
+            saveRes.onSuccess {
+                if (ctx != null) {
+                    LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
+                    StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
+                        context = ctx,
+                        workspaceOwnerId = currentUserId,
+                        bookingId = booking.id,
+                        venueLat = resolved.lat,
+                        venueLng = resolved.lng,
+                        venueRadiusMeters = safeRadius
+                    )
+                }
+                triggerVenueGeofenceRefresh(forceReRegister = true)
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم تحديد موقع اللوكيشن وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
+                        "Venue pin saved & automatic geofence armed (${safeRadius}m) ✓"
+                    )
+                )
+                onDone(true)
+            }.onFailure { err ->
+                emitMessage(
+                    err.message ?: AppLocalization.tr("تعذر حفظ إحداثيات اللوكيشن", "Failed to save venue coordinates")
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun manualLocationCheckIn(booking: Booking) {
+        if (booking.id.isBlank()) return
+        val nowMillis = System.currentTimeMillis()
+        val memberKey = locationMemberKey
+        val memberName = _deviceMemberName.value
+        val existing = booking.locationSessions[memberKey]
+        val updated = LocationSessionEngine.applyEnter(
+            existing = existing,
+            deviceId = memberKey,
+            memberName = memberName,
+            nowMillis = nowMillis
+        )
+        persistAndSyncLocationSession(
+            booking = booking,
+            memberKey = memberKey,
+            session = updated,
+            successMessage = AppLocalization.tr(
+                "🟢 بدأ حساب التواجد في ${booking.location.ifBlank { "اللوكيشن" }} ($memberName)",
+                "🟢 Started on-site timer at ${booking.location.ifBlank { "venue" }} ($memberName)"
+            )
+        )
+    }
+
+    fun manualLocationCheckOut(booking: Booking) {
+        if (booking.id.isBlank()) return
+        val nowMillis = System.currentTimeMillis()
+        val memberKey = locationMemberKey
+        val memberName = _deviceMemberName.value
+        val existing = booking.locationSessions[memberKey]
+        val updated = LocationSessionEngine.applyExit(
+            existing = existing,
+            deviceId = memberKey,
+            memberName = memberName,
+            nowMillis = nowMillis
+        )
+        val formatted = LocationSessionEngine.formatDurationLocalized(
+            totalMinutes = updated.totalMinutes,
+            isEnglish = AppLocalization.isEnglish()
+        )
+        persistAndSyncLocationSession(
+            booking = booking,
+            memberKey = memberKey,
+            session = updated,
+            successMessage = AppLocalization.tr(
+                "✅ تم إنهاء التواجد — إجمالي المدة: $formatted",
+                "✅ Checked out — total duration: $formatted"
+            )
+        )
+    }
+
+    fun editManualLocationSession(
+        booking: Booking,
+        totalMinutes: Long,
+        checkInMillis: Long,
+        checkOutMillis: Long,
+        isOnSite: Boolean
+    ) {
+        if (booking.id.isBlank()) return
+        val nowMillis = System.currentTimeMillis()
+        val memberKey = locationMemberKey
+        val memberName = _deviceMemberName.value
+        val existing = booking.locationSessions[memberKey]
+        val updated = LocationSessionEngine.applyManualOverride(
+            existing = existing,
+            deviceId = memberKey,
+            memberName = memberName,
+            totalMinutes = totalMinutes,
+            checkInMillis = checkInMillis,
+            checkOutMillis = checkOutMillis,
+            isOnSite = isOnSite,
+            nowMillis = nowMillis
+        )
+        persistAndSyncLocationSession(
+            booking = booking,
+            memberKey = memberKey,
+            session = updated,
+            successMessage = AppLocalization.tr(
+                "تم تحديث سجل التواجد في اللوكيشن ✓",
+                "Venue time log updated ✓"
+            )
+        )
+    }
+
+    private fun persistAndSyncLocationSession(
+        booking: Booking,
+        memberKey: String,
+        session: LocationSession,
+        successMessage: String
+    ) {
+        viewModelScope.launch {
+            appContext?.let { ctx ->
+                StudioLocalSnapshotCache.updateCachedBookingLocationSession(
+                    context = ctx,
+                    workspaceOwnerId = currentUserId,
+                    bookingId = booking.id,
+                    memberKey = memberKey,
+                    session = session
+                )
+                LocationTrackingPrefs.enqueuePendingLocationUpdate(
+                    context = ctx,
+                    update = PendingLocationSessionUpdate(
+                        workspaceOwnerId = currentUserId,
+                        bookingId = booking.id,
+                        memberKey = memberKey,
+                        session = session
+                    )
+                )
+            }
+            val res = repository.updateBookingLocationSession(
+                bookingId = booking.id,
+                memberKey = memberKey,
+                session = session
+            )
+            res.onSuccess {
+                appContext?.let { ctx ->
+                    LocationTrackingPrefs.removePendingLocationUpdate(
+                        context = ctx,
+                        workspaceOwnerId = currentUserId,
+                        bookingId = booking.id,
+                        memberKey = memberKey
+                    )
+                }
+                emitMessage(successMessage)
+            }.onFailure { err ->
+                appContext?.let { ctx -> LocationSessionSyncScheduler.enqueueDrain(ctx) }
+                emitMessage(
+                    err.message ?: AppLocalization.tr(
+                        "تم الحفظ محلياً وسيتم المزامنة تلقائياً عند توفر الإنترنت",
+                        "Saved locally and will sync automatically once online"
+                    )
+                )
             }
         }
     }

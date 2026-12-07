@@ -325,6 +325,10 @@ fun BookingListCard(
                 BookingStatusBadge(status = status)
             }
 
+            if (booking.activeOnSiteSessions().isNotEmpty()) {
+                LiveOnSiteBadge(booking = booking)
+            }
+
             val defaultSessionLabel = tr("حجز تصوير", "Photo Session")
             Text(
                 text = buildString {

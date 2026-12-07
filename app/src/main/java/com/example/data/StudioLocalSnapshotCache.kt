@@ -147,6 +147,71 @@ object StudioLocalSnapshotCache {
         }
     }
 
+    fun updateCachedBookingLocationSession(
+        context: Context,
+        workspaceOwnerId: String,
+        bookingId: String,
+        memberKey: String,
+        session: LocationSession
+    ) {
+        if (workspaceOwnerId.isBlank() || bookingId.isBlank() || memberKey.isBlank()) return
+        synchronized(ioLock) {
+            val existing = load(context, workspaceOwnerId) ?: return
+            val existingBookings = existing.bookings ?: return
+            var changed = false
+            val updatedBookings = existingBookings.map { booking ->
+                if (booking.id == bookingId) {
+                    changed = true
+                    booking.copy(locationSessions = booking.locationSessions + (memberKey to session))
+                } else {
+                    booking
+                }
+            }
+            if (changed) {
+                saveInternal(
+                    context,
+                    workspaceOwnerId,
+                    existing.copy(savedAtMillis = System.currentTimeMillis(), bookings = updatedBookings)
+                )
+            }
+        }
+    }
+
+    fun updateCachedBookingVenueCoordinates(
+        context: Context,
+        workspaceOwnerId: String,
+        bookingId: String,
+        venueLat: Double,
+        venueLng: Double,
+        venueRadiusMeters: Int
+    ) {
+        if (workspaceOwnerId.isBlank() || bookingId.isBlank()) return
+        synchronized(ioLock) {
+            val existing = load(context, workspaceOwnerId) ?: return
+            val existingBookings = existing.bookings ?: return
+            var changed = false
+            val updatedBookings = existingBookings.map { booking ->
+                if (booking.id == bookingId) {
+                    changed = true
+                    booking.copy(
+                        venueLat = venueLat,
+                        venueLng = venueLng,
+                        venueRadiusMeters = venueRadiusMeters
+                    )
+                } else {
+                    booking
+                }
+            }
+            if (changed) {
+                saveInternal(
+                    context,
+                    workspaceOwnerId,
+                    existing.copy(savedAtMillis = System.currentTimeMillis(), bookings = updatedBookings)
+                )
+            }
+        }
+    }
+
     private fun saveInternal(
         context: Context,
         workspaceOwnerId: String,
@@ -441,6 +506,12 @@ object StudioLocalSnapshotCache {
                     put("galleryLink", b.galleryLink)
                     put("paymentHistory", b.paymentHistory)
                     put("photographerPaid", b.photographerPaid)
+                    if (b.venueLat != null) put("venueLat", b.venueLat)
+                    if (b.venueLng != null) put("venueLng", b.venueLng)
+                    put("venueRadiusMeters", b.venueRadiusMeters)
+                    if (b.locationSessions.isNotEmpty()) {
+                        put("locationSessions", serializeLocationSessions(b.locationSessions))
+                    }
                     put("createdAtMs", timestampToMillis(b.createdAt))
                     put("updatedAtMs", timestampToMillis(b.updatedAt))
                 }
@@ -484,6 +555,10 @@ object StudioLocalSnapshotCache {
                     galleryLink = o.optString("galleryLink", ""),
                     paymentHistory = o.optString("paymentHistory", ""),
                     photographerPaid = o.optBoolean("photographerPaid", false),
+                    venueLat = if (o.has("venueLat") && !o.isNull("venueLat")) o.optDouble("venueLat").takeIf { !it.isNaN() } else null,
+                    venueLng = if (o.has("venueLng") && !o.isNull("venueLng")) o.optDouble("venueLng").takeIf { !it.isNaN() } else null,
+                    venueRadiusMeters = o.optInt("venueRadiusMeters", 250).coerceIn(50, 5000),
+                    locationSessions = parseLocationSessions(o.optJSONObject("locationSessions")),
                     createdAt = millisToTimestamp(o.optLong("createdAtMs", 0L)),
                     updatedAt = millisToTimestamp(o.optLong("updatedAtMs", 0L))
                 )
@@ -630,6 +705,7 @@ object StudioLocalSnapshotCache {
         put("currency", p.currency)
         put("receiptTerms", p.receiptTerms)
         put("defaultReminderMinutes", p.defaultReminderMinutes)
+        put("teamLinkToken", p.teamLinkToken)
         put("createdAtMs", timestampToMillis(p.createdAt))
         put("updatedAtMs", timestampToMillis(p.updatedAt))
     }
@@ -660,8 +736,52 @@ object StudioLocalSnapshotCache {
             currency = o.optString("currency", "ج.م"),
             receiptTerms = o.optString("receiptTerms", DEFAULT_RECEIPT_TERMS),
             defaultReminderMinutes = o.optLong("defaultReminderMinutes", 1440L),
+            teamLinkToken = o.optString("teamLinkToken", ""),
             createdAt = millisToTimestamp(o.optLong("createdAtMs", 0L)),
             updatedAt = millisToTimestamp(o.optLong("updatedAtMs", 0L))
         )
+    }
+
+    private fun serializeLocationSessions(sessions: Map<String, LocationSession>): JSONObject =
+        JSONObject().apply {
+            sessions.forEach { (key, session) ->
+                if (key.isNotBlank()) {
+                    put(
+                        key,
+                        JSONObject().apply {
+                            put("deviceId", session.deviceId)
+                            put("memberName", session.memberName)
+                            put("checkInMillis", session.checkInMillis)
+                            put("checkOutMillis", session.checkOutMillis)
+                            put("totalMinutes", session.totalMinutes)
+                            put("isOnSite", session.isOnSite)
+                            put("segmentStartMillis", session.segmentStartMillis)
+                            put("lastUpdatedMillis", session.lastUpdatedMillis)
+                        }
+                    )
+                }
+            }
+        }
+
+    private fun parseLocationSessions(obj: JSONObject?): Map<String, LocationSession> {
+        if (obj == null) return emptyMap()
+        val result = LinkedHashMap<String, LocationSession>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()?.trim().orEmpty()
+            if (key.isEmpty()) continue
+            val item = obj.optJSONObject(key) ?: continue
+            result[key] = LocationSession(
+                deviceId = item.optString("deviceId", key),
+                memberName = item.optString("memberName", ""),
+                checkInMillis = item.optLong("checkInMillis", 0L).coerceAtLeast(0L),
+                checkOutMillis = item.optLong("checkOutMillis", 0L).coerceAtLeast(0L),
+                totalMinutes = item.optLong("totalMinutes", 0L).coerceAtLeast(0L),
+                isOnSite = item.optBoolean("isOnSite", false),
+                segmentStartMillis = item.optLong("segmentStartMillis", 0L).coerceAtLeast(0L),
+                lastUpdatedMillis = item.optLong("lastUpdatedMillis", 0L).coerceAtLeast(0L)
+            )
+        }
+        return result
     }
 }

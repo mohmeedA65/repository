@@ -1,0 +1,751 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.GpsFixed
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.Booking
+import com.example.data.LocationSession
+import com.example.data.StudioDigits
+import com.example.location.LocationSessionEngine
+import com.example.receipt.ReceiptGenerator
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalStudioTheme
+import com.example.ui.theme.StudioDarkEmerald
+import kotlinx.coroutines.delay
+
+/**
+ * Compact live green status pill shown on Home/Bookings cards whenever any photographer
+ * on any linked device is currently checked in at the booking's shoot venue.
+ */
+@Composable
+fun LiveOnSiteBadge(
+    booking: Booking,
+    onDarkSurface: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val activeSessions = remember(booking.locationSessions) { booking.activeOnSiteSessions() }
+    if (activeSessions.isEmpty()) return
+
+    val emerald = if (onDarkSurface) StudioDarkEmerald else semanticEmeraldColor()
+    val first = activeSessions.first()
+    val others = activeSessions.size - 1
+    val label = if (others > 0) {
+        tr(
+            "🟢 ${first.memberName} +$others في اللوكيشن الآن",
+            "🟢 ${first.memberName} +$others on-site now"
+        )
+    } else {
+        tr(
+            "🟢 ${first.memberName} في اللوكيشن الآن",
+            "🟢 ${first.memberName} on-site now"
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = emerald.copy(alpha = if (onDarkSurface) 0.22f else 0.14f),
+        border = BorderStroke(1.dp, emerald.copy(alpha = if (onDarkSurface) 0.7f else 0.45f)),
+        modifier = modifier.testTag("live_onsite_badge_${booking.id}")
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (onDarkSurface) Color.White else emerald,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+        )
+    }
+}
+
+/**
+ * Sleek zero-effort GPS Geofence attendance card for [BookingDetailScreen]:
+ * - Displays real-time status & live HH:MM:SS ticking timer for all linked team devices
+ * - Shows exact Arrival, Departure, and Total Duration
+ * - Offers subtle optional Google Maps pin fallback only when auto-resolution hasn't resolved yet
+ * - Offers subtle optional manual Start / Stop / Edit overrides if ever needed
+ */
+@Composable
+fun VenueLocationTrackingCard(
+    booking: Booking,
+    localMemberKey: String,
+    isAutoTrackingEnabled: Boolean,
+    hasForegroundLocationPermission: Boolean,
+    hasBackgroundLocationPermission: Boolean,
+    onRequestLocationPermissions: () -> Unit,
+    onSaveVenueCoordinates: (Booking, String, Int) -> Unit,
+    onManualCheckIn: (Booking) -> Unit,
+    onManualCheckOut: (Booking) -> Unit,
+    onEditManualSession: (Booking, Long, Long, Long, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appLanguage = LocalAppLanguage.current
+    val studioTheme = LocalStudioTheme.current
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val indigo = semanticIndigoColor()
+
+    val sessionsSorted = remember(booking.locationSessions) {
+        booking.locationSessions.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, LocationSession>> { it.value.isOnSite }
+                    .thenByDescending { it.value.lastUpdatedMillis }
+                    .thenBy { it.value.memberName }
+            )
+    }
+    val hasAnyActive = sessionsSorted.any { it.value.isOnSite }
+    val hasAnyCompleted = !hasAnyActive && sessionsSorted.any {
+        it.value.totalMinutes > 0L || it.value.checkOutMillis > 0L
+    }
+    val localSession = booking.locationSessions[localMemberKey]
+
+    var nowMillis by remember(booking.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(hasAnyActive, booking.id) {
+        if (hasAnyActive) {
+            while (true) {
+                nowMillis = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        } else {
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+
+    var showPinDialog by rememberSaveable(booking.id) { mutableStateOf(false) }
+    var showEditSessionDialog by rememberSaveable(booking.id) { mutableStateOf(false) }
+
+    val statusColor = when {
+        hasAnyActive -> emerald
+        hasAnyCompleted -> indigo
+        else -> studioTheme.accent
+    }
+    val statusLabel = when {
+        hasAnyActive -> tr("متواجد في اللوكيشن الآن 🟢", "On-Site Now 🟢")
+        hasAnyCompleted -> tr("تم الانتهاء ✅", "Completed ✅")
+        else -> tr("في انتظار الوصول للوكيشن", "Awaiting Venue Arrival")
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("venue_location_tracking_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasAnyActive) emerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Header + Status Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.GpsFixed,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        text = tr("تتبع وقت اللوكيشن تلقائياً", "Auto Venue Time Tracker"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Auto-resolved geofence status OR subtle optional Google Maps pin button
+            if (booking.hasResolvedVenueCoordinates()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = emerald,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = tr(
+                                "نطاق GPS جاهز تلقائياً (${booking.venueRadiusMeters}م) • ${booking.location.ifBlank { "اللوكيشن" }}",
+                                "GPS geofence ready (${booking.venueRadiusMeters}m) • ${booking.location.ifBlank { "Venue" }}"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { showPinDialog = true },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("venue_adjust_pin_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = tr("تعديل موقع الدبوس", "Adjust venue pin"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            } else if (booking.location.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = amber.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, amber.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr(
+                                "تعذر تحديد إحداثيات «${booking.location.trim()}» تلقائياً.",
+                                "Couldn't auto-resolve coordinates for \"${booking.location.trim()}\"."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { showPinDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("venue_set_pin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = amber,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = tr("لصق رابط خرائط", "Set Maps Pin"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = amber
+                            )
+                        }
+                    }
+                }
+            }
+
+            // One-tap permission guidance strip only when auto-tracking is on and permissions are incomplete
+            if (isAutoTrackingEnabled && (!hasForegroundLocationPermission || !hasBackgroundLocationPermission)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = studioTheme.accent.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (!hasForegroundLocationPermission) {
+                                tr(
+                                    "فعّل إذن الموقع ليبدأ حساب الوقت تلقائياً بمجرد الوصول للوكيشن.",
+                                    "Enable location permission so arrival & departure time tracks automatically."
+                                )
+                            } else {
+                                tr(
+                                    "فعّل «السماح طوال الوقت» ليعمل التتبع التلقائي والهاتف في جيبك.",
+                                    "Enable \"Allow all the time\" so geofencing works while the app is closed."
+                                )
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = onRequestLocationPermissions,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = studioTheme.accent,
+                                contentColor = studioTheme.onAccent
+                            ),
+                            modifier = Modifier.testTag("venue_enable_location_permission_button")
+                        ) {
+                            Text(
+                                text = if (!hasForegroundLocationPermission) {
+                                    tr("تفعيل", "Enable")
+                                } else {
+                                    tr("السماح دائماً", "Allow Always")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Real-time multi-device team sessions breakdown
+            if (sessionsSorted.isEmpty()) {
+                Text(
+                    text = tr(
+                        "بمجرد وصولك أو وصول أي مصور من الفريق إلى محيط ${booking.location.ifBlank { "اللوكيشن" }} سيبدأ العداد تلقائياً ويظهر هنا لحظياً.",
+                        "As soon as you or any team photographer arrives near ${booking.location.ifBlank { "the venue" }}, the timer starts automatically and syncs here live."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sessionsSorted.forEach { (key, session) ->
+                        val isThisDevice = key == localMemberKey
+                        val liveElapsed = LocationSessionEngine.computeLiveElapsedMillis(session, nowMillis)
+                        val durationDisplay = if (session.isOnSite) {
+                            LocationSessionEngine.formatLiveTimerHms(liveElapsed)
+                        } else {
+                            LocationSessionEngine.formatDurationLocalized(
+                                totalMinutes = session.totalMinutes,
+                                isEnglish = appLanguage.isEnglish
+                            )
+                        }
+                        val arrivalText = if (session.checkInMillis > 0L) {
+                            ReceiptGenerator.formatSessionTime(session.checkInMillis)
+                        } else {
+                            "—"
+                        }
+                        val departureText = when {
+                            session.isOnSite -> tr("الآن (جاري الحساب)", "Now (Live)")
+                            session.checkOutMillis > 0L -> ReceiptGenerator.formatSessionTime(session.checkOutMillis)
+                            else -> "—"
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = if (session.isOnSite) {
+                                emerald.copy(alpha = 0.09f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (session.isOnSite) emerald.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = if (session.isOnSite) {
+                                                "🟢 ${session.memberName.ifBlank { tr("مصور", "Photographer") }}"
+                                            } else {
+                                                "✅ ${session.memberName.ifBlank { tr("مصور", "Photographer") }}"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isThisDevice) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = studioTheme.accent.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = tr("هذا الجهاز", "This device"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = studioTheme.accent,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = durationDisplay,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (session.isOnSite) 15.sp else 13.sp,
+                                        color = if (session.isOnSite) emerald else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = tr("الوصول: $arrivalText", "Arrival: $arrivalText"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = tr("المغادرة: $departureText", "Departure: $departureText"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (session.isOnSite) emerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+            // Subtle optional manual override row (only if needed)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (localSession?.isOnSite == true) {
+                    OutlinedButton(
+                        onClick = { onManualCheckOut(booking) },
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, amber.copy(alpha = 0.7f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("venue_manual_checkout_button")
+                    ) {
+                        Icon(Icons.Outlined.StopCircle, contentDescription = null, tint = amber, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = tr("إيقاف / مغادرة", "Check Out"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = amber,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onManualCheckIn(booking) },
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("venue_manual_checkin_button")
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = emerald, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = tr("تسجيل وصول يدوي", "Manual Check-In"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = emerald,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { showEditSessionDialog = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("venue_manual_edit_button")
+                ) {
+                    Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = tr("تعديل المدة", "Edit Time"),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPinDialog) {
+        VenuePinInputDialog(
+            booking = booking,
+            onDismiss = { showPinDialog = false },
+            onSave = { rawInput, radius ->
+                showPinDialog = false
+                onSaveVenueCoordinates(booking, rawInput, radius)
+            }
+        )
+    }
+
+    if (showEditSessionDialog) {
+        ManualLocationDurationDialog(
+            existingSession = localSession,
+            onDismiss = { showEditSessionDialog = false },
+            onSave = { totalMinutes ->
+                showEditSessionDialog = false
+                val now = System.currentTimeMillis()
+                val checkIn = localSession?.checkInMillis?.takeIf { it > 0L }
+                    ?: (now - totalMinutes * 60_000L)
+                val checkOut = if (localSession?.isOnSite == true) 0L else now
+                onEditManualSession(
+                    booking,
+                    totalMinutes,
+                    checkIn,
+                    checkOut,
+                    localSession?.isOnSite == true
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun VenuePinInputDialog(
+    booking: Booking,
+    onDismiss: () -> Unit,
+    onSave: (String, Int) -> Unit
+) {
+    val initialInput = remember(booking.id, booking.venueLat, booking.venueLng) {
+        if (booking.hasResolvedVenueCoordinates()) {
+            "${booking.venueLat}, ${booking.venueLng}"
+        } else {
+            ""
+        }
+    }
+    var rawInput by rememberSaveable(booking.id) { mutableStateOf(initialInput) }
+    var selectedRadius by rememberSaveable(booking.id) {
+        mutableIntStateOf(if (booking.venueRadiusMeters >= 350) 400 else 250)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("تحديد موقع اللوكيشن للتتبع التلقائي", "Set Venue Pin for Auto Tracking")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = tr(
+                        "الصق رابط Google Maps أو الإحداثيات (مثل 30.0290, 31.2599) أو اسم القاعة مع المدينة:",
+                        "Paste a Google Maps link, coordinates (e.g. 30.0290, 31.2599), or full venue name:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = rawInput,
+                    onValueChange = { rawInput = it.take(400) },
+                    label = { Text(tr("رابط Google Maps أو الإحداثيات", "Google Maps Link or Coordinates")) },
+                    placeholder = { Text("https://maps.google.com/@30.0290,31.2599...") },
+                    singleLine = false,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = tr("نطاق الدائرة الجغرافية (Geofence):", "Geofence Radius:"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedRadius == 250,
+                        onClick = { selectedRadius = 250 },
+                        label = { Text(tr("250م (قاعة / فندق)", "250m (Hall / Hotel)")) }
+                    )
+                    FilterChip(
+                        selected = selectedRadius == 400,
+                        onClick = { selectedRadius = 400 },
+                        label = { Text(tr("400م (معلم / حديقة)", "400m (Landmark / Park)")) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(rawInput.trim(), selectedRadius) },
+                enabled = rawInput.isNotBlank()
+            ) {
+                Text(tr("حفظ وتفعيل التتبع", "Save & Arm"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("إلغاء", "Cancel"))
+            }
+        }
+    )
+}
+
+@Composable
+private fun ManualLocationDurationDialog(
+    existingSession: LocationSession?,
+    onDismiss: () -> Unit,
+    onSave: (Long) -> Unit
+) {
+    val initialTotal = existingSession?.totalMinutes ?: 0L
+    var hoursText by rememberSaveable { mutableStateOf((initialTotal / 60L).toString()) }
+    var minutesText by rememberSaveable { mutableStateOf((initialTotal % 60L).toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("تعديل مدة التواجد يدوياً", "Edit On-Site Duration")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = tr(
+                        "يمكنك تعديل إجمالي مدة التواجد المسجلة لهذا الجهاز عند الحاجة:",
+                        "Adjust the recorded on-site duration for this device if needed:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { hoursText = it.take(3) },
+                        label = { Text(tr("ساعات", "Hours")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = minutesText,
+                        onValueChange = { minutesText = it.take(3) },
+                        label = { Text(tr("دقائق", "Minutes")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val h = StudioDigits.parseNumberOrZero(hoursText).toLong().coerceIn(0L, 48L)
+                    val m = StudioDigits.parseNumberOrZero(minutesText).toLong().coerceIn(0L, 59L)
+                    onSave(h * 60L + m)
+                }
+            ) {
+                Text(tr("حفظ المدة", "Save Duration"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("إلغاء", "Cancel"))
+            }
+        }
+    )
+}

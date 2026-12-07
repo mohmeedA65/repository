@@ -29,6 +29,9 @@ import com.example.data.BookingStatus
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
+import com.example.location.LocationGeofenceManager
+import com.example.location.LocationSessionSyncScheduler
+import com.example.location.LocationTrackingPrefs
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
@@ -484,6 +487,17 @@ class StudioBackgroundWidgetWorker(
         runCatching {
             SessionReminderScheduler.syncReminders(applicationContext, finalBookings, currency, nowMillis)
         }
+        runCatching {
+            LocationGeofenceManager.armTodayGeofences(
+                context = applicationContext,
+                bookings = finalBookings,
+                workspaceOwnerId = workspaceOwnerId,
+                nowMillis = nowMillis
+            )
+        }
+        if (LocationTrackingPrefs.loadPendingLocationUpdates(applicationContext).isNotEmpty()) {
+            runCatching { LocationSessionSyncScheduler.enqueueDrain(applicationContext) }
+        }
         NextSessionWidgetUpdater.updateFromBookings(
             context = applicationContext,
             bookings = finalBookings,
@@ -529,7 +543,7 @@ class WidgetBootAndTimeReceiver : BroadcastReceiver() {
         ) {
             val appCtx = context.applicationContext ?: context
             val pendingResult = goAsync()
-            val work = {
+            val syncWork = {
                 AppLocalization.load(appCtx)
                 runCatching { SessionReminderScheduler.rescheduleRemindersFromCache(appCtx) }
                 if (NextSessionWidgetUpdater.hasInstalledWidgets(appCtx)) {
@@ -537,13 +551,17 @@ class WidgetBootAndTimeReceiver : BroadcastReceiver() {
                     WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
                     WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
                 }
+                if (LocationTrackingPrefs.loadPendingLocationUpdates(appCtx).isNotEmpty()) {
+                    runCatching { LocationSessionSyncScheduler.enqueueDrain(appCtx) }
+                }
             }
             if (pendingResult == null) {
-                work()
+                syncWork()
             } else {
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        work()
+                        syncWork()
+                        runCatching { LocationGeofenceManager.rearmGeofencesFromCache(appCtx) }
                     } finally {
                         pendingResult.finish()
                     }

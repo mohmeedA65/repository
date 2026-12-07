@@ -76,6 +76,7 @@ service cloud.firestore {
           'paymentMethod', 'status', 'reminderMinutesBefore', 'notes', 'followUpNote',
           'followUpDone', 'pendingSync', 'syncedToSheet',
           'deliveryStage', 'galleryLink', 'paymentHistory', 'photographerPaid',
+          'venueLat', 'venueLng', 'venueRadiusMeters', 'locationSessions',
           'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
@@ -110,6 +111,10 @@ service cloud.firestore {
         (!('galleryLink' in data) || (data.galleryLink is string && data.galleryLink.size() <= 500)) &&
         (!('paymentHistory' in data) || (data.paymentHistory is string && data.paymentHistory.size() <= 4000)) &&
         (!('photographerPaid' in data) || data.photographerPaid is bool) &&
+        (!('venueLat' in data) || data.venueLat == null || (isValidNumber(data.venueLat) && data.venueLat >= -90 && data.venueLat <= 90)) &&
+        (!('venueLng' in data) || data.venueLng == null || (isValidNumber(data.venueLng) && data.venueLng >= -180 && data.venueLng <= 180)) &&
+        (!('venueRadiusMeters' in data) || (data.venueRadiusMeters is int && data.venueRadiusMeters >= 50 && data.venueRadiusMeters <= 5000)) &&
+        (!('locationSessions' in data) || (data.locationSessions is map && data.locationSessions.size() <= 25)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -186,7 +191,7 @@ service cloud.firestore {
           'userId', 'studioName', 'studioEnglishName', 'studioPhone', 'studioPhone2',
           'studioAddress', 'qrUrl', 'googleSheetsUrl', 'googleSheetsSecret',
           'deletedReceiptNumbers', 'receiptTheme', 'currency', 'receiptTerms',
-          'defaultReminderMinutes', 'createdAt', 'updatedAt'
+          'defaultReminderMinutes', 'teamLinkToken', 'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
         data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100 &&
@@ -202,6 +207,7 @@ service cloud.firestore {
         data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 15 &&
         data.receiptTerms is string && data.receiptTerms.size() <= 1000 &&
         data.defaultReminderMinutes is int && data.defaultReminderMinutes >= 0 && data.defaultReminderMinutes <= 43200 &&
+        (!('teamLinkToken' in data) || (data.teamLinkToken is string && data.teamLinkToken.size() <= 128)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -211,7 +217,7 @@ service cloud.firestore {
           'ownerUid', 'ownerEmail', 'memberEmail', 'label', 'role', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerUid', 'ownerEmail', 'memberEmail', 'label', 'role', 'active', 'createdAt', 'updatedAt'
+          'ownerUid', 'ownerEmail', 'memberEmail', 'label', 'role', 'active', 'linkToken', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid == userId && data.ownerUid.size() <= 128 &&
         data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
@@ -219,8 +225,18 @@ service cloud.firestore {
         data.label is string && data.label.size() <= 80 &&
         data.role is string && data.role == 'FULL_ACCESS' &&
         data.active is bool &&
+        (!('linkToken' in data) || (data.linkToken is string && data.linkToken.size() <= 128)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function hasValidTeamLinkToken(userId, token) {
+      return token is string &&
+        token.size() >= 16 &&
+        token.size() <= 128 &&
+        exists(/databases/$(database)/documents/users/$(userId)/settings/studio) &&
+        get(/databases/$(database)/documents/users/$(userId)/settings/studio).data.teamLinkToken is string &&
+        get(/databases/$(database)/documents/users/$(userId)/settings/studio).data.teamLinkToken == token;
     }
 
     function isValidStudioAccess(data, memberEmail) {
@@ -228,15 +244,16 @@ service cloud.firestore {
           'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'accepted', 'createdAt', 'updatedAt'
+          'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'accepted', 'linkToken', 'createdAt', 'updatedAt'
         ]) &&
-        data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
         data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
         data.memberEmail is string && data.memberEmail == memberEmail && data.memberEmail.size() <= 160 &&
         data.studioName is string && data.studioName.size() <= 100 &&
         data.role is string && data.role == 'FULL_ACCESS' &&
         data.active is bool &&
         (!('accepted' in data) || data.accepted is bool) &&
+        (!('linkToken' in data) || (data.linkToken is string && data.linkToken.size() <= 128)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -306,14 +323,16 @@ service cloud.firestore {
                              'photographerFee', 'paymentMethod', 'status', 'reminderMinutesBefore',
                              'notes', 'followUpNote', 'followUpDone', 'pendingSync',
                              'syncedToSheet', 'deliveryStage', 'galleryLink', 'paymentHistory',
-                             'photographerPaid', 'updatedAt'
+                             'photographerPaid', 'venueLat', 'venueLng', 'venueRadiusMeters',
+                             'locationSessions', 'updatedAt'
                            ])) ||
-                          // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up & sync state on completed bookings
+                          // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up, location check-out & sync state on completed bookings
                           (existing().status == 'COMPLETED' &&
                            incoming().status == 'COMPLETED' &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'depositAmount', 'paymentMethod', 'paymentHistory',
                              'deliveryStage', 'galleryLink', 'photographerPaid',
+                             'venueLat', 'venueLng', 'venueRadiusMeters', 'locationSessions',
                              'followUpNote', 'followUpDone',
                              'pendingSync', 'syncedToSheet', 'updatedAt'
                            ])) ||
@@ -409,11 +428,12 @@ service cloud.firestore {
                        isValidStudioProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
+                       (isOwner(userId) || !('teamLinkToken' in incoming().diff(existing()).affectedKeys())) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'studioName', 'studioEnglishName', 'studioPhone', 'studioPhone2',
                          'studioAddress', 'qrUrl', 'googleSheetsUrl', 'googleSheetsSecret',
                          'deletedReceiptNumbers', 'receiptTheme', 'currency', 'receiptTerms',
-                         'defaultReminderMinutes', 'updatedAt'
+                         'defaultReminderMinutes', 'teamLinkToken', 'updatedAt'
                        ]);
 
       allow delete: if hasStudioAccess(userId) && isValidId(settingId);
@@ -421,18 +441,28 @@ service cloud.firestore {
 
     match /users/{userId}/members/{memberEmail} {
       allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidMemberEmail(memberEmail);
+      allow get: if (isOwner(userId) || signedInEmail() == memberEmail) && isValidMemberEmail(memberEmail);
 
-      allow create: if isOwner(userId) &&
-                       isValidMemberEmail(memberEmail) &&
-                       isValidStudioMember(incoming(), userId, memberEmail);
+      allow create: if isValidMemberEmail(memberEmail) &&
+                       isValidStudioMember(incoming(), userId, memberEmail) && (
+                         isOwner(userId) ||
+                         (signedInEmail() == memberEmail &&
+                          incoming().active == true &&
+                          'linkToken' in incoming() &&
+                          hasValidTeamLinkToken(userId, incoming().linkToken))
+                       );
 
-      allow update: if isOwner(userId) &&
-                       isValidMemberEmail(memberEmail) &&
-                       isValidStudioMember(incoming(), userId, memberEmail) &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().memberEmail == existing().memberEmail &&
-                       incoming().createdAt == existing().createdAt;
+      allow update: if isValidMemberEmail(memberEmail) &&
+                       isValidStudioMember(incoming(), userId, memberEmail) && (
+                         (isOwner(userId) &&
+                          incoming().ownerUid == existing().ownerUid &&
+                          incoming().memberEmail == existing().memberEmail &&
+                          incoming().createdAt == existing().createdAt) ||
+                         (signedInEmail() == memberEmail &&
+                          incoming().active == true &&
+                          'linkToken' in incoming() &&
+                          hasValidTeamLinkToken(userId, incoming().linkToken))
+                       );
 
       allow delete: if (isOwner(userId) || signedInEmail() == memberEmail) && isValidMemberEmail(memberEmail);
     }
@@ -495,7 +525,13 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidMemberEmail(memberEmail) &&
-                       isValidStudioAccess(incoming(), memberEmail);
+                       isValidStudioAccess(incoming(), memberEmail) && (
+                         incoming().ownerUid == request.auth.uid ||
+                         (signedInEmail() == memberEmail &&
+                          incoming().active == true &&
+                          'linkToken' in incoming() &&
+                          hasValidTeamLinkToken(incoming().ownerUid, incoming().linkToken))
+                       );
 
       allow update: if isSignedIn() &&
                        isValidMemberEmail(memberEmail) &&
@@ -505,6 +541,11 @@ service cloud.firestore {
                           incoming().ownerUid == existing().ownerUid &&
                           incoming().memberEmail == existing().memberEmail &&
                           incoming().createdAt == existing().createdAt) ||
+                         (isValidStudioAccess(incoming(), memberEmail) &&
+                          signedInEmail() == memberEmail &&
+                          incoming().active == true &&
+                          'linkToken' in incoming() &&
+                          hasValidTeamLinkToken(incoming().ownerUid, incoming().linkToken)) ||
                          (signedInEmail() == memberEmail &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['accepted', 'updatedAt']) &&
                           incoming().accepted is bool &&

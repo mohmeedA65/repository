@@ -609,4 +609,143 @@ test("Authorized secondary Gmail member gets full studio access until revoked", 
   await assertFails(aliceExpensesForBob.get());
 });
 
+test("Team Link Code self-join and multi-device GPS locationSessions work across active and completed bookings", async () => {
+  const bobEmail = "bob@gmail.com";
+  const linkToken = "0123456789abcdef0123456789abcdef";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: bobEmail,
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Owner initializes studio profile with teamLinkToken and a booking
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/settings/studio`).set(
+      validProfilePayload(ALICE_UID, { teamLinkToken: linkToken })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/bookings/b_geo`).set(
+      validBookingPayload(ALICE_UID, {
+        location: "القلعة",
+        venueLat: 30.029,
+        venueLng: 31.2599,
+        venueRadiusMeters: 400,
+      })
+    )
+  );
+
+  // Forged link token is rejected
+  await assertFails(
+    bobDb.doc(`users/${ALICE_UID}/members/${bobEmail}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: bobEmail,
+      label: "مصوّر ب",
+      role: "FULL_ACCESS",
+      active: true,
+      linkToken: "wrong_token_00000000000000000000",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid Team Link Code lets Bob join Alice's shared workspace cleanly
+  await assertSucceeds(
+    bobDb.doc(`users/${ALICE_UID}/members/${bobEmail}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: bobEmail,
+      label: "مصوّر ب",
+      role: "FULL_ACCESS",
+      active: true,
+      linkToken: linkToken,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.doc(`studio_access/${bobEmail}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: bobEmail,
+      studioName: "استوديو فاروق",
+      role: "FULL_ACCESS",
+      active: true,
+      accepted: true,
+      linkToken: linkToken,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can write his device's GPS session into Alice's shared booking without overwriting Alice
+  const sharedBookingRef = bobDb.doc(`users/${ALICE_UID}/bookings/b_geo`);
+  await assertSucceeds(
+    sharedBookingRef.update({
+      "locationSessions.dev_phone_b": {
+        deviceId: "dev_phone_b",
+        memberName: "مصوّر ب",
+        checkInMillis: Date.now() - 600000,
+        checkOutMillis: 0,
+        totalMinutes: 0,
+        isOnSite: true,
+        segmentStartMillis: Date.now() - 600000,
+        lastUpdatedMillis: Date.now() - 1000,
+      },
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Even after booking transitions to COMPLETED, Bob can still check out cleanly
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/bookings/b_geo`).update({
+      status: "COMPLETED",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    sharedBookingRef.update({
+      "locationSessions.dev_phone_b": {
+        deviceId: "dev_phone_b",
+        memberName: "مصوّر ب",
+        checkInMillis: Date.now() - 600000,
+        checkOutMillis: Date.now() - 200,
+        totalMinutes: 10,
+        isOnSite: false,
+        segmentStartMillis: 0,
+        lastUpdatedMillis: Date.now() - 200,
+      },
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Invalid coordinates / radius rejected
+  await assertFails(
+    sharedBookingRef.update({
+      venueLat: 999,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+  await assertFails(
+    sharedBookingRef.update({
+      venueRadiusMeters: 20,
+      updatedAt: new Date(Date.now() - 120),
+    })
+  );
+
+  // Linked member cannot mutate owner's teamLinkToken
+  await assertFails(
+    bobDb.doc(`users/${ALICE_UID}/settings/studio`).update({
+      teamLinkToken: "hijacked_token_0000000000000000",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+
 

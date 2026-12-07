@@ -385,6 +385,9 @@ fun BookingEditorScreen(
         val safePhone2 = splitPhone2.ifBlank {
             if (splitPhone1.isNotBlank()) "" else StudioDigits.normalizeToLatin(clientPhone2).trim()
         }
+        val trimmedLocation = location.trim()
+        val locationUnchanged = existingBooking != null &&
+            trimmedLocation.equals(existingBooking.location.trim(), ignoreCase = true)
         return Booking(
             id = existingBooking?.id ?: "",
             userId = existingBooking?.userId ?: profile.userId,
@@ -397,7 +400,7 @@ fun BookingEditorScreen(
             sessionDateMillis = combinedSessionMillis,
             hasExplicitTime = hasExplicitTime,
             deliveryDate = StudioDigits.normalizeToLatin(deliveryDate).trim(),
-            location = location.trim(),
+            location = trimmedLocation,
             totalAmount = finalFin.finalTotal,
             depositAmount = finalFin.depositAmount,
             extrasSummary = ReceiptExtrasCodec.serialize(finalExtras),
@@ -415,6 +418,10 @@ fun BookingEditorScreen(
             galleryLink = existingBooking?.galleryLink ?: "",
             paymentHistory = existingBooking?.paymentHistory ?: "",
             photographerPaid = existingBooking?.photographerPaid ?: false,
+            venueLat = if (locationUnchanged) existingBooking?.venueLat else null,
+            venueLng = if (locationUnchanged) existingBooking?.venueLng else null,
+            venueRadiusMeters = existingBooking?.venueRadiusMeters ?: 250,
+            locationSessions = existingBooking?.locationSessions ?: emptyMap(),
             pendingSync = true,
             syncedToSheet = false
         )

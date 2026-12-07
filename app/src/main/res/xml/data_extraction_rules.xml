@@ -7,6 +7,7 @@
         <exclude domain="sharedpref" path="farouk_widget_bg_refresh_prefs.xml"/>
         <exclude domain="sharedpref" path="farouk_periodic_sync_prefs.xml"/>
         <exclude domain="sharedpref" path="studio_reopened_bookings_prefs.xml"/>
+        <exclude domain="sharedpref" path="farouk_location_tracking_prefs.xml"/>
         <exclude domain="file" path="."/>
     </cloud-backup>
     <device-transfer>
@@ -16,6 +17,7 @@
         <exclude domain="sharedpref" path="farouk_widget_bg_refresh_prefs.xml"/>
         <exclude domain="sharedpref" path="farouk_periodic_sync_prefs.xml"/>
         <exclude domain="sharedpref" path="studio_reopened_bookings_prefs.xml"/>
+        <exclude domain="sharedpref" path="farouk_location_tracking_prefs.xml"/>
         <exclude domain="file" path="."/>
     </device-transfer>
 </data-extraction-rules>

@@ -2,8 +2,10 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,6 +99,8 @@ import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioRepository
 import com.example.data.UiState
+import com.example.location.LocationGeofenceManager
+import com.example.location.LocationTrackingPrefs
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
@@ -442,6 +446,8 @@ private fun AuthenticatedStudioShell(
     val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
     val smartPriorityItems by viewModel.smartPriorityItemsState.collectAsStateWithLifecycle()
     val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
+    val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
+    val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -461,9 +467,144 @@ private fun AuthenticatedStudioShell(
     var hasNotifPermission by remember {
         mutableStateOf(SessionReminderScheduler.hasNotificationPermission(context))
     }
+    var hasForegroundLocationPermission by remember {
+        mutableStateOf(LocationTrackingPrefs.hasFineLocationPermission(context))
+    }
+    var hasBackgroundLocationPermission by remember {
+        mutableStateOf(LocationTrackingPrefs.hasBackgroundLocationPermission(context))
+    }
+    var showBackgroundLocationRationale by rememberSaveable { mutableStateOf(false) }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasNotifPermission = SessionReminderScheduler.hasNotificationPermission(context)
+        hasForegroundLocationPermission = LocationTrackingPrefs.hasFineLocationPermission(context)
+        hasBackgroundLocationPermission = LocationTrackingPrefs.hasBackgroundLocationPermission(context)
         viewModel.onAppResumed()
+    }
+
+    val backgroundLocationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasForegroundLocationPermission = LocationTrackingPrefs.hasFineLocationPermission(context)
+        hasBackgroundLocationPermission = granted || LocationTrackingPrefs.hasBackgroundLocationPermission(context)
+        if (hasBackgroundLocationPermission) {
+            viewModel.triggerVenueGeofenceRefresh(forceReRegister = true)
+            viewModel.emitMessage(
+                AppLocalization.tr(
+                    "تم تفعيل تتبع اللوكيشن التلقائي في الخلفية بنجاح ✓",
+                    "Automatic background venue GPS tracking enabled ✓"
+                )
+            )
+        } else {
+            viewModel.emitMessage(
+                AppLocalization.tr(
+                    "اختر «السماح طوال الوقت» من إعدادات أذونات الموقع ليتم التسجيل التلقائي والهاتف مغلق.",
+                    "Select \"Allow all the time\" in Location permissions so arrival/departure tracks automatically."
+                )
+            )
+        }
+    }
+
+    val foregroundLocationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        hasForegroundLocationPermission = LocationTrackingPrefs.hasFineLocationPermission(context)
+        hasBackgroundLocationPermission = LocationTrackingPrefs.hasBackgroundLocationPermission(context)
+        if (hasForegroundLocationPermission) {
+            viewModel.triggerVenueGeofenceRefresh(forceReRegister = true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocationPermission) {
+                showBackgroundLocationRationale = true
+            } else {
+                viewModel.emitMessage(
+                    AppLocalization.tr(
+                        "تم تفعيل تتبع اللوكيشن التلقائي بنجاح ✓",
+                        "Automatic venue GPS tracking enabled ✓"
+                    )
+                )
+            }
+        } else {
+            viewModel.emitMessage(
+                AppLocalization.tr(
+                    "يرجى منح إذن الموقع الدقيق (Fine Location) لتفعيل تتبع اللوكيشن التلقائي.",
+                    "Please grant Precise Location permission to enable automatic venue tracking."
+                )
+            )
+        }
+    }
+
+    val requestLocationPermissions: () -> Unit = {
+        val hasFine = LocationTrackingPrefs.hasFineLocationPermission(context)
+        val hasBg = LocationTrackingPrefs.hasBackgroundLocationPermission(context)
+        hasForegroundLocationPermission = hasFine
+        hasBackgroundLocationPermission = hasBg
+        when {
+            !hasFine -> {
+                foregroundLocationLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBg -> {
+                showBackgroundLocationRationale = true
+            }
+            else -> {
+                viewModel.triggerVenueGeofenceRefresh(forceReRegister = true)
+                viewModel.emitMessage(
+                    AppLocalization.tr(
+                        "تتبع اللوكيشن التلقائي مفعّل وجاهز ✓",
+                        "Automatic venue GPS tracking is enabled and ready ✓"
+                    )
+                )
+            }
+        }
+    }
+
+    if (showBackgroundLocationRationale) {
+        AlertDialog(
+            onDismissRequest = { showBackgroundLocationRationale = false },
+            title = {
+                Text(tr("تفعيل التتبع التلقائي طوال الوقت", "Enable \"Allow All the Time\""))
+            },
+            text = {
+                Text(
+                    tr(
+                        "حتى يبدأ حساب وقت التصوير تلقائياً بمجرد وصولك لمكان التصوير ويتوقف تلقائياً عند المغادرة دون فتح التطبيق، يرجى اختيار «السماح طوال الوقت» في الشاشة التالية.",
+                        "So shoot venue arrival and departure time tracks automatically without opening the app, please choose \"Allow all the time\" on the next screen."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBackgroundLocationRationale = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        }
+                    }
+                ) {
+                    Text(tr("متابعة للإذن", "Continue"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBackgroundLocationRationale = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                ) {
+                    Text(tr("إعدادات التطبيق", "App Settings"))
+                }
+            }
+        )
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -985,6 +1126,20 @@ private fun AuthenticatedStudioShell(
                             onRemoveConnectedDevice = { deviceId ->
                                 viewModel.removeConnectedDevice(deviceId)
                             },
+                            onEnsureTeamLinkToken = {
+                                viewModel.ensureTeamLinkToken()
+                            },
+                            isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
+                            deviceMemberName = deviceMemberName,
+                            hasForegroundLocationPermission = hasForegroundLocationPermission,
+                            hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                            onToggleLocationAutoTracking = { enabled ->
+                                viewModel.setLocationAutoTrackingEnabled(enabled)
+                            },
+                            onSaveDeviceMemberName = { name ->
+                                viewModel.setDeviceMemberName(name)
+                            },
+                            onRequestLocationPermissions = requestLocationPermissions,
                             onRequestNotificationPermission = requestNotifications,
                             onSendTestNotification = {
                                 if (!hasNotifPermission) {
@@ -1001,6 +1156,10 @@ private fun AuthenticatedStudioShell(
                                 }
                             },
                             onSignOut = {
+                                scope.launch(Dispatchers.IO) {
+                                    LocationGeofenceManager.disarmAllGeofences(context)
+                                    LocationTrackingPrefs.clearOnSignOut(context)
+                                }
                                 signOutGoogle(credentialManager, scope)
                                 SessionReminderScheduler.cancelAllScheduledReminders(context)
                                 GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
@@ -1141,6 +1300,29 @@ private fun AuthenticatedStudioShell(
                                             }
                                         },
                                         onShareFeedback = { msg -> viewModel.emitMessage(msg) },
+                                        localMemberKey = viewModel.locationMemberKey,
+                                        isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
+                                        hasForegroundLocationPermission = hasForegroundLocationPermission,
+                                        hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                                        onRequestLocationPermissions = requestLocationPermissions,
+                                        onSaveVenueCoordinates = { targetBooking, rawInput, radius ->
+                                            viewModel.setBookingVenueCoordinatesFromInput(targetBooking, rawInput, radius)
+                                        },
+                                        onManualCheckIn = { targetBooking ->
+                                            viewModel.manualLocationCheckIn(targetBooking)
+                                        },
+                                        onManualCheckOut = { targetBooking ->
+                                            viewModel.manualLocationCheckOut(targetBooking)
+                                        },
+                                        onEditManualSession = { targetBooking, totalMin, checkIn, checkOut, onSite ->
+                                            viewModel.editManualLocationSession(
+                                                booking = targetBooking,
+                                                totalMinutes = totalMin,
+                                                checkInMillis = checkIn,
+                                                checkOutMillis = checkOut,
+                                                isOnSite = onSite
+                                            )
+                                        },
                                         modifier = constrainedModifier
                                     )
                                 }

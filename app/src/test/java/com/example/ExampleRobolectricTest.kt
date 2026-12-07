@@ -8,6 +8,7 @@ import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
 import com.example.data.FollowUpTask
+import com.example.data.LocationSession
 import com.example.data.PendingSheetDeletion
 import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioCachedSnapshot
@@ -16,6 +17,8 @@ import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
+import com.example.location.LocationTrackingPrefs
+import com.example.location.PendingLocationSessionUpdate
 import com.example.notifications.SessionReminderScheduler
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
@@ -516,5 +519,112 @@ class ExampleRobolectricTest {
     assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, memberUid, "owner_beta"))
     StudioLocalSnapshotCache.clearAll(context)
     assertFalse(StudioLocalSnapshotCache.isSharedWorkspaceAccepted(context, memberUid, "owner_alpha"))
+  }
+
+  @Test
+  fun `local snapshot cache round-trips venue coordinates locationSessions and teamLinkToken`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    StudioLocalSnapshotCache.clearAll(context)
+    val ownerId = "owner_geo_cache"
+
+    val sessionA = LocationSession(
+      deviceId = "dev_a",
+      memberName = "أحمد فاروق",
+      checkInMillis = 1_796_500_000_000L,
+      checkOutMillis = 0L,
+      totalMinutes = 45L,
+      isOnSite = true,
+      segmentStartMillis = 1_796_502_700_000L,
+      lastUpdatedMillis = 1_796_502_700_000L
+    )
+    val booking = Booking(
+      id = "bk_geo_1",
+      userId = ownerId,
+      receiptNumber = "2050",
+      clientName = "ندى محمود",
+      packageName = "زفاف",
+      location = "القلعة",
+      venueLat = 30.0290,
+      venueLng = 31.2599,
+      venueRadiusMeters = 400,
+      locationSessions = mapOf("dev_a" to sessionA)
+    )
+    val profile = StudioProfile(
+      userId = ownerId,
+      studioName = "استوديو فاروق",
+      teamLinkToken = "0123456789abcdef0123456789abcdef"
+    )
+
+    StudioLocalSnapshotCache.saveBookingsAndProfile(context, ownerId, listOf(booking), profile)
+    val loaded = StudioLocalSnapshotCache.load(context, ownerId)!!
+    val loadedBooking = loaded.bookings!!.first()
+    assertEquals(30.0290, loadedBooking.venueLat!!, 0.0001)
+    assertEquals(31.2599, loadedBooking.venueLng!!, 0.0001)
+    assertEquals(400, loadedBooking.venueRadiusMeters)
+    assertEquals(1, loadedBooking.locationSessions.size)
+    assertEquals("أحمد فاروق", loadedBooking.locationSessions["dev_a"]?.memberName)
+    assertTrue(loadedBooking.locationSessions["dev_a"]?.isOnSite == true)
+    assertEquals("0123456789abcdef0123456789abcdef", loaded.profile?.teamLinkToken)
+
+    // Patching a second device session preserves first device session cleanly
+    val sessionB = LocationSession(
+      deviceId = "dev_b",
+      memberName = "كريم",
+      checkInMillis = 1_796_501_000_000L,
+      checkOutMillis = 1_796_504_600_000L,
+      totalMinutes = 60L,
+      isOnSite = false,
+      segmentStartMillis = 0L,
+      lastUpdatedMillis = 1_796_504_600_000L
+    )
+    StudioLocalSnapshotCache.updateCachedBookingLocationSession(context, ownerId, "bk_geo_1", "dev_b", sessionB)
+    val patched = StudioLocalSnapshotCache.load(context, ownerId)!!.bookings!!.first()
+    assertEquals(2, patched.locationSessions.size)
+    assertEquals(60L, patched.locationSessions["dev_b"]?.totalMinutes)
+    assertTrue(patched.locationSessions["dev_a"]?.isOnSite == true)
+
+    StudioLocalSnapshotCache.clearAll(context)
+  }
+
+  @Test
+  fun `location tracking prefs persists member name toggle pending queue and shared owner id`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    LocationTrackingPrefs.clearOnSignOut(context)
+    WidgetBackgroundRefreshScheduler.cancelAll(context)
+
+    assertTrue(LocationTrackingPrefs.isAutoTrackingEnabled(context))
+    LocationTrackingPrefs.setAutoTrackingEnabled(context, false)
+    assertFalse(LocationTrackingPrefs.isAutoTrackingEnabled(context))
+
+    LocationTrackingPrefs.setMemberDisplayName(context, "أحمد المصور")
+    assertEquals("أحمد المصور", LocationTrackingPrefs.getMemberDisplayName(context))
+
+    WidgetBackgroundRefreshScheduler.saveWorkspaceOwnerId(context, "shared_studio_owner_99")
+    assertEquals("shared_studio_owner_99", LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(context))
+
+    val pending = PendingLocationSessionUpdate(
+      workspaceOwnerId = "shared_studio_owner_99",
+      bookingId = "bk_q1",
+      memberKey = "dev_phone_b",
+      session = LocationSession(
+        deviceId = "dev_phone_b",
+        memberName = "أحمد المصور",
+        checkInMillis = 1_796_500_000_000L,
+        totalMinutes = 25L,
+        isOnSite = true,
+        segmentStartMillis = 1_796_500_000_000L,
+        lastUpdatedMillis = 1_796_500_000_000L
+      )
+    )
+    LocationTrackingPrefs.enqueuePendingLocationUpdate(context, pending)
+    val found = LocationTrackingPrefs.findPendingSession(context, "shared_studio_owner_99", "bk_q1", "dev_phone_b")
+    assertEquals("أحمد المصور", found?.memberName)
+    assertEquals(25L, found?.totalMinutes)
+
+    LocationTrackingPrefs.removePendingLocationUpdate(context, "shared_studio_owner_99", "bk_q1", "dev_phone_b")
+    assertTrue(LocationTrackingPrefs.loadPendingLocationUpdates(context).isEmpty())
+
+    LocationTrackingPrefs.clearOnSignOut(context)
+    WidgetBackgroundRefreshScheduler.cancelAll(context)
   }
 }

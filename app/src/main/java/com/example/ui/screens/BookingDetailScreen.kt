@@ -108,6 +108,7 @@ import com.example.ui.components.StudioInlineStatusBanner
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.StudioSegmentOption
 import com.example.ui.components.StudioSegmentedControl
+import com.example.ui.components.VenueLocationTrackingCard
 import com.example.ui.components.WhatsAppTemplatesSheet
 import com.example.ui.components.WhatsAppVariantPickerDialog
 import com.example.ui.components.addBookingToPhoneCalendar
@@ -158,6 +159,15 @@ fun BookingDetailScreen(
     onUpdateReminder: (String, Long) -> Unit,
     onDeleteBooking: (Booking) -> Unit,
     onShareFeedback: (String) -> Unit,
+    localMemberKey: String = "",
+    isLocationAutoTrackingEnabled: Boolean = true,
+    hasForegroundLocationPermission: Boolean = false,
+    hasBackgroundLocationPermission: Boolean = false,
+    onRequestLocationPermissions: () -> Unit = {},
+    onSaveVenueCoordinates: (Booking, String, Int) -> Unit = { _, _, _ -> },
+    onManualCheckIn: (Booking) -> Unit = {},
+    onManualCheckOut: (Booking) -> Unit = {},
+    onEditManualSession: (Booking, Long, Long, Long, Boolean) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -558,6 +568,21 @@ fun BookingDetailScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+
+                        if (booking.location.isNotBlank() || booking.hasAnyLocationActivity()) {
+                            VenueLocationTrackingCard(
+                                booking = booking,
+                                localMemberKey = localMemberKey,
+                                isAutoTrackingEnabled = isLocationAutoTrackingEnabled,
+                                hasForegroundLocationPermission = hasForegroundLocationPermission,
+                                hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                                onRequestLocationPermissions = onRequestLocationPermissions,
+                                onSaveVenueCoordinates = onSaveVenueCoordinates,
+                                onManualCheckIn = onManualCheckIn,
+                                onManualCheckOut = onManualCheckOut,
+                                onEditManualSession = onEditManualSession
+                            )
                         }
 
                         if (onDuplicateBooking != null) {

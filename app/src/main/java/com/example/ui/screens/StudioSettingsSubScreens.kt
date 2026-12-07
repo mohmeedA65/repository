@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
@@ -1202,6 +1203,13 @@ internal fun GoogleSheetsSubScreen(
 internal fun NotificationsAccountSubScreen(
     userEmail: String?,
     hasNotificationPermission: Boolean,
+    isLocationAutoTrackingEnabled: Boolean = true,
+    deviceMemberName: String = "",
+    hasForegroundLocationPermission: Boolean = false,
+    hasBackgroundLocationPermission: Boolean = false,
+    onToggleLocationAutoTracking: (Boolean) -> Unit = {},
+    onSaveDeviceMemberName: (String) -> Unit = {},
+    onRequestLocationPermissions: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
     onSignOut: () -> Unit,
@@ -1209,8 +1217,11 @@ internal fun NotificationsAccountSubScreen(
     modifier: Modifier = Modifier
 ) {
     val studioTheme = LocalStudioTheme.current
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
     var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
+    var memberNameDraft by rememberSaveable(deviceMemberName) { mutableStateOf(deviceMemberName) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1218,6 +1229,162 @@ internal fun NotificationsAccountSubScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SubScreenTopBar(title = tr("الإشعارات والحساب", "Notifications & Account"), onBack = onBack) }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("تتبع اللوكيشن التلقائي (GPS)", "Automatic Venue GPS Tracking"))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.GpsFixed,
+                                    contentDescription = null,
+                                    tint = if (isLocationAutoTrackingEnabled && hasForegroundLocationPermission && hasBackgroundLocationPermission) {
+                                        emerald
+                                    } else {
+                                        studioTheme.accent
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = tr(
+                                            "تفعيل تتبع اللوكيشن التلقائي على هذا الجهاز",
+                                            "Auto-track Shoot Venues on This Device"
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "يبدأ ويوقف حساب مدة التواجد تلقائياً عند الوصول ومغادرة موقع التصوير ويزامنها مع الفريق.",
+                                            "Starts & stops duration automatically on venue arrival/departure and syncs live with your team."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isLocationAutoTrackingEnabled,
+                                onCheckedChange = onToggleLocationAutoTracking,
+                                modifier = Modifier.testTag("settings_location_tracking_switch")
+                            )
+                        }
+
+                        // Editable photographer / member name for this device
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = memberNameDraft,
+                                onValueChange = { memberNameDraft = it.take(80) },
+                                label = {
+                                    Text(tr("اسم المصور على هذا الجهاز", "Photographer Name on This Device"))
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_member_name_input")
+                            )
+                            Button(
+                                onClick = { onSaveDeviceMemberName(memberNameDraft) },
+                                enabled = memberNameDraft.trim().isNotEmpty() && memberNameDraft.trim() != deviceMemberName.trim(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = studioTheme.accent,
+                                    contentColor = studioTheme.onAccent
+                                ),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag("settings_save_member_name_button")
+                            ) {
+                                Text(tr("حفظ", "Save"), fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // 2-step permission status pills
+                        val fullReady = hasForegroundLocationPermission && hasBackgroundLocationPermission
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (fullReady) emerald else amber).copy(alpha = 0.11f),
+                            border = BorderStroke(1.dp, (if (fullReady) emerald else amber).copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (fullReady) {
+                                        tr(
+                                            "حالة أذونات الموقع: مكتملة (السماح طوال الوقت) ✓",
+                                            "Location Permissions: Ready (Allow all the time) ✓"
+                                        )
+                                    } else if (hasForegroundLocationPermission) {
+                                        tr(
+                                            "الخطوة 1/2 مكتملة ✓ — يرجى تفعيل «السماح طوال الوقت» للعمل في الخلفية",
+                                            "Step 1/2 Granted ✓ — Enable \"Allow all the time\" for background geofencing"
+                                        )
+                                    } else {
+                                        tr(
+                                            "مطلوب إذن الموقع (خطوتان: أثناء الاستخدام ثم طوال الوقت)",
+                                            "Location permission needed (2 steps: Foreground, then Allow all the time)"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (fullReady) emerald else amber
+                                )
+                                if (!fullReady) {
+                                    Button(
+                                        onClick = onRequestLocationPermissions,
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = studioTheme.accent,
+                                            contentColor = studioTheme.onAccent
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .testTag("settings_enable_location_permissions_button")
+                                    ) {
+                                        Text(
+                                            text = if (!hasForegroundLocationPermission) {
+                                                tr("تفعيل إذن الموقع (الخطوة 1)", "Grant Location Permission (Step 1)")
+                                            } else {
+                                                tr("تفعيل «السماح طوال الوقت» (الخطوة 2)", "Enable \"Allow All the Time\" (Step 2)")
+                                            },
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

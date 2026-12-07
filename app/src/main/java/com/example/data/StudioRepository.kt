@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.location.LocationSessionEngine
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.i18n.AppLocalization
 import com.google.android.gms.tasks.Task
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -277,7 +279,7 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid).collection("bookings").document()
             docPath = docRef.path
 
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "receiptNumber" to receiptNo,
                 "clientName" to cleanClientName,
@@ -311,6 +313,16 @@ class StudioRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (booking.hasResolvedVenueCoordinates()) {
+                payload["venueLat"] = booking.venueLat!!
+                payload["venueLng"] = booking.venueLng!!
+                payload["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
+            }
+            if (booking.locationSessions.isNotEmpty()) {
+                payload["locationSessions"] = booking.locationSessions.entries.take(25).associate { (k, v) ->
+                    LocationSessionEngine.sanitizeMemberKey(k) to v.toFirestoreMap()
+                }
+            }
             docRef.set(payload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -321,7 +333,10 @@ class StudioRepository(
         }
     }
 
-    suspend fun updateBooking(booking: Booking): Result<Unit> {
+    suspend fun updateBooking(
+        booking: Booking,
+        clearVenueCoordinates: Boolean = false
+    ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
         return try {
             val uid = requireUserId()
@@ -339,7 +354,7 @@ class StudioRepository(
                 booking.clientPhone2
             )
 
-            val updates = mapOf(
+            val updates = mutableMapOf<String, Any>(
                 "receiptNumber" to booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40),
                 "clientName" to cleanClientName,
                 "clientPhone" to cleanPhone1.take(30),
@@ -371,7 +386,82 @@ class StudioRepository(
                 "photographerPaid" to booking.photographerPaid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (clearVenueCoordinates) {
+                updates["venueLat"] = FieldValue.delete()
+                updates["venueLng"] = FieldValue.delete()
+            } else if (booking.hasResolvedVenueCoordinates()) {
+                updates["venueLat"] = booking.venueLat!!
+                updates["venueLng"] = booking.venueLng!!
+                updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
+            }
             docRef.update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookingVenueCoordinates(
+        bookingId: String,
+        lat: Double?,
+        lng: Double?,
+        radiusMeters: Int
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            val updates = mutableMapOf<String, Any>(
+                "venueRadiusMeters" to radiusMeters.coerceIn(50, 5000),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                updates["venueLat"] = lat
+                updates["venueLng"] = lng
+            } else {
+                updates["venueLat"] = FieldValue.delete()
+                updates["venueLng"] = FieldValue.delete()
+            }
+            docRef.update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically updates a single device's location tracking session inside
+     * `users/{workspaceOwnerId}/bookings/{bookingId}` under `locationSessions.<memberKey>`,
+     * guaranteeing multi-device concurrent updates never overwrite each other.
+     */
+    suspend fun updateBookingLocationSession(
+        bookingId: String,
+        memberKey: String,
+        session: LocationSession
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        return try {
+            val uid = requireUserId()
+            require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
+            val safeKey = LocationSessionEngine.sanitizeMemberKey(memberKey)
+            val docRef = db.collection("users").document(uid)
+                .collection("bookings").document(bookingId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "locationSessions.$safeKey" to session.toFirestoreMap(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -576,6 +666,10 @@ class StudioRepository(
                                 paymentMethod = existing.paymentMethod,
                                 totalAmount = sheetRow.totalAmount.coerceAtLeast(existing.totalAmount)
                             ).trim().take(4000)
+                        }
+                        if (sheetRow.location.trim() != existing.location.trim()) {
+                            updates["venueLat"] = FieldValue.delete()
+                            updates["venueLng"] = FieldValue.delete()
                         }
                         if (statusChanged) {
                             updates["status"] = sheetTerminalStatus.name
@@ -1263,10 +1357,16 @@ class StudioRepository(
                 "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val createPayload = updatePayload + mapOf(
-                "userId" to uid,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
+            val initialToken = profile.teamLinkToken.trim().take(128).ifBlank {
+                if (auth.currentUser?.uid == uid) UUID.randomUUID().toString().replace("-", "") else ""
+            }
+            val createPayload = updatePayload + buildMap {
+                put("userId", uid)
+                if (initialToken.isNotBlank()) {
+                    put("teamLinkToken", initialToken)
+                }
+                put("createdAt", FieldValue.serverTimestamp())
+            }
 
             val exists = profile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
@@ -1275,6 +1375,55 @@ class StudioRepository(
                 docRef.set(createPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Ensures the studio owner's profile has a cryptographically random `teamLinkToken`
+     * so Team Link Codes (`FAROUK-STUDIO-V1:...`) can securely link team phones directly
+     * into the shared Firestore workspace.
+     */
+    suspend fun ensureTeamLinkToken(
+        profile: StudioProfile,
+        forceRotate: Boolean = false
+    ): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/studio"
+        return try {
+            val signedInUid = requireSignedInUserId()
+            val uid = requireUserId()
+            if (uid != signedInUid) {
+                return Result.success(profile.teamLinkToken.trim())
+            }
+            val existingToken = profile.teamLinkToken.trim()
+            if (!forceRotate && existingToken.length >= 16) {
+                return Result.success(existingToken)
+            }
+            val newToken = UUID.randomUUID().toString().replace("-", "")
+            val docRef = db.collection("users").document(uid)
+                .collection("settings").document("studio")
+            docPath = docRef.path
+            val exists = profile.createdAt != null || documentExistsOfflineSafe(docRef)
+            if (exists) {
+                docRef.update(
+                    mapOf(
+                        "teamLinkToken" to newToken,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            } else {
+                val saveRes = saveStudioProfile(profile.copy(userId = uid, teamLinkToken = newToken))
+                if (saveRes.isFailure) {
+                    return Result.failure(
+                        saveRes.exceptionOrNull() ?: IllegalStateException("Failed to initialize studio profile")
+                    )
+                }
+            }
+            Result.success(newToken)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1622,6 +1771,114 @@ class StudioRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinWorkspaceViaTeamLinkToken(
+        ownerUid: String,
+        ownerEmail: String,
+        studioName: String,
+        teamLinkToken: String,
+        memberLabel: String
+    ): Result<SharedWorkspaceAccess> {
+        return try {
+            val signedInUser = auth.currentUser
+                ?: throw IllegalStateException(
+                    AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first.")
+                )
+            val cleanOwnerUid = ownerUid.trim().take(128)
+            val cleanToken = teamLinkToken.trim().take(128)
+            require(cleanOwnerUid.isNotBlank() && cleanToken.length >= 16) {
+                AppLocalization.tr("كود الربط لا يحتوي على صلاحية سحابية صالحة.", "Link code does not include a valid workspace token.")
+            }
+            if (cleanOwnerUid == signedInUser.uid) {
+                return Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr("هذا الكود يخص حساب الاستوديو الحالي بالفعل.", "This link code belongs to your current account.")
+                    )
+                )
+            }
+            val cleanMemberEmail = StudioAccessLinkCodec.normalizeEmail(signedInUser.email.orEmpty())
+            require(StudioAccessLinkCodec.isValidEmail(cleanMemberEmail)) {
+                AppLocalization.tr("تعذر تحديد بريد Gmail للحساب الحالي.", "Unable to determine current account Gmail.")
+            }
+            val cleanOwnerEmail = StudioAccessLinkCodec.normalizeEmail(ownerEmail).take(160)
+            val cleanStudio = studioName.trim().ifBlank { "استوديو فاروق" }.take(100)
+            val cleanLabel = memberLabel.trim()
+                .ifBlank { signedInUser.displayName?.trim().orEmpty() }
+                .ifBlank { cleanMemberEmail.substringBefore("@") }
+                .take(80)
+
+            val memberRef = db.collection("users").document(cleanOwnerUid)
+                .collection("members").document(cleanMemberEmail)
+            val accessRef = db.collection("studio_access").document(cleanMemberEmail)
+
+            val existingMemberCreatedAt = runCatching {
+                memberRef.get().await().takeIf { it.exists() }?.getTimestamp("createdAt")
+            }.getOrNull()
+            val existingAccessCreatedAt = runCatching {
+                accessRef.get().await().takeIf {
+                    it.exists() && it.getString("ownerUid") == cleanOwnerUid
+                }?.getTimestamp("createdAt")
+            }.getOrNull()
+
+            val memberPayload = mapOf(
+                "ownerUid" to cleanOwnerUid,
+                "ownerEmail" to cleanOwnerEmail,
+                "memberEmail" to cleanMemberEmail,
+                "label" to cleanLabel,
+                "role" to "FULL_ACCESS",
+                "active" to true,
+                "linkToken" to cleanToken,
+                "createdAt" to (existingMemberCreatedAt ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val accessPayload = mapOf(
+                "ownerUid" to cleanOwnerUid,
+                "ownerEmail" to cleanOwnerEmail,
+                "memberEmail" to cleanMemberEmail,
+                "studioName" to cleanStudio,
+                "role" to "FULL_ACCESS",
+                "active" to true,
+                "accepted" to true,
+                "linkToken" to cleanToken,
+                "createdAt" to (existingAccessCreatedAt ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.batch().apply {
+                set(memberRef, memberPayload)
+                set(accessRef, accessPayload)
+            }.commit().await()
+
+            Result.success(
+                SharedWorkspaceAccess(
+                    ownerUid = cleanOwnerUid,
+                    ownerEmail = cleanOwnerEmail,
+                    memberEmail = cleanMemberEmail,
+                    studioName = cleanStudio,
+                    role = "FULL_ACCESS",
+                    active = true,
+                    accepted = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr(
+                            "تعذر الانضمام لمساحة الاستوديو بالكود؛ تأكد من نشر firestore.rules المحدّث وتحديث كود الربط من جهاز المالك.",
+                            "Could not join studio workspace with this code; ensure updated firestore.rules are deployed and copy a fresh link code from the owner device."
+                        )
+                    )
+                )
+            } else {
+                Result.failure(e)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }

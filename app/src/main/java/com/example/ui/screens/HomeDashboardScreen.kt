@@ -78,6 +78,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
+import com.example.ui.components.LiveOnSiteBadge
 import com.example.ui.components.StudioLoadingSkeleton
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
@@ -836,6 +837,10 @@ private fun NextSessionSpotlightCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (nextSession.activeOnSiteSessions().isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LiveOnSiteBadge(booking = nextSession, onDarkSurface = true)
+                    }
                 }
 
                 Row(
@@ -1027,6 +1032,9 @@ private fun CompactUpcomingSessionRow(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     BookingStatusBadge(status = booking.statusEnum())
+                }
+                if (booking.activeOnSiteSessions().isNotEmpty()) {
+                    LiveOnSiteBadge(booking = booking)
                 }
             }
         }

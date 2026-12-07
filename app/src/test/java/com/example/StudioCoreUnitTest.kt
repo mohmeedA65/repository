@@ -17,6 +17,7 @@ import com.example.data.ReceiptExtra
 import com.example.data.ReceiptExtrasCodec
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioArabicSearch
+import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioCsvExporter
 import com.example.data.StudioExpense
 import com.example.data.StudioIntelligenceEngine
@@ -25,6 +26,8 @@ import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.WhatsAppTemplates
+import com.example.location.EgyptVenueResolver
+import com.example.location.LocationSessionEngine
 import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -2774,6 +2777,180 @@ class StudioCoreUnitTest {
         assertEquals(listOf("bk_paid_1"), payouts.first().paidBookingIds)
         assertEquals(900.0, payouts.first().paidFees, 0.01)
         assertEquals(600.0, payouts.first().unpaidFees, 0.01)
+    }
+
+    // -------------------------------------------------------------------------
+    // 18. Zero-Effort GPS Geofencing, Egypt Venue Resolver & Team Link Token
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `egypt landmark resolver matches Egyptian shoot venues with proper radii and Arabic normalization`() {
+        val citadel = EgyptVenueResolver.resolveEgyptianLandmark("القلعة")
+        assertNotNull(citadel)
+        assertEquals(400, citadel!!.radiusMeters)
+        assertTrue(citadel.lat in 29.9..30.1 && citadel.lng in 31.1..31.4)
+
+        val citadelNormalized = EgyptVenueResolver.resolveEgyptianLandmark("قلعه صلاح الدين")
+        assertNotNull(citadelNormalized)
+        assertEquals(citadel.lat, citadelNormalized!!.lat, 0.0001)
+
+        val azhar = EgyptVenueResolver.resolveEgyptianLandmark("حديقه الازهر")
+        assertNotNull(azhar)
+        assertEquals(400, azhar!!.radiusMeters)
+
+        val baron = EgyptVenueResolver.resolveEgyptianLandmark("قصر البارون")
+        assertNotNull(baron)
+        assertEquals(250, baron!!.radiusMeters)
+
+        val englishCitadel = EgyptVenueResolver.resolveEgyptianLandmark("Saladin Citadel Cairo")
+        assertNotNull(englishCitadel)
+        assertEquals(400, englishCitadel!!.radiusMeters)
+
+        assertNull(EgyptVenueResolver.resolveEgyptianLandmark(""))
+        assertNull(EgyptVenueResolver.resolveEgyptianLandmark("قاعة غير معروفة إطلاقاً 999"))
+    }
+
+    @Test
+    fun `google maps link and coordinate parser extracts valid pins and rejects invalid inputs`() {
+        val fromAtUrl = EgyptVenueResolver.parseGoogleMapsUrlOrCoords(
+            "https://www.google.com/maps/place/Cairo/@30.0290,31.2599,17z/data=!3m1!4b1"
+        )
+        assertNotNull(fromAtUrl)
+        assertEquals(30.0290, fromAtUrl!!.lat, 0.0001)
+        assertEquals(31.2599, fromAtUrl.lng, 0.0001)
+
+        val fromQuery = EgyptVenueResolver.parseGoogleMapsUrlOrCoords(
+            "https://maps.google.com/?q=30.0407,31.2647",
+            defaultRadiusMeters = 400
+        )
+        assertNotNull(fromQuery)
+        assertEquals(400, fromQuery!!.radiusMeters)
+        assertEquals(30.0407, fromQuery.lat, 0.0001)
+
+        val from3d4d = EgyptVenueResolver.parseGoogleMapsUrlOrCoords(
+            "https://www.google.com/maps/place/Baron/data=!4m6!3m5!1s0x0!8m2!3d30.0867!4d31.3303"
+        )
+        assertNotNull(from3d4d)
+        assertEquals(30.0867, from3d4d!!.lat, 0.0001)
+        assertEquals(31.3303, from3d4d.lng, 0.0001)
+
+        val fromArabicPlain = EgyptVenueResolver.parseGoogleMapsUrlOrCoords("٣٠.٠٢٩٠, ٣١.٢٥٩٩")
+        assertNotNull(fromArabicPlain)
+        assertEquals(30.0290, fromArabicPlain!!.lat, 0.0001)
+
+        assertNull(EgyptVenueResolver.parseGoogleMapsUrlOrCoords("95.0, 200.0"))
+        assertNull(EgyptVenueResolver.parseGoogleMapsUrlOrCoords("0.0, 0.0"))
+        assertNull(EgyptVenueResolver.parseGoogleMapsUrlOrCoords("not a coordinate"))
+    }
+
+    @Test
+    fun `location session engine handles enter exit 2-minute drift smoothing same-day reentry and multi-member isolation`() {
+        val t0 = 1_796_500_000_000L
+        val min = 60_000L
+
+        // 1. Enter at t0
+        val s1 = LocationSessionEngine.applyEnter(null, "dev_a", "أحمد", t0)
+        assertTrue(s1.isOnSite)
+        assertEquals(t0, s1.checkInMillis)
+        assertEquals("00:05:30", LocationSessionEngine.formatLiveTimerHms(5 * min + 30_000L))
+
+        // Duplicate ENTER while already on-site is a safe no-op
+        val s1Dup = LocationSessionEngine.applyEnter(s1, "dev_a", "أحمد", t0 + 2 * min)
+        assertEquals(s1.segmentStartMillis, s1Dup.segmentStartMillis)
+
+        // 2. Exit after 30 minutes
+        val s2 = LocationSessionEngine.applyExit(s1, "dev_a", "أحمد", t0 + 30 * min)
+        assertFalse(s2.isOnSite)
+        assertEquals(30L, s2.totalMinutes)
+        assertEquals(t0 + 30 * min, s2.checkOutMillis)
+
+        // 3. Re-enter within 90 seconds (<= 2 min GPS drift smoothing): merges seamlessly!
+        val s3 = LocationSessionEngine.applyEnter(s2, "dev_a", "أحمد", t0 + 31 * min + 30_000L)
+        assertTrue(s3.isOnSite)
+        assertEquals(t0, s3.checkInMillis)
+        // Exit 10 min after t0 + 30 -> total should include the smoothed 1.5m drift seamlessly (~40m)
+        val s4 = LocationSessionEngine.applyExit(s3, "dev_a", "أحمد", t0 + 40 * min)
+        assertFalse(s4.isOnSite)
+        assertEquals(40L, s4.totalMinutes)
+
+        // 4. Genuine same-day re-entry after 15 minutes away -> accumulates cleanly without counting the 15-min break
+        val s5 = LocationSessionEngine.applyEnter(s4, "dev_a", "أحمد", t0 + 55 * min)
+        assertTrue(s5.isOnSite)
+        assertEquals(t0, s5.checkInMillis)
+        assertEquals(40L, s5.totalMinutes)
+        val s6 = LocationSessionEngine.applyExit(s5, "dev_a", "أحمد", t0 + 75 * min)
+        assertFalse(s6.isOnSite)
+        assertEquals(60L, s6.totalMinutes)
+        assertEquals("1 ساعة", LocationSessionEngine.formatDurationLocalized(60L, isEnglish = false))
+        assertEquals("1h 15m", LocationSessionEngine.formatDurationLocalized(75L, isEnglish = true))
+
+        // 5. Multi-device isolation on Booking.locationSessions
+        val booking = Booking(
+            id = "bk_multi",
+            location = "القلعة",
+            venueLat = 30.0290,
+            venueLng = 31.2599,
+            venueRadiusMeters = 400,
+            locationSessions = mapOf(
+                "dev_a" to s6,
+                "dev_b" to LocationSessionEngine.applyEnter(null, "dev_b", "كريم", t0 + 60 * min)
+            )
+        )
+        assertEquals(1, booking.activeOnSiteSessions().size)
+        assertEquals("كريم", booking.activeOnSiteSessions().first().memberName)
+        assertTrue(booking.hasAnyLocationActivity())
+    }
+
+    @Test
+    fun `location session eligibility checks auto-geocode window and today geofence window`() {
+        val now = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 7, 10)
+        val todayConfirmedUnresolved = Booking(
+            id = "b_today",
+            location = "القلعة",
+            sessionDateMillis = now + 2 * 3_600_000L,
+            status = BookingStatus.CONFIRMED.name
+        )
+        assertTrue(LocationSessionEngine.isEligibleForAutoGeocode(todayConfirmedUnresolved, now))
+        assertFalse(LocationSessionEngine.isEligibleForTodayGeofence(todayConfirmedUnresolved, now))
+
+        val todayResolved = todayConfirmedUnresolved.copy(venueLat = 30.0290, venueLng = 31.2599, venueRadiusMeters = 400)
+        assertFalse(LocationSessionEngine.isEligibleForAutoGeocode(todayResolved, now))
+        assertTrue(LocationSessionEngine.isEligibleForTodayGeofence(todayResolved, now))
+
+        val nextWeekResolved = todayResolved.copy(
+            id = "b_next_week",
+            sessionDateMillis = now + 5L * 24L * 3_600_000L
+        )
+        assertFalse(LocationSessionEngine.isEligibleForTodayGeofence(nextWeekResolved, now))
+
+        val cancelledToday = todayResolved.copy(id = "b_cancel", status = BookingStatus.CANCELLED.name)
+        assertFalse(LocationSessionEngine.isEligibleForTodayGeofence(cancelledToday, now))
+    }
+
+    @Test
+    fun `studio access link codec round-trips teamLinkToken and ownerUid cleanly with and without sheets`() {
+        val profileNoSheets = StudioProfile(
+            userId = "owner_uid_abc123",
+            studioName = "استوديو فاروق",
+            teamLinkToken = "abcdef0123456789abcdef0123456789"
+        )
+        val cloudOnlyCode = StudioAccessLinkCodec.encode(
+            profile = profileNoSheets,
+            ownerEmail = "owner@gmail.com",
+            ownerUid = profileNoSheets.userId,
+            teamLinkToken = profileNoSheets.teamLinkToken
+        )
+        val decodedCloudOnly = StudioAccessLinkCodec.decode(cloudOnlyCode)
+        assertNotNull(decodedCloudOnly)
+        assertEquals("owner_uid_abc123", decodedCloudOnly!!.ownerUid)
+        assertEquals("abcdef0123456789abcdef0123456789", decodedCloudOnly.teamLinkToken)
+        assertEquals("owner@gmail.com", decodedCloudOnly.ownerEmail)
+        assertEquals("", decodedCloudOnly.googleSheetsUrl)
+
+        // Blank sheets AND blank token must still be rejected
+        val invalidProfile = StudioProfile(studioName = "استوديو فاروق", googleSheetsUrl = "", teamLinkToken = "")
+        val invalidCode = StudioAccessLinkCodec.encode(invalidProfile)
+        assertNull(StudioAccessLinkCodec.decode(invalidCode))
     }
 }
 

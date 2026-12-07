@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,6 +110,7 @@ internal fun TeamAccessSubScreen(
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit,
     onRevokeMemberAccess: (String) -> Unit,
     onLeaveSharedWorkspace: () -> Unit,
+    onEnsureTeamLinkToken: () -> Unit = {},
     onOpenSheetsSettings: () -> Unit,
     onFeedback: (String) -> Unit,
     onBack: () -> Unit,
@@ -138,10 +140,23 @@ internal fun TeamAccessSubScreen(
         workspaceSyncState?.latestAppVersionCode ?: 0
     )
 
-    val hasSheetsConfigured = profile.googleSheetsUrl.isNotBlank()
+    LaunchedEffect(isSharedWorkspace, profile.teamLinkToken) {
+        if (!isSharedWorkspace && profile.teamLinkToken.trim().length < 16) {
+            onEnsureTeamLinkToken()
+        }
+    }
+
+    val hasCloudLinkToken = profile.userId.isNotBlank() && profile.teamLinkToken.trim().length >= 16
     val shareableAccessCode = remember(profile, userEmail) {
-        if (profile.googleSheetsUrl.isNotBlank()) {
-            StudioAccessLinkCodec.encode(profile, userEmail.orEmpty())
+        if (profile.googleSheetsUrl.isNotBlank() ||
+            (profile.userId.isNotBlank() && profile.teamLinkToken.trim().length >= 16)
+        ) {
+            StudioAccessLinkCodec.encode(
+                profile = profile,
+                ownerEmail = userEmail.orEmpty(),
+                ownerUid = profile.userId,
+                teamLinkToken = profile.teamLinkToken
+            )
         } else {
             ""
         }
@@ -643,7 +658,7 @@ internal fun TeamAccessSubScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    if (!hasSheetsConfigured) {
+                    if (shareableAccessCode.isBlank()) {
                         Surface(
                             color = amber.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
@@ -656,26 +671,54 @@ internal fun TeamAccessSubScreen(
                             ) {
                                 Text(
                                     text = tr(
-                                        "لإصدار كود ربط فوري لهذا الجهاز، يجب ربط رابط Google Sheets أولاً من الإعدادات.",
-                                        "To generate an instant linking code, connect your Google Sheets URL in settings first."
+                                        "جاري تجهيز كود الربط السحابي — أو يمكنك ربط Google Sheets من الإعدادات.",
+                                        "Preparing cloud Team Link Code — or connect Google Sheets in settings."
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = amber,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 OutlinedButton(
-                                    onClick = onOpenSheetsSettings,
+                                    onClick = {
+                                        if (!isSharedWorkspace) onEnsureTeamLinkToken() else onOpenSheetsSettings()
+                                    },
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, amber),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = amber, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(tr("فتح إعدادات Google Sheets", "Open Google Sheets Settings"), color = amber, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (!isSharedWorkspace) {
+                                            tr("توليد كود الربط السحابي الآن", "Generate Cloud Link Code Now")
+                                        } else {
+                                            tr("فتح إعدادات Google Sheets", "Open Google Sheets Settings")
+                                        },
+                                        color = amber,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
                     } else {
+                        if (hasCloudLinkToken) {
+                            Surface(
+                                color = emerald.copy(alpha = 0.11f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "✓ الكود يربط الجهاز الآخر بمساحة Firestore المشتركة مباشرة (مزامنة لحظية + تتبع لوكيشن GPS للفريق)",
+                                        "✓ Code links the other phone directly into your shared Firestore workspace (live sync + team GPS tracking)"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = emerald,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)

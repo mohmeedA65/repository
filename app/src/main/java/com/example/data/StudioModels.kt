@@ -734,6 +734,43 @@ object PaymentHistoryCodec {
 @Keep
 @Immutable
 @IgnoreExtraProperties
+data class LocationSession(
+    val deviceId: String = "",
+    val memberName: String = "",
+    val checkInMillis: Long = 0L,
+    val checkOutMillis: Long = 0L,
+    val totalMinutes: Long = 0L,
+    val isOnSite: Boolean = false,
+    val segmentStartMillis: Long = 0L,
+    val lastUpdatedMillis: Long = 0L
+) {
+    fun effectiveSegmentStartMillis(): Long =
+        if (segmentStartMillis > 0L) segmentStartMillis else checkInMillis
+
+    fun liveElapsedMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+        val baseMillis = totalMinutes.coerceAtLeast(0L) * 60_000L
+        if (!isOnSite) return baseMillis
+        val segStart = effectiveSegmentStartMillis()
+        if (segStart <= 0L) return baseMillis
+        val activeDelta = (nowMillis - segStart).coerceIn(0L, 18L * 60L * 60L * 1000L)
+        return baseMillis + activeDelta
+    }
+
+    fun toFirestoreMap(): Map<String, Any> = mapOf(
+        "deviceId" to deviceId.trim().take(64),
+        "memberName" to memberName.trim().take(80),
+        "checkInMillis" to checkInMillis.coerceAtLeast(0L),
+        "checkOutMillis" to checkOutMillis.coerceAtLeast(0L),
+        "totalMinutes" to totalMinutes.coerceAtLeast(0L),
+        "isOnSite" to isOnSite,
+        "segmentStartMillis" to segmentStartMillis.coerceAtLeast(0L),
+        "lastUpdatedMillis" to lastUpdatedMillis.coerceAtLeast(0L)
+    )
+}
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
 data class Booking(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -766,6 +803,10 @@ data class Booking(
     val galleryLink: String = "",
     val paymentHistory: String = "",
     val photographerPaid: Boolean = false,
+    val venueLat: Double? = null,
+    val venueLng: Double? = null,
+    val venueRadiusMeters: Int = 250,
+    val locationSessions: Map<String, LocationSession> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -782,6 +823,17 @@ data class Booking(
     fun secondaryPhone(): String = resolvedPhones().getOrNull(1).orEmpty()
     fun paymentProgress(): Float =
         if (totalAmount <= 0.0) 1f else (depositAmount / totalAmount).toFloat().coerceIn(0f, 1f)
+    fun hasResolvedVenueCoordinates(): Boolean {
+        val lat = venueLat ?: return false
+        val lng = venueLng ?: return false
+        return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+    }
+    fun activeOnSiteSessions(): List<LocationSession> =
+        locationSessions.values
+            .filter { it.isOnSite }
+            .sortedBy { it.checkInMillis }
+    fun hasAnyLocationActivity(): Boolean =
+        locationSessions.values.any { it.isOnSite || it.checkInMillis > 0L || it.totalMinutes > 0L }
 }
 
 @Keep
@@ -860,6 +912,7 @@ data class StudioProfile(
     val currency: String = "ج.م",
     val receiptTerms: String = DEFAULT_RECEIPT_TERMS,
     val defaultReminderMinutes: Long = 1440L,
+    val teamLinkToken: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1049,6 +1102,8 @@ data class StudioAccessPayload(
     val receiptTheme: String = ReceiptTheme.CLASSIC.name,
     val receiptTerms: String = DEFAULT_RECEIPT_TERMS,
     val ownerEmail: String = "",
+    val ownerUid: String = "",
+    val teamLinkToken: String = "",
     val isDirectUrlOnly: Boolean = false
 )
 
@@ -1066,7 +1121,12 @@ object StudioAccessLinkCodec {
         return norm.length in 5..160 && EMAIL_REGEX.matches(norm)
     }
 
-    fun encode(profile: StudioProfile, ownerEmail: String = ""): String {
+    fun encode(
+        profile: StudioProfile,
+        ownerEmail: String = "",
+        ownerUid: String = "",
+        teamLinkToken: String = profile.teamLinkToken
+    ): String {
         val cleanName = profile.studioName.trim()
         val cleanEng = profile.studioEnglishName.trim()
         val cleanPhone1 = profile.studioPhone.trim()
@@ -1079,6 +1139,8 @@ object StudioAccessLinkCodec {
         val cleanTheme = ReceiptTheme.fromRaw(profile.receiptTheme).name
         val cleanTerms = profile.receiptTerms.trim()
         val cleanOwnerEmail = normalizeEmail(ownerEmail)
+        val cleanOwnerUid = ownerUid.trim().take(128)
+        val cleanTeamToken = teamLinkToken.trim().take(128)
 
         val pairs = buildList {
             add("v" to "1")
@@ -1094,6 +1156,8 @@ object StudioAccessLinkCodec {
             if (cleanTheme != ReceiptTheme.CLASSIC.name) add("th" to cleanTheme)
             if (cleanTerms.isNotEmpty() && cleanTerms != DEFAULT_RECEIPT_TERMS) add("tr" to cleanTerms)
             if (cleanOwnerEmail.isNotEmpty()) add("oe" to cleanOwnerEmail)
+            if (cleanOwnerUid.isNotEmpty()) add("ou" to cleanOwnerUid)
+            if (cleanTeamToken.isNotEmpty()) add("lt" to cleanTeamToken)
         }
         val serialized = pairs.joinToString("\n") { (k, v) -> "$k=${escapeValue(v)}" }
         return PREFIX + encodeBase64Url(serialized.encodeToByteArray())
@@ -1116,7 +1180,9 @@ object StudioAccessLinkCodec {
         }
         if (map["v"] != "1") return null
         val sheetsUrl = map["su"].orEmpty().trim()
-        if (sheetsUrl.isBlank()) return null
+        val ownerUid = map["ou"].orEmpty().trim()
+        val teamLinkToken = map["lt"].orEmpty().trim()
+        if (sheetsUrl.isBlank() && (ownerUid.isBlank() || teamLinkToken.isBlank())) return null
         return StudioAccessPayload(
             studioName = map["sn"].orEmpty().ifBlank { "استوديو فاروق" },
             studioEnglishName = map["se"].orEmpty().ifBlank { DEFAULT_STUDIO_BRAND_SUBTITLE },
@@ -1130,6 +1196,8 @@ object StudioAccessLinkCodec {
             receiptTheme = ReceiptTheme.fromRaw(map["th"].orEmpty()).name,
             receiptTerms = map["tr"].orEmpty().ifBlank { DEFAULT_RECEIPT_TERMS },
             ownerEmail = map["oe"].orEmpty(),
+            ownerUid = ownerUid,
+            teamLinkToken = teamLinkToken,
             isDirectUrlOnly = false
         )
     }
@@ -1178,9 +1246,11 @@ object StudioAccessLinkCodec {
                     if (count < segments.size) {
                         val extended = segments.subList(0, count + 1).joinToString("")
                         val extendedParsed = parseEncodedAccessPayload(extended)
-                        if (extendedParsed != null &&
-                            extendedParsed.googleSheetsUrl.startsWith("https://", ignoreCase = true) &&
-                            extendedParsed.googleSheetsUrl.length > parsed.googleSheetsUrl.length
+                        if (extendedParsed != null && (
+                                (extendedParsed.googleSheetsUrl.startsWith("https://", ignoreCase = true) &&
+                                    extendedParsed.googleSheetsUrl.length > parsed.googleSheetsUrl.length) ||
+                                    extendedParsed.teamLinkToken.length > parsed.teamLinkToken.length
+                            )
                         ) {
                             continue
                         }
