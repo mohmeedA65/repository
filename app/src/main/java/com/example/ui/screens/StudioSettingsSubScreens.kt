@@ -1215,6 +1215,7 @@ internal fun NotificationsAccountSubScreen(
     hasBackgroundLocationPermission: Boolean = false,
     isDeviceLocationEnabled: Boolean = true,
     geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
+    cloudLocationRulesPending: Boolean = false,
     onToggleLocationAutoTracking: (Boolean) -> Unit = {},
     onSaveDeviceMemberName: (String) -> Unit = {},
     onRequestLocationPermissions: () -> Unit = {},
@@ -1488,6 +1489,25 @@ internal fun NotificationsAccountSubScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        if (cloudLocationRulesPending) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = studioTheme.accent.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "ملاحظة: تسجيل الوقت والإحداثيات يعمل ويُحفظ محلياً على هذا الجهاز ✓. لمزامنة أوقات اللوكيشن بين أجهزة الفريق، انشر أحدث قواعد firestore.rules في Firebase Console.",
+                                        "Note: Venue pins & time logs are saved locally on this device ✓. To sync time logs across team phones, publish the latest firestore.rules in Firebase Console."
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(11.dp)
+                                )
                             }
                         }
                     }

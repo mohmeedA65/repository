@@ -488,9 +488,11 @@ class StudioBackgroundWidgetWorker(
             SessionReminderScheduler.syncReminders(applicationContext, finalBookings, currency, nowMillis)
         }
         runCatching {
+            val overlay = LocationTrackingPrefs.loadLocalOverlay(applicationContext, workspaceOwnerId)
+            val mergedBookings = LocationTrackingPrefs.applyLocalOverlay(finalBookings, overlay)
             LocationGeofenceManager.armTodayGeofences(
                 context = applicationContext,
-                bookings = finalBookings,
+                bookings = mergedBookings,
                 workspaceOwnerId = workspaceOwnerId,
                 nowMillis = nowMillis
             )

@@ -128,6 +128,22 @@
           "type": "boolean",
           "description": "Whether the assigned photographer fee has been settled."
         },
+        "venueLat": {
+          "type": "number",
+          "description": "Resolved shoot venue latitude for automatic GPS geofencing."
+        },
+        "venueLng": {
+          "type": "number",
+          "description": "Resolved shoot venue longitude for automatic GPS geofencing."
+        },
+        "venueRadiusMeters": {
+          "type": "integer",
+          "description": "Geofence radius in meters around the shoot venue pin."
+        },
+        "locationSessions": {
+          "type": "object",
+          "description": "Per-device map of automatic and manual venue arrival/departure sessions."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -348,6 +364,10 @@
         "defaultReminderMinutes": {
           "type": "integer",
           "description": "Default notification lead time in minutes before sessions."
+        },
+        "teamLinkToken": {
+          "type": "string",
+          "description": "Owner-generated random token embedded in Team Link Codes for shared workspace joining."
         },
         "createdAt": {
           "type": "string",

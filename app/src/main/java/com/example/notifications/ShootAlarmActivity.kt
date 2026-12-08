@@ -278,6 +278,7 @@ class ShootAlarmActivity : ComponentActivity() {
     }
 
     private fun startAlertSoundAndVibration() {
+        stopAlertSoundAndVibration()
         runCatching {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)

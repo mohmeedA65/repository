@@ -96,12 +96,15 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
                 bookingId = bookingId,
                 memberKey = memberKey
             )
+            val localStoredSession = LocationTrackingPrefs.findLocalSession(
+                context = context,
+                workspaceOwnerId = workspaceOwnerId,
+                bookingId = bookingId,
+                memberKey = memberKey
+            )
             val cachedSession = cachedBooking?.locationSessions?.get(memberKey)
-            val existingSession = when {
-                pendingSession != null && cachedSession != null ->
-                    if (pendingSession.lastUpdatedMillis >= cachedSession.lastUpdatedMillis) pendingSession else cachedSession
-                else -> pendingSession ?: cachedSession
-            }
+            val existingSession = listOfNotNull(pendingSession, localStoredSession, cachedSession)
+                .maxByOrNull { it.lastUpdatedMillis }
 
             val wasOnSite = existingSession?.isOnSite == true
             val updatedSession = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
@@ -130,7 +133,14 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
                 continue
             }
 
-            // 1. Update local snapshot + offline queue immediately
+            // 1. Update durable local store, local snapshot & offline queue immediately
+            LocationTrackingPrefs.saveLocalLocationSession(
+                context = context,
+                workspaceOwnerId = workspaceOwnerId,
+                bookingId = bookingId,
+                memberKey = memberKey,
+                session = updatedSession
+            )
             StudioLocalSnapshotCache.updateCachedBookingLocationSession(
                 context = context,
                 workspaceOwnerId = workspaceOwnerId,
@@ -223,12 +233,18 @@ object LocationSessionFirestoreSync {
                     )
                 ).await()
             }
+            LocationTrackingPrefs.setCloudRulesSyncNeeded(context, false)
             true
         } catch (ce: CancellationException) {
             throw ce
         } catch (fe: FirebaseFirestoreException) {
             if (fe.code == FirebaseFirestoreException.Code.NOT_FOUND) {
                 // Booking was deleted remotely — stop retrying
+                return true
+            }
+            if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                LocationTrackingPrefs.setCloudRulesSyncNeeded(context, true)
+                Log.w(TAG, "Firestore rules do not yet allow locationSessions; kept safely in local store")
                 return true
             }
             Log.w(TAG, "Firestore locationSessions sync deferred (code=${fe.code})", fe)

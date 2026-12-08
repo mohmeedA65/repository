@@ -74,6 +74,11 @@ class StudioRepository(
         }
     }
 
+    private fun Throwable.isFirestorePermissionDenied(): Boolean =
+        generateSequence(this) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .any { it.code == FirebaseFirestoreException.Code.PERMISSION_DENIED }
+
     private fun requireSignedInUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException(AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first."))
@@ -323,7 +328,22 @@ class StudioRepository(
                     LocationSessionEngine.sanitizeMemberKey(k) to v.toFirestoreMap()
                 }
             }
-            docRef.set(payload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
+            val hasExtendedLocationFields = payload.containsKey("venueLat") || payload.containsKey("locationSessions")
+            try {
+                docRef.set(payload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
+            } catch (e: Exception) {
+                if (hasExtendedLocationFields && e.isFirestorePermissionDenied()) {
+                    val compatPayload = payload.toMutableMap().apply {
+                        remove("venueLat")
+                        remove("venueLng")
+                        remove("venueRadiusMeters")
+                        remove("locationSessions")
+                    }
+                    docRef.set(compatPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
+                } else {
+                    throw e
+                }
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -394,7 +414,23 @@ class StudioRepository(
                 updates["venueLng"] = booking.venueLng!!
                 updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
             }
-            docRef.update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            val hasExtendedLocationFields = updates.containsKey("venueLat") ||
+                updates.containsKey("venueLng") ||
+                updates.containsKey("venueRadiusMeters")
+            try {
+                docRef.update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            } catch (e: Exception) {
+                if (hasExtendedLocationFields && e.isFirestorePermissionDenied()) {
+                    val compatUpdates = updates.toMutableMap().apply {
+                        remove("venueLat")
+                        remove("venueLng")
+                        remove("venueRadiusMeters")
+                    }
+                    docRef.update(compatUpdates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                } else {
+                    throw e
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1372,7 +1408,16 @@ class StudioRepository(
             if (exists) {
                 docRef.update(updatePayload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             } else {
-                docRef.set(createPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
+                try {
+                    docRef.set(createPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
+                } catch (e: Exception) {
+                    if (createPayload.containsKey("teamLinkToken") && e.isFirestorePermissionDenied()) {
+                        docRef.set(createPayload - "teamLinkToken")
+                            .awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
+                    } else {
+                        throw e
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

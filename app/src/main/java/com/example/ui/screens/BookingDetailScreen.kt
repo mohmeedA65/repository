@@ -378,7 +378,7 @@ fun BookingDetailScreen(
                     ),
                     StudioSegmentOption(
                         value = BookingDetailTab.FINANCE_DELIVERY,
-                        label = tr("المال والتسليم", "Finance"),
+                        label = tr("المالية", "Finance"),
                         icon = Icons.Outlined.Payments,
                         tag = "detail_tab_finance_delivery"
                     ),

@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import com.example.data.Booking
 import com.example.data.LocationSession
 import com.example.data.StudioLocalSnapshotCache
 import com.example.update.StudioDeviceIdentity
@@ -55,6 +56,21 @@ data class GeofenceRuntimeSnapshot(
     val errorDetail: String = ""
 )
 
+data class LocalVenuePin(
+    val bookingId: String,
+    val locationText: String = "",
+    val lat: Double,
+    val lng: Double,
+    val radiusMeters: Int = 250,
+    val isManualPin: Boolean = false,
+    val savedAtMillis: Long = 0L
+)
+
+data class LocalLocationOverlay(
+    val pins: Map<String, LocalVenuePin> = emptyMap(),
+    val sessions: Map<String, Map<String, LocationSession>> = emptyMap()
+)
+
 object LocationTrackingPrefs {
     private const val PREFS_NAME = "farouk_location_tracking_prefs"
     private const val KEY_AUTO_TRACKING_ENABLED = "auto_tracking_enabled"
@@ -66,6 +82,9 @@ object LocationTrackingPrefs {
     private const val KEY_ARM_STATUS = "geofence_arm_status"
     private const val KEY_ARM_ERROR_CODE = "geofence_arm_error_code"
     private const val KEY_ARM_ERROR_DETAIL = "geofence_arm_error_detail"
+    private const val KEY_CLOUD_RULES_PENDING = "cloud_rules_sync_pending"
+    private const val KEY_LOCAL_PINS_PREFIX = "local_venue_pins_"
+    private const val KEY_LOCAL_SESSIONS_PREFIX = "local_location_sessions_"
     private const val KEY_PENDING_SESSIONS_JSON = "pending_location_sessions_json"
     private const val KEY_FAILED_GEOCODE_PREFIX = "failed_geocode_"
     private const val FAILED_GEOCODE_TTL_MILLIS = 30L * 60L * 1000L
@@ -396,9 +415,306 @@ object LocationTrackingPrefs {
         }
     }
 
+    fun isCloudRulesSyncNeeded(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CLOUD_RULES_PENDING, false)
+
+    fun setCloudRulesSyncNeeded(context: Context, needed: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CLOUD_RULES_PENDING, needed).apply()
+    }
+
+    private fun workspaceKeySuffix(workspaceOwnerId: String): String =
+        workspaceOwnerId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "default" }
+
+    fun saveLocalVenuePin(
+        context: Context,
+        workspaceOwnerId: String,
+        bookingId: String,
+        locationText: String,
+        lat: Double,
+        lng: Double,
+        radiusMeters: Int,
+        isManualPin: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (workspaceOwnerId.isBlank() || bookingId.isBlank()) return
+        if (!EgyptVenueResolver.isValidCoordinates(lat, lng)) return
+        synchronized(lock) {
+            val map = loadLocalPinsLocked(context, workspaceOwnerId).toMutableMap()
+            map[bookingId] = LocalVenuePin(
+                bookingId = bookingId,
+                locationText = locationText.trim().take(200),
+                lat = lat,
+                lng = lng,
+                radiusMeters = radiusMeters.coerceIn(50, 5000),
+                isManualPin = isManualPin,
+                savedAtMillis = nowMillis
+            )
+            val trimmed = if (map.size > 250) {
+                map.values.sortedByDescending { it.savedAtMillis }.take(250).associateBy { it.bookingId }
+            } else {
+                map
+            }
+            saveLocalPinsLocked(context, workspaceOwnerId, trimmed)
+        }
+    }
+
+    fun clearLocalVenuePin(
+        context: Context,
+        workspaceOwnerId: String,
+        bookingId: String
+    ) {
+        if (workspaceOwnerId.isBlank() || bookingId.isBlank()) return
+        synchronized(lock) {
+            val map = loadLocalPinsLocked(context, workspaceOwnerId).toMutableMap()
+            if (map.remove(bookingId) != null) {
+                saveLocalPinsLocked(context, workspaceOwnerId, map)
+            }
+        }
+    }
+
+    fun saveLocalLocationSession(
+        context: Context,
+        workspaceOwnerId: String,
+        bookingId: String,
+        memberKey: String,
+        session: LocationSession
+    ) {
+        if (workspaceOwnerId.isBlank() || bookingId.isBlank() || memberKey.isBlank()) return
+        val safeKey = LocationSessionEngine.sanitizeMemberKey(memberKey)
+        synchronized(lock) {
+            val all = loadLocalSessionsLocked(context, workspaceOwnerId).toMutableMap()
+            val bookingSessions = (all[bookingId] ?: emptyMap()).toMutableMap()
+            bookingSessions[safeKey] = session
+            all[bookingId] = bookingSessions
+            val trimmed = if (all.size > 250) {
+                all.entries
+                    .sortedByDescending { entry -> entry.value.values.maxOfOrNull { it.lastUpdatedMillis } ?: 0L }
+                    .take(250)
+                    .associate { it.key to it.value }
+            } else {
+                all
+            }
+            saveLocalSessionsLocked(context, workspaceOwnerId, trimmed)
+        }
+    }
+
+    fun findLocalSession(
+        context: Context,
+        workspaceOwnerId: String,
+        bookingId: String,
+        memberKey: String
+    ): LocationSession? {
+        if (workspaceOwnerId.isBlank() || bookingId.isBlank() || memberKey.isBlank()) return null
+        val safeKey = LocationSessionEngine.sanitizeMemberKey(memberKey)
+        return synchronized(lock) {
+            loadLocalSessionsLocked(context, workspaceOwnerId)[bookingId]?.get(safeKey)
+        }
+    }
+
+    fun loadLocalOverlay(context: Context, workspaceOwnerId: String): LocalLocationOverlay {
+        if (workspaceOwnerId.isBlank()) return LocalLocationOverlay()
+        return synchronized(lock) {
+            LocalLocationOverlay(
+                pins = loadLocalPinsLocked(context, workspaceOwnerId),
+                sessions = loadLocalSessionsLocked(context, workspaceOwnerId)
+            )
+        }
+    }
+
+    /**
+     * Merges durable local venue pins & local check-in/out sessions over Firestore bookings so
+     * time tracking and venue coordinates work seamlessly even offline or before updated
+     * firestore.rules are deployed to Firebase, while preferring newer remote cloud updates.
+     */
+    fun applyLocalOverlay(
+        bookings: List<Booking>,
+        overlay: LocalLocationOverlay
+    ): List<Booking> {
+        if (overlay.pins.isEmpty() && overlay.sessions.isEmpty()) return bookings
+        return bookings.map { booking ->
+            val pin = overlay.pins[booking.id]
+            val localSessions = overlay.sessions[booking.id]
+            if (pin == null && localSessions.isNullOrEmpty()) {
+                return@map booking
+            }
+
+            var nextLat = booking.venueLat
+            var nextLng = booking.venueLng
+            var nextRadius = booking.venueRadiusMeters
+            if (!booking.hasResolvedVenueCoordinates() && pin != null) {
+                val matchesLocation = pin.isManualPin ||
+                    pin.locationText.isBlank() ||
+                    booking.location.trim().equals(pin.locationText.trim(), ignoreCase = true)
+                if (matchesLocation) {
+                    nextLat = pin.lat
+                    nextLng = pin.lng
+                    nextRadius = pin.radiusMeters
+                }
+            }
+
+            val nextSessions = if (!localSessions.isNullOrEmpty()) {
+                val merged = LinkedHashMap<String, LocationSession>(booking.locationSessions)
+                for ((k, localSession) in localSessions) {
+                    val remote = merged[k]
+                    if (remote == null || localSession.lastUpdatedMillis >= remote.lastUpdatedMillis) {
+                        merged[k] = localSession
+                    }
+                }
+                merged
+            } else {
+                booking.locationSessions
+            }
+
+            if (nextLat != booking.venueLat ||
+                nextLng != booking.venueLng ||
+                nextRadius != booking.venueRadiusMeters ||
+                nextSessions != booking.locationSessions
+            ) {
+                booking.copy(
+                    venueLat = nextLat,
+                    venueLng = nextLng,
+                    venueRadiusMeters = nextRadius,
+                    locationSessions = nextSessions
+                )
+            } else {
+                booking
+            }
+        }
+    }
+
+    private fun loadLocalPinsLocked(context: Context, workspaceOwnerId: String): Map<String, LocalVenuePin> {
+        val key = "$KEY_LOCAL_PINS_PREFIX${workspaceKeySuffix(workspaceOwnerId)}"
+        val raw = prefs(context).getString(key, null)?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, LocalVenuePin>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val bookingId = keys.next()?.trim().orEmpty()
+                if (bookingId.isEmpty()) continue
+                val o = root.optJSONObject(bookingId) ?: continue
+                val lat = o.optDouble("lat", Double.NaN)
+                val lng = o.optDouble("lng", Double.NaN)
+                if (!EgyptVenueResolver.isValidCoordinates(lat, lng)) continue
+                result[bookingId] = LocalVenuePin(
+                    bookingId = bookingId,
+                    locationText = o.optString("locationText", ""),
+                    lat = lat,
+                    lng = lng,
+                    radiusMeters = o.optInt("radiusMeters", 250).coerceIn(50, 5000),
+                    isManualPin = o.optBoolean("isManualPin", false),
+                    savedAtMillis = o.optLong("savedAtMillis", 0L)
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveLocalPinsLocked(
+        context: Context,
+        workspaceOwnerId: String,
+        pins: Map<String, LocalVenuePin>
+    ) {
+        val key = "$KEY_LOCAL_PINS_PREFIX${workspaceKeySuffix(workspaceOwnerId)}"
+        if (pins.isEmpty()) {
+            prefs(context).edit().remove(key).apply()
+            return
+        }
+        val root = JSONObject()
+        pins.forEach { (bookingId, pin) ->
+            root.put(
+                bookingId,
+                JSONObject().apply {
+                    put("locationText", pin.locationText)
+                    put("lat", pin.lat)
+                    put("lng", pin.lng)
+                    put("radiusMeters", pin.radiusMeters)
+                    put("isManualPin", pin.isManualPin)
+                    put("savedAtMillis", pin.savedAtMillis)
+                }
+            )
+        }
+        prefs(context).edit().putString(key, root.toString()).apply()
+    }
+
+    private fun loadLocalSessionsLocked(
+        context: Context,
+        workspaceOwnerId: String
+    ): Map<String, Map<String, LocationSession>> {
+        val key = "$KEY_LOCAL_SESSIONS_PREFIX${workspaceKeySuffix(workspaceOwnerId)}"
+        val raw = prefs(context).getString(key, null)?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, Map<String, LocationSession>>()
+            val bookingKeys = root.keys()
+            while (bookingKeys.hasNext()) {
+                val bookingId = bookingKeys.next()?.trim().orEmpty()
+                if (bookingId.isEmpty()) continue
+                val membersObj = root.optJSONObject(bookingId) ?: continue
+                val membersMap = LinkedHashMap<String, LocationSession>()
+                val memberKeys = membersObj.keys()
+                while (memberKeys.hasNext()) {
+                    val mk = memberKeys.next()?.trim().orEmpty()
+                    if (mk.isEmpty()) continue
+                    val s = membersObj.optJSONObject(mk) ?: continue
+                    membersMap[mk] = LocationSession(
+                        deviceId = s.optString("deviceId", mk),
+                        memberName = s.optString("memberName", ""),
+                        checkInMillis = s.optLong("checkInMillis", 0L).coerceAtLeast(0L),
+                        checkOutMillis = s.optLong("checkOutMillis", 0L).coerceAtLeast(0L),
+                        totalMinutes = s.optLong("totalMinutes", 0L).coerceAtLeast(0L),
+                        isOnSite = s.optBoolean("isOnSite", false),
+                        segmentStartMillis = s.optLong("segmentStartMillis", 0L).coerceAtLeast(0L),
+                        lastUpdatedMillis = s.optLong("lastUpdatedMillis", 0L).coerceAtLeast(0L)
+                    )
+                }
+                if (membersMap.isNotEmpty()) {
+                    result[bookingId] = membersMap
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveLocalSessionsLocked(
+        context: Context,
+        workspaceOwnerId: String,
+        sessions: Map<String, Map<String, LocationSession>>
+    ) {
+        val key = "$KEY_LOCAL_SESSIONS_PREFIX${workspaceKeySuffix(workspaceOwnerId)}"
+        if (sessions.isEmpty()) {
+            prefs(context).edit().remove(key).apply()
+            return
+        }
+        val root = JSONObject()
+        sessions.forEach { (bookingId, membersMap) ->
+            val membersObj = JSONObject()
+            membersMap.forEach { (mk, session) ->
+                membersObj.put(
+                    mk,
+                    JSONObject().apply {
+                        put("deviceId", session.deviceId)
+                        put("memberName", session.memberName)
+                        put("checkInMillis", session.checkInMillis)
+                        put("checkOutMillis", session.checkOutMillis)
+                        put("totalMinutes", session.totalMinutes)
+                        put("isOnSite", session.isOnSite)
+                        put("segmentStartMillis", session.segmentStartMillis)
+                        put("lastUpdatedMillis", session.lastUpdatedMillis)
+                    }
+                )
+            }
+            root.put(bookingId, membersObj)
+        }
+        prefs(context).edit().putString(key, root.toString()).apply()
+    }
+
     fun clearOnSignOut(context: Context) {
         synchronized(lock) {
-            prefs(context).edit()
+            val p = prefs(context)
+            val editor = p.edit()
                 .remove(KEY_ACTIVE_WORKSPACE_OWNER_ID)
                 .remove(KEY_ARMED_FINGERPRINT)
                 .remove(KEY_ARMED_META_JSON)
@@ -406,8 +722,14 @@ object LocationTrackingPrefs {
                 .remove(KEY_ARM_STATUS)
                 .remove(KEY_ARM_ERROR_CODE)
                 .remove(KEY_ARM_ERROR_DETAIL)
+                .remove(KEY_CLOUD_RULES_PENDING)
                 .remove(KEY_PENDING_SESSIONS_JSON)
-                .apply()
+            p.all.keys.forEach { k ->
+                if (k.startsWith(KEY_LOCAL_PINS_PREFIX) || k.startsWith(KEY_LOCAL_SESSIONS_PREFIX)) {
+                    editor.remove(k)
+                }
+            }
+            editor.apply()
         }
     }
 

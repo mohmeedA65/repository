@@ -307,7 +307,8 @@ object LocationGeofenceManager {
         val workspaceOwnerId = LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(appCtx)
         if (workspaceOwnerId.isBlank()) return 0
         val cached = StudioLocalSnapshotCache.load(appCtx, workspaceOwnerId) ?: return 0
-        val bookings = cached.bookings.orEmpty()
+        val overlay = LocationTrackingPrefs.loadLocalOverlay(appCtx, workspaceOwnerId)
+        val bookings = LocationTrackingPrefs.applyLocalOverlay(cached.bookings.orEmpty(), overlay)
         return armTodayGeofences(
             context = appCtx,
             bookings = bookings,

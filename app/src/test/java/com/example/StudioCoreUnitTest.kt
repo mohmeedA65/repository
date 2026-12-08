@@ -28,7 +28,10 @@ import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.WhatsAppTemplates
 import com.example.location.EgyptVenueResolver
+import com.example.location.LocalLocationOverlay
+import com.example.location.LocalVenuePin
 import com.example.location.LocationSessionEngine
+import com.example.location.LocationTrackingPrefs
 import com.example.location.ProximityAction
 import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
@@ -3156,6 +3159,66 @@ class StudioCoreUnitTest {
         val expectedTrigger = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 10, 0) + 5L * 60_000L
         assertEquals(expectedTrigger - dec8TenAm, delayMs!!)
         assertNull(LocationSessionEngine.computeNextGeofenceArmDelayMillis(emptyList(), dec8TenAm))
+    }
+
+    @Test
+    fun `local location overlay preserves local venue pins and active sessions across Firestore rollbacks while preferring newer remote data`() {
+        val remoteBookingNoLocationFields = Booking(
+            id = "bk_1133",
+            clientName = "محمد سمير",
+            location = "القلعه",
+            status = BookingStatus.CONFIRMED.name
+        )
+        val localActiveSession = LocationSession(
+            deviceId = "dev_realme",
+            memberName = "أحمد",
+            checkInMillis = 1_796_770_000_000L,
+            isOnSite = true,
+            segmentStartMillis = 1_796_770_000_000L,
+            lastUpdatedMillis = 1_796_770_000_000L
+        )
+        val overlay = LocalLocationOverlay(
+            pins = mapOf(
+                "bk_1133" to LocalVenuePin(
+                    bookingId = "bk_1133",
+                    locationText = "القلعه",
+                    lat = 30.0290,
+                    lng = 31.2599,
+                    radiusMeters = 400,
+                    isManualPin = false,
+                    savedAtMillis = 1_796_770_000_000L
+                )
+            ),
+            sessions = mapOf(
+                "bk_1133" to mapOf("dev_realme" to localActiveSession)
+            )
+        )
+
+        val merged = LocationTrackingPrefs.applyLocalOverlay(listOf(remoteBookingNoLocationFields), overlay).first()
+        assertTrue(merged.hasResolvedVenueCoordinates())
+        assertEquals(30.0290, merged.venueLat!!, 0.0001)
+        assertEquals(400, merged.venueRadiusMeters)
+        assertTrue(merged.locationSessions["dev_realme"]?.isOnSite == true)
+
+        // When remote cloud has a NEWER completed session, remote wins over older local session
+        val newerRemoteSession = localActiveSession.copy(
+            checkOutMillis = 1_796_773_600_000L,
+            totalMinutes = 60L,
+            isOnSite = false,
+            segmentStartMillis = 0L,
+            lastUpdatedMillis = 1_796_773_600_000L
+        )
+        val withNewerRemote = remoteBookingNoLocationFields.copy(
+            locationSessions = mapOf("dev_realme" to newerRemoteSession)
+        )
+        val mergedWithRemote = LocationTrackingPrefs.applyLocalOverlay(listOf(withNewerRemote), overlay).first()
+        assertFalse(mergedWithRemote.locationSessions["dev_realme"]?.isOnSite == true)
+        assertEquals(60L, mergedWithRemote.locationSessions["dev_realme"]?.totalMinutes)
+
+        // Auto-resolved local pin does NOT apply if booking location text changed to a different venue
+        val movedVenueBooking = remoteBookingNoLocationFields.copy(location = "قصر البارون")
+        val mergedMoved = LocationTrackingPrefs.applyLocalOverlay(listOf(movedVenueBooking), overlay).first()
+        assertFalse(mergedMoved.hasResolvedVenueCoordinates())
     }
 }
 

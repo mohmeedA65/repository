@@ -38,6 +38,7 @@ import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
 import com.example.location.EgyptVenueResolver
 import com.example.location.GeofenceRuntimeSnapshot
+import com.example.location.LocalLocationOverlay
 import com.example.location.LocationGeofenceManager
 import com.example.location.LocationSessionEngine
 import com.example.location.LocationSessionSyncScheduler
@@ -217,10 +218,23 @@ class StudioViewModel(
         StudioLocalSnapshotCache.load(ctx, currentUserId)
     }
 
-    val bookingsState: StateFlow<UiState<List<Booking>>> = repository.observeBookings(currentUserId)
-        .map<List<Booking>, UiState<List<Booking>>> { list ->
-            if (list.isEmpty()) UiState.Empty else UiState.Success(list)
-        }
+    private val _localLocationOverlay = MutableStateFlow(
+        appContext?.let { ctx -> LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId) }
+            ?: LocalLocationOverlay()
+    )
+
+    private val _cloudLocationRulesPending = MutableStateFlow(
+        appContext?.let { ctx -> LocationTrackingPrefs.isCloudRulesSyncNeeded(ctx) } ?: false
+    )
+    val cloudLocationRulesPending: StateFlow<Boolean> = _cloudLocationRulesPending.asStateFlow()
+
+    val bookingsState: StateFlow<UiState<List<Booking>>> = combine(
+        repository.observeBookings(currentUserId),
+        _localLocationOverlay
+    ) { list, overlay ->
+        val merged = LocationTrackingPrefs.applyLocalOverlay(list, overlay)
+        if (merged.isEmpty()) UiState.Empty else UiState.Success(merged)
+    }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -233,8 +247,9 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = initialSnapshot?.bookings?.let {
-                if (it.isEmpty()) UiState.Empty else UiState.Success(it)
+            initialValue = initialSnapshot?.bookings?.let { cachedList ->
+                val mergedInitial = LocationTrackingPrefs.applyLocalOverlay(cachedList, _localLocationOverlay.value)
+                if (mergedInitial.isEmpty()) UiState.Empty else UiState.Success(mergedInitial)
             } ?: UiState.Loading
         )
 
@@ -843,6 +858,8 @@ class StudioViewModel(
         if (appContext != null) {
             registerCurrentDeviceHeartbeat(synced = false)
             LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appContext, currentUserId)
+            _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(appContext, currentUserId)
+            _cloudLocationRulesPending.value = LocationTrackingPrefs.isCloudRulesSyncNeeded(appContext)
             _locationAutoTrackingEnabled.value = LocationTrackingPrefs.isAutoTrackingEnabled(appContext)
             _deviceMemberName.value = LocationTrackingPrefs.getMemberDisplayName(appContext, localDeviceName)
             triggerVenueGeofenceRefresh(forceReRegister = false, checkProximity = true)
@@ -1395,6 +1412,21 @@ class StudioViewModel(
                     res
                 }
                 result.onSuccess { newId ->
+                    if (pendingBooking.hasResolvedVenueCoordinates()) {
+                        appContext?.let { ctx ->
+                            LocationTrackingPrefs.saveLocalVenuePin(
+                                context = ctx,
+                                workspaceOwnerId = currentUserId,
+                                bookingId = newId,
+                                locationText = pendingBooking.location,
+                                lat = pendingBooking.venueLat!!,
+                                lng = pendingBooking.venueLng!!,
+                                radiusMeters = pendingBooking.venueRadiusMeters,
+                                isManualPin = false
+                            )
+                            _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
+                        }
+                    }
                     emitMessage(
                         if (hasSheets) {
                             AppLocalization.tr(
@@ -1486,6 +1518,24 @@ class StudioViewModel(
                 res
             }
             result.onSuccess {
+                appContext?.let { ctx ->
+                    if (shouldClearCoords) {
+                        LocationTrackingPrefs.clearLocalVenuePin(ctx, currentUserId, pendingBooking.id)
+                        _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
+                    } else if (pendingBooking.hasResolvedVenueCoordinates()) {
+                        LocationTrackingPrefs.saveLocalVenuePin(
+                            context = ctx,
+                            workspaceOwnerId = currentUserId,
+                            bookingId = pendingBooking.id,
+                            locationText = pendingBooking.location,
+                            lat = pendingBooking.venueLat!!,
+                            lng = pendingBooking.venueLng!!,
+                            radiusMeters = pendingBooking.venueRadiusMeters,
+                            isManualPin = false
+                        )
+                        _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
+                    }
+                }
                 emitMessage(
                     if (hasSheets) {
                         AppLocalization.tr(
@@ -2130,6 +2180,18 @@ class StudioViewModel(
                         val resolved = EgyptVenueResolver.resolveLocation(ctx, booking.location)
                         if (resolved != null) {
                             LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
+                            LocationTrackingPrefs.saveLocalVenuePin(
+                                context = ctx,
+                                workspaceOwnerId = currentUserId,
+                                bookingId = booking.id,
+                                locationText = booking.location,
+                                lat = resolved.lat,
+                                lng = resolved.lng,
+                                radiusMeters = resolved.radiusMeters,
+                                isManualPin = false,
+                                nowMillis = nowMillis
+                            )
+                            _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
                             StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
                                 context = ctx,
                                 workspaceOwnerId = currentUserId,
@@ -2138,12 +2200,13 @@ class StudioViewModel(
                                 venueLng = resolved.lng,
                                 venueRadiusMeters = resolved.radiusMeters
                             )
-                            repository.updateBookingVenueCoordinates(
+                            val cloudRes = repository.updateBookingVenueCoordinates(
                                 bookingId = booking.id,
                                 lat = resolved.lat,
                                 lng = resolved.lng,
                                 radiusMeters = resolved.radiusMeters
                             )
+                            handleCloudLocationSyncResult(ctx, cloudRes)
                             val idx = updatedList.indexOfFirst { it.id == booking.id }
                             if (idx >= 0) {
                                 updatedList[idx] = updatedList[idx].copy(
@@ -2411,14 +2474,30 @@ class StudioViewModel(
         }
     }
 
-    private fun formatLocationSyncError(err: Throwable, fallbackAr: String, fallbackEn: String): String {
-        val firestoreError = generateSequence(err) { it.cause }
+    private fun isFirestorePermissionDenied(err: Throwable): Boolean =
+        generateSequence(err) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        return if (firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+            .any { it.code == FirebaseFirestoreException.Code.PERMISSION_DENIED }
+
+    private fun handleCloudLocationSyncResult(ctx: Context, result: Result<Unit>) {
+        result.onSuccess {
+            if (_cloudLocationRulesPending.value) {
+                LocationTrackingPrefs.setCloudRulesSyncNeeded(ctx, false)
+                _cloudLocationRulesPending.value = false
+            }
+        }.onFailure { err ->
+            if (isFirestorePermissionDenied(err)) {
+                LocationTrackingPrefs.setCloudRulesSyncNeeded(ctx, true)
+                _cloudLocationRulesPending.value = true
+            }
+        }
+    }
+
+    private fun formatLocationSyncError(err: Throwable, fallbackAr: String, fallbackEn: String): String {
+        return if (isFirestorePermissionDenied(err)) {
             AppLocalization.tr(
-                "رفض Firestore الحفظ (PERMISSION_DENIED) — تأكد من نشر أحدث قواعد firestore.rules على مشروع Firebase.",
-                "Firestore rejected the update (PERMISSION_DENIED) — deploy the latest firestore.rules to your Firebase project."
+                "تم الحفظ محلياً على هذا الجهاز ✓ — للمزامنة مع باقي أجهزة الفريق انشر firestore.rules على Firebase.",
+                "Saved locally on this device ✓ — deploy firestore.rules on Firebase for cross-device team sync."
             )
         } else {
             err.message ?: AppLocalization.tr(fallbackAr, fallbackEn)
@@ -2503,6 +2582,28 @@ class StudioViewModel(
                 onDone(false)
                 return@launch
             }
+            if (ctx != null) {
+                LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
+                LocationTrackingPrefs.saveLocalVenuePin(
+                    context = ctx,
+                    workspaceOwnerId = currentUserId,
+                    bookingId = booking.id,
+                    locationText = booking.location,
+                    lat = resolved.lat,
+                    lng = resolved.lng,
+                    radiusMeters = safeRadius,
+                    isManualPin = true
+                )
+                _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
+                StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
+                    context = ctx,
+                    workspaceOwnerId = currentUserId,
+                    bookingId = booking.id,
+                    venueLat = resolved.lat,
+                    venueLng = resolved.lng,
+                    venueRadiusMeters = safeRadius
+                )
+            }
             val saveRes = withSavingState {
                 repository.updateBookingVenueCoordinates(
                     bookingId = booking.id,
@@ -2511,19 +2612,11 @@ class StudioViewModel(
                     radiusMeters = safeRadius
                 )
             }
+            if (ctx != null) {
+                handleCloudLocationSyncResult(ctx, saveRes)
+            }
+            triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
             saveRes.onSuccess {
-                if (ctx != null) {
-                    LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
-                    StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
-                        context = ctx,
-                        workspaceOwnerId = currentUserId,
-                        bookingId = booking.id,
-                        venueLat = resolved.lat,
-                        venueLng = resolved.lng,
-                        venueRadiusMeters = safeRadius
-                    )
-                }
-                triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
                 emitMessage(
                     AppLocalization.tr(
                         "تم تحديد موقع اللوكيشن وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
@@ -2532,14 +2625,24 @@ class StudioViewModel(
                 )
                 onDone(true)
             }.onFailure { err ->
-                emitMessage(
-                    formatLocationSyncError(
-                        err,
-                        "تعذر حفظ إحداثيات اللوكيشن",
-                        "Failed to save venue coordinates"
+                if (ctx != null && isFirestorePermissionDenied(err)) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "تم تحديد موقع اللوكيشن وتفعيل التتبع على هذا الجهاز (${safeRadius}م) ✓",
+                            "Venue pin saved & automatic geofence armed on this device (${safeRadius}m) ✓"
+                        )
                     )
-                )
-                onDone(false)
+                    onDone(true)
+                } else {
+                    emitMessage(
+                        formatLocationSyncError(
+                            err,
+                            "تعذر حفظ إحداثيات اللوكيشن",
+                            "Failed to save venue coordinates"
+                        )
+                    )
+                    onDone(false)
+                }
             }
         }
     }
@@ -2572,6 +2675,26 @@ class StudioViewModel(
                 return@launch
             }
             val (lat, lng) = coords
+            LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
+            LocationTrackingPrefs.saveLocalVenuePin(
+                context = ctx,
+                workspaceOwnerId = currentUserId,
+                bookingId = booking.id,
+                locationText = booking.location,
+                lat = lat,
+                lng = lng,
+                radiusMeters = safeRadius,
+                isManualPin = true
+            )
+            _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
+            StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
+                context = ctx,
+                workspaceOwnerId = currentUserId,
+                bookingId = booking.id,
+                venueLat = lat,
+                venueLng = lng,
+                venueRadiusMeters = safeRadius
+            )
             val saveRes = withSavingState {
                 repository.updateBookingVenueCoordinates(
                     bookingId = booking.id,
@@ -2580,17 +2703,9 @@ class StudioViewModel(
                     radiusMeters = safeRadius
                 )
             }
+            handleCloudLocationSyncResult(ctx, saveRes)
+            triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
             saveRes.onSuccess {
-                LocationTrackingPrefs.clearGeocodeFailure(ctx, booking.location)
-                StudioLocalSnapshotCache.updateCachedBookingVenueCoordinates(
-                    context = ctx,
-                    workspaceOwnerId = currentUserId,
-                    bookingId = booking.id,
-                    venueLat = lat,
-                    venueLng = lng,
-                    venueRadiusMeters = safeRadius
-                )
-                triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
                 emitMessage(
                     AppLocalization.tr(
                         "تم حفظ موقعك الحالي وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
@@ -2599,14 +2714,24 @@ class StudioViewModel(
                 )
                 onDone(true)
             }.onFailure { err ->
-                emitMessage(
-                    formatLocationSyncError(
-                        err,
-                        "تعذر حفظ إحداثيات اللوكيشن",
-                        "Failed to save venue coordinates"
+                if (isFirestorePermissionDenied(err)) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "تم حفظ موقعك الحالي وتفعيل التتبع على هذا الجهاز (${safeRadius}م) ✓",
+                            "Current GPS saved & geofence armed on this device (${safeRadius}m) ✓"
+                        )
                     )
-                )
-                onDone(false)
+                    onDone(true)
+                } else {
+                    emitMessage(
+                        formatLocationSyncError(
+                            err,
+                            "تعذر حفظ إحداثيات اللوكيشن",
+                            "Failed to save venue coordinates"
+                        )
+                    )
+                    onDone(false)
+                }
             }
         }
     }
@@ -2702,6 +2827,14 @@ class StudioViewModel(
     ) {
         viewModelScope.launch {
             appContext?.let { ctx ->
+                LocationTrackingPrefs.saveLocalLocationSession(
+                    context = ctx,
+                    workspaceOwnerId = currentUserId,
+                    bookingId = booking.id,
+                    memberKey = memberKey,
+                    session = session
+                )
+                _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
                 StudioLocalSnapshotCache.updateCachedBookingLocationSession(
                     context = ctx,
                     workspaceOwnerId = currentUserId,
@@ -2724,6 +2857,7 @@ class StudioViewModel(
                 memberKey = memberKey,
                 session = session
             )
+            appContext?.let { ctx -> handleCloudLocationSyncResult(ctx, res) }
             res.onSuccess {
                 appContext?.let { ctx ->
                     LocationTrackingPrefs.removePendingLocationUpdate(
@@ -2735,14 +2869,21 @@ class StudioViewModel(
                 }
                 emitMessage(successMessage)
             }.onFailure { err ->
-                appContext?.let { ctx -> LocationSessionSyncScheduler.enqueueDrain(ctx) }
-                emitMessage(
-                    formatLocationSyncError(
-                        err,
-                        "تم الحفظ محلياً وسيتم المزامنة تلقائياً عند توفر الإنترنت",
-                        "Saved locally and will sync automatically once online"
-                    )
-                )
+                if (isFirestorePermissionDenied(err)) {
+                    // Durable local session is already saved & ticking — avoid futile outbox retries
+                    appContext?.let { ctx ->
+                        LocationTrackingPrefs.removePendingLocationUpdate(
+                            context = ctx,
+                            workspaceOwnerId = currentUserId,
+                            bookingId = booking.id,
+                            memberKey = memberKey
+                        )
+                    }
+                    emitMessage(successMessage)
+                } else {
+                    appContext?.let { ctx -> LocationSessionSyncScheduler.enqueueDrain(ctx) }
+                    emitMessage(successMessage)
+                }
             }
         }
     }

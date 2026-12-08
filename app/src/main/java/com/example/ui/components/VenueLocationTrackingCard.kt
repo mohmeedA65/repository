@@ -184,9 +184,9 @@ fun VenueLocationTrackingCard(
         else -> studioTheme.accent
     }
     val statusLabel = when {
-        hasAnyActive -> tr("متواجد في اللوكيشن الآن 🟢", "On-Site Now 🟢")
-        hasAnyCompleted -> tr("تم الانتهاء ✅", "Completed ✅")
-        else -> tr("في انتظار الوصول للوكيشن", "Awaiting Venue Arrival")
+        hasAnyActive -> tr("بالداخل الآن 🟢", "On-Site 🟢")
+        hasAnyCompleted -> tr("مكتمل ✅", "Done ✅")
+        else -> tr("بانتظار الوصول", "Awaiting")
     }
 
     Surface(
@@ -224,7 +224,7 @@ fun VenueLocationTrackingCard(
                         modifier = Modifier.size(19.dp)
                     )
                     Text(
-                        text = tr("تتبع وقت اللوكيشن تلقائياً", "Auto Venue Time Tracker"),
+                        text = tr("وقت اللوكيشن", "Venue Time"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -594,13 +594,13 @@ fun VenueLocationTrackingCard(
                             )
                         }
                         val arrivalText = if (session.checkInMillis > 0L) {
-                            ReceiptGenerator.formatSessionTime(session.checkInMillis)
+                            formatLocalizedClock(session.checkInMillis, appLanguage.isEnglish)
                         } else {
                             "—"
                         }
                         val departureText = when {
                             session.isOnSite -> tr("الآن (جاري الحساب)", "Now (Live)")
-                            session.checkOutMillis > 0L -> ReceiptGenerator.formatSessionTime(session.checkOutMillis)
+                            session.checkOutMillis > 0L -> formatLocalizedClock(session.checkOutMillis, appLanguage.isEnglish)
                             else -> "—"
                         }
 
@@ -801,6 +801,12 @@ fun VenueLocationTrackingCard(
             }
         )
     }
+}
+
+private fun formatLocalizedClock(millis: Long, isEnglish: Boolean): String {
+    val raw = ReceiptGenerator.formatSessionTime(millis)
+    if (isEnglish) return raw
+    return raw.replace("AM", "ص").replace("PM", "م")
 }
 
 @Composable

@@ -449,6 +449,7 @@ private fun AuthenticatedStudioShell(
     val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
     val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
     val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
+    val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
     val isCheckingProximity by viewModel.isCheckingProximity.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
 
@@ -1143,6 +1144,7 @@ private fun AuthenticatedStudioShell(
                             hasBackgroundLocationPermission = hasBackgroundLocationPermission,
                             isDeviceLocationEnabled = isDeviceLocationEnabled,
                             geofenceRuntime = geofenceRuntime,
+                            cloudLocationRulesPending = cloudLocationRulesPending,
                             onToggleLocationAutoTracking = { enabled ->
                                 viewModel.setLocationAutoTrackingEnabled(enabled)
                             },

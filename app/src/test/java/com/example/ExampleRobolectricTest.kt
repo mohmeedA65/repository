@@ -709,6 +709,45 @@ class ExampleRobolectricTest {
     assertTrue(gpsOffSnap.armedBookingIds.isEmpty())
     assertEquals("", LocationTrackingPrefs.getArmedFingerprint(context))
 
+    // Durable local venue pin + active session survive independently of Firestore cache and clear on sign out
+    LocationTrackingPrefs.saveLocalVenuePin(
+      context = context,
+      workspaceOwnerId = "owner_no_widget_77",
+      bookingId = "bk_1133",
+      locationText = "القلعه",
+      lat = 30.0290,
+      lng = 31.2599,
+      radiusMeters = 400,
+      isManualPin = false
+    )
+    LocationTrackingPrefs.saveLocalLocationSession(
+      context = context,
+      workspaceOwnerId = "owner_no_widget_77",
+      bookingId = "bk_1133",
+      memberKey = "dev_phone_1",
+      session = LocationSession(
+        deviceId = "dev_phone_1",
+        memberName = "أحمد",
+        checkInMillis = 1_796_770_000_000L,
+        isOnSite = true,
+        segmentStartMillis = 1_796_770_000_000L,
+        lastUpdatedMillis = 1_796_770_000_000L
+      )
+    )
+    LocationTrackingPrefs.setCloudRulesSyncNeeded(context, true)
+    assertTrue(LocationTrackingPrefs.isCloudRulesSyncNeeded(context))
+
+    val overlay = LocationTrackingPrefs.loadLocalOverlay(context, "owner_no_widget_77")
+    assertEquals(30.0290, overlay.pins["bk_1133"]!!.lat, 0.0001)
+    assertEquals(400, overlay.pins["bk_1133"]!!.radiusMeters)
+    assertTrue(overlay.sessions["bk_1133"]?.get("dev_phone_1")?.isOnSite == true)
+    assertTrue(LocationTrackingPrefs.findLocalSession(context, "owner_no_widget_77", "bk_1133", "dev_phone_1")?.isOnSite == true)
+
+    LocationTrackingPrefs.clearLocalVenuePin(context, "owner_no_widget_77", "bk_1133")
+    assertNull(LocationTrackingPrefs.loadLocalOverlay(context, "owner_no_widget_77").pins["bk_1133"])
+
     LocationTrackingPrefs.clearOnSignOut(context)
+    assertFalse(LocationTrackingPrefs.isCloudRulesSyncNeeded(context))
+    assertTrue(LocationTrackingPrefs.loadLocalOverlay(context, "owner_no_widget_77").sessions.isEmpty())
   }
 }

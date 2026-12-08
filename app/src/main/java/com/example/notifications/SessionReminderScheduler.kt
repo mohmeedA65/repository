@@ -27,11 +27,10 @@ import com.example.R
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.StudioLocalSnapshotCache
+import com.example.location.LocationTrackingPrefs
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
 import com.example.widget.WidgetBackgroundRefreshScheduler
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -404,12 +403,10 @@ object SessionReminderScheduler {
 
     fun rescheduleRemindersFromCache(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         val appCtx = context.applicationContext ?: context
-        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()?.takeIf { it.isNotBlank() }
-        val ownerId = when {
-            signedInUid != null -> StudioLocalSnapshotCache.loadSharedWorkspace(appCtx, signedInUid)
-                ?.ownerUid?.takeIf { it.isNotBlank() } ?: signedInUid
-            else -> WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(appCtx).takeIf { it.isNotBlank() }
-        } ?: return
+        val ownerId = LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(appCtx)
+            .takeIf { it.isNotBlank() }
+            ?: WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(appCtx).takeIf { it.isNotBlank() }
+            ?: return
         val cached = StudioLocalSnapshotCache.load(appCtx, ownerId) ?: return
         val bookings = cached.bookings ?: return
         val currency = cached.profile?.currency?.ifBlank { "ج.م" } ?: "ج.م"
