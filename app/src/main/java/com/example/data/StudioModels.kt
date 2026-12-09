@@ -993,18 +993,27 @@ object BookingConflictDetector {
         if (dayMillis <= 0L || maxSuggestions <= 0) return emptyList()
         val windowMillis = slotDurationHours.coerceIn(1, 12) * 60L * 60L * 1000L
         val hasPhotographer = photographerName.isNotBlank()
-        val results = mutableListOf<Long>()
+        // Pre-filter once to bookings within ±36h of the target day so each hour slot checks only
+        // same/adjacent-day bookings instead of scanning the entire studio history 7 times.
+        val nearbyRadiusMillis = 36L * 60L * 60L * 1000L
+        val nearbyBookings = existingBookings.filter { other ->
+            other.id != excludeBookingId &&
+                other.sessionDateMillis > 0L &&
+                other.statusEnum() != BookingStatus.CANCELLED &&
+                abs(other.sessionDateMillis - dayMillis) <= nearbyRadiusMillis
+        }
+        val cal = Calendar.getInstance()
+        val results = ArrayList<Long>(maxSuggestions)
         for (hour in preferredHours) {
-            val candidate = Calendar.getInstance().apply {
-                timeInMillis = dayMillis
-                set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+            cal.timeInMillis = dayMillis
+            cal.set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            val candidate = cal.timeInMillis
             val conflicts = findConflicts(
                 targetSessionMillis = candidate,
-                existingBookings = existingBookings,
+                existingBookings = nearbyBookings,
                 excludeBookingId = excludeBookingId,
                 targetHasExplicitTime = true,
                 conflictWindowMillis = windowMillis
@@ -1013,7 +1022,7 @@ object BookingConflictDetector {
                 findPhotographerConflicts(
                     targetSessionMillis = candidate,
                     photographerName = photographerName,
-                    existingBookings = existingBookings,
+                    existingBookings = nearbyBookings,
                     excludeBookingId = excludeBookingId,
                     targetHasExplicitTime = true,
                     conflictWindowMillis = windowMillis

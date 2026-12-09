@@ -37,6 +37,7 @@ import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.i18n.AppLocalization
+import com.example.update.AppUpdateCheckScheduler
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -465,6 +466,18 @@ class StudioBackgroundWidgetWorker(
                         profile = effectiveProfile
                     )
                 }
+
+                // Also inspect workspace sync_state/live for owner-broadcast app updates
+                // while we already have an active cloud session (1 lightweight doc read).
+                runCatching {
+                    AppUpdateCheckScheduler.checkAndNotifyBackgroundUpdate(
+                        context = applicationContext,
+                        db = db,
+                        workspaceOwnerId = workspaceOwnerId,
+                        allowGitHubCheck = false,
+                        nowMillis = nowMillis
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirebaseFirestoreException) {
@@ -556,6 +569,7 @@ class WidgetBootAndTimeReceiver : BroadcastReceiver() {
                 if (LocationTrackingPrefs.loadPendingLocationUpdates(appCtx).isNotEmpty()) {
                     runCatching { LocationSessionSyncScheduler.enqueueDrain(appCtx) }
                 }
+                runCatching { AppUpdateCheckScheduler.schedulePeriodicCheck(appCtx) }
             }
             if (pendingResult == null) {
                 syncWork()

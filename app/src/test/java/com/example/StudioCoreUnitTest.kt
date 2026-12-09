@@ -3220,6 +3220,51 @@ class StudioCoreUnitTest {
         val mergedMoved = LocationTrackingPrefs.applyLocalOverlay(listOf(movedVenueBooking), overlay).first()
         assertFalse(mergedMoved.hasResolvedVenueCoordinates())
     }
+
+    @Test
+    fun `qr matrix cache and pre-filtered conflict slot suggestions stay accurate and fast`() {
+        val url = "https://www.facebook.com/profile.php?id=100071674834703"
+        val firstMatrix = ReceiptGenerator.generateQrMatrix(url)
+        assertNotNull(firstMatrix)
+        val cachedMatrix = ReceiptGenerator.getCachedQrMatrix(url)
+        assertNotNull(cachedMatrix)
+        assertTrue("Cached QR matrix must reuse the exact same array instance", firstMatrix === cachedMatrix)
+        assertNull(ReceiptGenerator.getCachedQrMatrix("   "))
+
+        // Build 200 historical bookings across other days + 1 busy 4 PM shoot on target day
+        val targetDay = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 20, 12)
+        val fourPm = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 20, 16)
+        val bookings = buildList {
+            repeat(200) { idx ->
+                add(
+                    Booking(
+                        id = "hist_$idx",
+                        sessionDateMillis = BookingAutoLifecycleLogic.addLocalDays(targetDay, idx + 3),
+                        hasExplicitTime = true,
+                        status = BookingStatus.CONFIRMED.name
+                    )
+                )
+            }
+            add(
+                Booking(
+                    id = "busy_4pm",
+                    sessionDateMillis = fourPm,
+                    hasExplicitTime = true,
+                    status = BookingStatus.CONFIRMED.name
+                )
+            )
+        }
+
+        val freeSlots = BookingConflictDetector.suggestAvailableSlotsOnDay(
+            dayMillis = targetDay,
+            existingBookings = bookings,
+            slotDurationHours = 2,
+            maxSuggestions = 4
+        )
+        assertEquals(4, freeSlots.size)
+        // 4 PM must NOT be suggested since busy_4pm occupies 16:00
+        assertFalse(freeSlots.contains(fourPm))
+    }
 }
 
 

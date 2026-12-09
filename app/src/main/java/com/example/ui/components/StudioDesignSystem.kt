@@ -90,12 +90,12 @@ fun <T> StudioSegmentedControl(
                 val selected = option.value == selectedValue
                 val bgColor by animateColorAsState(
                     targetValue = if (selected) studioTheme.accent else Color.Transparent,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = tween(durationMillis = 100),
                     label = "segment_bg"
                 )
                 val fgColor by animateColorAsState(
                     targetValue = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = tween(durationMillis = 100),
                     label = "segment_fg"
                 )
                 Row(

@@ -160,7 +160,7 @@ fun HomeDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Studio Brand Header
-            item {
+            item(key = "home_brand_header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -234,7 +234,7 @@ fun HomeDashboardScreen(
             // Unified App Update Banner when a newer version is available
             val availableUpdate = appUpdateState.availableUpdate
             if (availableUpdate != null) {
-                item {
+                item(key = "home_update_banner", contentType = "update_banner") {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -314,7 +314,7 @@ fun HomeDashboardScreen(
 
             // Notification permission prompt card only when missing
             if (!hasNotificationPermission) {
-                item {
+                item(key = "home_notif_prompt", contentType = "banner") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -359,7 +359,7 @@ fun HomeDashboardScreen(
             }
 
             // 3 Compact KPI Tiles in one balanced row
-            item {
+            item(key = "home_kpi_strip", contentType = "kpi_row") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -399,7 +399,7 @@ fun HomeDashboardScreen(
             }
 
             // Quick Actions: New Booking + Expense + 1-Tap Studio Shortcuts
-            item {
+            item(key = "home_quick_actions", contentType = "quick_actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -535,7 +535,7 @@ fun HomeDashboardScreen(
             }
 
             if (kpis.pendingDeliveriesCount > 0 || kpis.urgentDeliveriesCount > 0) {
-                item {
+                item(key = "home_delivery_banner", contentType = "banner") {
                     val hasUrgent = kpis.urgentDeliveriesCount > 0
                     val deliveryAccent = if (hasUrgent) crimson else indigo
                     Surface(
@@ -636,7 +636,7 @@ fun HomeDashboardScreen(
                     val nextSession = upcomingBookings.firstOrNull()
 
                     if (nextSession != null) {
-                        item {
+                        item(key = "home_next_spotlight", contentType = "spotlight") {
                             NextSessionSpotlightCard(
                                 nextSession = nextSession,
                                 currency = currency,
@@ -646,7 +646,7 @@ fun HomeDashboardScreen(
                         }
                     }
 
-                    item {
+                    item(key = "home_upcoming_header", contentType = "section_header") {
                         StudioSectionHeader(
                             title = tr("مواعيد اليوم والقادمة", "Today & Upcoming"),
                             actionLabel = if (allBookings.isNotEmpty()) {

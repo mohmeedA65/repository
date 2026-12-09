@@ -57,9 +57,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -173,9 +175,14 @@ fun EditorialReceiptCard(
     val effectiveQrUrl = remember(profile.qrUrl) {
         ReceiptGenerator.resolveReceiptQrUrl(profile)
     }
-    val qrMatrix by produceState<Array<BooleanArray>?>(initialValue = null, key1 = effectiveQrUrl) {
-        value = withContext(Dispatchers.Default) {
-            ReceiptGenerator.generateQrMatrix(effectiveQrUrl)
+    val cachedQr = remember(effectiveQrUrl) {
+        ReceiptGenerator.getCachedQrMatrix(effectiveQrUrl)
+    }
+    val qrMatrix by produceState<Array<BooleanArray>?>(initialValue = cachedQr, key1 = effectiveQrUrl) {
+        if (value == null) {
+            value = withContext(Dispatchers.Default) {
+                ReceiptGenerator.generateQrMatrix(effectiveQrUrl)
+            }
         }
     }
     val (brandTitle, brandSubtitle) = remember(profile.studioName, profile.studioEnglishName) {
@@ -228,7 +235,7 @@ fun EditorialReceiptCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Start (Right in RTL): Real Scannable QR Code
+                        // Start (Right in RTL): Real Scannable QR Code (cached single-Path draw)
                         val matrix = qrMatrix
                         if (matrix != null) {
                             Box(
@@ -236,23 +243,32 @@ fun EditorialReceiptCard(
                                     .background(s.qrBg)
                                     .padding(2.dp)
                             ) {
-                                Canvas(modifier = Modifier.size(56.dp)) {
-                                    val rows = matrix.size
-                                    val cols = matrix.firstOrNull()?.size ?: rows
-                                    val cellW = size.width / cols
-                                    val cellH = size.height / rows
-                                    for (r in 0 until rows) {
-                                        for (c in 0 until cols) {
-                                            if (matrix[r][c]) {
-                                                drawRect(
-                                                    color = s.qrFg,
-                                                    topLeft = Offset(c * cellW, r * cellH),
-                                                    size = Size(cellW + 0.5f, cellH + 0.5f)
-                                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .drawWithCache {
+                                            val rows = matrix.size
+                                            val cols = matrix.firstOrNull()?.size ?: rows
+                                            val cellW = size.width / cols
+                                            val cellH = size.height / rows
+                                            val qrPath = Path().apply {
+                                                for (r in 0 until rows) {
+                                                    val rowArr = matrix[r]
+                                                    val top = r * cellH
+                                                    val bottom = top + cellH + 0.5f
+                                                    for (c in 0 until cols) {
+                                                        if (rowArr[c]) {
+                                                            val left = c * cellW
+                                                            addRect(Rect(left, top, left + cellW + 0.5f, bottom))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            onDrawBehind {
+                                                drawPath(path = qrPath, color = s.qrFg)
                                             }
                                         }
-                                    }
-                                }
+                                )
                             }
                         }
 

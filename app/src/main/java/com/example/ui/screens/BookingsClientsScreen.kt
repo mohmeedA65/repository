@@ -145,31 +145,52 @@ fun BookingsClientsScreen(
             BookingFilter.CANCELLED
         )
     }
-    val filterCounts = remember(bookings, todayStartMillis, filterListByCalendarMonth, displayedYear, displayedMonth) {
-        val baseList = if (filterListByCalendarMonth) {
-            val cal = Calendar.getInstance()
-            bookings.filter { booking ->
-                if (booking.sessionDateMillis <= 0L) return@filter false
-                cal.timeInMillis = booking.sessionDateMillis
-                cal.get(Calendar.YEAR) == displayedYear && cal.get(Calendar.MONTH) == displayedMonth
-            }
+    val filterCounts = remember(bookings, viewMode, todayStartMillis, filterListByCalendarMonth, displayedYear, displayedMonth) {
+        if (viewMode != BookingsViewMode.LIST) {
+            emptyMap()
         } else {
-            bookings
+            val cal = if (filterListByCalendarMonth) Calendar.getInstance() else null
+            var totalCount = 0
+            var confirmed = 0
+            var upcoming = 0
+            var pending = 0
+            var inProgress = 0
+            var balanceDue = 0
+            var completed = 0
+            var cancelled = 0
+            for (booking in bookings) {
+                if (cal != null) {
+                    if (booking.sessionDateMillis <= 0L) continue
+                    cal.timeInMillis = booking.sessionDateMillis
+                    if (cal.get(Calendar.YEAR) != displayedYear || cal.get(Calendar.MONTH) != displayedMonth) continue
+                }
+                totalCount++
+                val status = booking.statusEnum()
+                when (status) {
+                    BookingStatus.CONFIRMED -> confirmed++
+                    BookingStatus.PENDING -> pending++
+                    BookingStatus.IN_PROGRESS -> inProgress++
+                    BookingStatus.COMPLETED -> completed++
+                    BookingStatus.CANCELLED -> cancelled++
+                }
+                if (status.isEditable && booking.sessionDateMillis >= todayStartMillis) {
+                    upcoming++
+                }
+                if (status != BookingStatus.CANCELLED && booking.remainingAmount() > 0.0) {
+                    balanceDue++
+                }
+            }
+            mapOf(
+                BookingFilter.ALL to totalCount,
+                BookingFilter.CONFIRMED to confirmed,
+                BookingFilter.UPCOMING to upcoming,
+                BookingFilter.PENDING to pending,
+                BookingFilter.IN_PROGRESS to inProgress,
+                BookingFilter.BALANCE_DUE to balanceDue,
+                BookingFilter.COMPLETED to completed,
+                BookingFilter.CANCELLED to cancelled
+            )
         }
-        mapOf(
-            BookingFilter.ALL to baseList.size,
-            BookingFilter.CONFIRMED to baseList.count { it.statusEnum() == BookingStatus.CONFIRMED },
-            BookingFilter.UPCOMING to baseList.count {
-                it.statusEnum().isEditable && it.sessionDateMillis >= todayStartMillis
-            },
-            BookingFilter.PENDING to baseList.count { it.statusEnum() == BookingStatus.PENDING },
-            BookingFilter.IN_PROGRESS to baseList.count { it.statusEnum() == BookingStatus.IN_PROGRESS },
-            BookingFilter.BALANCE_DUE to baseList.count {
-                it.statusEnum() != BookingStatus.CANCELLED && it.remainingAmount() > 0.0
-            },
-            BookingFilter.COMPLETED to baseList.count { it.statusEnum() == BookingStatus.COMPLETED },
-            BookingFilter.CANCELLED to baseList.count { it.statusEnum() == BookingStatus.CANCELLED }
-        )
     }
     val calendarBookings = remember(bookings, calendarConfirmedOnly, viewMode) {
         if (viewMode != BookingsViewMode.CALENDAR) {

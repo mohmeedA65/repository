@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -449,31 +450,7 @@ fun BookingEditorScreen(
         )
     }
 
-    val draftBooking = remember(
-        existingBooking,
-        receiptNumber,
-        generatedSerial,
-        clientName,
-        clientPhone,
-        clientPhone2,
-        occasionType,
-        packageName,
-        combinedSessionMillis,
-        hasExplicitTime,
-        deliveryDate,
-        location,
-        parsedBase,
-        parsedDeposit,
-        parsedPrintCost,
-        parsedPhotoFee,
-        liveExtras,
-        photographerName,
-        paymentMethod,
-        reminderMinutes,
-        notes
-    ) {
-        buildBookingForSave()
-    }
+    val effectiveReceiptNumber = receiptNumber.ifBlank { generatedSerial }
 
     val matchedPackageDurationHours = remember(packages, packageName) {
         packages.firstOrNull { it.name.equals(packageName.trim(), ignoreCase = true) }
@@ -579,7 +556,7 @@ fun BookingEditorScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = tr("إيصال #${draftBooking.receiptNumber}", "Receipt #${draftBooking.receiptNumber}"),
+                                text = tr("إيصال #$effectiveReceiptNumber", "Receipt #$effectiveReceiptNumber"),
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 12.sp,
                                 color = studioTheme.accent
@@ -609,17 +586,17 @@ fun BookingEditorScreen(
             }
         }
 
-        // Scrollable Form Body
-        Column(
+        // Lazy Scrollable Form Body (composes only visible sections on frame 1 so opening New/Edit Booking is instant)
+        LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
 
         // SECTION 1: بيانات العميل
+        item(key = "editor_section_client", contentType = "form_section") {
         SectionFormCard(title = tr("1. بيانات العميل", "1. Client Details")) {
             OutlinedTextField(
                 value = clientName,
@@ -729,8 +706,10 @@ fun BookingEditorScreen(
                 }
             }
         }
+        }
 
         // SECTION 2: تفاصيل الباقة والموعد
+        item(key = "editor_section_schedule", contentType = "form_section") {
         SectionFormCard(title = tr("2. تفاصيل الباقة والموعد", "2. Package & Schedule")) {
             if (packages.isNotEmpty()) {
                 LazyRow(
@@ -1061,8 +1040,10 @@ fun BookingEditorScreen(
                 }
             }
         }
+        }
 
         // SECTION 3: الدفع والعربون
+        item(key = "editor_section_payment", contentType = "form_section") {
         SectionFormCard(title = tr("3. الدفع والعربون", "3. Payment & Deposit")) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1198,8 +1179,10 @@ fun BookingEditorScreen(
                 }
             }
         }
+        }
 
         // Collapsible Optional Details Card
+        item(key = "editor_section_advanced", contentType = "form_section") {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -1491,8 +1474,11 @@ fun BookingEditorScreen(
                 }
             }
         }
+        }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            item(key = "editor_bottom_spacer", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
         }
 
         // Sticky Bottom Save Bar with Live Financial Summary
@@ -1662,8 +1648,33 @@ fun BookingEditorScreen(
                         )
                     }
                 }
+                val previewBooking = remember(
+                    existingBooking,
+                    receiptNumber,
+                    generatedSerial,
+                    clientName,
+                    clientPhone,
+                    clientPhone2,
+                    occasionType,
+                    packageName,
+                    combinedSessionMillis,
+                    hasExplicitTime,
+                    deliveryDate,
+                    location,
+                    parsedBase,
+                    parsedDeposit,
+                    parsedPrintCost,
+                    parsedPhotoFee,
+                    liveExtras,
+                    photographerName,
+                    paymentMethod,
+                    reminderMinutes,
+                    notes
+                ) {
+                    buildBookingForSave()
+                }
                 EditorialReceiptCard(
-                    booking = draftBooking,
+                    booking = previewBooking,
                     profile = profile,
                     onShareImage = {},
                     onShareWhatsApp = {},

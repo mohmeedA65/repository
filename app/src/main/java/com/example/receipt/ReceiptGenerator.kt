@@ -56,6 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 data class ReceiptPalette(
@@ -285,14 +286,25 @@ object ReceiptGenerator {
         return if (lines.isNotEmpty()) lines else DEFAULT_RECEIPT_TERMS.split("\n")
     }
 
+    private val qrMatrixCache = ConcurrentHashMap<String, Array<BooleanArray>>()
+    private const val MAX_QR_CACHE_ENTRIES = 16
+
+    fun getCachedQrMatrix(content: String): Array<BooleanArray>? {
+        val trimmed = content.trim()
+        if (trimmed.isBlank()) return null
+        return qrMatrixCache[trimmed]
+    }
+
     /**
      * Generates a real, scannable ZXing QR Code module matrix for [content].
+     * Cached in memory so opening booking receipts never re-runs ZXing encoding for the same URL.
      * Returns null when [content] is blank so no fake QR code is ever displayed.
      */
     fun generateQrMatrix(content: String): Array<BooleanArray>? {
         val trimmed = content.trim()
         if (trimmed.isBlank()) return null
-        return runCatching {
+        qrMatrixCache[trimmed]?.let { return it }
+        val generated = runCatching {
             val hints = mapOf(
                 EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
                 EncodeHintType.MARGIN to 1,
@@ -311,6 +323,13 @@ object ReceiptGenerator {
                 }
             }
         }.getOrNull()
+        if (generated != null) {
+            if (qrMatrixCache.size >= MAX_QR_CACHE_ENTRIES) {
+                qrMatrixCache.clear()
+            }
+            qrMatrixCache[trimmed] = generated
+        }
+        return generated
     }
 
     fun buildWhatsAppConfirmationMessage(booking: Booking, profile: StudioProfile): String {

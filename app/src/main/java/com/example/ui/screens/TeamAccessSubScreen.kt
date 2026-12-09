@@ -27,8 +27,11 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Share
@@ -82,6 +85,7 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
+import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -129,6 +133,7 @@ internal fun TeamAccessSubScreen(
     var pendingRevokeEmail by rememberSaveable { mutableStateOf<String?>(null) }
     var showLeaveConfirm by rememberSaveable { mutableStateOf(false) }
     var showBroadcastDialog by rememberSaveable { mutableStateOf(false) }
+    var showAdvancedBroadcastFields by rememberSaveable { mutableStateOf(false) }
     var broadcastVersionName by rememberSaveable { mutableStateOf("") }
     var broadcastVersionCodeText by rememberSaveable { mutableStateOf("") }
     var broadcastApkUrl by rememberSaveable { mutableStateOf("") }
@@ -139,6 +144,13 @@ internal fun TeamAccessSubScreen(
         appUpdateState.availableUpdate?.versionCode ?: 0,
         workspaceSyncState?.latestAppVersionCode ?: 0
     )
+    val outdatedDevicesCount = remember(connectedDevices, localDeviceId, latestKnownCode) {
+        AppUpdateManager.countOutdatedConnectedDevices(
+            devices = connectedDevices,
+            localDeviceId = localDeviceId,
+            referenceVersionCode = latestKnownCode
+        )
+    }
 
     LaunchedEffect(isSharedWorkspace, profile.teamLinkToken) {
         if (!isSharedWorkspace && profile.teamLinkToken.trim().length < 16) {
@@ -396,33 +408,102 @@ internal fun TeamAccessSubScreen(
                         }
 
                         if (!isSharedWorkspace) {
-                            OutlinedButton(
-                                onClick = {
-                                    val defaultCode = maxOf(
-                                        BuildConfig.VERSION_CODE,
-                                        workspaceSyncState?.latestAppVersionCode ?: BuildConfig.VERSION_CODE
+                            if (outdatedDevicesCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = amber.copy(alpha = 0.13f),
+                                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = amber,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (outdatedDevicesCount == 1) {
+                                                tr(
+                                                    "يوجد جهاز واحد على إصدار أقدم من جهازك (v${BuildConfig.VERSION_NAME})",
+                                                    "1 connected device is on an older version than yours (v${BuildConfig.VERSION_NAME})"
+                                                )
+                                            } else {
+                                                tr(
+                                                    "يوجد $outdatedDevicesCount أجهزة على إصدار أقدم من جهازك (v${BuildConfig.VERSION_NAME})",
+                                                    "$outdatedDevicesCount connected devices are on older versions than yours (v${BuildConfig.VERSION_NAME})"
+                                                )
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            val openUpdateAlertDialog: () -> Unit = {
+                                val defaultCode = latestKnownCode
+                                val defaultVersionName = when {
+                                    BuildConfig.VERSION_CODE >= defaultCode -> BuildConfig.VERSION_NAME
+                                    appUpdateState.availableUpdate?.versionCode == defaultCode ->
+                                        appUpdateState.availableUpdate.versionName
+                                    workspaceSyncState?.latestAppVersionCode == defaultCode &&
+                                        !workspaceSyncState.latestAppVersionName.isNullOrBlank() ->
+                                        workspaceSyncState.latestAppVersionName
+                                    else -> BuildConfig.VERSION_NAME
+                                }
+                                broadcastVersionName = defaultVersionName
+                                broadcastVersionCodeText = defaultCode.toString()
+                                broadcastApkUrl = AppUpdateManager.resolveBroadcastApkUrl(
+                                    workspaceSyncState = workspaceSyncState,
+                                    availableUpdate = appUpdateState.availableUpdate
+                                )
+                                broadcastNotes = workspaceSyncState?.updateNotes
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: AppLocalization.tr(
+                                        "في تحديث جديد متاح لتطبيق استوديو فاروق (v$defaultVersionName) — اضغط للتحديث الآن.",
+                                        "A new Farouk Studio update (v$defaultVersionName) is available — tap to update now."
                                     )
-                                    broadcastVersionName = workspaceSyncState?.latestAppVersionName
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: BuildConfig.VERSION_NAME
-                                    broadcastVersionCodeText = defaultCode.toString()
-                                    broadcastApkUrl = workspaceSyncState?.latestApkUrl.orEmpty()
-                                    broadcastNotes = workspaceSyncState?.updateNotes.orEmpty()
-                                    showBroadcastDialog = true
-                                },
+                                showAdvancedBroadcastFields = false
+                                showBroadcastDialog = true
+                            }
+
+                            Button(
+                                onClick = openUpdateAlertDialog,
+                                enabled = !isBusy,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (outdatedDevicesCount > 0) amber else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (outdatedDevicesCount > 0) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .height(46.dp)
                                     .testTag("open_broadcast_update_button")
                             ) {
-                                Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = tr("نشر رابط تحديث موحّد لجميع الأجهزة", "Broadcast Unified Update Link to All Devices"),
+                                    text = if (outdatedDevicesCount > 0) {
+                                        tr(
+                                            "إرسال إشعار تحديث للإصدارات الأقدم ($outdatedDevicesCount)",
+                                            "Notify Older Devices of Update ($outdatedDevicesCount)"
+                                        )
+                                    } else {
+                                        tr(
+                                            "إرسال إشعار تحديث للإصدارات الأقدم",
+                                            "Send Update Alert to Older Versions"
+                                        )
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1023,51 +1104,82 @@ internal fun TeamAccessSubScreen(
     if (showBroadcastDialog) {
         AlertDialog(
             onDismissRequest = { showBroadcastDialog = false },
-            title = { Text(tr("نشر تحديث موحّد لكل الأجهزة", "Broadcast Unified Update")) },
+            title = {
+                Text(
+                    tr(
+                        "إرسال إشعار تحديث للإصدارات الأقدم",
+                        "Send Update Notification to Older Versions"
+                    )
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = tr(
-                            "أدخل رابط تحميل ملف الـ APK (مثلاً من GitHub Releases أو رابط مباشر HTTPS) ليظهر تنبيه التحديث فوراً على كل الهواتف المتصلة.",
-                            "Enter the direct HTTPS APK download link (e.g. GitHub Releases) to notify all connected phones immediately."
+                            "سيصل إشعار فوري + نافذة تحديث لكل هاتف يعمل على إصدار أقدم من v$broadcastVersionName (بناء #$broadcastVersionCodeText) لتحميل التحديث بضغطة واحدة.",
+                            "Every phone running an older version than v$broadcastVersionName (build #$broadcastVersionCodeText) will receive an instant notification & update popup."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
-                        value = broadcastVersionName,
-                        onValueChange = { broadcastVersionName = it.take(30) },
-                        label = { Text(tr("رقم الإصدار (مثال: 2.1.0)", "Version Name (e.g. 2.1.0)")) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = broadcastVersionCodeText,
-                        onValueChange = { broadcastVersionCodeText = it.filter { ch -> ch.isDigit() }.take(7) },
-                        label = { Text(tr("رقم البناء (Version Code)", "Build Version Code")) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("broadcast_version_code_input")
-                    )
-                    OutlinedTextField(
-                        value = broadcastApkUrl,
-                        onValueChange = { broadcastApkUrl = it.take(500) },
-                        label = { Text(tr("رابط ملف الـ APK المباشر (https://...)", "Direct APK URL (https://...)")) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
                         value = broadcastNotes,
                         onValueChange = { broadcastNotes = it.take(400) },
-                        label = { Text(tr("ملاحظات التحديث (اختياري)", "Release notes (optional)")) },
+                        label = { Text(tr("رسالة الإشعار للأجهزة الأقدم", "Notification message for older devices")) },
                         minLines = 2,
                         maxLines = 3,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("broadcast_notes_input")
                     )
+                    TextButton(
+                        onClick = { showAdvancedBroadcastFields = !showAdvancedBroadcastFields },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showAdvancedBroadcastFields) {
+                                Icons.Outlined.ExpandLess
+                            } else {
+                                Icons.Outlined.ExpandMore
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = tr(
+                                "خيارات متقدمة (رقم الإصدار ورابط الـ APK)",
+                                "Advanced (Version & APK Link)"
+                            ),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    if (showAdvancedBroadcastFields) {
+                        OutlinedTextField(
+                            value = broadcastVersionName,
+                            onValueChange = { broadcastVersionName = it.take(30) },
+                            label = { Text(tr("رقم الإصدار (مثال: 2.0.58)", "Version Name (e.g. 2.0.58)")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = broadcastVersionCodeText,
+                            onValueChange = { broadcastVersionCodeText = it.filter { ch -> ch.isDigit() }.take(7) },
+                            label = { Text(tr("رقم البناء (Version Code)", "Build Version Code")) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("broadcast_version_code_input")
+                        )
+                        OutlinedTextField(
+                            value = broadcastApkUrl,
+                            onValueChange = { broadcastApkUrl = it.take(500) },
+                            label = { Text(tr("رابط ملف الـ APK الرسمي (GitHub Releases)", "Official APK URL (GitHub Releases)")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1075,22 +1187,24 @@ internal fun TeamAccessSubScreen(
                 Button(
                     onClick = {
                         val effectiveCode = parsedCode ?: BuildConfig.VERSION_CODE
+                        val effectiveUrl = broadcastApkUrl.trim().ifBlank { AppUpdateManager.DEFAULT_LATEST_APK_URL }
                         onBroadcastAppUpdate(
                             broadcastVersionName,
                             effectiveCode,
-                            broadcastApkUrl,
+                            effectiveUrl,
                             broadcastNotes
                         ) {
                             showBroadcastDialog = false
                         }
                     },
-                    enabled = broadcastApkUrl.isNotBlank() && parsedCode != null && !isBusy,
+                    enabled = parsedCode != null && !isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = studioTheme.accent,
                         contentColor = studioTheme.onAccent
-                    )
+                    ),
+                    modifier = Modifier.testTag("confirm_broadcast_update_button")
                 ) {
-                    Text(tr("نشر للأجهزة", "Broadcast"), fontWeight = FontWeight.Bold)
+                    Text(tr("إرسال الإشعار الآن", "Send Alert Now"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

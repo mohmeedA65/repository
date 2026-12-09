@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.example.BuildConfig
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
@@ -84,6 +85,7 @@ import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioTheme
+import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.widget.WidgetBackgroundRefreshScheduler
 
@@ -196,10 +198,22 @@ fun StudioManagementScreen(
     val allClients = precomputedClients ?: remember(bookings) { ClientCrmAggregator.aggregateClients(bookings) }
     val clientsCount = allClients.size
     val vipClientsCount = remember(allClients) { allClients.count { it.isVip } }
+    val outdatedDevicesCount = remember(connectedDevices, localDeviceId, appUpdateState.availableUpdate, workspaceSyncState) {
+        val refCode = maxOf(
+            BuildConfig.VERSION_CODE,
+            appUpdateState.availableUpdate?.versionCode ?: 0,
+            workspaceSyncState?.latestAppVersionCode ?: 0
+        )
+        AppUpdateManager.countOutdatedConnectedDevices(
+            devices = connectedDevices,
+            localDeviceId = localDeviceId,
+            referenceVersionCode = refCode
+        )
+    }
 
     AnimatedContent(
         targetState = activeSection,
-        transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+        transitionSpec = { fadeIn(tween(110)) togetherWith fadeOut(tween(80)) },
         label = "management_section_transition"
     ) { section ->
         when (section) {
@@ -220,6 +234,7 @@ fun StudioManagementScreen(
                     userEmail = userEmail,
                     studioMembersCount = studioMembers.size,
                     connectedDevicesCount = connectedDevices.size,
+                    outdatedDevicesCount = outdatedDevicesCount,
                     hasAvailableUpdate = appUpdateState.availableUpdate != null,
                     isSharedWorkspace = isSharedWorkspace,
                     onSelectSection = { activeSection = it },
@@ -394,6 +409,7 @@ private fun SettingsHubList(
     userEmail: String?,
     studioMembersCount: Int,
     connectedDevicesCount: Int = 0,
+    outdatedDevicesCount: Int = 0,
     hasAvailableUpdate: Boolean = false,
     isSharedWorkspace: Boolean,
     onSelectSection: (SettingsSection) -> Unit,
@@ -428,6 +444,10 @@ private fun SettingsHubList(
         hasAvailableUpdate -> tr(
             "تحديث موحّد جديد متاح للتطبيق! • $connectedDevicesCount جهاز متصل",
             "New unified app update ready! • $connectedDevicesCount device(s)"
+        )
+        !isSharedWorkspace && outdatedDevicesCount > 0 -> tr(
+            "$outdatedDevicesCount جهاز بإصدار أقدم • اضغط لإرسال إشعار تحديث 🔔",
+            "$outdatedDevicesCount older device(s) • Tap to send update alert 🔔"
         )
         isSharedWorkspace -> tr("متصل باستوديو مشترك ومزامنة موحّدة ✓", "Connected to shared studio & unified sync ✓")
         connectedDevicesCount > 1 -> tr(
@@ -611,7 +631,11 @@ private fun SettingsHubList(
                     SettingsHubDivider()
                     SettingsHubRow(
                         icon = Icons.Outlined.GroupAdd,
-                        iconTint = if (isSharedWorkspace || studioMembersCount > 0) emerald else indigo,
+                        iconTint = when {
+                            hasAvailableUpdate || (!isSharedWorkspace && outdatedDevicesCount > 0) -> amber
+                            isSharedWorkspace || studioMembersCount > 0 -> emerald
+                            else -> indigo
+                        },
                         title = tr("صلاحيات الأجهزة والفريق", "Devices & Team Access"),
                         subtitle = teamSubtitle,
                         tag = "settings_hub_team_access",

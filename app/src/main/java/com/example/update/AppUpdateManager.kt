@@ -2,6 +2,8 @@ package com.example.update
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -14,7 +16,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
+import com.example.MainActivity
 import com.example.R
+import com.example.data.ConnectedDevice
 import com.example.data.WorkspaceSyncState
 import com.example.notifications.SessionReminderScheduler
 import com.example.ui.i18n.AppLocalization
@@ -52,6 +57,13 @@ enum class ApkInstallResult {
 }
 
 @Immutable
+data class PendingUpdateAlert(
+    val update: AppUpdateInfo,
+    val senderDeviceName: String = "",
+    val syncNonce: Long = 0L
+)
+
+@Immutable
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
     val availableUpdate: AppUpdateInfo? = null,
@@ -74,6 +86,8 @@ object StudioDeviceIdentity {
     private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
     private const val KEY_PENDING_APK_PATH = "pending_apk_path"
     private const val KEY_PENDING_APK_VERSION_CODE = "pending_apk_version_code"
+    private const val KEY_LAST_NOTIFIED_VERSION_CODE = "last_notified_update_version_code"
+    private const val KEY_LAST_NOTIFIED_NONCE = "last_notified_update_nonce"
 
     fun getOrCreateDeviceId(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -139,16 +153,58 @@ object StudioDeviceIdentity {
             .remove(KEY_PENDING_APK_VERSION_CODE)
             .apply()
     }
+
+    fun getLastNotifiedUpdateVersionCode(context: Context): Int {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_LAST_NOTIFIED_VERSION_CODE, 0)
+    }
+
+    fun getLastNotifiedUpdateNonce(context: Context): Long {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_NOTIFIED_NONCE, 0L)
+    }
+
+    fun recordNotifiedUpdate(context: Context, versionCode: Int, syncNonce: Long = 0L) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prevCode = prefs.getInt(KEY_LAST_NOTIFIED_VERSION_CODE, 0)
+        val prevNonce = prefs.getLong(KEY_LAST_NOTIFIED_NONCE, 0L)
+        prefs.edit()
+            .putInt(KEY_LAST_NOTIFIED_VERSION_CODE, maxOf(prevCode, versionCode))
+            .putLong(KEY_LAST_NOTIFIED_NONCE, maxOf(prevNonce, syncNonce.coerceAtLeast(0L)))
+            .apply()
+    }
+
+    fun clearNotifiedUpdateState(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_NOTIFIED_VERSION_CODE)
+            .remove(KEY_LAST_NOTIFIED_NONCE)
+            .apply()
+    }
 }
 
 object AppUpdateManager {
     const val GITHUB_OWNER = "mohmeedA65"
     const val GITHUB_REPO = "repository"
+    const val DEFAULT_LATEST_APK_URL =
+        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/latest-app/FaroukStudio-latest.apk"
     const val UPDATE_MANIFEST_URL =
         "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/latest-app/update-manifest.json"
     const val GITHUB_RELEASES_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val AUTO_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
+    const val UPDATE_NOTIFICATION_CHANNEL_ID = "farouk_studio_app_updates_v1"
+    const val UPDATE_AVAILABLE_NOTIFICATION_ID = 9952
+    const val EXTRA_OPEN_APP_UPDATE = "extra_open_app_update"
+    const val EXTRA_UPDATE_VERSION_CODE = "extra_update_version_code"
+    const val EXTRA_UPDATE_VERSION_NAME = "extra_update_version_name"
+    const val EXTRA_UPDATE_APK_URL = "extra_update_apk_url"
+    const val EXTRA_UPDATE_NOTES = "extra_update_notes"
+    const val EXTRA_UPDATE_SENDER_NAME = "extra_update_sender_name"
+    const val EXTRA_UPDATE_SYNC_NONCE = "extra_update_sync_nonce"
     private const val MIN_VALID_APK_BYTES = 50_000L
     private const val UPDATE_READY_NOTIFICATION_ID = 9951
 
@@ -492,5 +548,180 @@ object AppUpdateManager {
             context.startActivity(installIntent)
             ApkInstallResult.LAUNCHED
         }.getOrDefault(ApkInstallResult.FAILED)
+    }
+
+    fun ensureUpdateNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
+        val existing = manager.getNotificationChannel(UPDATE_NOTIFICATION_CHANNEL_ID)
+        if (existing != null) return
+        val channel = NotificationChannel(
+            UPDATE_NOTIFICATION_CHANNEL_ID,
+            AppLocalization.tr("تحديثات التطبيق", "App Updates"),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = AppLocalization.tr(
+                "تنبيهات فورية عند توفر إصدار أحدث من تطبيق استوديو فاروق",
+                "Instant alerts when a newer version of Farouk Studio is available"
+            )
+            enableVibration(true)
+            enableLights(true)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    fun resolveBroadcastApkUrl(
+        workspaceSyncState: WorkspaceSyncState?,
+        availableUpdate: AppUpdateInfo?
+    ): String {
+        val fromSync = workspaceSyncState?.latestApkUrl?.trim().orEmpty()
+        if (isValidApkDownloadUrl(fromSync)) return fromSync
+        val fromAvail = availableUpdate?.apkUrl?.trim().orEmpty()
+        if (isValidApkDownloadUrl(fromAvail)) return fromAvail
+        return DEFAULT_LATEST_APK_URL
+    }
+
+    fun countOutdatedConnectedDevices(
+        devices: List<ConnectedDevice>,
+        localDeviceId: String,
+        referenceVersionCode: Int = BuildConfig.VERSION_CODE
+    ): Int {
+        if (referenceVersionCode <= 0) return 0
+        return devices.count { device ->
+            device.deviceId.isNotBlank() &&
+                device.deviceId != localDeviceId &&
+                device.appVersionCode > 0 &&
+                device.appVersionCode < referenceVersionCode
+        }
+    }
+
+    fun shouldNotifyForUpdate(
+        context: Context,
+        currentVersionCode: Int,
+        candidateVersionCode: Int,
+        syncNonce: Long = 0L
+    ): Boolean {
+        if (candidateVersionCode <= currentVersionCode) return false
+        val lastNotifiedCode = StudioDeviceIdentity.getLastNotifiedUpdateVersionCode(context)
+        val lastNotifiedNonce = StudioDeviceIdentity.getLastNotifiedUpdateNonce(context)
+        if (candidateVersionCode > lastNotifiedCode) return true
+        if (syncNonce > 0L && syncNonce > lastNotifiedNonce) return true
+        return false
+    }
+
+    fun parseAlertFromIntent(intent: Intent?): PendingUpdateAlert? {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_OPEN_APP_UPDATE, false)) return null
+        val versionCode = intent.getIntExtra(EXTRA_UPDATE_VERSION_CODE, 0)
+        val versionName = intent.getStringExtra(EXTRA_UPDATE_VERSION_NAME).orEmpty().trim()
+        val apkUrl = intent.getStringExtra(EXTRA_UPDATE_APK_URL).orEmpty().trim()
+        val notes = intent.getStringExtra(EXTRA_UPDATE_NOTES).orEmpty().trim()
+        val sender = intent.getStringExtra(EXTRA_UPDATE_SENDER_NAME).orEmpty().trim()
+        val nonce = intent.getLongExtra(EXTRA_UPDATE_SYNC_NONCE, 0L)
+        if (versionCode <= 0 || !isValidApkDownloadUrl(apkUrl)) return null
+        return PendingUpdateAlert(
+            update = AppUpdateInfo(
+                versionCode = versionCode,
+                versionName = versionName.ifBlank { "v$versionCode" },
+                apkUrl = apkUrl,
+                releaseNotes = notes,
+                source = if (sender.isNotBlank()) "studio_owner" else "github"
+            ),
+            senderDeviceName = sender,
+            syncNonce = nonce
+        )
+    }
+
+    fun postUpdateAvailableNotification(
+        context: Context,
+        update: AppUpdateInfo,
+        senderDeviceName: String = "",
+        syncNonce: Long = 0L,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        force: Boolean = false
+    ): Boolean {
+        if (!force && !shouldNotifyForUpdate(context, currentVersionCode, update.versionCode, syncNonce)) {
+            return false
+        }
+        if (update.versionCode <= currentVersionCode && !force) return false
+        if (!SessionReminderScheduler.hasNotificationPermission(context)) return false
+
+        val appCtx = context.applicationContext ?: context
+        ensureUpdateNotificationChannel(appCtx)
+
+        val cleanSender = senderDeviceName.trim()
+        val cleanVersion = update.versionName.trim().ifBlank { "v${update.versionCode}" }
+        val title = AppLocalization.tr(
+            "تحديث جديد متاح لتطبيق استوديو فاروق (v$cleanVersion)",
+            "New Farouk Studio Update Available (v$cleanVersion)"
+        )
+        val cleanNotes = update.releaseNotes.trim()
+        val body = buildString {
+            if (cleanSender.isNotBlank()) {
+                append(
+                    AppLocalization.tr(
+                        "أرسل $cleanSender تنبيه تحديث: ",
+                        "$cleanSender sent an update alert: "
+                    )
+                )
+            }
+            if (cleanNotes.isNotBlank()) {
+                append(cleanNotes)
+                append("\n")
+            }
+            append(
+                AppLocalization.tr(
+                    "اضغط لفتح التطبيق وتحميل التحديث الآن.",
+                    "Tap to open the app and install the update now."
+                )
+            )
+        }
+
+        val tapIntent = Intent(appCtx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra(EXTRA_OPEN_APP_UPDATE, true)
+            putExtra(EXTRA_UPDATE_VERSION_CODE, update.versionCode)
+            putExtra(EXTRA_UPDATE_VERSION_NAME, cleanVersion)
+            putExtra(EXTRA_UPDATE_APK_URL, update.apkUrl)
+            putExtra(EXTRA_UPDATE_NOTES, cleanNotes)
+            putExtra(EXTRA_UPDATE_SENDER_NAME, cleanSender)
+            putExtra(EXTRA_UPDATE_SYNC_NONCE, syncNonce)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            appCtx,
+            UPDATE_AVAILABLE_NOTIFICATION_ID,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(appCtx, UPDATE_NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_studio_reminder)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+
+        val posted = runCatching {
+            NotificationManagerCompat.from(appCtx).notify(UPDATE_AVAILABLE_NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+
+        if (posted) {
+            StudioDeviceIdentity.recordNotifiedUpdate(appCtx, update.versionCode, syncNonce)
+        }
+        return posted
     }
 }

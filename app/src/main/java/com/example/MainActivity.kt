@@ -18,19 +18,27 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -40,13 +48,16 @@ import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -58,6 +69,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -110,6 +123,11 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.components.semanticEmeraldColor
+import com.example.update.AppUpdateCheckScheduler
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
+import com.example.update.PendingUpdateAlert
 import com.example.widget.NextSessionWidgetUpdater
 import com.example.widget.WidgetBackgroundRefreshScheduler
 import com.example.ui.screens.AuthScreen
@@ -158,12 +176,14 @@ private enum class StudioOverlayMode { NONE, EDIT, CREATE, DETAIL }
 
 class MainActivity : ComponentActivity() {
     private val notificationBookingIdFlow = MutableStateFlow<String?>(null)
+    private val notificationUpdateEventFlow = MutableStateFlow<Pair<Long, PendingUpdateAlert?>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         AppLocalization.load(this)
         SessionReminderScheduler.ensureChannel(this)
+        AppUpdateManager.ensureUpdateNotificationChannel(this)
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
@@ -208,6 +228,8 @@ class MainActivity : ComponentActivity() {
                     AppContent(
                         pendingNotificationBookingIdFlow = notificationBookingIdFlow.asStateFlow(),
                         onConsumeNotificationBookingId = { notificationBookingIdFlow.value = null },
+                        pendingUpdateNotificationFlow = notificationUpdateEventFlow.asStateFlow(),
+                        onConsumeUpdateNotification = { notificationUpdateEventFlow.value = null },
                         themeStyle = themeStyle,
                         themeMode = themeMode,
                         appLanguage = appLanguage,
@@ -242,6 +264,11 @@ class MainActivity : ComponentActivity() {
             notificationBookingIdFlow.value = bookingId
             intent.removeExtra(SessionReminderScheduler.EXTRA_BOOKING_ID)
         }
+        if (intent?.getBooleanExtra(AppUpdateManager.EXTRA_OPEN_APP_UPDATE, false) == true) {
+            val parsedAlert = AppUpdateManager.parseAlertFromIntent(intent)
+            notificationUpdateEventFlow.value = System.currentTimeMillis() to parsedAlert
+            intent.removeExtra(AppUpdateManager.EXTRA_OPEN_APP_UPDATE)
+        }
     }
 }
 
@@ -249,6 +276,8 @@ class MainActivity : ComponentActivity() {
 fun AppContent(
     pendingNotificationBookingIdFlow: StateFlow<String?> = MutableStateFlow(null),
     onConsumeNotificationBookingId: () -> Unit = {},
+    pendingUpdateNotificationFlow: StateFlow<Pair<Long, PendingUpdateAlert?>?> = MutableStateFlow(null),
+    onConsumeUpdateNotification: () -> Unit = {},
     themeStyle: AppThemeStyle = AppThemeStyle.OBSIDIAN_GOLD,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     appLanguage: AppLanguage = AppLanguage.ARABIC,
@@ -369,6 +398,8 @@ fun AppContent(
                 userEmail = userEmail,
                 pendingNotificationBookingIdFlow = pendingNotificationBookingIdFlow,
                 onConsumeNotificationBookingId = onConsumeNotificationBookingId,
+                pendingUpdateNotificationFlow = pendingUpdateNotificationFlow,
+                onConsumeUpdateNotification = onConsumeUpdateNotification,
                 themeStyle = themeStyle,
                 themeMode = themeMode,
                 appLanguage = appLanguage,
@@ -392,6 +423,8 @@ private fun AuthenticatedStudioShell(
     userEmail: String?,
     pendingNotificationBookingIdFlow: StateFlow<String?>,
     onConsumeNotificationBookingId: () -> Unit,
+    pendingUpdateNotificationFlow: StateFlow<Pair<Long, PendingUpdateAlert?>?>,
+    onConsumeUpdateNotification: () -> Unit,
     themeStyle: AppThemeStyle,
     themeMode: AppThemeMode,
     appLanguage: AppLanguage,
@@ -425,33 +458,15 @@ private fun AuthenticatedStudioShell(
         }
     )
 
+    // Collect ONLY shell-level flows here; tab-specific flows are isolated inside each tab host
+    // so typing in search, toggling filters, or receiving device/expense updates never recomposes other tabs.
     val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
-    val followUpsState by viewModel.followUpsState.collectAsStateWithLifecycle()
-    val packagesState by viewModel.packagesState.collectAsStateWithLifecycle()
-    val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
-    val studioMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
-    val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
-    val workspaceSyncState by viewModel.workspaceSyncState.collectAsStateWithLifecycle()
-    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
-    val followUpFilter by viewModel.followUpFilter.collectAsStateWithLifecycle()
-    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
-    val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
-    val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
-    val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
-    val accessCodeStatus by viewModel.accessCodeStatus.collectAsStateWithLifecycle()
-    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
-    val smartPriorityItems by viewModel.smartPriorityItemsState.collectAsStateWithLifecycle()
-    val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
-    val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
-    val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
-    val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
-    val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
-    val isCheckingProximity by viewModel.isCheckingProximity.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val pendingUpdateAlert by viewModel.pendingUpdateAlert.collectAsStateWithLifecycle()
     val pendingNotificationBookingId by pendingNotificationBookingIdFlow.collectAsStateWithLifecycle()
+    val pendingUpdateNotification by pendingUpdateNotificationFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
@@ -646,15 +661,13 @@ private fun AuthenticatedStudioShell(
     }
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
-    val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
-    val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
-    val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
 
     // Keep local reminders and Home Screen Widget synchronized ONLY when bookings are loaded
     // (never wiping the widget or cancelling reminders during UiState.Loading or UiState.Error).
     val isBookingsLoaded = bookingsState is UiState.Success || bookingsState is UiState.Empty
     LaunchedEffect(isBookingsLoaded, allBookings, studioProfile.studioName, studioProfile.currency, appLanguage, workspaceOwnerId) {
         if (!isBookingsLoaded) return@LaunchedEffect
+        delay(250L)
         withContext(Dispatchers.IO) {
             NextSessionWidgetUpdater.updateFromBookings(
                 context = context,
@@ -663,16 +676,17 @@ private fun AuthenticatedStudioShell(
                 currency = studioProfile.currency,
                 workspaceOwnerId = workspaceOwnerId
             )
-        }
-        delay(250L)
-        withContext(Dispatchers.IO) {
             SessionReminderScheduler.syncReminders(context, allBookings, studioProfile.currency)
         }
     }
 
-    // Only schedule 15-minute background widget refresh if a home-screen widget is actually installed
+    // Schedule lightweight background update checks (1 doc read/hr) and widget refresh only if widget installed
     LaunchedEffect(workspaceOwnerId) {
         withContext(Dispatchers.IO) {
+            AppUpdateCheckScheduler.schedulePeriodicCheck(
+                context = context,
+                workspaceOwnerId = workspaceOwnerId
+            )
             if (NextSessionWidgetUpdater.hasInstalledWidgets(context)) {
                 WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
                     context = context,
@@ -720,17 +734,10 @@ private fun AuthenticatedStudioShell(
     }
 
     val currentTabState = rememberSaveable { mutableStateOf(StudioTab.HOME) }
+    // Mount secondary tabs lazily on first visit (keeps startup instant and avoids composing unused screens)
     var visitedTabs by remember {
         val initialTab = Snapshot.withoutReadObservation { currentTabState.value }
         mutableStateOf(setOf(StudioTab.HOME, initialTab))
-    }
-    LaunchedEffect(Unit) {
-        delay(300L)
-        if (StudioTab.BOOKINGS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.BOOKINGS
-        delay(300L)
-        if (StudioTab.FOLLOW_UPS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.FOLLOW_UPS
-        delay(300L)
-        if (StudioTab.SETTINGS !in visitedTabs) visitedTabs = visitedTabs + StudioTab.SETTINGS
     }
     var activeDetailBookingId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeDetailOpenFinance by rememberSaveable { mutableStateOf(false) }
@@ -768,7 +775,6 @@ private fun AuthenticatedStudioShell(
     var requestedManagementSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var autoOpenAddExpense by rememberSaveable { mutableStateOf(false) }
     var requestedBookingsViewMode by rememberSaveable { mutableStateOf<BookingsViewMode?>(null) }
-    var currentBookingsViewMode by rememberSaveable { mutableStateOf(BookingsViewMode.CALENDAR) }
     val haptic = LocalHapticFeedback.current
 
     // Handle notification tap both on cold launch and via singleTop onNewIntent
@@ -780,6 +786,13 @@ private fun AuthenticatedStudioShell(
             activeDetailBookingId = targetId
             onConsumeNotificationBookingId()
         }
+    }
+
+    // Handle app-update notification tap (opens the in-app Update Alert dialog immediately)
+    LaunchedEffect(pendingUpdateNotification) {
+        val payload = pendingUpdateNotification ?: return@LaunchedEffect
+        viewModel.onUpdateNotificationTapped(payload.second)
+        onConsumeUpdateNotification()
     }
 
     val editingBooking = remember(allBookings, editingBookingId) {
@@ -847,517 +860,897 @@ private fun AuthenticatedStudioShell(
     }
 
     val useNavigationRail = LocalConfiguration.current.screenWidthDp >= 600
+    val constrainedModifier = remember { Modifier.widthIn(max = 720.dp) }
+    val overlayMode = when {
+        editingBooking != null -> StudioOverlayMode.EDIT
+        isCreatingBooking -> StudioOverlayMode.CREATE
+        activeDetailBooking != null -> StudioOverlayMode.DETAIL
+        else -> StudioOverlayMode.NONE
+    }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            if (!useNavigationRail && !isSubScreenOpen) {
-                StudioBottomNavigationBar(
-                    currentTabProvider = { currentTabState.value },
-                    overdueFollowUps = kpis.overdueFollowUps,
-                    onSelectTab = selectTab
-                )
-            }
+    val performSignOut: () -> Unit = {
+        scope.launch(Dispatchers.IO) {
+            LocationGeofenceManager.disarmAllGeofences(context)
+            LocationTrackingPrefs.clearOnSignOut(context)
         }
-    ) { innerPadding ->
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding()
-        ) {
-            if (useNavigationRail && !isSubScreenOpen) {
-                StudioSideNavigationRail(
-                    currentTabProvider = { currentTabState.value },
-                    overdueFollowUps = kpis.overdueFollowUps,
-                    onSelectTab = selectTab
-                )
+        signOutGoogle(credentialManager, scope)
+        SessionReminderScheduler.cancelAllScheduledReminders(context)
+        GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
+        AppUpdateCheckScheduler.cancel(context)
+        NextSessionWidgetUpdater.clearOnSignOut(context)
+        StudioLocalSnapshotCache.clearAll(context)
+        onForceReloadSession()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Base Scaffold stays mounted with its NavigationBar/Rail intact even when an overlay opens,
+        // preventing innerPadding relayout cascades across underlying tabs on open/back transitions.
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (!useNavigationRail) {
+                    StudioBottomNavigationBar(
+                        currentTabProvider = { currentTabState.value },
+                        overdueFollowUps = kpis.overdueFollowUps,
+                        onSelectTab = selectTab
+                    )
+                }
             }
-
-            Box(
+        ) { innerPadding ->
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize(),
-                contentAlignment = Alignment.TopCenter
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
-                val constrainedModifier = Modifier.widthIn(max = 720.dp)
-
-                // Persistent tabs kept measured in-place and toggled solely in the placement
-                // phase so switching bottom bar tabs triggers zero recomposition or LazyColumn relayout.
-                if (StudioTab.HOME in visitedTabs) {
-                    Box(
-                        modifier = Modifier
-                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.HOME }
-                            .fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        HomeDashboardScreen(
-                            bookingsState = bookingsState,
-                            profile = studioProfile,
-                            kpis = kpis,
-                            clockMillis = clockMillis,
-                            hasNotificationPermission = hasNotifPermission,
-                            isRefreshingFromSheet = isRefreshingFromSheet,
-                            onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
-                            onRetry = onForceReloadSession,
-                            onRequestNotificationPermission = requestNotifications,
-                            onCreateNewBooking = openNewBookingEditor,
-                            onOpenBooking = { booking ->
-                                activeDetailOpenFinance = false
-                                activeDetailBookingId = booking.id
-                            },
-                            onOpenCalendarTab = {
-                                requestedBookingsViewMode = BookingsViewMode.CALENDAR
-                                selectTab(StudioTab.BOOKINGS)
-                            },
-                            onOpenBalanceDueBookings = {
-                                viewModel.setFilter(BookingFilter.BALANCE_DUE)
-                                requestedBookingsViewMode = BookingsViewMode.LIST
-                                selectTab(StudioTab.BOOKINGS)
-                            },
-                            onOpenAllBookings = {
-                                viewModel.setFilter(BookingFilter.ALL)
-                                requestedBookingsViewMode = BookingsViewMode.LIST
-                                selectTab(StudioTab.BOOKINGS)
-                            },
-                            onOpenSettings = {
-                                requestedManagementSection = SettingsSection.SHEETS
-                                autoOpenAddExpense = false
-                                selectTab(StudioTab.SETTINGS)
-                            },
-                            onOpenFollowUpsTab = {
-                                selectTab(StudioTab.FOLLOW_UPS)
-                            },
-                            onOpenAppearance = {
-                                requestedManagementSection = SettingsSection.APPEARANCE
-                                autoOpenAddExpense = false
-                                selectTab(StudioTab.SETTINGS)
-                            },
-                            onQuickAddExpense = {
-                                requestedManagementSection = SettingsSection.ANALYTICS
-                                autoOpenAddExpense = true
-                                selectTab(StudioTab.SETTINGS)
-                            },
-                            onOpenClients = {
-                                requestedManagementSection = SettingsSection.CLIENTS
-                                autoOpenAddExpense = false
-                                selectTab(StudioTab.SETTINGS)
-                            },
-                            onOpenAnalytics = {
-                                requestedManagementSection = SettingsSection.ANALYTICS
-                                autoOpenAddExpense = false
-                                selectTab(StudioTab.SETTINGS)
-                            },
-                            appUpdateState = appUpdateState,
-                            onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
-                            onOpenTeamDevices = {
-                                requestedManagementSection = SettingsSection.TEAM_ACCESS
-                                autoOpenAddExpense = false
-                                selectTab(StudioTab.SETTINGS)
-                            },
-                            modifier = constrainedModifier
-                        )
-                    }
+                if (useNavigationRail) {
+                    StudioSideNavigationRail(
+                        currentTabProvider = { currentTabState.value },
+                        overdueFollowUps = kpis.overdueFollowUps,
+                        onSelectTab = selectTab
+                    )
                 }
 
-                if (StudioTab.BOOKINGS in visitedTabs) {
-                    Box(
-                        modifier = Modifier
-                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.BOOKINGS }
-                            .fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        BookingsClientsScreen(
-                            bookingsState = bookingsState,
-                            profile = studioProfile,
-                            searchQuery = searchQuery,
-                            selectedFilter = selectedFilter,
-                            clockMillis = clockMillis,
-                            isRefreshing = isRefreshingFromSheet,
-                            requestedViewMode = requestedBookingsViewMode,
-                            onConsumeRequestedViewMode = { requestedBookingsViewMode = null },
-                            onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
-                            onSearchQueryChange = viewModel::setSearchQuery,
-                            onFilterChange = viewModel::setFilter,
-                            onBookingClick = { bookingId ->
-                                activeDetailOpenFinance = false
-                                activeDetailBookingId = bookingId
-                            },
-                            onRetry = onForceReloadSession,
-                            onCreateBooking = openNewBookingEditor,
-                            onCreateBookingForDate = openNewBookingForDate,
-                            onViewModeChanged = { currentBookingsViewMode = it },
-                            modifier = constrainedModifier
-                        )
-                        val studioTheme = LocalStudioTheme.current
-                        val newBookingLabel = tr("حجز جديد", "New Booking")
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = currentBookingsViewMode == BookingsViewMode.LIST,
-                            enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.88f),
-                            exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.88f),
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    // Visited tabs remain warm in composition (preserving LazyList scroll state)
+                    // while skipping measure & draw completely when hidden or covered by an overlay.
+                    if (StudioTab.HOME in visitedTabs) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(16.dp)
+                                .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.HOME }
+                                .fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
                         ) {
-                            ExtendedFloatingActionButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    openNewBookingEditor()
+                            HomeTabHost(
+                                viewModel = viewModel,
+                                hasNotificationPermission = hasNotifPermission,
+                                onRetry = onForceReloadSession,
+                                onRequestNotificationPermission = requestNotifications,
+                                onCreateNewBooking = openNewBookingEditor,
+                                onOpenBooking = { booking ->
+                                    activeDetailOpenFinance = false
+                                    activeDetailBookingId = booking.id
                                 },
-                                icon = { Icon(Icons.Filled.Add, contentDescription = newBookingLabel) },
-                                text = { Text(newBookingLabel) },
-                                containerColor = studioTheme.accent,
-                                contentColor = studioTheme.onAccent,
-                                modifier = Modifier.testTag("fab_new_booking")
-                            )
-                        }
-                    }
-                }
-
-                if (StudioTab.FOLLOW_UPS in visitedTabs) {
-                    Box(
-                        modifier = Modifier
-                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.FOLLOW_UPS }
-                            .fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        FollowUpQueueScreen(
-                            followUpsState = followUpsState,
-                            bookings = allBookings,
-                            profile = studioProfile,
-                            selectedFilter = followUpFilter,
-                            precomputedPriorityItems = smartPriorityItems,
-                            clockMillis = clockMillis,
-                            onFilterSelect = viewModel::setFollowUpFilter,
-                            onToggleDone = { task, done ->
-                                viewModel.toggleFollowUpTaskDone(task, done)
-                            },
-                            onSaveTask = { task ->
-                                viewModel.saveFollowUpTask(task)
-                            },
-                            onDeleteTask = { task ->
-                                viewModel.deleteFollowUpTask(task)
-                            },
-                            onOpenBookingById = { bookingId ->
-                                activeDetailOpenFinance = false
-                                activeDetailBookingId = bookingId
-                            },
-                            onOpenBookingFinanceById = { bookingId ->
-                                activeDetailOpenFinance = true
-                                activeDetailBookingId = bookingId
-                            },
-                            onRetry = onForceReloadSession,
-                            modifier = constrainedModifier
-                        )
-                    }
-                }
-
-                if (StudioTab.SETTINGS in visitedTabs) {
-                    Box(
-                        modifier = Modifier
-                            .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS }
-                            .fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        StudioManagementScreen(
-                            bookings = allBookings,
-                            expenses = allExpenses,
-                            packagesState = packagesState,
-                            profile = studioProfile,
-                            kpis = kpis,
-                            userEmail = userEmail,
-                            precomputedClients = aggregatedClients,
-                            isTabActiveProvider = { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS },
-                            clockMillis = clockMillis,
-                            hasNotificationPermission = hasNotifPermission,
-                            isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
-                            sheetsTestResult = sheetsTestResult,
-                            accessCodeStatus = accessCodeStatus,
-                            studioMembers = studioMembers,
-                            connectedDevices = connectedDevices,
-                            localDeviceId = viewModel.localDeviceId,
-                            workspaceSyncState = workspaceSyncState,
-                            appUpdateState = appUpdateState,
-                            isSharedWorkspace = isSharedWorkspace,
-                            sharedOwnerEmail = sharedOwnerEmail,
-                            sharedStudioName = sharedStudioName,
-                            isSaving = isSaving,
-                            themeStyle = themeStyle,
-                            themeMode = themeMode,
-                            appLanguage = appLanguage,
-                            onThemeStyleChange = onThemeStyleChange,
-                            onThemeModeChange = onThemeModeChange,
-                            onLanguageChange = onLanguageChange,
-                            requestedSection = requestedManagementSection,
-                            autoOpenAddExpense = autoOpenAddExpense,
-                            onConsumeNavigationRequest = {
-                                requestedManagementSection = null
-                                autoOpenAddExpense = false
-                            },
-                            onBookingClick = { bookingId ->
-                                activeDetailOpenFinance = false
-                                activeDetailBookingId = bookingId
-                            },
-                            onCreateBookingForClient = openNewBookingForClient,
-                            onSaveExpense = { expense -> viewModel.saveExpense(expense) },
-                            onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
-                            onMarkPhotographerPaid = { bookingIds, name, paid ->
-                                viewModel.markPhotographerPaid(bookingIds, name, paid)
-                            },
-                            onFeedback = { msg -> viewModel.emitMessage(msg) },
-                            onSavePackage = { pkg -> viewModel.savePackage(pkg) },
-                            onDeletePackage = { id -> viewModel.deletePackage(id) },
-                            onAddStarterPackages = { viewModel.addStarterPackages() },
-                            onSaveProfile = { updated -> viewModel.saveStudioProfile(updated) },
-                            onSaveAndTestGoogleSheets = { url, secret ->
-                                viewModel.saveAndTestGoogleSheets(url, secret)
-                            },
-                            onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
-                            onApplyAccessCode = { code, onDone ->
-                                viewModel.applyStudioAccessCode(code, onDone)
-                            },
-                            onGrantMemberAccess = { email, label, onDone ->
-                                viewModel.grantStudioMemberAccess(email, label, onDone)
-                            },
-                            onRevokeMemberAccess = { email ->
-                                viewModel.revokeStudioMemberAccess(email)
-                            },
-                            onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
-                            onTriggerUnifiedSync = { viewModel.triggerUnifiedSyncAcrossDevices() },
-                            onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                            onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
-                            onBroadcastAppUpdate = { versionName, versionCode, apkUrl, notes, onDone ->
-                                viewModel.broadcastUnifiedAppUpdate(versionName, versionCode, apkUrl, notes, onDone)
-                            },
-                            onRemoveConnectedDevice = { deviceId ->
-                                viewModel.removeConnectedDevice(deviceId)
-                            },
-                            onEnsureTeamLinkToken = {
-                                viewModel.ensureTeamLinkToken()
-                            },
-                            isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
-                            deviceMemberName = deviceMemberName,
-                            hasForegroundLocationPermission = hasForegroundLocationPermission,
-                            hasBackgroundLocationPermission = hasBackgroundLocationPermission,
-                            isDeviceLocationEnabled = isDeviceLocationEnabled,
-                            geofenceRuntime = geofenceRuntime,
-                            cloudLocationRulesPending = cloudLocationRulesPending,
-                            onToggleLocationAutoTracking = { enabled ->
-                                viewModel.setLocationAutoTrackingEnabled(enabled)
-                            },
-                            onSaveDeviceMemberName = { name ->
-                                viewModel.setDeviceMemberName(name)
-                            },
-                            onRequestLocationPermissions = requestLocationPermissions,
-                            onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
-                            onRequestNotificationPermission = requestNotifications,
-                            onSendTestNotification = {
-                                if (!hasNotifPermission) {
-                                    requestNotifications()
-                                } else {
-                                    val sent = SessionReminderScheduler.sendTestNotification(
-                                        context,
-                                        studioProfile.studioName
-                                    )
-                                    viewModel.emitMessage(
-                                        if (sent) AppLocalization.tr("تم إرسال إشعار تذكير تجريبي ✓", "Test reminder notification sent ✓")
-                                        else AppLocalization.tr("تعذر إرسال الإشعار التجريبي", "Failed to send test notification")
-                                    )
-                                }
-                            },
-                            onSignOut = {
-                                scope.launch(Dispatchers.IO) {
-                                    LocationGeofenceManager.disarmAllGeofences(context)
-                                    LocationTrackingPrefs.clearOnSignOut(context)
-                                }
-                                signOutGoogle(credentialManager, scope)
-                                SessionReminderScheduler.cancelAllScheduledReminders(context)
-                                GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
-                                NextSessionWidgetUpdater.clearOnSignOut(context)
-                                StudioLocalSnapshotCache.clearAll(context)
-                                onForceReloadSession()
-                            },
-                            modifier = constrainedModifier
-                        )
-                    }
-                }
-
-                // Overlay sub-screens mounted on demand with smooth transitions while keeping underlying tabs warm
-                val overlayMode = when {
-                    editingBooking != null -> StudioOverlayMode.EDIT
-                    isCreatingBooking -> StudioOverlayMode.CREATE
-                    activeDetailBooking != null -> StudioOverlayMode.DETAIL
-                    else -> StudioOverlayMode.NONE
-                }
-                AnimatedContent(
-                    targetState = overlayMode,
-                    transitionSpec = {
-                        (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 18 }) togetherWith
-                            (fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 24 })
-                    },
-                    label = "studio_overlay_transition"
-                ) { mode ->
-                    when (mode) {
-                        StudioOverlayMode.EDIT -> {
-                            editingBooking?.let { bookingToEdit ->
-                                BookingEditorScreen(
-                                    existingBooking = bookingToEdit,
-                                    existingBookings = allBookings,
-                                    generatedSerial = bookingToEdit.receiptNumber,
-                                    packages = allPackages,
-                                    profile = studioProfile,
-                                    isSaving = isSaving,
-                                    onSave = { updated, _ ->
-                                        viewModel.updateBooking(updated) {
-                                            editingBookingId = null
-                                            activeDetailBookingId = updated.id
-                                        }
-                                    },
-                                    onCancel = { editingBookingId = null },
-                                    modifier = constrainedModifier
-                                )
-                            }
-                        }
-
-                        StudioOverlayMode.CREATE -> {
-                            BookingEditorScreen(
-                                existingBooking = null,
-                                existingBookings = allBookings,
-                                generatedSerial = freshReceiptSerial,
-                                packages = allPackages,
-                                profile = studioProfile,
-                                isSaving = isSaving,
-                                prefillClientName = prefillClientName,
-                                prefillClientPhone = prefillClientPhone,
-                                prefillClientPhone2 = prefillClientPhone2,
-                                prefillDateMillis = prefillDateMillis,
-                                onSave = { newBooking, autoFollowUp ->
-                                    viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
-                                        isCreatingBooking = false
-                                        clearEditorPrefills()
-                                        freshReceiptSerial = viewModel.generateReceiptNumber()
-                                        activeDetailOpenFinance = false
-                                        activeDetailBookingId = createdId
-                                        selectTab(StudioTab.BOOKINGS)
-                                    }
+                                onOpenCalendarTab = {
+                                    requestedBookingsViewMode = BookingsViewMode.CALENDAR
+                                    selectTab(StudioTab.BOOKINGS)
                                 },
-                                onCancel = {
-                                    isCreatingBooking = false
-                                    clearEditorPrefills()
+                                onOpenBalanceDueBookings = {
+                                    viewModel.setFilter(BookingFilter.BALANCE_DUE)
+                                    requestedBookingsViewMode = BookingsViewMode.LIST
+                                    selectTab(StudioTab.BOOKINGS)
                                 },
+                                onOpenAllBookings = {
+                                    viewModel.setFilter(BookingFilter.ALL)
+                                    requestedBookingsViewMode = BookingsViewMode.LIST
+                                    selectTab(StudioTab.BOOKINGS)
+                                },
+                                onOpenSettingsSection = { section, openExpense ->
+                                    requestedManagementSection = section
+                                    autoOpenAddExpense = openExpense
+                                    selectTab(StudioTab.SETTINGS)
+                                },
+                                onOpenFollowUpsTab = { selectTab(StudioTab.FOLLOW_UPS) },
                                 modifier = constrainedModifier
                             )
                         }
+                    }
 
-                        StudioOverlayMode.DETAIL -> {
-                            activeDetailBooking?.let { detailBooking ->
-                                key(detailBooking.id) {
-                                    val linkedTasks = remember(allTasks, detailBooking.id) {
-                                        allTasks.filter { it.bookingId == detailBooking.id }
-                                    }
-                                    BookingDetailScreen(
-                                        booking = detailBooking,
-                                        linkedTasks = linkedTasks,
-                                        profile = studioProfile,
-                                        isSyncingSheets = isSyncingSheets,
-                                        isSaving = isSaving,
-                                        openFinanceInitially = activeDetailOpenFinance,
-                                        onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
-                                        onBack = {
-                                            activeDetailBookingId = null
-                                            activeDetailOpenFinance = false
-                                        },
-                                        onEditBooking = { bookingToEdit ->
-                                            editingBookingId = bookingToEdit.id
-                                        },
-                                        onDuplicateBooking = { sourceBooking ->
-                                            openNewBookingForClient(
-                                                sourceBooking.clientName,
-                                                com.example.data.StudioPhoneUtils.formatSheetPhoneColumn(
-                                                    sourceBooking.clientPhone,
-                                                    sourceBooking.clientPhone2
-                                                )
-                                            )
-                                        },
-                                        onRecordPayment = { booking, added, method ->
-                                            viewModel.recordPayment(booking, added, method)
-                                        },
-                                        onUpdateDelivery = { booking, stage, link ->
-                                            viewModel.updateBookingDelivery(booking, stage, link)
-                                        },
-                                        onReopenBooking = { booking ->
-                                            viewModel.reopenCompletedBooking(booking)
-                                        },
-                                        onAddFollowUpTask = { task ->
-                                            viewModel.saveFollowUpTask(task)
-                                        },
-                                        onToggleFollowUpTask = { task, done ->
-                                            viewModel.toggleFollowUpTaskDone(task, done)
-                                        },
-                                        onDeleteFollowUpTask = { task ->
-                                            viewModel.deleteFollowUpTask(task)
-                                        },
-                                        onUpdateStatus = { booking, status ->
-                                            viewModel.updateBookingStatus(booking, status)
-                                        },
-                                        onUpdateReminder = { id, minutes ->
-                                            viewModel.updateBookingReminder(id, minutes)
-                                        },
-                                        onDeleteBooking = { booking ->
-                                            viewModel.deleteBooking(booking) {
-                                                activeDetailBookingId = null
-                                                activeDetailOpenFinance = false
-                                            }
-                                        },
-                                        onShareFeedback = { msg -> viewModel.emitMessage(msg) },
-                                        localMemberKey = viewModel.locationMemberKey,
-                                        isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
-                                        hasForegroundLocationPermission = hasForegroundLocationPermission,
-                                        hasBackgroundLocationPermission = hasBackgroundLocationPermission,
-                                        onRequestLocationPermissions = requestLocationPermissions,
-                                        onSaveVenueCoordinates = { targetBooking, rawInput, radius ->
-                                            viewModel.setBookingVenueCoordinatesFromInput(targetBooking, rawInput, radius)
-                                        },
-                                        onManualCheckIn = { targetBooking ->
-                                            viewModel.manualLocationCheckIn(targetBooking)
-                                        },
-                                        onManualCheckOut = { targetBooking ->
-                                            viewModel.manualLocationCheckOut(targetBooking)
-                                        },
-                                        onEditManualSession = { targetBooking, totalMin, checkIn, checkOut, onSite ->
-                                            viewModel.editManualLocationSession(
-                                                booking = targetBooking,
-                                                totalMinutes = totalMin,
-                                                checkInMillis = checkIn,
-                                                checkOutMillis = checkOut,
-                                                isOnSite = onSite
-                                            )
-                                        },
-                                        isDeviceLocationEnabled = isDeviceLocationEnabled,
-                                        onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
-                                        onUseCurrentLocation = { targetBooking, radius ->
-                                            viewModel.useCurrentLocationForBookingVenue(targetBooking, radius)
-                                        },
-                                        geofenceRuntime = geofenceRuntime,
-                                        isCheckingProximity = isCheckingProximity,
-                                        onCheckProximityNow = { targetBooking ->
-                                            viewModel.checkCurrentProximityForBooking(targetBooking)
-                                        },
-                                        modifier = constrainedModifier
-                                    )
-                                }
-                            }
+                    if (StudioTab.BOOKINGS in visitedTabs) {
+                        Box(
+                            modifier = Modifier
+                                .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.BOOKINGS }
+                                .fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            BookingsTabHost(
+                                viewModel = viewModel,
+                                requestedViewMode = requestedBookingsViewMode,
+                                onConsumeRequestedViewMode = { requestedBookingsViewMode = null },
+                                onBookingClick = { bookingId ->
+                                    activeDetailOpenFinance = false
+                                    activeDetailBookingId = bookingId
+                                },
+                                onRetry = onForceReloadSession,
+                                onCreateBooking = openNewBookingEditor,
+                                onCreateBookingForDate = openNewBookingForDate,
+                                modifier = constrainedModifier
+                            )
                         }
+                    }
 
-                        StudioOverlayMode.NONE -> Unit
+                    if (StudioTab.FOLLOW_UPS in visitedTabs) {
+                        Box(
+                            modifier = Modifier
+                                .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.FOLLOW_UPS }
+                                .fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            FollowUpsTabHost(
+                                viewModel = viewModel,
+                                onOpenBookingById = { bookingId ->
+                                    activeDetailOpenFinance = false
+                                    activeDetailBookingId = bookingId
+                                },
+                                onOpenBookingFinanceById = { bookingId ->
+                                    activeDetailOpenFinance = true
+                                    activeDetailBookingId = bookingId
+                                },
+                                onRetry = onForceReloadSession,
+                                modifier = constrainedModifier
+                            )
+                        }
+                    }
+
+                    if (StudioTab.SETTINGS in visitedTabs) {
+                        Box(
+                            modifier = Modifier
+                                .tabVisibility { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS }
+                                .fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            SettingsTabHost(
+                                viewModel = viewModel,
+                                userEmail = userEmail,
+                                isTabActiveProvider = { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS },
+                                hasNotificationPermission = hasNotifPermission,
+                                hasForegroundLocationPermission = hasForegroundLocationPermission,
+                                hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                                isDeviceLocationEnabled = isDeviceLocationEnabled,
+                                isSharedWorkspace = isSharedWorkspace,
+                                sharedOwnerEmail = sharedOwnerEmail,
+                                sharedStudioName = sharedStudioName,
+                                themeStyle = themeStyle,
+                                themeMode = themeMode,
+                                appLanguage = appLanguage,
+                                onThemeStyleChange = onThemeStyleChange,
+                                onThemeModeChange = onThemeModeChange,
+                                onLanguageChange = onLanguageChange,
+                                requestedSection = requestedManagementSection,
+                                autoOpenAddExpense = autoOpenAddExpense,
+                                onConsumeNavigationRequest = {
+                                    requestedManagementSection = null
+                                    autoOpenAddExpense = false
+                                },
+                                onBookingClick = { bookingId ->
+                                    activeDetailOpenFinance = false
+                                    activeDetailBookingId = bookingId
+                                },
+                                onCreateBookingForClient = openNewBookingForClient,
+                                onRequestLocationPermissions = requestLocationPermissions,
+                                onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
+                                onRequestNotificationPermission = requestNotifications,
+                                onSignOut = performSignOut,
+                                modifier = constrainedModifier
+                            )
+                        }
                     }
                 }
             }
         }
+
+        // Full-screen opaque overlay rendered cleanly above Scaffold so opening/closing
+        // Booking Detail or Editor never unmounts BottomBar or triggers tab relayouts.
+        AnimatedContent(
+            targetState = overlayMode,
+            transitionSpec = { fadeIn(tween(110)) togetherWith fadeOut(tween(80)) },
+            label = "studio_overlay_transition",
+            modifier = Modifier.fillMaxSize()
+        ) { mode ->
+            if (mode != StudioOverlayMode.NONE) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .imePadding(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        OverlaySubScreenHost(
+                            mode = mode,
+                            viewModel = viewModel,
+                            editingBooking = editingBooking,
+                            activeDetailBooking = activeDetailBooking,
+                            activeDetailOpenFinance = activeDetailOpenFinance,
+                            freshReceiptSerial = freshReceiptSerial,
+                            prefillClientName = prefillClientName,
+                            prefillClientPhone = prefillClientPhone,
+                            prefillClientPhone2 = prefillClientPhone2,
+                            prefillDateMillis = prefillDateMillis,
+                            hasForegroundLocationPermission = hasForegroundLocationPermission,
+                            hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                            isDeviceLocationEnabled = isDeviceLocationEnabled,
+                            onRequestLocationPermissions = requestLocationPermissions,
+                            onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
+                            onFinishEdit = { updatedId ->
+                                editingBookingId = null
+                                activeDetailBookingId = updatedId
+                            },
+                            onCancelEdit = { editingBookingId = null },
+                            onFinishCreate = { createdId ->
+                                isCreatingBooking = false
+                                clearEditorPrefills()
+                                freshReceiptSerial = viewModel.generateReceiptNumber()
+                                activeDetailOpenFinance = false
+                                activeDetailBookingId = createdId
+                                selectTab(StudioTab.BOOKINGS)
+                            },
+                            onCancelCreate = {
+                                isCreatingBooking = false
+                                clearEditorPrefills()
+                            },
+                            onCloseDetail = {
+                                activeDetailBookingId = null
+                                activeDetailOpenFinance = false
+                            },
+                            onStartEdit = { bookingToEdit ->
+                                editingBookingId = bookingToEdit.id
+                            },
+                            onDuplicateBooking = openNewBookingForClient,
+                            modifier = constrainedModifier
+                        )
+                    }
+                }
+            }
+        }
+
+        // Unified Snackbar layer rendered above both main tabs and full-screen overlays
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = if (!useNavigationRail && !isSubScreenOpen) 84.dp else 8.dp)
+        )
     }
+
+    // Live in-app update dialog when an older version receives an update alert or taps the notification
+    pendingUpdateAlert?.let { alert ->
+        UpdateAvailableAlertDialog(
+            alert = alert,
+            appUpdateState = appUpdateState,
+            onDownloadAndInstall = { viewModel.downloadAndInstallAppUpdate() },
+            onOpenUpdateCenter = {
+                viewModel.dismissPendingUpdateAlert()
+                editingBookingId = null
+                isCreatingBooking = false
+                activeDetailBookingId = null
+                requestedManagementSection = SettingsSection.TEAM_ACCESS
+                autoOpenAddExpense = false
+                selectTab(StudioTab.SETTINGS)
+            },
+            onDismiss = { viewModel.dismissPendingUpdateAlert() }
+        )
+    }
+}
+
+@Composable
+private fun HomeTabHost(
+    viewModel: StudioViewModel,
+    hasNotificationPermission: Boolean,
+    onRetry: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onCreateNewBooking: () -> Unit,
+    onOpenBooking: (com.example.data.Booking) -> Unit,
+    onOpenCalendarTab: () -> Unit,
+    onOpenBalanceDueBookings: () -> Unit,
+    onOpenAllBookings: () -> Unit,
+    onOpenSettingsSection: (SettingsSection, Boolean) -> Unit,
+    onOpenFollowUpsTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
+    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
+    val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+
+    HomeDashboardScreen(
+        bookingsState = bookingsState,
+        profile = studioProfile,
+        kpis = kpis,
+        clockMillis = clockMillis,
+        hasNotificationPermission = hasNotificationPermission,
+        isRefreshingFromSheet = isRefreshingFromSheet,
+        onRefreshFromSheets = { viewModel.refreshFromGoogleSheets(true) },
+        onRetry = onRetry,
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        onCreateNewBooking = onCreateNewBooking,
+        onOpenBooking = onOpenBooking,
+        onOpenCalendarTab = onOpenCalendarTab,
+        onOpenBalanceDueBookings = onOpenBalanceDueBookings,
+        onOpenAllBookings = onOpenAllBookings,
+        onOpenSettings = { onOpenSettingsSection(SettingsSection.SHEETS, false) },
+        onOpenFollowUpsTab = onOpenFollowUpsTab,
+        onOpenAppearance = { onOpenSettingsSection(SettingsSection.APPEARANCE, false) },
+        onQuickAddExpense = { onOpenSettingsSection(SettingsSection.ANALYTICS, true) },
+        onOpenClients = { onOpenSettingsSection(SettingsSection.CLIENTS, false) },
+        onOpenAnalytics = { onOpenSettingsSection(SettingsSection.ANALYTICS, false) },
+        appUpdateState = appUpdateState,
+        onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
+        onOpenTeamDevices = { onOpenSettingsSection(SettingsSection.TEAM_ACCESS, false) },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun BookingsTabHost(
+    viewModel: StudioViewModel,
+    requestedViewMode: BookingsViewMode?,
+    onConsumeRequestedViewMode: () -> Unit,
+    onBookingClick: (String) -> Unit,
+    onRetry: () -> Unit,
+    onCreateBooking: () -> Unit,
+    onCreateBookingForDate: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
+    val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
+    var currentBookingsViewMode by rememberSaveable { mutableStateOf(BookingsViewMode.CALENDAR) }
+    val haptic = LocalHapticFeedback.current
+    val studioTheme = LocalStudioTheme.current
+    val newBookingLabel = tr("حجز جديد", "New Booking")
+
+    Box(modifier = Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+        BookingsClientsScreen(
+            bookingsState = bookingsState,
+            profile = studioProfile,
+            searchQuery = searchQuery,
+            selectedFilter = selectedFilter,
+            clockMillis = clockMillis,
+            isRefreshing = isRefreshingFromSheet,
+            requestedViewMode = requestedViewMode,
+            onConsumeRequestedViewMode = onConsumeRequestedViewMode,
+            onRefreshFromSheet = { viewModel.refreshFromGoogleSheets(true) },
+            onSearchQueryChange = viewModel::setSearchQuery,
+            onFilterChange = viewModel::setFilter,
+            onBookingClick = onBookingClick,
+            onRetry = onRetry,
+            onCreateBooking = onCreateBooking,
+            onCreateBookingForDate = onCreateBookingForDate,
+            onViewModeChanged = { currentBookingsViewMode = it },
+            modifier = modifier
+        )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = currentBookingsViewMode == BookingsViewMode.LIST,
+            enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.90f),
+            exit = fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.90f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        ) {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCreateBooking()
+                },
+                icon = { Icon(Icons.Filled.Add, contentDescription = newBookingLabel) },
+                text = { Text(newBookingLabel) },
+                containerColor = studioTheme.accent,
+                contentColor = studioTheme.onAccent,
+                modifier = Modifier.testTag("fab_new_booking")
+            )
+        }
+    }
+}
+
+@Composable
+private fun FollowUpsTabHost(
+    viewModel: StudioViewModel,
+    onOpenBookingById: (String) -> Unit,
+    onOpenBookingFinanceById: (String) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val followUpsState by viewModel.followUpsState.collectAsStateWithLifecycle()
+    val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val followUpFilter by viewModel.followUpFilter.collectAsStateWithLifecycle()
+    val smartPriorityItems by viewModel.smartPriorityItemsState.collectAsStateWithLifecycle()
+    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
+    val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+
+    FollowUpQueueScreen(
+        followUpsState = followUpsState,
+        bookings = allBookings,
+        profile = studioProfile,
+        selectedFilter = followUpFilter,
+        precomputedPriorityItems = smartPriorityItems,
+        clockMillis = clockMillis,
+        onFilterSelect = viewModel::setFollowUpFilter,
+        onToggleDone = { task, done -> viewModel.toggleFollowUpTaskDone(task, done) },
+        onSaveTask = { task -> viewModel.saveFollowUpTask(task) },
+        onDeleteTask = { task -> viewModel.deleteFollowUpTask(task) },
+        onOpenBookingById = onOpenBookingById,
+        onOpenBookingFinanceById = onOpenBookingFinanceById,
+        onRetry = onRetry,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun SettingsTabHost(
+    viewModel: StudioViewModel,
+    userEmail: String?,
+    isTabActiveProvider: () -> Boolean,
+    hasNotificationPermission: Boolean,
+    hasForegroundLocationPermission: Boolean,
+    hasBackgroundLocationPermission: Boolean,
+    isDeviceLocationEnabled: Boolean,
+    isSharedWorkspace: Boolean,
+    sharedOwnerEmail: String?,
+    sharedStudioName: String?,
+    themeStyle: AppThemeStyle,
+    themeMode: AppThemeMode,
+    appLanguage: AppLanguage,
+    onThemeStyleChange: (AppThemeStyle) -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit,
+    requestedSection: SettingsSection?,
+    autoOpenAddExpense: Boolean,
+    onConsumeNavigationRequest: () -> Unit,
+    onBookingClick: (String) -> Unit,
+    onCreateBookingForClient: (String, String) -> Unit,
+    onRequestLocationPermissions: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onSignOut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
+    val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
+    val packagesState by viewModel.packagesState.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
+    val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
+    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
+    val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
+    val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
+    val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
+    val accessCodeStatus by viewModel.accessCodeStatus.collectAsStateWithLifecycle()
+    val studioMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
+    val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
+    val workspaceSyncState by viewModel.workspaceSyncState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
+    val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
+    val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
+    val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
+
+    val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+    val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
+
+    StudioManagementScreen(
+        bookings = allBookings,
+        expenses = allExpenses,
+        packagesState = packagesState,
+        profile = studioProfile,
+        kpis = kpis,
+        userEmail = userEmail,
+        precomputedClients = aggregatedClients,
+        isTabActiveProvider = isTabActiveProvider,
+        clockMillis = clockMillis,
+        hasNotificationPermission = hasNotificationPermission,
+        isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
+        sheetsTestResult = sheetsTestResult,
+        accessCodeStatus = accessCodeStatus,
+        studioMembers = studioMembers,
+        connectedDevices = connectedDevices,
+        localDeviceId = viewModel.localDeviceId,
+        workspaceSyncState = workspaceSyncState,
+        appUpdateState = appUpdateState,
+        isSharedWorkspace = isSharedWorkspace,
+        sharedOwnerEmail = sharedOwnerEmail,
+        sharedStudioName = sharedStudioName,
+        isSaving = isSaving,
+        themeStyle = themeStyle,
+        themeMode = themeMode,
+        appLanguage = appLanguage,
+        onThemeStyleChange = onThemeStyleChange,
+        onThemeModeChange = onThemeModeChange,
+        onLanguageChange = onLanguageChange,
+        requestedSection = requestedSection,
+        autoOpenAddExpense = autoOpenAddExpense,
+        onConsumeNavigationRequest = onConsumeNavigationRequest,
+        onBookingClick = onBookingClick,
+        onCreateBookingForClient = onCreateBookingForClient,
+        onSaveExpense = { expense -> viewModel.saveExpense(expense) },
+        onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
+        onMarkPhotographerPaid = { bookingIds, name, paid ->
+            viewModel.markPhotographerPaid(bookingIds, name, paid)
+        },
+        onFeedback = { msg -> viewModel.emitMessage(msg) },
+        onSavePackage = { pkg -> viewModel.savePackage(pkg) },
+        onDeletePackage = { id -> viewModel.deletePackage(id) },
+        onAddStarterPackages = { viewModel.addStarterPackages() },
+        onSaveProfile = { updated -> viewModel.saveStudioProfile(updated) },
+        onSaveAndTestGoogleSheets = { url, secret ->
+            viewModel.saveAndTestGoogleSheets(url, secret)
+        },
+        onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+        onApplyAccessCode = { code, onDone ->
+            viewModel.applyStudioAccessCode(code, onDone)
+        },
+        onGrantMemberAccess = { email, label, onDone ->
+            viewModel.grantStudioMemberAccess(email, label, onDone)
+        },
+        onRevokeMemberAccess = { email ->
+            viewModel.revokeStudioMemberAccess(email)
+        },
+        onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
+        onTriggerUnifiedSync = { viewModel.triggerUnifiedSyncAcrossDevices() },
+        onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
+        onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
+        onBroadcastAppUpdate = { versionName, versionCode, apkUrl, notes, onDone ->
+            viewModel.broadcastUnifiedAppUpdate(versionName, versionCode, apkUrl, notes, onDone)
+        },
+        onRemoveConnectedDevice = { deviceId ->
+            viewModel.removeConnectedDevice(deviceId)
+        },
+        onEnsureTeamLinkToken = { viewModel.ensureTeamLinkToken() },
+        isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
+        deviceMemberName = deviceMemberName,
+        hasForegroundLocationPermission = hasForegroundLocationPermission,
+        hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+        isDeviceLocationEnabled = isDeviceLocationEnabled,
+        geofenceRuntime = geofenceRuntime,
+        cloudLocationRulesPending = cloudLocationRulesPending,
+        onToggleLocationAutoTracking = { enabled ->
+            viewModel.setLocationAutoTrackingEnabled(enabled)
+        },
+        onSaveDeviceMemberName = { name ->
+            viewModel.setDeviceMemberName(name)
+        },
+        onRequestLocationPermissions = onRequestLocationPermissions,
+        onOpenLocationSettings = onOpenLocationSettings,
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        onSendTestNotification = {
+            if (!hasNotificationPermission) {
+                onRequestNotificationPermission()
+            } else {
+                val sent = SessionReminderScheduler.sendTestNotification(
+                    context,
+                    studioProfile.studioName
+                )
+                viewModel.emitMessage(
+                    if (sent) AppLocalization.tr("تم إرسال إشعار تذكير تجريبي ✓", "Test reminder notification sent ✓")
+                    else AppLocalization.tr("تعذر إرسال الإشعار التجريبي", "Failed to send test notification")
+                )
+            }
+        },
+        onSignOut = onSignOut,
+        modifier = modifier.imePadding()
+    )
+}
+
+@Composable
+private fun OverlaySubScreenHost(
+    mode: StudioOverlayMode,
+    viewModel: StudioViewModel,
+    editingBooking: com.example.data.Booking?,
+    activeDetailBooking: com.example.data.Booking?,
+    activeDetailOpenFinance: Boolean,
+    freshReceiptSerial: String,
+    prefillClientName: String,
+    prefillClientPhone: String,
+    prefillClientPhone2: String,
+    prefillDateMillis: Long?,
+    hasForegroundLocationPermission: Boolean,
+    hasBackgroundLocationPermission: Boolean,
+    isDeviceLocationEnabled: Boolean,
+    onRequestLocationPermissions: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onFinishEdit: (String) -> Unit,
+    onCancelEdit: () -> Unit,
+    onFinishCreate: (String) -> Unit,
+    onCancelCreate: () -> Unit,
+    onCloseDetail: () -> Unit,
+    onStartEdit: (com.example.data.Booking) -> Unit,
+    onDuplicateBooking: (String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
+    val followUpsState by viewModel.followUpsState.collectAsStateWithLifecycle()
+    val packagesState by viewModel.packagesState.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
+    val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
+    val isCheckingProximity by viewModel.isCheckingProximity.collectAsStateWithLifecycle()
+
+    val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+    val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
+    val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
+
+    when (mode) {
+        StudioOverlayMode.EDIT -> {
+            editingBooking?.let { bookingToEdit ->
+                BookingEditorScreen(
+                    existingBooking = bookingToEdit,
+                    existingBookings = allBookings,
+                    generatedSerial = bookingToEdit.receiptNumber,
+                    packages = allPackages,
+                    profile = studioProfile,
+                    isSaving = isSaving,
+                    onSave = { updated, _ ->
+                        viewModel.updateBooking(updated) {
+                            onFinishEdit(updated.id)
+                        }
+                    },
+                    onCancel = onCancelEdit,
+                    modifier = modifier
+                )
+            }
+        }
+
+        StudioOverlayMode.CREATE -> {
+            BookingEditorScreen(
+                existingBooking = null,
+                existingBookings = allBookings,
+                generatedSerial = freshReceiptSerial,
+                packages = allPackages,
+                profile = studioProfile,
+                isSaving = isSaving,
+                prefillClientName = prefillClientName,
+                prefillClientPhone = prefillClientPhone,
+                prefillClientPhone2 = prefillClientPhone2,
+                prefillDateMillis = prefillDateMillis,
+                onSave = { newBooking, autoFollowUp ->
+                    viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
+                        onFinishCreate(createdId)
+                    }
+                },
+                onCancel = onCancelCreate,
+                modifier = modifier
+            )
+        }
+
+        StudioOverlayMode.DETAIL -> {
+            activeDetailBooking?.let { detailBooking ->
+                key(detailBooking.id) {
+                    val linkedTasks = remember(allTasks, detailBooking.id) {
+                        allTasks.filter { it.bookingId == detailBooking.id }
+                    }
+                    BookingDetailScreen(
+                        booking = detailBooking,
+                        linkedTasks = linkedTasks,
+                        profile = studioProfile,
+                        isSyncingSheets = isSyncingSheets,
+                        isSaving = isSaving,
+                        openFinanceInitially = activeDetailOpenFinance,
+                        onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+                        onBack = onCloseDetail,
+                        onEditBooking = onStartEdit,
+                        onDuplicateBooking = { sourceBooking ->
+                            onDuplicateBooking(
+                                sourceBooking.clientName,
+                                com.example.data.StudioPhoneUtils.formatSheetPhoneColumn(
+                                    sourceBooking.clientPhone,
+                                    sourceBooking.clientPhone2
+                                )
+                            )
+                        },
+                        onRecordPayment = { booking, added, method ->
+                            viewModel.recordPayment(booking, added, method)
+                        },
+                        onUpdateDelivery = { booking, stage, link ->
+                            viewModel.updateBookingDelivery(booking, stage, link)
+                        },
+                        onReopenBooking = { booking ->
+                            viewModel.reopenCompletedBooking(booking)
+                        },
+                        onAddFollowUpTask = { task ->
+                            viewModel.saveFollowUpTask(task)
+                        },
+                        onToggleFollowUpTask = { task, done ->
+                            viewModel.toggleFollowUpTaskDone(task, done)
+                        },
+                        onDeleteFollowUpTask = { task ->
+                            viewModel.deleteFollowUpTask(task)
+                        },
+                        onUpdateStatus = { booking, status ->
+                            viewModel.updateBookingStatus(booking, status)
+                        },
+                        onUpdateReminder = { id, minutes ->
+                            viewModel.updateBookingReminder(id, minutes)
+                        },
+                        onDeleteBooking = { booking ->
+                            viewModel.deleteBooking(booking) {
+                                onCloseDetail()
+                            }
+                        },
+                        onShareFeedback = { msg -> viewModel.emitMessage(msg) },
+                        localMemberKey = viewModel.locationMemberKey,
+                        isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
+                        hasForegroundLocationPermission = hasForegroundLocationPermission,
+                        hasBackgroundLocationPermission = hasBackgroundLocationPermission,
+                        onRequestLocationPermissions = onRequestLocationPermissions,
+                        onSaveVenueCoordinates = { targetBooking, rawInput, radius ->
+                            viewModel.setBookingVenueCoordinatesFromInput(targetBooking, rawInput, radius)
+                        },
+                        onManualCheckIn = { targetBooking ->
+                            viewModel.manualLocationCheckIn(targetBooking)
+                        },
+                        onManualCheckOut = { targetBooking ->
+                            viewModel.manualLocationCheckOut(targetBooking)
+                        },
+                        onEditManualSession = { targetBooking, totalMin, checkIn, checkOut, onSite ->
+                            viewModel.editManualLocationSession(
+                                booking = targetBooking,
+                                totalMinutes = totalMin,
+                                checkInMillis = checkIn,
+                                checkOutMillis = checkOut,
+                                isOnSite = onSite
+                            )
+                        },
+                        isDeviceLocationEnabled = isDeviceLocationEnabled,
+                        onOpenLocationSettings = onOpenLocationSettings,
+                        onUseCurrentLocation = { targetBooking, radius ->
+                            viewModel.useCurrentLocationForBookingVenue(targetBooking, radius)
+                        },
+                        geofenceRuntime = geofenceRuntime,
+                        isCheckingProximity = isCheckingProximity,
+                        onCheckProximityNow = { targetBooking ->
+                            viewModel.checkCurrentProximityForBooking(targetBooking)
+                        },
+                        modifier = modifier
+                    )
+                }
+            }
+        }
+
+        StudioOverlayMode.NONE -> Unit
+    }
+}
+
+@Composable
+private fun UpdateAvailableAlertDialog(
+    alert: PendingUpdateAlert,
+    appUpdateState: AppUpdateUiState,
+    onDownloadAndInstall: () -> Unit,
+    onOpenUpdateCenter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val emerald = semanticEmeraldColor()
+    val versionLabel = alert.update.versionName.ifBlank { "v${alert.update.versionCode}" }
+    AlertDialog(
+        onDismissRequest = { if (!appUpdateState.isDownloading) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = null,
+                tint = emerald,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = tr("تحديث جديد متاح (v$versionLabel)", "New Update Available (v$versionLabel)"),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (alert.senderDeviceName.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = emerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = tr(
+                                "أُرسل تنبيه التحديث من: ${alert.senderDeviceName}",
+                                "Update alert sent from: ${alert.senderDeviceName}"
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = emerald,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = alert.update.releaseNotes.ifBlank {
+                        tr(
+                            "يتوفر إصدار أحدث من تطبيق استوديو فاروق بتحسينات ومميزات جديدة. اضغط للتحديث الآن.",
+                            "A newer version of Farouk Studio is available with improvements and fixes. Tap to update now."
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (appUpdateState.isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { (appUpdateState.downloadProgress / 100f).coerceIn(0f, 1f) },
+                        color = emerald,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = tr(
+                            "جاري تحميل التحديث... ${appUpdateState.downloadProgress}%",
+                            "Downloading update... ${appUpdateState.downloadProgress}%"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = emerald
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDownloadAndInstall,
+                enabled = !appUpdateState.isDownloading,
+                colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White),
+                modifier = Modifier.testTag("update_alert_install_button")
+            ) {
+                Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (appUpdateState.isDownloadedApkCurrent()) {
+                        tr("تثبيت الآن", "Install Now")
+                    } else {
+                        tr("تحميل وتثبيت الآن", "Update Now")
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onOpenUpdateCenter,
+                    enabled = !appUpdateState.isDownloading
+                ) {
+                    Text(tr("التفاصيل", "Details"))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !appUpdateState.isDownloading
+                ) {
+                    Text(tr("لاحقاً", "Later"))
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -1458,10 +1851,11 @@ private fun StudioSideNavigationRail(
 
 private fun Modifier.tabVisibility(isVisible: () -> Boolean): Modifier =
     this.layout { measurable, constraints ->
+        if (!isVisible()) {
+            return@layout layout(0, 0) {}
+        }
         val placeable = measurable.measure(constraints)
         layout(placeable.width, placeable.height) {
-            if (isVisible()) {
-                placeable.placeRelative(0, 0, zIndex = 1f)
-            }
+            placeable.placeRelative(0, 0, zIndex = 1f)
         }
     }

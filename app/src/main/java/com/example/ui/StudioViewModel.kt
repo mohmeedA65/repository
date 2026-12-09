@@ -55,6 +55,7 @@ import com.example.update.ApkInstallResult
 import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
+import com.example.update.PendingUpdateAlert
 import com.example.update.StudioDeviceIdentity
 import com.example.widget.NextSessionWidgetUpdater
 import com.example.widget.WidgetBackgroundRefreshScheduler
@@ -385,6 +386,40 @@ class StudioViewModel(
 
     private val _appUpdateState = MutableStateFlow(AppUpdateUiState())
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    private val _pendingUpdateAlert = MutableStateFlow<PendingUpdateAlert?>(null)
+    val pendingUpdateAlert: StateFlow<PendingUpdateAlert?> = _pendingUpdateAlert.asStateFlow()
+
+    fun dismissPendingUpdateAlert() {
+        _pendingUpdateAlert.value = null
+    }
+
+    fun onUpdateNotificationTapped(intentAlert: PendingUpdateAlert?) {
+        val resolvedUpdate = intentAlert?.update
+            ?.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
+            ?: _appUpdateState.value.availableUpdate
+            ?: AppUpdateManager.fromWorkspaceSyncState(workspaceSyncState.value)
+                ?.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
+
+        if (resolvedUpdate != null) {
+            val currentState = _appUpdateState.value
+            val keepDownloaded = currentState.downloadedVersionCode == resolvedUpdate.versionCode
+            _appUpdateState.value = currentState.copy(
+                availableUpdate = resolvedUpdate,
+                downloadedApkPath = if (keepDownloaded) currentState.downloadedApkPath else null,
+                downloadedVersionCode = if (keepDownloaded) currentState.downloadedVersionCode else null,
+                downloadProgress = if (keepDownloaded) currentState.downloadProgress else 0
+            )
+            _pendingUpdateAlert.value = PendingUpdateAlert(
+                update = resolvedUpdate,
+                senderDeviceName = intentAlert?.senderDeviceName.orEmpty()
+                    .ifBlank { workspaceSyncState.value?.triggeredByDeviceName.orEmpty() },
+                syncNonce = intentAlert?.syncNonce ?: (workspaceSyncState.value?.syncNonce ?: 0L)
+            )
+        } else {
+            checkForAppUpdate(manual = true)
+        }
+    }
 
     @Volatile
     private var lastObservedRemoteSyncNonce: Long? = null
@@ -772,17 +807,59 @@ class StudioViewModel(
                     if (state == null) return@collect
 
                     val ownerUpdate = AppUpdateManager.fromWorkspaceSyncState(state)
+                    var handledUpdateBroadcast = false
                     if (ownerUpdate != null && ownerUpdate.versionCode > BuildConfig.VERSION_CODE) {
                         val currentState = _appUpdateState.value
                         val currentAvail = currentState.availableUpdate
-                        if (currentAvail == null || ownerUpdate.versionCode > currentAvail.versionCode) {
-                            val keepDownloaded = currentState.downloadedVersionCode == ownerUpdate.versionCode
+                        val shouldReplace = currentAvail == null ||
+                            ownerUpdate.versionCode > currentAvail.versionCode ||
+                            (ownerUpdate.versionCode == currentAvail.versionCode && (
+                                ownerUpdate.releaseNotes != currentAvail.releaseNotes ||
+                                    ownerUpdate.apkUrl != currentAvail.apkUrl ||
+                                    ownerUpdate.versionName != currentAvail.versionName
+                                ))
+                        if (shouldReplace) {
+                            val keepDownloaded = currentState.downloadedVersionCode == ownerUpdate.versionCode &&
+                                currentAvail?.apkUrl == ownerUpdate.apkUrl
                             _appUpdateState.value = currentState.copy(
                                 availableUpdate = ownerUpdate,
                                 downloadedApkPath = if (keepDownloaded) currentState.downloadedApkPath else null,
                                 downloadedVersionCode = if (keepDownloaded) currentState.downloadedVersionCode else null,
                                 downloadProgress = if (keepDownloaded) currentState.downloadProgress else 0
                             )
+                        }
+
+                        val fromOtherDevice = state.triggeredByDeviceId.isNotBlank() &&
+                            state.triggeredByDeviceId != localDeviceId
+                        val shouldAlert = AppUpdateManager.shouldNotifyForUpdate(
+                            context = appContext,
+                            currentVersionCode = BuildConfig.VERSION_CODE,
+                            candidateVersionCode = ownerUpdate.versionCode,
+                            syncNonce = state.syncNonce
+                        )
+                        if (shouldAlert) {
+                            val senderName = if (fromOtherDevice) state.triggeredByDeviceName.trim() else ""
+                            withContext(Dispatchers.IO) {
+                                val ok = AppUpdateManager.postUpdateAvailableNotification(
+                                    context = appContext,
+                                    update = ownerUpdate,
+                                    senderDeviceName = senderName,
+                                    syncNonce = state.syncNonce
+                                )
+                                if (!ok) {
+                                    StudioDeviceIdentity.recordNotifiedUpdate(
+                                        appContext,
+                                        ownerUpdate.versionCode,
+                                        state.syncNonce
+                                    )
+                                }
+                            }
+                            _pendingUpdateAlert.value = PendingUpdateAlert(
+                                update = ownerUpdate,
+                                senderDeviceName = senderName,
+                                syncNonce = state.syncNonce
+                            )
+                            handledUpdateBroadcast = true
                         }
                     }
 
@@ -802,22 +879,26 @@ class StudioViewModel(
                         val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                         val profileNow = studioProfile.value
                         val syncNow = System.currentTimeMillis()
-                        NextSessionWidgetUpdater.updateFromBookings(
-                            context = appContext,
-                            bookings = currentList,
-                            studioName = profileNow.studioName,
-                            currency = profileNow.currency.ifBlank { "ج.م" },
-                            nowMillis = syncNow,
-                            lastSyncedAtMillis = syncNow,
-                            workspaceOwnerId = currentUserId
-                        )
-                        registerCurrentDeviceHeartbeat(synced = true)
-                        emitMessage(
-                            AppLocalization.tr(
-                                "تم استلام تحديث موحّد من $sourceName ✓",
-                                "Received unified update from $sourceName ✓"
+                        withContext(Dispatchers.IO) {
+                            NextSessionWidgetUpdater.updateFromBookings(
+                                context = appContext,
+                                bookings = currentList,
+                                studioName = profileNow.studioName,
+                                currency = profileNow.currency.ifBlank { "ج.م" },
+                                nowMillis = syncNow,
+                                lastSyncedAtMillis = syncNow,
+                                workspaceOwnerId = currentUserId
                             )
-                        )
+                        }
+                        registerCurrentDeviceHeartbeat(synced = true)
+                        if (!handledUpdateBroadcast) {
+                            emitMessage(
+                                AppLocalization.tr(
+                                    "تم استلام تحديث موحّد من $sourceName ✓",
+                                    "Received unified update from $sourceName ✓"
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -855,15 +936,35 @@ class StudioViewModel(
     fun onAppResumed() {
         val now = System.currentTimeMillis()
         _clockMillis.value = now
-        if (appContext != null) {
+        val ctx = appContext
+        if (ctx != null) {
             registerCurrentDeviceHeartbeat(synced = false)
-            LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appContext, currentUserId)
-            _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(appContext, currentUserId)
-            _cloudLocationRulesPending.value = LocationTrackingPrefs.isCloudRulesSyncNeeded(appContext)
-            _locationAutoTrackingEnabled.value = LocationTrackingPrefs.isAutoTrackingEnabled(appContext)
-            _deviceMemberName.value = LocationTrackingPrefs.getMemberDisplayName(appContext, localDeviceName)
-            triggerVenueGeofenceRefresh(forceReRegister = false, checkProximity = true)
+            viewModelScope.launch {
+                val (overlay, rulesPending, autoTrack, memberName, hasPendingDeletions) = withContext(Dispatchers.IO) {
+                    LocationTrackingPrefs.saveActiveWorkspaceOwnerId(ctx, currentUserId)
+                    Tuple5(
+                        LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId),
+                        LocationTrackingPrefs.isCloudRulesSyncNeeded(ctx),
+                        LocationTrackingPrefs.isAutoTrackingEnabled(ctx),
+                        LocationTrackingPrefs.getMemberDisplayName(ctx, localDeviceName),
+                        StudioLocalSnapshotCache.loadPendingSheetDeletions(ctx, currentUserId).isNotEmpty()
+                    )
+                }
+                _localLocationOverlay.value = overlay
+                _cloudLocationRulesPending.value = rulesPending
+                _locationAutoTrackingEnabled.value = autoTrack
+                _deviceMemberName.value = memberName
+                triggerVenueGeofenceRefresh(forceReRegister = false, checkProximity = true)
+                maybeAutoSyncSheetsOnResume(now, hasPendingDeletions)
+            }
+        } else {
+            maybeAutoSyncSheetsOnResume(now, hasPendingDeletions = false)
         }
+    }
+
+    private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+
+    private fun maybeAutoSyncSheetsOnResume(now: Long, hasPendingDeletions: Boolean) {
         val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
         if (sheetsUrl.isBlank()) return
         val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
@@ -872,9 +973,6 @@ class StudioViewModel(
                 it.totalAmount > 0.0 &&
                 it.clientName.isNotBlank()
         }
-        val hasPendingDeletions = appContext?.let {
-            StudioLocalSnapshotCache.loadPendingSheetDeletions(it, currentUserId).isNotEmpty()
-        } == true
         if (hasDirtyBookings || hasPendingDeletions) {
             if (now - lastDirtyFlushAtMillis >= 15_000L) {
                 lastDirtyFlushAtMillis = now
@@ -3093,6 +3191,17 @@ class StudioViewModel(
                             "New update available: ${found.versionName} ✓"
                         )
                     )
+                } else {
+                    appContext?.let { ctx ->
+                        withContext(Dispatchers.IO) {
+                            AppUpdateManager.postUpdateAvailableNotification(
+                                context = ctx,
+                                update = found,
+                                senderDeviceName = "",
+                                syncNonce = 0L
+                            )
+                        }
+                    }
                 }
                 val currentRemoteCode = workspaceSyncState.value?.latestAppVersionCode ?: 0
                 if (found.versionCode > currentRemoteCode) {
@@ -3220,7 +3329,7 @@ class StudioViewModel(
         notes: String,
         onDone: () -> Unit = {}
     ) {
-        val cleanUrl = apkUrl.trim()
+        val cleanUrl = apkUrl.trim().ifBlank { AppUpdateManager.DEFAULT_LATEST_APK_URL }
         if (!AppUpdateManager.isValidApkDownloadUrl(cleanUrl)) {
             emitMessage(
                 AppLocalization.tr(
@@ -3231,8 +3340,18 @@ class StudioViewModel(
             return
         }
         val safeCode = versionCode.coerceIn(BuildConfig.VERSION_CODE, 1_000_000)
-        val cleanName = versionName.trim().ifBlank { "v$safeCode" }
-        val cleanNotes = notes.trim().take(800)
+        val cleanName = versionName.trim().ifBlank { BuildConfig.VERSION_NAME.ifBlank { "v$safeCode" } }
+        val cleanNotes = notes.trim().ifBlank {
+            AppLocalization.tr(
+                "يتوفر تحديث جديد للتطبيق (v$cleanName) — اضغط للتحديث الآن.",
+                "A new app update (v$cleanName) is available — tap to update now."
+            )
+        }.take(800)
+        val outdatedCount = AppUpdateManager.countOutdatedConnectedDevices(
+            devices = connectedDevices.value,
+            localDeviceId = localDeviceId,
+            referenceVersionCode = safeCode
+        )
         viewModelScope.launch {
             val res = withSavingState {
                 repository.publishWorkspaceSyncState(
@@ -3263,18 +3382,24 @@ class StudioViewModel(
                     downloadedVersionCode = null,
                     downloadProgress = 0
                 )
-                emitMessage(
+                val confirmMsg = if (outdatedCount > 0) {
                     AppLocalization.tr(
-                        "تم نشر التحديث الموحّد ($cleanName) لجميع الأجهزة المتصلة ✓",
-                        "Unified update ($cleanName) broadcast to all connected devices ✓"
+                        "تم إرسال إشعار التحديث (v$cleanName) إلى $outdatedCount جهاز بإصدار أقدم 🔔✓",
+                        "Update notification (v$cleanName) sent to $outdatedCount older device(s) 🔔✓"
                     )
-                )
+                } else {
+                    AppLocalization.tr(
+                        "تم إرسال إشعار التحديث (v$cleanName) لجميع الأجهزة ذات الإصدار الأقدم 🔔✓",
+                        "Update notification (v$cleanName) broadcast to all older-version devices 🔔✓"
+                    )
+                }
+                emitMessage(confirmMsg)
                 onDone()
             }.onFailure { err ->
                 emitMessage(
                     err.message ?: AppLocalization.tr(
-                        "تعذر نشر التحديث؛ تأكد من نشر قواعد firestore.rules المحدثة",
-                        "Failed to broadcast update; ensure updated firestore.rules are deployed"
+                        "تعذر إرسال إشعار التحديث؛ تحقق من اتصال الإنترنت أو قواعد السحابة",
+                        "Failed to send update alert; check internet connection or cloud rules"
                     )
                 )
             }

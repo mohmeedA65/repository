@@ -1,12 +1,17 @@
 package com.example
 
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.NetworkType
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
+import com.example.data.ConnectedDevice
 import com.example.data.FollowUpTask
 import com.example.data.LocationSession
 import com.example.data.PendingSheetDeletion
@@ -26,6 +31,8 @@ import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
+import com.example.update.AppUpdateCheckScheduler
+import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateManager
 import com.example.update.StudioDeviceIdentity
 import com.example.widget.NextSessionWidgetLogic
@@ -34,11 +41,13 @@ import com.example.widget.NextSessionWidgetUpdater
 import com.example.widget.WidgetBackgroundRefreshScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -749,5 +758,119 @@ class ExampleRobolectricTest {
     LocationTrackingPrefs.clearOnSignOut(context)
     assertFalse(LocationTrackingPrefs.isCloudRulesSyncNeeded(context))
     assertTrue(LocationTrackingPrefs.loadLocalOverlay(context, "owner_no_widget_77").sessions.isEmpty())
+  }
+
+  @Test
+  fun `update notification posts on older version deduplicates same nonce and re-alerts on new broadcast`() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    StudioDeviceIdentity.clearNotifiedUpdateState(context)
+    shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val shadowNm = shadowOf(nm)
+    nm.cancelAll()
+
+    val updateV50 = AppUpdateInfo(
+      versionCode = 50,
+      versionName = "2.0.40",
+      apkUrl = AppUpdateManager.DEFAULT_LATEST_APK_URL,
+      releaseNotes = "تحسين سرعة التنقل وإشعارات التحديث",
+      source = "studio_owner"
+    )
+
+    // Device already on v50 or newer must NOT be notified
+    assertFalse(AppUpdateManager.shouldNotifyForUpdate(context, currentVersionCode = 50, candidateVersionCode = 50, syncNonce = 100L))
+    assertFalse(
+      AppUpdateManager.postUpdateAvailableNotification(
+        context = context,
+        update = updateV50,
+        senderDeviceName = "Realme RMX3771",
+        syncNonce = 100L,
+        currentVersionCode = 50
+      )
+    )
+    assertEquals(0, shadowNm.allNotifications.size)
+
+    // Older device (v42 < v50) receives real high-priority notification
+    assertTrue(AppUpdateManager.shouldNotifyForUpdate(context, currentVersionCode = 42, candidateVersionCode = 50, syncNonce = 100L))
+    val postedFirst = AppUpdateManager.postUpdateAvailableNotification(
+      context = context,
+      update = updateV50,
+      senderDeviceName = "Realme RMX3771",
+      syncNonce = 100L,
+      currentVersionCode = 42
+    )
+    assertTrue(postedFirst)
+    assertEquals(1, shadowNm.allNotifications.size)
+    assertNotNull(nm.getNotificationChannel(AppUpdateManager.UPDATE_NOTIFICATION_CHANNEL_ID))
+
+    // Same version & same syncNonce must NOT spam again
+    assertFalse(AppUpdateManager.shouldNotifyForUpdate(context, currentVersionCode = 42, candidateVersionCode = 50, syncNonce = 100L))
+    assertFalse(
+      AppUpdateManager.postUpdateAvailableNotification(
+        context = context,
+        update = updateV50,
+        senderDeviceName = "Realme RMX3771",
+        syncNonce = 100L,
+        currentVersionCode = 42
+      )
+    )
+
+    // When owner re-sends alert with a higher syncNonce, older device IS notified again
+    assertTrue(AppUpdateManager.shouldNotifyForUpdate(context, currentVersionCode = 42, candidateVersionCode = 50, syncNonce = 200L))
+    val postedAgain = AppUpdateManager.postUpdateAvailableNotification(
+      context = context,
+      update = updateV50.copy(releaseNotes = "تذكير: يرجى التحديث الآن"),
+      senderDeviceName = "Realme RMX3771",
+      syncNonce = 200L,
+      currentVersionCode = 42
+    )
+    assertTrue(postedAgain)
+
+    // Intent payload round-trips cleanly when notification is tapped
+    val tapIntent = Intent().apply {
+      putExtra(AppUpdateManager.EXTRA_OPEN_APP_UPDATE, true)
+      putExtra(AppUpdateManager.EXTRA_UPDATE_VERSION_CODE, 50)
+      putExtra(AppUpdateManager.EXTRA_UPDATE_VERSION_NAME, "2.0.40")
+      putExtra(AppUpdateManager.EXTRA_UPDATE_APK_URL, AppUpdateManager.DEFAULT_LATEST_APK_URL)
+      putExtra(AppUpdateManager.EXTRA_UPDATE_NOTES, "تذكير: يرجى التحديث الآن")
+      putExtra(AppUpdateManager.EXTRA_UPDATE_SENDER_NAME, "Realme RMX3771")
+      putExtra(AppUpdateManager.EXTRA_UPDATE_SYNC_NONCE, 200L)
+    }
+    val parsedAlert = AppUpdateManager.parseAlertFromIntent(tapIntent)
+    assertNotNull(parsedAlert)
+    assertEquals(50, parsedAlert!!.update.versionCode)
+    assertEquals("2.0.40", parsedAlert.update.versionName)
+    assertEquals("Realme RMX3771", parsedAlert.senderDeviceName)
+    assertEquals(200L, parsedAlert.syncNonce)
+
+    // Periodic background update check scheduler uses CONNECTED network constraint & workspace owner ID
+    val workReq = AppUpdateCheckScheduler.buildPeriodicCheckRequest(workspaceOwnerId = "owner_upd_99")
+    assertEquals(NetworkType.CONNECTED, workReq.workSpec.constraints.requiredNetworkType)
+    assertEquals("owner_upd_99", workReq.workSpec.input.getString(AppUpdateCheckScheduler.KEY_WORKSPACE_OWNER_ID))
+
+    StudioDeviceIdentity.clearNotifiedUpdateState(context)
+  }
+
+  @Test
+  fun `outdated device counter and default broadcast url resolve accurately`() {
+    val devices = listOf(
+      ConnectedDevice(deviceId = "dev_owner", deviceName = "Owner Phone", appVersionCode = 55),
+      ConnectedDevice(deviceId = "dev_old_1", deviceName = "Assistant 1", appVersionCode = 48),
+      ConnectedDevice(deviceId = "dev_old_2", deviceName = "Assistant 2", appVersionCode = 54),
+      ConnectedDevice(deviceId = "dev_new", deviceName = "Tablet", appVersionCode = 55)
+    )
+    assertEquals(
+      2,
+      AppUpdateManager.countOutdatedConnectedDevices(
+        devices = devices,
+        localDeviceId = "dev_owner",
+        referenceVersionCode = 55
+      )
+    )
+    assertEquals(
+      AppUpdateManager.DEFAULT_LATEST_APK_URL,
+      AppUpdateManager.resolveBroadcastApkUrl(workspaceSyncState = null, availableUpdate = null)
+    )
+    assertTrue(AppUpdateManager.isValidApkDownloadUrl(AppUpdateManager.DEFAULT_LATEST_APK_URL))
   }
 }
