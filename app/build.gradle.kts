@@ -128,6 +128,7 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.profileinstaller)
   implementation(libs.zxing.core)
   implementation(libs.play.services.location)
   // implementation(libs.retrofit)
@@ -145,6 +146,7 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
+  debugImplementation(libs.leakcanary.android)
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
