@@ -29,9 +29,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -241,7 +243,7 @@ fun StudioLoadingSkeleton(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "studio_shimmer")
-    val shift by transition.animateFloat(
+    val shiftState = transition.animateFloat(
         initialValue = -300f,
         targetValue = 900f,
         animationSpec = infiniteRepeatable(
@@ -252,11 +254,19 @@ fun StudioLoadingSkeleton(
     )
     val baseColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     val highlightColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
-    val brush = Brush.linearGradient(
-        colors = listOf(baseColor, highlightColor, baseColor),
-        start = Offset(shift, 0f),
-        end = Offset(shift + 320f, 180f)
-    )
+    val shimmerColors = remember(baseColor, highlightColor) {
+        listOf(baseColor, highlightColor, baseColor)
+    }
+    val shimmerModifier = Modifier.drawBehind {
+        val shift = shiftState.value
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = shimmerColors,
+                start = Offset(shift, 0f),
+                end = Offset(shift + 320f, 180f)
+            )
+        )
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -285,14 +295,14 @@ fun StudioLoadingSkeleton(
                                 .fillMaxWidth(0.55f)
                                 .height(16.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(brush)
+                                .then(shimmerModifier)
                         )
                         Box(
                             modifier = Modifier
                                 .width(64.dp)
                                 .height(20.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(brush)
+                                .then(shimmerModifier)
                         )
                     }
                     Box(
@@ -300,14 +310,14 @@ fun StudioLoadingSkeleton(
                             .fillMaxWidth(0.82f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(brush)
+                            .then(shimmerModifier)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(4.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(brush)
+                            .then(shimmerModifier)
                     )
                 }
             }

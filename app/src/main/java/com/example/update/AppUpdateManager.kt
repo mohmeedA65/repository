@@ -34,6 +34,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -88,6 +89,8 @@ object StudioDeviceIdentity {
     private const val KEY_PENDING_APK_VERSION_CODE = "pending_apk_version_code"
     private const val KEY_LAST_NOTIFIED_VERSION_CODE = "last_notified_update_version_code"
     private const val KEY_LAST_NOTIFIED_NONCE = "last_notified_update_nonce"
+    private const val KEY_INTERNAL_INTENT_TOKEN = "internal_intent_token"
+    private val INTERNAL_TOKEN_REGEX = Regex("^[a-f0-9]{48}$")
 
     fun getOrCreateDeviceId(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -184,6 +187,30 @@ object StudioDeviceIdentity {
             .remove(KEY_LAST_NOTIFIED_NONCE)
             .apply()
     }
+
+    @Synchronized
+    fun getOrCreateInternalIntentToken(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_INTERNAL_INTENT_TOKEN, null)?.trim().orEmpty()
+        if (INTERNAL_TOKEN_REGEX.matches(existing)) {
+            return existing
+        }
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        val generated = bytes.joinToString("") { "%02x".format(Locale.US, it) }
+        prefs.edit().putString(KEY_INTERNAL_INTENT_TOKEN, generated).apply()
+        return generated
+    }
+
+    fun isValidInternalIntentToken(context: Context, candidate: String?): Boolean {
+        val cleanCandidate = candidate?.trim().orEmpty()
+        if (cleanCandidate.isEmpty()) return false
+        val expected = getOrCreateInternalIntentToken(context)
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            cleanCandidate.toByteArray(Charsets.UTF_8)
+        )
+    }
 }
 
 object AppUpdateManager {
@@ -205,6 +232,7 @@ object AppUpdateManager {
     const val EXTRA_UPDATE_NOTES = "extra_update_notes"
     const val EXTRA_UPDATE_SENDER_NAME = "extra_update_sender_name"
     const val EXTRA_UPDATE_SYNC_NONCE = "extra_update_sync_nonce"
+    const val EXTRA_INTERNAL_INTENT_TOKEN = "extra_internal_intent_token"
     private const val MIN_VALID_APK_BYTES = 50_000L
     private const val UPDATE_READY_NOTIFICATION_ID = 9951
 
@@ -538,8 +566,7 @@ object AppUpdateManager {
                     .setAutoCancel(true)
                     .setContentIntent(pi)
                     .build()
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
                 ) {
                     runCatching { NotificationManagerCompat.from(context).notify(UPDATE_READY_NOTIFICATION_ID, notif) }
@@ -611,8 +638,15 @@ object AppUpdateManager {
         return false
     }
 
-    fun parseAlertFromIntent(intent: Intent?): PendingUpdateAlert? {
+    fun parseAlertFromIntent(context: Context, intent: Intent?): PendingUpdateAlert? {
         if (intent == null || !intent.getBooleanExtra(EXTRA_OPEN_APP_UPDATE, false)) return null
+        if (!StudioDeviceIdentity.isValidInternalIntentToken(
+                context,
+                intent.getStringExtra(EXTRA_INTERNAL_INTENT_TOKEN)
+            )
+        ) {
+            return null
+        }
         val versionCode = intent.getIntExtra(EXTRA_UPDATE_VERSION_CODE, 0)
         val versionName = intent.getStringExtra(EXTRA_UPDATE_VERSION_NAME).orEmpty().trim()
         val apkUrl = intent.getStringExtra(EXTRA_UPDATE_APK_URL).orEmpty().trim()
@@ -687,6 +721,7 @@ object AppUpdateManager {
             putExtra(EXTRA_UPDATE_NOTES, cleanNotes)
             putExtra(EXTRA_UPDATE_SENDER_NAME, cleanSender)
             putExtra(EXTRA_UPDATE_SYNC_NONCE, syncNonce)
+            putExtra(EXTRA_INTERNAL_INTENT_TOKEN, StudioDeviceIdentity.getOrCreateInternalIntentToken(appCtx))
         }
         val pendingIntent = PendingIntent.getActivity(
             appCtx,

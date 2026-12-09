@@ -17,6 +17,7 @@ import com.example.notifications.SessionReminderScheduler
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
+import com.example.update.StudioDeviceIdentity
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
@@ -415,6 +416,7 @@ object NextSessionWidgetUpdater {
 
         val refreshIntent = Intent(context, NextSessionWidgetProvider::class.java).apply {
             action = ACTION_REFRESH_WIDGET
+            putExtra(EXTRA_WIDGET_INTERNAL_TOKEN, StudioDeviceIdentity.getOrCreateInternalIntentToken(context))
         }
         val refreshPendingIntent = PendingIntent.getBroadcast(
             context,
@@ -531,7 +533,18 @@ class NextSessionWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val appCtx = context.applicationContext ?: context
-        when (intent.action) {
+        val action = intent.action
+        if (action != ACTION_REFRESH_WIDGET && action != ACTION_SCHEDULED_REFRESH) {
+            return
+        }
+        if (!StudioDeviceIdentity.isValidInternalIntentToken(
+                appCtx,
+                intent.getStringExtra(EXTRA_WIDGET_INTERNAL_TOKEN)
+            )
+        ) {
+            return
+        }
+        when (action) {
             ACTION_REFRESH_WIDGET -> {
                 runAsyncOffMain {
                     NextSessionWidgetUpdater.pushUpdates(appCtx)

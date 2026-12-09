@@ -104,6 +104,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -149,7 +150,9 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -244,7 +247,10 @@ class MainActivity : ComponentActivity() {
                         onLanguageChange = { updated ->
                             appLanguage = updated
                             AppLocalization.save(this, updated)
-                            NextSessionWidgetUpdater.pushUpdates(this)
+                            val appCtx = applicationContext
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                NextSessionWidgetUpdater.pushUpdates(appCtx)
+                            }
                         }
                     )
                 }
@@ -265,9 +271,12 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(SessionReminderScheduler.EXTRA_BOOKING_ID)
         }
         if (intent?.getBooleanExtra(AppUpdateManager.EXTRA_OPEN_APP_UPDATE, false) == true) {
-            val parsedAlert = AppUpdateManager.parseAlertFromIntent(intent)
-            notificationUpdateEventFlow.value = System.currentTimeMillis() to parsedAlert
+            val parsedAlert = AppUpdateManager.parseAlertFromIntent(this, intent)
+            if (parsedAlert != null) {
+                notificationUpdateEventFlow.value = System.currentTimeMillis() to parsedAlert
+            }
             intent.removeExtra(AppUpdateManager.EXTRA_OPEN_APP_UPDATE)
+            intent.removeExtra(AppUpdateManager.EXTRA_INTERNAL_INTENT_TOKEN)
         }
     }
 }
@@ -869,16 +878,20 @@ private fun AuthenticatedStudioShell(
     }
 
     val performSignOut: () -> Unit = {
-        scope.launch(Dispatchers.IO) {
-            LocationGeofenceManager.disarmAllGeofences(context)
-            LocationTrackingPrefs.clearOnSignOut(context)
+        val appCtx = context.applicationContext ?: context
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { LocationGeofenceManager.disarmAllGeofences(appCtx) }
+            runCatching { LocationTrackingPrefs.clearOnSignOut(appCtx) }
+            runCatching { SessionReminderScheduler.cancelAllScheduledReminders(appCtx) }
+            runCatching { GoogleSheetsSyncScheduler.cancelPeriodicSync(appCtx) }
+            runCatching { AppUpdateCheckScheduler.cancel(appCtx) }
+            runCatching { NextSessionWidgetUpdater.clearOnSignOut(appCtx) }
+            runCatching { StudioLocalSnapshotCache.clearAll(appCtx) }
         }
-        signOutGoogle(credentialManager, scope)
-        SessionReminderScheduler.cancelAllScheduledReminders(context)
-        GoogleSheetsSyncScheduler.cancelPeriodicSync(context)
-        AppUpdateCheckScheduler.cancel(context)
-        NextSessionWidgetUpdater.clearOnSignOut(context)
-        StudioLocalSnapshotCache.clearAll(context)
+        signOutGoogle(
+            credentialManager = credentialManager,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        )
         onForceReloadSession()
     }
 

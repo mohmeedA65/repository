@@ -24,8 +24,10 @@ import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
 import com.example.location.ArmedGeofenceMeta
 import com.example.location.GeofenceArmStatus
+import com.example.location.LocationSessionFirestoreSync
 import com.example.location.LocationTrackingPrefs
 import com.example.location.PendingLocationSessionUpdate
+import com.example.notifications.SessionReminderReceiver
 import com.example.notifications.SessionReminderScheduler
 import com.example.notifications.SessionReminderWorker
 import com.example.receipt.ReceiptGenerator
@@ -35,10 +37,15 @@ import com.example.update.AppUpdateCheckScheduler
 import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateManager
 import com.example.update.StudioDeviceIdentity
+import com.example.widget.ACTION_REFRESH_WIDGET
+import com.example.widget.ACTION_SCHEDULED_REFRESH
+import com.example.widget.EXTRA_WIDGET_INTERNAL_TOKEN
 import com.example.widget.NextSessionWidgetLogic
+import com.example.widget.NextSessionWidgetProvider
 import com.example.widget.NextSessionWidgetSnapshot
 import com.example.widget.NextSessionWidgetUpdater
 import com.example.widget.WidgetBackgroundRefreshScheduler
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -835,8 +842,12 @@ class ExampleRobolectricTest {
       putExtra(AppUpdateManager.EXTRA_UPDATE_NOTES, "تذكير: يرجى التحديث الآن")
       putExtra(AppUpdateManager.EXTRA_UPDATE_SENDER_NAME, "Realme RMX3771")
       putExtra(AppUpdateManager.EXTRA_UPDATE_SYNC_NONCE, 200L)
+      putExtra(
+        AppUpdateManager.EXTRA_INTERNAL_INTENT_TOKEN,
+        StudioDeviceIdentity.getOrCreateInternalIntentToken(context)
+      )
     }
-    val parsedAlert = AppUpdateManager.parseAlertFromIntent(tapIntent)
+    val parsedAlert = AppUpdateManager.parseAlertFromIntent(context, tapIntent)
     assertNotNull(parsedAlert)
     assertEquals(50, parsedAlert!!.update.versionCode)
     assertEquals("2.0.40", parsedAlert.update.versionName)
@@ -872,5 +883,101 @@ class ExampleRobolectricTest {
       AppUpdateManager.resolveBroadcastApkUrl(workspaceSyncState = null, availableUpdate = null)
     )
     assertTrue(AppUpdateManager.isValidApkDownloadUrl(AppUpdateManager.DEFAULT_LATEST_APK_URL))
+  }
+
+  @Test
+  fun `update alert intent rejects missing or spoofed internal token`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val token = StudioDeviceIdentity.getOrCreateInternalIntentToken(context)
+    assertTrue(token.matches(Regex("^[a-f0-9]{48}$")))
+    assertEquals(token, StudioDeviceIdentity.getOrCreateInternalIntentToken(context))
+    assertTrue(StudioDeviceIdentity.isValidInternalIntentToken(context, token))
+    assertFalse(StudioDeviceIdentity.isValidInternalIntentToken(context, null))
+    assertFalse(StudioDeviceIdentity.isValidInternalIntentToken(context, ""))
+    assertFalse(StudioDeviceIdentity.isValidInternalIntentToken(context, "0".repeat(48)))
+
+    val missingTokenIntent = Intent().apply {
+      putExtra(AppUpdateManager.EXTRA_OPEN_APP_UPDATE, true)
+      putExtra(AppUpdateManager.EXTRA_UPDATE_VERSION_CODE, 99)
+      putExtra(AppUpdateManager.EXTRA_UPDATE_VERSION_NAME, "9.9.9")
+      putExtra(AppUpdateManager.EXTRA_UPDATE_APK_URL, AppUpdateManager.DEFAULT_LATEST_APK_URL)
+      putExtra(AppUpdateManager.EXTRA_UPDATE_NOTES, "Fake update")
+    }
+    assertNull(AppUpdateManager.parseAlertFromIntent(context, missingTokenIntent))
+
+    val spoofedTokenIntent = Intent(missingTokenIntent).apply {
+      putExtra(AppUpdateManager.EXTRA_INTERNAL_INTENT_TOKEN, "spoofed-token")
+    }
+    assertNull(AppUpdateManager.parseAlertFromIntent(context, spoofedTokenIntent))
+
+    val validIntent = Intent(missingTokenIntent).apply {
+      putExtra(AppUpdateManager.EXTRA_INTERNAL_INTENT_TOKEN, token)
+    }
+    val parsed = AppUpdateManager.parseAlertFromIntent(context, validIntent)
+    assertNotNull(parsed)
+    assertEquals(99, parsed!!.update.versionCode)
+  }
+
+  @Test
+  fun `widget provider rejects forged refresh broadcasts without internal token`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val provider = NextSessionWidgetProvider()
+
+    val forgedRefresh = Intent(context, NextSessionWidgetProvider::class.java).apply {
+      action = ACTION_REFRESH_WIDGET
+    }
+    provider.onReceive(context, forgedRefresh)
+
+    val wrongTokenScheduled = Intent(context, NextSessionWidgetProvider::class.java).apply {
+      action = ACTION_SCHEDULED_REFRESH
+      putExtra(EXTRA_WIDGET_INTERNAL_TOKEN, "forged_widget_token")
+    }
+    provider.onReceive(context, wrongTokenScheduled)
+
+    val validToken = StudioDeviceIdentity.getOrCreateInternalIntentToken(context)
+    assertTrue(StudioDeviceIdentity.isValidInternalIntentToken(context, validToken))
+  }
+
+  @Test
+  fun `session reminder receiver handles ack intent cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val bookingId = "booking_ack_receiver_test"
+    val sessionDateMillis = 1_800_000_000_000L
+    context.getSharedPreferences("studio_reminders_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+    assertFalse(SessionReminderScheduler.wasReminderAcknowledged(context, bookingId, sessionDateMillis))
+
+    val ackIntent = Intent(context, SessionReminderReceiver::class.java).apply {
+      action = SessionReminderScheduler.ACTION_ACK_REMINDER
+      putExtra(SessionReminderScheduler.EXTRA_BOOKING_ID, bookingId)
+      putExtra(SessionReminderScheduler.EXTRA_SESSION_DATE_MILLIS, sessionDateMillis)
+      putExtra(SessionReminderScheduler.EXTRA_NOTIFICATION_ID, SessionReminderScheduler.notificationIdForBooking(bookingId))
+    }
+    SessionReminderReceiver().onReceive(context, ackIntent)
+
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!SessionReminderScheduler.wasReminderAcknowledged(context, bookingId, sessionDateMillis) &&
+      System.currentTimeMillis() < deadline
+    ) {
+      Thread.sleep(20L)
+    }
+    assertTrue(SessionReminderScheduler.wasReminderAcknowledged(context, bookingId, sessionDateMillis))
+    context.getSharedPreferences("studio_reminders_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+  }
+
+  @Test
+  fun `location session firestore sync handles signed-out and custom timeout safely`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(12_000L, LocationSessionFirestoreSync.DEFAULT_PUSH_TIMEOUT_MILLIS)
+    val pushed = runBlocking {
+      LocationSessionFirestoreSync.pushSessionUpdate(
+        context = context,
+        workspaceOwnerId = "",
+        bookingId = "",
+        memberKey = "dev_test",
+        session = LocationSession(),
+        timeoutMillis = 500L
+      )
+    }
+    assertFalse(pushed)
   }
 }

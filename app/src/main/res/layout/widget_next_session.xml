@@ -133,7 +133,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
-                    android:text="اتصال"
+                    android:text="@string/widget_action_call"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -155,7 +155,7 @@
                 <ImageView
                     android:layout_width="14dp"
                     android:layout_height="14dp"
-                    android:contentDescription="خرائط"
+                    android:contentDescription="@string/widget_action_maps"
                     android:src="@drawable/ic_widget_map" />
 
                 <TextView
@@ -163,7 +163,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
-                    android:text="خرائط"
+                    android:text="@string/widget_action_maps"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -183,7 +183,7 @@
             android:id="@+id/widget_empty_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="لا توجد جلسات قادمة مسجلة"
+            android:text="@string/widget_empty_title"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -193,7 +193,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="اضغط لفتح التطبيق وإضافة حجز جديد"
+            android:text="@string/widget_empty_subtitle"
             android:textColor="#99FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

@@ -38,6 +38,7 @@ import com.example.sync.GoogleSheetsSyncCoordinator
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.i18n.AppLocalization
 import com.example.update.AppUpdateCheckScheduler
+import com.example.update.StudioDeviceIdentity
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -54,6 +55,7 @@ import java.util.concurrent.TimeUnit
 
 const val ACTION_REFRESH_WIDGET = "com.example.widget.ACTION_REFRESH_WIDGET"
 const val ACTION_SCHEDULED_REFRESH = "com.example.widget.ACTION_SCHEDULED_REFRESH"
+const val EXTRA_WIDGET_INTERNAL_TOKEN = "com.example.widget.EXTRA_INTERNAL_TOKEN"
 
 data class WidgetBackgroundStatus(
     val lastRefreshMillis: Long = 0L,
@@ -298,6 +300,7 @@ object WidgetBackgroundRefreshScheduler {
     private fun buildScheduledAlarmPendingIntent(context: Context): PendingIntent {
         val intent = Intent(context, NextSessionWidgetProvider::class.java).apply {
             action = ACTION_SCHEDULED_REFRESH
+            putExtra(EXTRA_WIDGET_INTERNAL_TOKEN, StudioDeviceIdentity.getOrCreateInternalIntentToken(context))
         }
         return PendingIntent.getBroadcast(
             context,

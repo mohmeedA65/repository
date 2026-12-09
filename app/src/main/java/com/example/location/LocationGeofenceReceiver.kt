@@ -28,7 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 class LocationGeofenceReceiver : BroadcastReceiver() {
@@ -76,6 +76,7 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
         val memberKey = LocationTrackingPrefs.getMemberKey(context)
         val memberName = LocationTrackingPrefs.getMemberDisplayName(context)
         val fallbackOwnerId = LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(context)
+        val enqueuedUpdates = mutableListOf<PendingLocationSessionUpdate>()
 
         for (requestId in requestIds) {
             val bookingId = LocationGeofenceManager.extractBookingIdFromRequestId(requestId)
@@ -134,6 +135,12 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
             }
 
             // 1. Update durable local store, local snapshot & offline queue immediately
+            val pendingUpdate = PendingLocationSessionUpdate(
+                workspaceOwnerId = workspaceOwnerId,
+                bookingId = bookingId,
+                memberKey = memberKey,
+                session = updatedSession
+            )
             LocationTrackingPrefs.saveLocalLocationSession(
                 context = context,
                 workspaceOwnerId = workspaceOwnerId,
@@ -150,12 +157,7 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
             )
             LocationTrackingPrefs.enqueuePendingLocationUpdate(
                 context = context,
-                update = PendingLocationSessionUpdate(
-                    workspaceOwnerId = workspaceOwnerId,
-                    bookingId = bookingId,
-                    memberKey = memberKey,
-                    session = updatedSession
-                )
+                update = pendingUpdate
             )
 
             // 2. Show immediate user notification on genuine arrival/departure
@@ -179,22 +181,34 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
                 )
             }
 
-            // 3. Push immediately to shared Firestore workspace; fall back to WorkManager if offline
-            val synced = LocationSessionFirestoreSync.pushSessionUpdate(
-                context = context,
-                workspaceOwnerId = workspaceOwnerId,
-                bookingId = bookingId,
-                memberKey = memberKey,
-                session = updatedSession
-            )
-            if (synced) {
-                LocationTrackingPrefs.removePendingLocationUpdate(
-                    context = context,
-                    workspaceOwnerId = workspaceOwnerId,
-                    bookingId = bookingId,
-                    memberKey = memberKey
-                )
-            } else {
+            enqueuedUpdates += pendingUpdate
+        }
+
+        // 3. Cap inline Firestore sync within the 10s BroadcastReceiver ANR window; defer any remainder to WorkManager
+        if (enqueuedUpdates.isNotEmpty()) {
+            val syncedKeys = mutableSetOf<String>()
+            withTimeoutOrNull(RECEIVER_INLINE_SYNC_BUDGET_MILLIS) {
+                for (update in enqueuedUpdates) {
+                    val synced = LocationSessionFirestoreSync.pushSessionUpdate(
+                        context = context,
+                        workspaceOwnerId = update.workspaceOwnerId,
+                        bookingId = update.bookingId,
+                        memberKey = update.memberKey,
+                        session = update.session,
+                        timeoutMillis = RECEIVER_PER_PUSH_TIMEOUT_MILLIS
+                    )
+                    if (synced) {
+                        LocationTrackingPrefs.removePendingLocationUpdate(
+                            context = context,
+                            workspaceOwnerId = update.workspaceOwnerId,
+                            bookingId = update.bookingId,
+                            memberKey = update.memberKey
+                        )
+                        syncedKeys += "${update.workspaceOwnerId}|${update.bookingId}|${update.memberKey}"
+                    }
+                }
+            }
+            if (syncedKeys.size < enqueuedUpdates.size) {
                 LocationSessionSyncScheduler.enqueueDrain(context)
             }
         }
@@ -202,18 +216,22 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
 
     private companion object {
         const val TAG = "LocationGeofenceRcv"
+        const val RECEIVER_INLINE_SYNC_BUDGET_MILLIS = 4_000L
+        const val RECEIVER_PER_PUSH_TIMEOUT_MILLIS = 3_500L
     }
 }
 
 object LocationSessionFirestoreSync {
     private const val TAG = "LocationSessionSync"
+    const val DEFAULT_PUSH_TIMEOUT_MILLIS = 12_000L
 
     suspend fun pushSessionUpdate(
         context: Context,
         workspaceOwnerId: String,
         bookingId: String,
         memberKey: String,
-        session: LocationSession
+        session: LocationSession,
+        timeoutMillis: Long = DEFAULT_PUSH_TIMEOUT_MILLIS
     ): Boolean {
         val signedIn = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return false
         if (signedIn.uid.isBlank() || workspaceOwnerId.isBlank() || bookingId.isBlank()) return false
@@ -225,13 +243,18 @@ object LocationSessionFirestoreSync {
                 .document(workspaceOwnerId)
                 .collection("bookings")
                 .document(bookingId)
-            withTimeout(12_000L) {
+            val completed = withTimeoutOrNull(timeoutMillis) {
                 docRef.update(
                     mapOf(
                         "locationSessions.$safeKey" to session.toFirestoreMap(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                true
+            } ?: false
+            if (!completed) {
+                Log.w(TAG, "Firestore locationSessions sync timed out after ${timeoutMillis}ms; will retry via WorkManager")
+                return false
             }
             LocationTrackingPrefs.setCloudRulesSyncNeeded(context, false)
             true

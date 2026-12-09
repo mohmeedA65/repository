@@ -60,13 +60,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -289,12 +288,10 @@ class ShootAlarmActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         player.isLooping = true
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        player.audioAttributes = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    }
+                    player.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
                     ringtone = player
                     player.play()
                 }
@@ -355,7 +352,7 @@ private fun ShootAlarmScreen(
     onCallClient: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "incoming_call_pulse")
-    val outerPulse by infiniteTransition.animateFloat(
+    val outerPulseState = infiniteTransition.animateFloat(
         initialValue = 1.0f,
         targetValue = 1.24f,
         animationSpec = infiniteRepeatable(
@@ -419,7 +416,11 @@ private fun ShootAlarmScreen(
                     Box(
                         modifier = Modifier
                             .size(104.dp)
-                            .scale(outerPulse)
+                            .graphicsLayer {
+                                val pulseScale = outerPulseState.value
+                                scaleX = pulseScale
+                                scaleY = pulseScale
+                            }
                             .clip(CircleShape)
                             .background(goldAccent.copy(alpha = 0.16f))
                     )

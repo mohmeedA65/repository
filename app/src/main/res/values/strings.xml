@@ -19,4 +19,8 @@
     <string name="widget_next_session_label">السيشن القادم — استوديو فاروق</string>
     <string name="widget_next_session_description">يعرض السيشن القادم والعد التنازلي مع اتصال سريع وخرائط جوجل</string>
     <string name="widget_refresh_action">تحديث الويدجت</string>
+    <string name="widget_action_call">اتصال</string>
+    <string name="widget_action_maps">خرائط</string>
+    <string name="widget_empty_title">لا توجد جلسات قادمة مسجلة</string>
+    <string name="widget_empty_subtitle">اضغط لفتح التطبيق وإضافة حجز جديد</string>
 </resources>
