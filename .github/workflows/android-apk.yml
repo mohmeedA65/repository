@@ -43,8 +43,34 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
-            echo "Restored persistent debug.keystore from secret."
+            python3 - <<'PY'
+          import base64, binascii, os, re, sys
+
+          raw = os.environ.get("DEBUG_KEYSTORE_BASE64", "")
+          cleaned = re.sub(r"\s+", "", raw.lstrip("\ufeff")).strip("'\"")
+          if not cleaned:
+              print("::error::DEBUG_KEYSTORE_BASE64 secret is empty after whitespace cleanup.", file=sys.stderr)
+              sys.exit(1)
+          if cleaned.startswith("{"):
+              print("::error::DEBUG_KEYSTORE_BASE64 appears to contain JSON instead of Base64-encoded debug.keystore.", file=sys.stderr)
+              sys.exit(1)
+          missing_padding = len(cleaned) % 4
+          if missing_padding:
+              cleaned += "=" * (4 - missing_padding)
+          try:
+              data = base64.b64decode(cleaned, validate=True)
+          except (binascii.Error, ValueError) as exc:
+              print(f"::error::DEBUG_KEYSTORE_BASE64 is not valid Base64 ({exc}).", file=sys.stderr)
+              sys.exit(1)
+          if len(data) < 100:
+              print(f"::error::Decoded debug.keystore is unexpectedly small ({len(data)} bytes).", file=sys.stderr)
+              sys.exit(1)
+          with open("debug.keystore", "wb") as f:
+              f.write(data)
+          print(f"Restored persistent debug.keystore from secret ({len(data)} bytes).")
+          PY
+            keytool -list -keystore debug.keystore -storepass android >/dev/null
+            echo "Verified restored debug.keystore integrity with keytool."
           elif [ ! -f debug.keystore ]; then
             echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not configured; generating a fallback debug.keystore. Configure DEBUG_KEYSTORE_BASE64 in GitHub Secrets so cache eviction after 7 days never rotates the APK signature."
             keytool -genkeypair -v \
@@ -66,7 +92,27 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            python3 - <<'PY'
+          import json, os, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+          cleaned = raw.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+          if not cleaned:
+              print("::error::GOOGLE_SERVICES_JSON secret is empty after whitespace cleanup.", file=sys.stderr)
+              sys.exit(1)
+          try:
+              parsed = json.loads(cleaned)
+          except json.JSONDecodeError as exc:
+              print(f"::error::GOOGLE_SERVICES_JSON is not valid JSON ({exc}).", file=sys.stderr)
+              sys.exit(1)
+          if not isinstance(parsed, dict) or "project_info" not in parsed or "client" not in parsed:
+              print("::error::GOOGLE_SERVICES_JSON is missing expected Firebase keys ('project_info' / 'client').", file=sys.stderr)
+              sys.exit(1)
+          os.makedirs("app", exist_ok=True)
+          with open("app/google-services.json", "w", encoding="utf-8", newline="\n") as f:
+              f.write(cleaned + "\n")
+          print("Restored and verified app/google-services.json from secret.")
+          PY
           fi
 
       - name: Compute unified version metadata
