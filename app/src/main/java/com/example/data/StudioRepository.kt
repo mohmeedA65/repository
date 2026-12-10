@@ -2038,7 +2038,10 @@ class StudioRepository(
 
     // --- CONNECTED DEVICES & UNIFIED CROSS-DEVICE SYNC / UPDATE STATE ---
 
-    fun observeConnectedDevices(userId: String): Flow<List<ConnectedDevice>> = callbackFlow {
+    fun observeConnectedDevices(
+        userId: String,
+        onPermissionDenied: () -> Unit = {}
+    ): Flow<List<ConnectedDevice>> = callbackFlow {
         val uid = requireUserId()
         if (uid != userId) {
             trySend(emptyList())
@@ -2048,9 +2051,11 @@ class StudioRepository(
         val registration = db.collection("users").document(uid).collection("devices")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
-                        error.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
-                    ) {
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        onPermissionDenied()
+                        trySend(emptyList())
+                        close()
+                    } else if (error.code == FirebaseFirestoreException.Code.UNAUTHENTICATED) {
                         trySend(emptyList())
                         close()
                     }
@@ -2070,7 +2075,9 @@ class StudioRepository(
         deviceName: String,
         appVersionName: String,
         appVersionCode: Int,
-        lastSyncedAtMillis: Long = 0L
+        lastSyncedAtMillis: Long = 0L,
+        memberName: String = "",
+        autoTrackingEnabled: Boolean = true
     ): Result<Unit> {
         val cleanId = deviceId.trim().take(128)
         if (cleanId.isEmpty()) return Result.success(Unit)
@@ -2080,7 +2087,7 @@ class StudioRepository(
             val email = StudioAccessLinkCodec.normalizeEmail(auth.currentUser?.email.orEmpty()).take(160)
             val docRef = db.collection("users").document(uid).collection("devices").document(cleanId)
             val effectiveSyncMillis = if (lastSyncedAtMillis > 0L) lastSyncedAtMillis else now
-            val payload = mapOf(
+            val basePayload = mapOf(
                 "deviceId" to cleanId,
                 "deviceName" to deviceName.trim().ifBlank { "Android Phone" }.take(120),
                 "userEmail" to email,
@@ -2090,7 +2097,19 @@ class StudioRepository(
                 "lastSeenAtMillis" to now,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+            val extendedPayload = basePayload + mapOf(
+                "memberName" to memberName.trim().take(100),
+                "autoTrackingEnabled" to autoTrackingEnabled
+            )
+            try {
+                docRef.set(extendedPayload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+            } catch (e: Exception) {
+                if (e.isFirestorePermissionDenied()) {
+                    docRef.set(basePayload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+                } else {
+                    throw e
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

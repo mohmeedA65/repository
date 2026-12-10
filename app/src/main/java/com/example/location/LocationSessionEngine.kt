@@ -1,8 +1,10 @@
 package com.example.location
 
+import androidx.compose.runtime.Immutable
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
+import com.example.data.ConnectedDevice
 import com.example.data.LocationSession
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -336,6 +338,219 @@ object LocationSessionEngine {
         } else {
             val km = String.format(Locale.US, "%.1f", safe / 1000.0)
             if (isEnglish) "${km} km" else "$km كم"
+        }
+    }
+}
+
+enum class DeviceVenuePresenceState {
+    ON_SITE_NOW,
+    COMPLETED_TODAY,
+    NOT_AT_VENUE_YET
+}
+
+@Immutable
+data class DeviceLivePresenceStatus(
+    val deviceKey: String,
+    val deviceId: String,
+    val photographerName: String,
+    val deviceModelName: String,
+    val userEmail: String,
+    val isThisDevice: Boolean,
+    val presenceState: DeviceVenuePresenceState,
+    val activeBooking: Booking? = null,
+    val activeSession: LocationSession? = null,
+    val nextTodayBooking: Booking? = null,
+    val appVersionName: String = "",
+    val appVersionCode: Int = 0,
+    val lastSeenAtMillis: Long = 0L,
+    val lastSyncedAtMillis: Long = 0L,
+    val autoTrackingEnabled: Boolean = true
+)
+
+object TeamPresenceResolver {
+    fun buildDeviceStatuses(
+        connectedDevices: List<ConnectedDevice>,
+        bookings: List<Booking>,
+        localDeviceId: String,
+        localMemberName: String = "",
+        nowMillis: Long = System.currentTimeMillis(),
+        includeLocalFallback: Boolean = false
+    ): List<DeviceLivePresenceStatus> {
+        val localKey = if (localDeviceId.isNotBlank()) {
+            LocationSessionEngine.sanitizeMemberKey(localDeviceId)
+        } else {
+            ""
+        }
+
+        val devicesByKey = LinkedHashMap<String, ConnectedDevice>()
+        for (device in connectedDevices) {
+            if (device.deviceId.isBlank()) continue
+            val key = LocationSessionEngine.sanitizeMemberKey(device.deviceId)
+            val prev = devicesByKey[key]
+            val currentTs = maxOf(device.lastSeenAtMillis, device.lastSyncedAtMillis)
+            val prevTs = prev?.let { maxOf(it.lastSeenAtMillis, it.lastSyncedAtMillis) } ?: -1L
+            if (prev == null || currentTs >= prevTs) {
+                devicesByKey[key] = device
+            }
+        }
+
+        val nonCancelledBookings = bookings.filter { it.statusEnum() != BookingStatus.CANCELLED }
+        val todayEligibleBookings = nonCancelledBookings
+            .filter { booking ->
+                LocationSessionEngine.isEligibleForTodayGeofence(booking, nowMillis) ||
+                    (booking.sessionDateMillis > 0L &&
+                        BookingAutoLifecycleLogic.isSameLocalDay(booking.sessionDateMillis, nowMillis))
+            }
+            .sortedBy { if (it.sessionDateMillis > 0L) it.sessionDateMillis else Long.MAX_VALUE }
+        val nextTodayBooking = todayEligibleBookings.firstOrNull { it.statusEnum().isEditable }
+
+        val activeByKey = LinkedHashMap<String, Pair<Booking, LocationSession>>()
+        val completedTodayByKey = LinkedHashMap<String, Pair<Booking, LocationSession>>()
+
+        for (booking in nonCancelledBookings) {
+            if (booking.locationSessions.isEmpty()) continue
+            for ((rawKey, session) in booking.locationSessions) {
+                val key = LocationSessionEngine.sanitizeMemberKey(rawKey)
+                if (session.isOnSite) {
+                    val prev = activeByKey[key]
+                    if (prev == null || session.lastUpdatedMillis >= prev.second.lastUpdatedMillis) {
+                        activeByKey[key] = booking to session
+                    }
+                } else {
+                    val hasActivity = session.checkInMillis > 0L ||
+                        session.checkOutMillis > 0L ||
+                        session.totalMinutes > 0L
+                    val isRelevantToday =
+                        BookingAutoLifecycleLogic.isSameLocalDay(booking.sessionDateMillis, nowMillis) ||
+                            (session.lastUpdatedMillis > 0L &&
+                                BookingAutoLifecycleLogic.isSameLocalDay(session.lastUpdatedMillis, nowMillis)) ||
+                            (session.checkInMillis > 0L &&
+                                BookingAutoLifecycleLogic.isSameLocalDay(session.checkInMillis, nowMillis))
+                    if (hasActivity && isRelevantToday) {
+                        val prev = completedTodayByKey[key]
+                        if (prev == null || session.lastUpdatedMillis >= prev.second.lastUpdatedMillis) {
+                            completedTodayByKey[key] = booking to session
+                        }
+                    }
+                }
+            }
+        }
+
+        val allKeys = LinkedHashSet<String>().apply {
+            addAll(devicesByKey.keys)
+            addAll(activeByKey.keys)
+            addAll(completedTodayByKey.keys)
+            if (includeLocalFallback && localKey.isNotBlank()) {
+                add(localKey)
+            }
+        }
+
+        val statuses = allKeys.map { key ->
+            val device = devicesByKey[key]
+            val activePair = activeByKey[key]
+            val completedPair = completedTodayByKey[key]
+            val isThisDevice = localKey.isNotBlank() && key == localKey
+
+            val presenceState = when {
+                activePair != null -> DeviceVenuePresenceState.ON_SITE_NOW
+                completedPair != null -> DeviceVenuePresenceState.COMPLETED_TODAY
+                else -> DeviceVenuePresenceState.NOT_AT_VENUE_YET
+            }
+            val focusPair = activePair ?: completedPair
+
+            val resolvedPhotographerName = listOfNotNull(
+                focusPair?.second?.memberName?.trim()?.takeIf { it.isNotEmpty() },
+                device?.memberName?.trim()?.takeIf { it.isNotEmpty() },
+                if (isThisDevice) localMemberName.trim().takeIf { it.isNotEmpty() } else null,
+                device?.deviceName?.trim()?.takeIf { it.isNotEmpty() },
+                device?.userEmail?.substringBefore("@")?.trim()?.takeIf { it.isNotEmpty() }
+            ).firstOrNull() ?: "مصور"
+
+            val lastSeen = maxOf(
+                device?.lastSeenAtMillis ?: 0L,
+                device?.lastSyncedAtMillis ?: 0L,
+                activePair?.second?.lastUpdatedMillis ?: 0L,
+                completedPair?.second?.lastUpdatedMillis ?: 0L
+            )
+
+            DeviceLivePresenceStatus(
+                deviceKey = key,
+                deviceId = device?.deviceId?.ifBlank { key } ?: key,
+                photographerName = resolvedPhotographerName,
+                deviceModelName = device?.deviceName.orEmpty().trim(),
+                userEmail = device?.userEmail.orEmpty().trim(),
+                isThisDevice = isThisDevice,
+                presenceState = presenceState,
+                activeBooking = focusPair?.first,
+                activeSession = focusPair?.second,
+                nextTodayBooking = nextTodayBooking,
+                appVersionName = device?.appVersionName.orEmpty().trim(),
+                appVersionCode = device?.appVersionCode ?: 0,
+                lastSeenAtMillis = lastSeen,
+                lastSyncedAtMillis = device?.lastSyncedAtMillis ?: 0L,
+                autoTrackingEnabled = device?.autoTrackingEnabled ?: true
+            )
+        }
+
+        return statuses.sortedWith(
+            compareBy<DeviceLivePresenceStatus> { it.presenceState.ordinal }
+                .thenBy { status ->
+                    if (status.presenceState == DeviceVenuePresenceState.ON_SITE_NOW) {
+                        val checkIn = status.activeSession?.checkInMillis ?: 0L
+                        if (checkIn > 0L) checkIn else Long.MAX_VALUE
+                    } else {
+                        0L
+                    }
+                }
+                .thenByDescending { status ->
+                    if (status.presenceState == DeviceVenuePresenceState.NOT_AT_VENUE_YET && status.isThisDevice) {
+                        1
+                    } else {
+                        0
+                    }
+                }
+                .thenByDescending { it.lastSeenAtMillis }
+                .thenBy { it.photographerName }
+        )
+    }
+
+    fun notYetArrivedDevicesForBooking(
+        booking: Booking,
+        connectedDevices: List<ConnectedDevice>
+    ): List<ConnectedDevice> {
+        if (connectedDevices.isEmpty()) return emptyList()
+        val arrivedKeys = booking.locationSessions.entries
+            .filter { (_, session) ->
+                session.isOnSite ||
+                    session.checkInMillis > 0L ||
+                    session.checkOutMillis > 0L ||
+                    session.totalMinutes > 0L
+            }
+            .mapTo(HashSet()) { (rawKey, _) -> LocationSessionEngine.sanitizeMemberKey(rawKey) }
+
+        return connectedDevices
+            .filter { it.deviceId.isNotBlank() && LocationSessionEngine.sanitizeMemberKey(it.deviceId) !in arrivedKeys }
+            .sortedByDescending { maxOf(it.lastSeenAtMillis, it.lastSyncedAtMillis) }
+    }
+
+    fun formatRelativeSeenLabel(
+        lastSeenMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        isEnglish: Boolean = false
+    ): String {
+        if (lastSeenMillis <= 0L) return ""
+        val diffMins = ((nowMillis - lastSeenMillis).coerceAtLeast(0L)) / 60_000L
+        return when {
+            diffMins < 2L -> if (isEnglish) "Active now" else "متصل الآن"
+            diffMins < 60L -> if (isEnglish) "${diffMins}m ago" else "منذ $diffMins د"
+            diffMins < 24L * 60L -> {
+                val hours = (diffMins / 60L).coerceAtLeast(1L)
+                if (isEnglish) "${hours}h ago" else "منذ $hours س"
+            }
+            else -> {
+                val days = (diffMins / (24L * 60L)).coerceAtLeast(1L)
+                if (isEnglish) "${days}d ago" else "منذ $days ي"
+            }
         }
     }
 }

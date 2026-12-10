@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
+import com.example.data.ConnectedDevice
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.receipt.ReceiptGenerator
@@ -78,6 +79,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
+import com.example.ui.components.LiveConnectedTeamCard
 import com.example.ui.components.LiveOnSiteBadge
 import com.example.ui.components.StudioLoadingSkeleton
 import com.example.ui.components.StudioSectionHeader
@@ -120,6 +122,11 @@ fun HomeDashboardScreen(
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onDownloadAndInstallUpdate: () -> Unit = {},
     onOpenTeamDevices: () -> Unit = {},
+    connectedDevices: List<ConnectedDevice> = emptyList(),
+    localDeviceId: String = "",
+    localMemberName: String = "",
+    cloudLocationRulesPending: Boolean = false,
+    onRetryCloudSync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -532,6 +539,20 @@ fun HomeDashboardScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "home_live_team_devices", contentType = "team_devices") {
+                LiveConnectedTeamCard(
+                    connectedDevices = connectedDevices,
+                    bookings = allBookings,
+                    localDeviceId = localDeviceId,
+                    localMemberName = localMemberName,
+                    cloudLocationRulesPending = cloudLocationRulesPending,
+                    clockMillis = nowMillis,
+                    onOpenBooking = onOpenBooking,
+                    onOpenTeamDevices = onOpenTeamDevices,
+                    onRetryCloudSync = onRetryCloudSync
+                )
             }
 
             if (kpis.pendingDeliveriesCount > 0 || kpis.urgentDeliveriesCount > 0) {

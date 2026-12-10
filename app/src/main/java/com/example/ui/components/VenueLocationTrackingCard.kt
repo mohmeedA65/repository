@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,11 +17,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.AlertDialog
@@ -48,20 +53,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
+import com.example.data.BookingStatus
+import com.example.data.ConnectedDevice
 import com.example.data.LocationSession
 import com.example.data.StudioDigits
+import com.example.location.DeviceVenuePresenceState
 import com.example.location.GeofenceArmStatus
 import com.example.location.GeofenceRuntimeSnapshot
 import com.example.location.LocationSessionEngine
+import com.example.location.TeamPresenceResolver
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
@@ -116,12 +127,480 @@ fun LiveOnSiteBadge(
     }
 }
 
+@Composable
+fun LiveSessionTimerText(
+    session: LocationSession,
+    isEnglish: Boolean,
+    color: Color,
+    fontSize: TextUnit = 15.sp,
+    modifier: Modifier = Modifier
+) {
+    var tickMillis by remember(session.deviceId, session.segmentStartMillis, session.isOnSite) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    LaunchedEffect(session.isOnSite, session.deviceId, session.segmentStartMillis, session.totalMinutes) {
+        tickMillis = System.currentTimeMillis()
+        if (session.isOnSite) {
+            while (true) {
+                delay(1_000L)
+                tickMillis = System.currentTimeMillis()
+            }
+        }
+    }
+    val text = if (session.isOnSite) {
+        LocationSessionEngine.formatLiveTimerHms(
+            LocationSessionEngine.computeLiveElapsedMillis(session, tickMillis)
+        )
+    } else {
+        LocationSessionEngine.formatDurationLocalized(
+            totalMinutes = session.totalMinutes,
+            isEnglish = isEnglish
+        )
+    }
+    Text(
+        text = text,
+        fontFamily = JetBrainsMonoFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = fontSize,
+        color = color,
+        maxLines = 1,
+        modifier = modifier
+    )
+}
+
+/**
+ * Home-dashboard real-time overview of every connected studio phone and photographer,
+ * showing live venue arrival time + ticking HH:MM:SS timers for anyone on site,
+ * completed shoots today, and devices that have not reached the venue yet.
+ */
+@Composable
+fun LiveConnectedTeamCard(
+    connectedDevices: List<ConnectedDevice>,
+    bookings: List<Booking>,
+    localDeviceId: String,
+    localMemberName: String,
+    cloudLocationRulesPending: Boolean,
+    clockMillis: Long = System.currentTimeMillis(),
+    onOpenBooking: (Booking) -> Unit,
+    onOpenTeamDevices: () -> Unit,
+    onRetryCloudSync: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val appLanguage = LocalAppLanguage.current
+    val studioTheme = LocalStudioTheme.current
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val indigo = semanticIndigoColor()
+
+    val statuses = remember(connectedDevices, bookings, localDeviceId, localMemberName, clockMillis) {
+        TeamPresenceResolver.buildDeviceStatuses(
+            connectedDevices = connectedDevices,
+            bookings = bookings,
+            localDeviceId = localDeviceId,
+            localMemberName = localMemberName,
+            nowMillis = clockMillis,
+            includeLocalFallback = false
+        )
+    }
+    val onSiteCount = remember(statuses) {
+        statuses.count { it.presenceState == DeviceVenuePresenceState.ON_SITE_NOW }
+    }
+    val connectedCount = maxOf(connectedDevices.size, statuses.size)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("home_live_team_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (onSiteCount > 0) emerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Devices,
+                        contentDescription = null,
+                        tint = if (onSiteCount > 0) emerald else studioTheme.accent,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        text = tr("الأجهزة المتصلة والمصورون", "Connected Devices & Team Live"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onSiteCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = emerald.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = tr("🟢 $onSiteCount بالداخل", "🟢 $onSiteCount live"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = emerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = studioTheme.accent.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenTeamDevices)
+                            .testTag("home_team_devices_pill")
+                    ) {
+                        Text(
+                            text = if (connectedCount > 0) {
+                                tr("$connectedCount جهاز", "$connectedCount dev")
+                            } else {
+                                tr("الأجهزة", "Devices")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = studioTheme.accent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            if (cloudLocationRulesPending) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = amber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudOff,
+                                contentDescription = null,
+                                tint = amber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "التسجيل يعمل حالياً على هذا الجهاز فقط لأن قاعدة بيانات Firebase ما زالت على القواعد القديمة — لمزامنة الأجهزة والوصول للجميع انشر firestore.rules في Firebase Console.",
+                                    "Logs are local to this phone until updated firestore.rules are published in Firebase Console for full team sync."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onRetryCloudSync,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, amber),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    tint = amber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = tr("إعادة المحاولة", "Retry Sync"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = amber
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenTeamDevices,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(
+                                    text = tr("مركز الأجهزة", "Devices"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (statuses.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenTeamDevices)
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (cloudLocationRulesPending) {
+                            tr(
+                                "سيظهر كل مصور وجهازه وحالة وصوله للوكيشن هنا بمجرد تفعيل السحابة.",
+                                "Team phones and live arrival status appear here once cloud rules are active."
+                            )
+                        } else {
+                            tr(
+                                "افتح التطبيق على هواتف المصورين بنفس الحساب أو بكود الفريق لتظهر حالتهم ووصولهم للوكيشن هنا لحظياً.",
+                                "Open the app on team phones (same account or link code) to see their live arrival & timers here."
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onOpenTeamDevices) {
+                        Text(tr("ربط جهاز", "Link Device"), fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                val visibleStatuses = statuses.take(6)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visibleStatuses.forEach { status ->
+                        val activeBooking = status.activeBooking
+                        val activeSession = status.activeSession
+                        val isOnSite = status.presenceState == DeviceVenuePresenceState.ON_SITE_NOW
+                        val isDoneToday = status.presenceState == DeviceVenuePresenceState.COMPLETED_TODAY
+
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = when {
+                                isOnSite -> emerald.copy(alpha = 0.09f)
+                                isDoneToday -> indigo.copy(alpha = 0.07f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    isOnSite -> emerald.copy(alpha = 0.45f)
+                                    isDoneToday -> indigo.copy(alpha = 0.30f)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (activeBooking != null) {
+                                        base.clip(RoundedCornerShape(13.dp)).clickable { onOpenBooking(activeBooking) }
+                                    } else {
+                                        base
+                                    }
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = when (status.presenceState) {
+                                                DeviceVenuePresenceState.ON_SITE_NOW -> "🟢 ${status.photographerName}"
+                                                DeviceVenuePresenceState.COMPLETED_TODAY -> "✅ ${status.photographerName}"
+                                                DeviceVenuePresenceState.NOT_AT_VENUE_YET -> "⚪ ${status.photographerName}"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (status.isThisDevice) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = studioTheme.accent.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = tr("جهازك", "Your device"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = studioTheme.accent,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (activeSession != null && (isOnSite || isDoneToday)) {
+                                        LiveSessionTimerText(
+                                            session = activeSession,
+                                            isEnglish = appLanguage.isEnglish,
+                                            fontSize = if (isOnSite) 14.sp else 12.sp,
+                                            color = if (isOnSite) emerald else indigo
+                                        )
+                                    } else {
+                                        val seenLabel = TeamPresenceResolver.formatRelativeSeenLabel(
+                                            lastSeenMillis = status.lastSeenAtMillis,
+                                            nowMillis = clockMillis,
+                                            isEnglish = appLanguage.isEnglish
+                                        )
+                                        if (seenLabel.isNotBlank()) {
+                                            Text(
+                                                text = seenLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (status.deviceModelName.isNotBlank() &&
+                                    !status.deviceModelName.equals(status.photographerName, ignoreCase = true)
+                                ) {
+                                    Text(
+                                        text = status.deviceModelName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (activeBooking != null && activeSession != null) {
+                                    val arrivalClock = if (activeSession.checkInMillis > 0L) {
+                                        formatLocalizedClock(activeSession.checkInMillis, appLanguage.isEnglish)
+                                    } else {
+                                        "—"
+                                    }
+                                    val placeText = activeBooking.location.trim()
+                                        .ifBlank { activeBooking.clientName.trim() }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isOnSite) {
+                                                tr("📍 في $placeText الآن", "📍 On-site at $placeText")
+                                            } else {
+                                                tr("✅ $placeText", "✅ $placeText")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isOnSite) emerald else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = tr("الوصول: $arrivalClock", "In: $arrivalClock"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else {
+                                    val nextPlace = status.nextTodayBooking?.location?.trim()
+                                        ?.takeIf { it.isNotEmpty() }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                nextPlace != null -> tr(
+                                                    "لم يصل للوكيشن بعد • $nextPlace",
+                                                    "Not at venue yet • $nextPlace"
+                                                )
+                                                else -> tr(
+                                                    "متصل • خارج اللوكيشن حالياً",
+                                                    "Connected • Not on site right now"
+                                                )
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (!status.autoTrackingEnabled) {
+                                            Text(
+                                                text = tr("GPS متوقف", "GPS Off"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = amber
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (statuses.size > visibleStatuses.size) {
+                        TextButton(
+                            onClick = onOpenTeamDevices,
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text(
+                                text = tr("عرض كل الأجهزة (${statuses.size})", "View all ${statuses.size} devices"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Sleek zero-effort GPS Geofence attendance card for [BookingDetailScreen]:
  * - Displays real-time status & live HH:MM:SS ticking timer for all linked team devices
  * - Shows exact Arrival, Departure, and Total Duration
- * - Offers subtle optional Google Maps pin fallback only when auto-resolution hasn't resolved yet
- * - Offers subtle optional manual Start / Stop / Edit overrides if ever needed
+ * - Lists remaining connected devices that have not reached the venue yet
+ * - Offers subtle optional Google Maps pin fallback & manual Start / Stop / Edit overrides
  */
 @Composable
 fun VenueLocationTrackingCard(
@@ -141,6 +620,10 @@ fun VenueLocationTrackingCard(
     geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
     isCheckingProximity: Boolean = false,
     onCheckProximityNow: ((Booking) -> Unit)? = null,
+    connectedDevices: List<ConnectedDevice> = emptyList(),
+    cloudLocationRulesPending: Boolean = false,
+    onRetryCloudSync: () -> Unit = {},
+    onOpenTeamDevices: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -157,22 +640,20 @@ fun VenueLocationTrackingCard(
                     .thenBy { it.value.memberName }
             )
     }
+    val devicesByKey = remember(connectedDevices) {
+        connectedDevices.associateBy { LocationSessionEngine.sanitizeMemberKey(it.deviceId) }
+    }
+    val notYetArrivedDevices = remember(booking.locationSessions, connectedDevices) {
+        TeamPresenceResolver.notYetArrivedDevicesForBooking(booking, connectedDevices)
+    }
     val hasAnyActive = sessionsSorted.any { it.value.isOnSite }
     val hasAnyCompleted = !hasAnyActive && sessionsSorted.any {
         it.value.totalMinutes > 0L || it.value.checkOutMillis > 0L
     }
     val localSession = booking.locationSessions[localMemberKey]
 
-    var nowMillis by remember(booking.id) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(hasAnyActive, booking.id) {
-        if (hasAnyActive) {
-            while (true) {
-                nowMillis = System.currentTimeMillis()
-                delay(1_000L)
-            }
-        } else {
-            nowMillis = System.currentTimeMillis()
-        }
+    val nowMillis = remember(booking.id, booking.venueLat, booking.venueLng, booking.locationSessions, connectedDevices) {
+        System.currentTimeMillis()
     }
 
     var showPinDialog by rememberSaveable(booking.id) { mutableStateOf(false) }
@@ -243,6 +724,108 @@ fun VenueLocationTrackingCard(
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Explicit Cloud vs Local-only visibility status strip
+            if (cloudLocationRulesPending) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = amber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudOff,
+                                contentDescription = null,
+                                tint = amber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "التسجيل على هذا الجهاز فقط حالياً — لنشر العدادات لجميع الأجهزة المتصلة يجب نشر firestore.rules في Firebase Console.",
+                                    "Recorded on this phone only for now — publish firestore.rules in Firebase Console so all connected devices see live timers."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onRetryCloudSync,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, amber),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    tint = amber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = tr("إعادة المحاولة", "Retry Sync"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = amber
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenTeamDevices,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(
+                                    text = tr("مركز الأجهزة", "Devices"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDone,
+                        contentDescription = null,
+                        tint = emerald,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (connectedDevices.size > 1) {
+                            tr(
+                                "ظاهر لحظياً على جميع الأجهزة المتصلة (${connectedDevices.size} أجهزة)",
+                                "Synced live across all ${connectedDevices.size} connected devices"
+                            )
+                        } else {
+                            tr(
+                                "متزامن سحابياً — يظهر على كل الأجهزة المتصلة بمجرد وصول أي مصور",
+                                "Cloud synced — appears on all team devices as soon as anyone arrives"
+                            )
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = emerald,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -584,15 +1167,10 @@ fun VenueLocationTrackingCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     sessionsSorted.forEach { (key, session) ->
                         val isThisDevice = key == localMemberKey
-                        val liveElapsed = LocationSessionEngine.computeLiveElapsedMillis(session, nowMillis)
-                        val durationDisplay = if (session.isOnSite) {
-                            LocationSessionEngine.formatLiveTimerHms(liveElapsed)
-                        } else {
-                            LocationSessionEngine.formatDurationLocalized(
-                                totalMinutes = session.totalMinutes,
-                                isEnglish = appLanguage.isEnglish
-                            )
-                        }
+                        val matchedDevice = devicesByKey[LocationSessionEngine.sanitizeMemberKey(key)]
+                        val resolvedDisplayName = session.memberName.trim()
+                            .ifBlank { matchedDevice?.memberName?.trim().orEmpty() }
+                            .ifBlank { tr("مصور", "Photographer") }
                         val arrivalText = if (session.checkInMillis > 0L) {
                             formatLocalizedClock(session.checkInMillis, appLanguage.isEnglish)
                         } else {
@@ -635,9 +1213,9 @@ fun VenueLocationTrackingCard(
                                     ) {
                                         Text(
                                             text = if (session.isOnSite) {
-                                                "🟢 ${session.memberName.ifBlank { tr("مصور", "Photographer") }}"
+                                                "🟢 $resolvedDisplayName"
                                             } else {
-                                                "✅ ${session.memberName.ifBlank { tr("مصور", "Photographer") }}"
+                                                "✅ $resolvedDisplayName"
                                             },
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
@@ -650,7 +1228,7 @@ fun VenueLocationTrackingCard(
                                                 color = studioTheme.accent.copy(alpha = 0.16f)
                                             ) {
                                                 Text(
-                                                    text = tr("هذا الجهاز", "This device"),
+                                                    text = tr("جهازك", "Your device"),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
@@ -660,12 +1238,25 @@ fun VenueLocationTrackingCard(
                                             }
                                         }
                                     }
-                                    Text(
-                                        text = durationDisplay,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
+                                    LiveSessionTimerText(
+                                        session = session,
+                                        isEnglish = appLanguage.isEnglish,
                                         fontSize = if (session.isOnSite) 15.sp else 13.sp,
                                         color = if (session.isOnSite) emerald else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (!isThisDevice &&
+                                    matchedDevice != null &&
+                                    matchedDevice.deviceName.isNotBlank() &&
+                                    !matchedDevice.deviceName.equals(resolvedDisplayName, ignoreCase = true)
+                                ) {
+                                    Text(
+                                        text = matchedDevice.deviceName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Row(
@@ -683,6 +1274,86 @@ fun VenueLocationTrackingCard(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (session.isOnSite) emerald else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (notYetArrivedDevices.isNotEmpty() && booking.statusEnum() != BookingStatus.CANCELLED) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr(
+                            "أجهزة متصلة لم تصل للوكيشن بعد (${notYetArrivedDevices.size})",
+                            "Connected devices not at venue yet (${notYetArrivedDevices.size})"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    notYetArrivedDevices.forEach { device ->
+                        val cleanMember = device.memberName.trim().ifBlank { device.deviceName.trim() }
+                            .ifBlank { tr("مصور", "Photographer") }
+                        val seenLabel = TeamPresenceResolver.formatRelativeSeenLabel(
+                            lastSeenMillis = maxOf(device.lastSeenAtMillis, device.lastSyncedAtMillis),
+                            nowMillis = nowMillis,
+                            isEnglish = appLanguage.isEnglish
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "⚪ $cleanMember",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (device.memberName.isNotBlank() &&
+                                        device.deviceName.isNotBlank() &&
+                                        !device.deviceName.equals(device.memberName, ignoreCase = true)
+                                    ) {
+                                        Text(
+                                            text = device.deviceName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = if (!device.autoTrackingEnabled) {
+                                            tr("التتبع متوقف", "Tracking off")
+                                        } else {
+                                            tr("لم يصل بعد", "Not arrived")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (!device.autoTrackingEnabled) amber else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (seenLabel.isNotBlank()) {
+                                        Text(
+                                            text = seenLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -803,7 +1474,7 @@ fun VenueLocationTrackingCard(
     }
 }
 
-private fun formatLocalizedClock(millis: Long, isEnglish: Boolean): String {
+internal fun formatLocalizedClock(millis: Long, isEnglish: Boolean): String {
     val raw = ReceiptGenerator.formatSessionTime(millis)
     if (isEnglish) return raw
     return raw.replace("AM", "ص").replace("PM", "م")

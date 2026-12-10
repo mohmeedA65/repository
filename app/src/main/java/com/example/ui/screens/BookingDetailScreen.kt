@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingStatus
+import com.example.data.ConnectedDevice
 import com.example.data.DeliveryStage
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
@@ -176,6 +177,10 @@ fun BookingDetailScreen(
     geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
     isCheckingProximity: Boolean = false,
     onCheckProximityNow: ((Booking) -> Unit)? = null,
+    connectedDevices: List<ConnectedDevice> = emptyList(),
+    cloudLocationRulesPending: Boolean = false,
+    onRetryCloudSync: () -> Unit = {},
+    onOpenTeamDevices: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -612,7 +617,11 @@ fun BookingDetailScreen(
                                     onUseCurrentLocation = onUseCurrentLocation,
                                     geofenceRuntime = geofenceRuntime,
                                     isCheckingProximity = isCheckingProximity,
-                                    onCheckProximityNow = onCheckProximityNow
+                                    onCheckProximityNow = onCheckProximityNow,
+                                    connectedDevices = connectedDevices,
+                                    cloudLocationRulesPending = cloudLocationRulesPending,
+                                    onRetryCloudSync = onRetryCloudSync,
+                                    onOpenTeamDevices = onOpenTeamDevices
                                 )
                             }
                         }

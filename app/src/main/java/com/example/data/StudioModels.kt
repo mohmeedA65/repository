@@ -1077,11 +1077,13 @@ data class ConnectedDevice(
     @DocumentId val id: String = "",
     val deviceId: String = "",
     val deviceName: String = "",
+    val memberName: String = "",
     val userEmail: String = "",
     val appVersionName: String = "",
     val appVersionCode: Int = 1,
     val lastSyncedAtMillis: Long = 0L,
     val lastSeenAtMillis: Long = 0L,
+    val autoTrackingEnabled: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

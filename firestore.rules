@@ -264,16 +264,18 @@ service cloud.firestore {
           'lastSyncedAtMillis', 'lastSeenAtMillis', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'deviceId', 'deviceName', 'userEmail', 'appVersionName', 'appVersionCode',
-          'lastSyncedAtMillis', 'lastSeenAtMillis', 'updatedAt'
+          'deviceId', 'deviceName', 'memberName', 'userEmail', 'appVersionName', 'appVersionCode',
+          'lastSyncedAtMillis', 'lastSeenAtMillis', 'autoTrackingEnabled', 'updatedAt'
         ]) &&
         data.deviceId is string && data.deviceId == deviceId && data.deviceId.size() <= 128 &&
         data.deviceName is string && data.deviceName.size() <= 120 &&
+        (!('memberName' in data) || (data.memberName is string && data.memberName.size() <= 100)) &&
         data.userEmail is string && data.userEmail.size() <= 160 &&
         data.appVersionName is string && data.appVersionName.size() <= 40 &&
         data.appVersionCode is int && data.appVersionCode >= 0 && data.appVersionCode <= 1000000 &&
         data.lastSyncedAtMillis is int && data.lastSyncedAtMillis >= 0 &&
         data.lastSeenAtMillis is int && data.lastSeenAtMillis >= 0 &&
+        (!('autoTrackingEnabled' in data) || data.autoTrackingEnabled is bool) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 

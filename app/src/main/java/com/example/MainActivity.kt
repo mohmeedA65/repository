@@ -1129,6 +1129,14 @@ private fun AuthenticatedStudioShell(
                                 editingBookingId = bookingToEdit.id
                             },
                             onDuplicateBooking = openNewBookingForClient,
+                            onOpenTeamDevices = {
+                                editingBookingId = null
+                                isCreatingBooking = false
+                                activeDetailBookingId = null
+                                requestedManagementSection = SettingsSection.TEAM_ACCESS
+                                autoOpenAddExpense = false
+                                selectTab(StudioTab.SETTINGS)
+                            },
                             modifier = constrainedModifier
                         )
                     }
@@ -1188,6 +1196,9 @@ private fun HomeTabHost(
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
+    val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
+    val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
 
     HomeDashboardScreen(
         bookingsState = bookingsState,
@@ -1213,6 +1224,11 @@ private fun HomeTabHost(
         appUpdateState = appUpdateState,
         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
         onOpenTeamDevices = { onOpenSettingsSection(SettingsSection.TEAM_ACCESS, false) },
+        connectedDevices = connectedDevices,
+        localDeviceId = viewModel.localDeviceId,
+        localMemberName = deviceMemberName,
+        cloudLocationRulesPending = cloudLocationRulesPending,
+        onRetryCloudSync = { viewModel.retryCloudTeamSync() },
         modifier = modifier
     )
 }
@@ -1469,6 +1485,7 @@ private fun SettingsTabHost(
             }
         },
         onSignOut = onSignOut,
+        onRetryCloudSync = { viewModel.retryCloudTeamSync() },
         modifier = modifier.imePadding()
     )
 }
@@ -1497,6 +1514,7 @@ private fun OverlaySubScreenHost(
     onCloseDetail: () -> Unit,
     onStartEdit: (com.example.data.Booking) -> Unit,
     onDuplicateBooking: (String, String) -> Unit,
+    onOpenTeamDevices: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val bookingsState by viewModel.bookingsState.collectAsStateWithLifecycle()
@@ -1508,6 +1526,8 @@ private fun OverlaySubScreenHost(
     val isLocationAutoTrackingEnabled by viewModel.locationAutoTrackingEnabled.collectAsStateWithLifecycle()
     val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
     val isCheckingProximity by viewModel.isCheckingProximity.collectAsStateWithLifecycle()
+    val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
+    val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
@@ -1644,6 +1664,10 @@ private fun OverlaySubScreenHost(
                         onCheckProximityNow = { targetBooking ->
                             viewModel.checkCurrentProximityForBooking(targetBooking)
                         },
+                        connectedDevices = connectedDevices,
+                        cloudLocationRulesPending = cloudLocationRulesPending,
+                        onRetryCloudSync = { viewModel.retryCloudTeamSync() },
+                        onOpenTeamDevices = onOpenTeamDevices,
                         modifier = modifier
                     )
                 }

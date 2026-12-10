@@ -6,6 +6,7 @@ import com.example.data.BookingCalendarLogic
 import com.example.data.BookingConflictDetector
 import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
+import com.example.data.ConnectedDevice
 import com.example.data.DeliveryStage
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.ExpenseCategory
@@ -27,12 +28,14 @@ import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.WhatsAppTemplates
+import com.example.location.DeviceVenuePresenceState
 import com.example.location.EgyptVenueResolver
 import com.example.location.LocalLocationOverlay
 import com.example.location.LocalVenuePin
 import com.example.location.LocationSessionEngine
 import com.example.location.LocationTrackingPrefs
 import com.example.location.ProximityAction
+import com.example.location.TeamPresenceResolver
 import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
@@ -3264,6 +3267,166 @@ class StudioCoreUnitTest {
         assertEquals(4, freeSlots.size)
         // 4 PM must NOT be suggested since busy_4pm occupies 16:00
         assertFalse(freeSlots.contains(fourPm))
+    }
+
+    @Test
+    fun `TeamPresenceResolver sorts live on-site, completed today, and unarrived connected devices with name priority`() {
+        val baseDay = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 10, 14)
+        val nowMillis = baseDay + 45 * 60_000L
+
+        val ownerDevice = ConnectedDevice(
+            deviceId = "dev_owner",
+            deviceName = "Samsung S24",
+            memberName = "أحمد فاروق",
+            userEmail = "owner@gmail.com",
+            appVersionName = "2.0.50",
+            appVersionCode = 60,
+            lastSeenAtMillis = nowMillis - 30_000L,
+            lastSyncedAtMillis = nowMillis - 30_000L,
+            autoTrackingEnabled = true
+        )
+        val photographerOnSite = ConnectedDevice(
+            deviceId = "dev_photog_1",
+            deviceName = "Xiaomi 14",
+            memberName = "كريم المصور",
+            userEmail = "kareem@gmail.com",
+            appVersionName = "2.0.50",
+            appVersionCode = 60,
+            lastSeenAtMillis = nowMillis - 60_000L,
+            lastSyncedAtMillis = nowMillis - 60_000L,
+            autoTrackingEnabled = true
+        )
+        val photographerCompleted = ConnectedDevice(
+            deviceId = "dev_photog_2",
+            deviceName = "Pixel 8",
+            memberName = "يوسف",
+            userEmail = "youssef@gmail.com",
+            appVersionName = "2.0.49",
+            appVersionCode = 59,
+            lastSeenAtMillis = nowMillis - 120_000L,
+            lastSyncedAtMillis = nowMillis - 120_000L,
+            autoTrackingEnabled = false
+        )
+        val booking = Booking(
+            id = "b_today_shoot",
+            clientName = "حسام البدري",
+            location = "دار الإشارة مدينة نصر",
+            sessionDateMillis = baseDay,
+            status = BookingStatus.CONFIRMED.name,
+            venueLat = 30.070,
+            venueLng = 31.330,
+            locationSessions = mapOf(
+                "dev_photog_1" to LocationSession(
+                    deviceId = "dev_photog_1",
+                    memberName = "كريم علي",
+                    checkInMillis = baseDay + 10 * 60_000L,
+                    isOnSite = true,
+                    segmentStartMillis = baseDay + 10 * 60_000L,
+                    lastUpdatedMillis = nowMillis - 20_000L
+                ),
+                "dev_photog_2" to LocationSession(
+                    deviceId = "dev_photog_2",
+                    memberName = "",
+                    checkInMillis = baseDay - 2 * 3_600_000L,
+                    checkOutMillis = baseDay - 3_600_000L,
+                    totalMinutes = 60L,
+                    isOnSite = false,
+                    lastUpdatedMillis = baseDay - 3_600_000L
+                )
+            )
+        )
+
+        val statuses = TeamPresenceResolver.buildDeviceStatuses(
+            connectedDevices = listOf(ownerDevice, photographerCompleted, photographerOnSite),
+            bookings = listOf(booking),
+            localDeviceId = "dev_owner",
+            localMemberName = "أحمد فاروق",
+            nowMillis = nowMillis
+        )
+
+        assertEquals(3, statuses.size)
+        // 1st: remote photographer ON_SITE_NOW, uses session memberName ("كريم علي"), live elapsed = 35 minutes
+        assertEquals(DeviceVenuePresenceState.ON_SITE_NOW, statuses[0].presenceState)
+        assertEquals("dev_photog_1", statuses[0].deviceId)
+        assertEquals("كريم علي", statuses[0].photographerName)
+        assertEquals("Xiaomi 14", statuses[0].deviceModelName)
+        assertEquals(35 * 60_000L, LocationSessionEngine.computeLiveElapsedMillis(statuses[0].activeSession!!, nowMillis))
+
+        // 2nd: COMPLETED_TODAY, falls back to device.memberName ("يوسف") when session.memberName is blank
+        assertEquals(DeviceVenuePresenceState.COMPLETED_TODAY, statuses[1].presenceState)
+        assertEquals("dev_photog_2", statuses[1].deviceId)
+        assertEquals("يوسف", statuses[1].photographerName)
+        assertFalse(statuses[1].autoTrackingEnabled)
+
+        // 3rd: owner device NOT_AT_VENUE_YET, points to today's next booking
+        assertEquals(DeviceVenuePresenceState.NOT_AT_VENUE_YET, statuses[2].presenceState)
+        assertTrue(statuses[2].isThisDevice)
+        assertEquals("b_today_shoot", statuses[2].nextTodayBooking?.id)
+    }
+
+    @Test
+    fun `TeamPresenceResolver surfaces remote session even before device heartbeat is present`() {
+        val baseDay = BookingCalendarLogic.startOfDayMillis(2026, Calendar.DECEMBER, 10, 15)
+        val nowMillis = baseDay + 15 * 60_000L
+        val booking = Booking(
+            id = "b_remote_only",
+            clientName = "عميل جديد",
+            location = "قصر القبة",
+            sessionDateMillis = baseDay,
+            status = BookingStatus.CONFIRMED.name,
+            locationSessions = mapOf(
+                "dev_guest_cam" to LocationSession(
+                    deviceId = "dev_guest_cam",
+                    memberName = "مصور ميداني",
+                    checkInMillis = baseDay,
+                    isOnSite = true,
+                    segmentStartMillis = baseDay,
+                    lastUpdatedMillis = baseDay
+                )
+            )
+        )
+
+        val statuses = TeamPresenceResolver.buildDeviceStatuses(
+            connectedDevices = emptyList(),
+            bookings = listOf(booking),
+            localDeviceId = "dev_owner",
+            nowMillis = nowMillis
+        )
+        assertEquals(1, statuses.size)
+        assertEquals(DeviceVenuePresenceState.ON_SITE_NOW, statuses[0].presenceState)
+        assertEquals("مصور ميداني", statuses[0].photographerName)
+        assertFalse(statuses[0].isThisDevice)
+    }
+
+    @Test
+    fun `TeamPresenceResolver filters unarrived connected devices per booking and formats relative times`() {
+        val d1 = ConnectedDevice(deviceId = "dev:one", deviceName = "Phone 1", lastSeenAtMillis = 100L)
+        val d2 = ConnectedDevice(deviceId = "dev_two", deviceName = "Phone 2", lastSeenAtMillis = 300L)
+        val d3 = ConnectedDevice(deviceId = "dev_three", deviceName = "Phone 3", lastSeenAtMillis = 200L)
+        val booking = Booking(
+            id = "b_check",
+            locationSessions = mapOf(
+                "dev_one" to LocationSession(deviceId = "dev_one", memberName = "One", checkInMillis = 50L, isOnSite = true)
+            )
+        )
+
+        val unarrived = TeamPresenceResolver.notYetArrivedDevicesForBooking(
+            booking = booking,
+            connectedDevices = listOf(d1, d2, d3)
+        )
+        assertEquals(listOf("dev_two", "dev_three"), unarrived.map { it.deviceId })
+
+        val now = 1_800_000_000_000L
+        assertEquals("Active now", TeamPresenceResolver.formatRelativeSeenLabel(now - 30_000L, now, isEnglish = true))
+        assertEquals("متصل الآن", TeamPresenceResolver.formatRelativeSeenLabel(now - 30_000L, now, isEnglish = false))
+        assertEquals("12m ago", TeamPresenceResolver.formatRelativeSeenLabel(now - 12 * 60_000L, now, isEnglish = true))
+        assertEquals("منذ 12 د", TeamPresenceResolver.formatRelativeSeenLabel(now - 12 * 60_000L, now, isEnglish = false))
+        assertEquals("3h ago", TeamPresenceResolver.formatRelativeSeenLabel(now - 3 * 3_600_000L, now, isEnglish = true))
+        assertEquals("2d ago", TeamPresenceResolver.formatRelativeSeenLabel(now - 2 * 86_400_000L, now, isEnglish = true))
+
+        val defaultDevice = ConnectedDevice()
+        assertEquals("", defaultDevice.memberName)
+        assertTrue(defaultDevice.autoTrackingEnabled)
     }
 }
 

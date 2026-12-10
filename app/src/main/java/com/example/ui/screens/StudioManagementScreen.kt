@@ -171,6 +171,7 @@ fun StudioManagementScreen(
     onRequestNotificationPermission: () -> Unit,
     onSendTestNotification: () -> Unit,
     onSignOut: () -> Unit,
+    onRetryCloudSync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
@@ -335,6 +336,11 @@ fun StudioManagementScreen(
                         activeSection = SettingsSection.HUB
                     },
                     onEnsureTeamLinkToken = onEnsureTeamLinkToken,
+                    bookings = bookings,
+                    localMemberName = deviceMemberName,
+                    cloudLocationRulesPending = cloudLocationRulesPending,
+                    onOpenBooking = onBookingClick,
+                    onRetryCloudSync = onRetryCloudSync,
                     onOpenSheetsSettings = { activeSection = SettingsSection.SHEETS },
                     onFeedback = onFeedback,
                     onBack = { activeSection = SettingsSection.HUB },

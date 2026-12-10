@@ -745,6 +745,24 @@ test("Team Link Code self-join and multi-device GPS locationSessions work across
       updatedAt: new Date(Date.now() - 100),
     })
   );
+
+  // Connected devices accept optional memberName and autoTrackingEnabled metadata
+  await assertSucceeds(
+    bobDb.doc(`users/${ALICE_UID}/devices/dev_phone_b`).set({
+      deviceId: "dev_phone_b",
+      deviceName: "Xiaomi 14",
+      memberName: "مصوّر ب",
+      userEmail: bobEmail,
+      appVersionName: "2.0.50",
+      appVersionCode: 60,
+      lastSyncedAtMillis: Date.now() - 1000,
+      lastSeenAtMillis: Date.now() - 1000,
+      autoTrackingEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.doc(`users/${ALICE_UID}/devices`).get());
+  await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/devices`).get());
 });
 
 

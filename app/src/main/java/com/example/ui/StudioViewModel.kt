@@ -64,6 +64,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -79,6 +80,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -229,10 +231,27 @@ class StudioViewModel(
     )
     val cloudLocationRulesPending: StateFlow<Boolean> = _cloudLocationRulesPending.asStateFlow()
 
+    private val _latestRemoteBookings = MutableStateFlow<List<Booking>?>(null)
+    private val cloudReconnectEpoch = MutableStateFlow(0)
+    private val localCloudCatchUpMutex = Mutex()
+    private val viewModelStartedAtMillis = System.currentTimeMillis()
+    @Volatile
+    private var hasSeededRemoteOnSiteSnapshot = false
+    @Volatile
+    private var lastRemoteOnSiteByBooking: Map<String, Set<String>> = emptyMap()
+    @Volatile
+    private var lastLocalCloudCatchUpAtMillis: Long = 0L
+
+    private fun markCloudRulesPendingFromVm() {
+        _cloudLocationRulesPending.value = true
+        appContext?.let { ctx -> LocationTrackingPrefs.setCloudRulesSyncNeeded(ctx, true) }
+    }
+
     val bookingsState: StateFlow<UiState<List<Booking>>> = combine(
         repository.observeBookings(currentUserId),
         _localLocationOverlay
     ) { list, overlay ->
+        _latestRemoteBookings.value = list
         val merged = LocationTrackingPrefs.applyLocalOverlay(list, overlay)
         if (merged.isEmpty()) UiState.Empty else UiState.Success(merged)
     }
@@ -368,7 +387,14 @@ class StudioViewModel(
     @Volatile
     private var lastAutoProximityCheckAtMillis: Long = 0L
 
-    val connectedDevices: StateFlow<List<ConnectedDevice>> = repository.observeConnectedDevices(currentUserId)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val connectedDevices: StateFlow<List<ConnectedDevice>> = cloudReconnectEpoch
+        .flatMapLatest {
+            repository.observeConnectedDevices(
+                userId = currentUserId,
+                onPermissionDenied = { markCloudRulesPendingFromVm() }
+            )
+        }
         .catch { emit(emptyList()) }
         .stateIn(
             scope = viewModelScope,
@@ -376,7 +402,9 @@ class StudioViewModel(
             initialValue = emptyList()
         )
 
-    val workspaceSyncState: StateFlow<WorkspaceSyncState?> = repository.observeWorkspaceSyncState(currentUserId)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val workspaceSyncState: StateFlow<WorkspaceSyncState?> = cloudReconnectEpoch
+        .flatMapLatest { repository.observeWorkspaceSyncState(currentUserId) }
         .catch { emit(null) }
         .stateIn(
             scope = viewModelScope,
@@ -915,6 +943,13 @@ class StudioViewModel(
             // never cancels in-flight geocoding or Play Services geofence registration for other bookings.
             LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appContext, currentUserId)
             viewModelScope.launch {
+                _latestRemoteBookings.collect { remoteList ->
+                    if (remoteList == null) return@collect
+                    handleRemoteLocationPresenceTransition(remoteList)
+                    syncUnsyncedLocalLocationDataToCloud(remoteList, force = false)
+                }
+            }
+            viewModelScope.launch {
                 if (LocationTrackingPrefs.loadPendingLocationUpdates(appContext).isNotEmpty()) {
                     LocationSessionSyncScheduler.enqueueDrain(appContext)
                 }
@@ -938,6 +973,9 @@ class StudioViewModel(
         _clockMillis.value = now
         val ctx = appContext
         if (ctx != null) {
+            if (_cloudLocationRulesPending.value) {
+                cloudReconnectEpoch.value += 1
+            }
             registerCurrentDeviceHeartbeat(synced = false)
             viewModelScope.launch {
                 val (overlay, rulesPending, autoTrack, memberName, hasPendingDeletions) = withContext(Dispatchers.IO) {
@@ -954,6 +992,9 @@ class StudioViewModel(
                 _cloudLocationRulesPending.value = rulesPending
                 _locationAutoTrackingEnabled.value = autoTrack
                 _deviceMemberName.value = memberName
+                _latestRemoteBookings.value?.let { remoteList ->
+                    syncUnsyncedLocalLocationDataToCloud(remoteList, force = true)
+                }
                 triggerVenueGeofenceRefresh(forceReRegister = false, checkProximity = true)
                 maybeAutoSyncSheetsOnResume(now, hasPendingDeletions)
             }
@@ -2594,11 +2635,135 @@ class StudioViewModel(
     private fun formatLocationSyncError(err: Throwable, fallbackAr: String, fallbackEn: String): String {
         return if (isFirestorePermissionDenied(err)) {
             AppLocalization.tr(
-                "تم الحفظ محلياً على هذا الجهاز ✓ — للمزامنة مع باقي أجهزة الفريق انشر firestore.rules على Firebase.",
-                "Saved locally on this device ✓ — deploy firestore.rules on Firebase for cross-device team sync."
+                "⚠️ محفوظ على هذا الجهاز فقط — لمشاركة الوصول والعداد مع كل الأجهزة المتصلة يجب نشر firestore.rules على Firebase.",
+                "⚠️ Saved on this device only — publish firestore.rules in Firebase to sync across all connected devices."
             )
         } else {
             err.message ?: AppLocalization.tr(fallbackAr, fallbackEn)
+        }
+    }
+
+    private fun handleRemoteLocationPresenceTransition(remoteBookings: List<Booking>) {
+        val currentMap = LinkedHashMap<String, Set<String>>(remoteBookings.size)
+        val transitions = mutableListOf<String>()
+        val isEnglish = AppLocalization.isEnglish()
+        val recencyThreshold = viewModelStartedAtMillis - 90_000L
+
+        for (booking in remoteBookings) {
+            if (booking.id.isBlank() || booking.statusEnum() == BookingStatus.CANCELLED) continue
+            val onSiteKeys = booking.locationSessions.entries
+                .filter { (_, session) -> session.isOnSite }
+                .mapTo(HashSet()) { (rawKey, _) -> LocationSessionEngine.sanitizeMemberKey(rawKey) }
+            if (onSiteKeys.isNotEmpty()) {
+                currentMap[booking.id] = onSiteKeys
+            }
+
+            if (hasSeededRemoteOnSiteSnapshot) {
+                val prevOnSite = lastRemoteOnSiteByBooking[booking.id].orEmpty()
+                val placeLabel = booking.location.trim().ifBlank { booking.clientName.trim() }
+
+                for ((rawKey, session) in booking.locationSessions) {
+                    val key = LocationSessionEngine.sanitizeMemberKey(rawKey)
+                    if (key == locationMemberKey) continue
+                    val actor = session.memberName.trim().ifBlank { AppLocalization.tr("المصور", "Photographer") }
+                    if (session.isOnSite && key !in prevOnSite && session.lastUpdatedMillis >= recencyThreshold) {
+                        transitions += if (isEnglish) {
+                            "🟢 $actor arrived at $placeLabel — live timer started"
+                        } else {
+                            "🟢 وصل $actor إلى $placeLabel — العداد يعمل الآن"
+                        }
+                    } else if (!session.isOnSite && key in prevOnSite &&
+                        (session.totalMinutes > 0L || session.checkOutMillis > 0L)
+                    ) {
+                        val dur = LocationSessionEngine.formatDurationLocalized(session.totalMinutes, isEnglish)
+                        transitions += if (isEnglish) {
+                            "✅ $actor departed from $placeLabel ($dur)"
+                        } else {
+                            "✅ غادر $actor موقع $placeLabel ($dur)"
+                        }
+                    }
+                }
+            }
+        }
+
+        lastRemoteOnSiteByBooking = currentMap
+        if (!hasSeededRemoteOnSiteSnapshot && remoteBookings.isNotEmpty()) {
+            hasSeededRemoteOnSiteSnapshot = true
+        }
+        transitions.firstOrNull()?.let { emitMessage(it) }
+    }
+
+    private fun syncUnsyncedLocalLocationDataToCloud(remoteBookings: List<Booking>, force: Boolean) {
+        val ctx = appContext ?: return
+        if (remoteBookings.isEmpty()) return
+        val overlay = _localLocationOverlay.value
+        if (overlay.pins.isEmpty() && overlay.sessions.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        if (!force && _cloudLocationRulesPending.value && (now - lastLocalCloudCatchUpAtMillis) < 60_000L) {
+            return
+        }
+        if (!force && (now - lastLocalCloudCatchUpAtMillis) < 30_000L) {
+            return
+        }
+        lastLocalCloudCatchUpAtMillis = now
+
+        viewModelScope.launch {
+            localCloudCatchUpMutex.withLock {
+                syncUnsyncedLocalLocationDataToCloudLocked(ctx, remoteBookings)
+            }
+        }
+    }
+
+    private suspend fun syncUnsyncedLocalLocationDataToCloudLocked(
+        ctx: Context,
+        remoteBookings: List<Booking>
+    ) {
+        val overlay = _localLocationOverlay.value
+        if (overlay.pins.isEmpty() && overlay.sessions.isEmpty()) return
+        val remoteById = remoteBookings.associateBy { it.id }
+
+        for ((bookingId, pin) in overlay.pins) {
+            val remote = remoteById[bookingId] ?: continue
+            if (remote.hasResolvedVenueCoordinates()) continue
+            val res = repository.updateBookingVenueCoordinates(
+                bookingId = bookingId,
+                lat = pin.lat,
+                lng = pin.lng,
+                radiusMeters = pin.radiusMeters
+            )
+            handleCloudLocationSyncResult(ctx, res)
+            val err = res.exceptionOrNull()
+            if (err != null && isFirestorePermissionDenied(err)) {
+                return
+            }
+        }
+
+        for ((bookingId, perDeviceSessions) in overlay.sessions) {
+            val remote = remoteById[bookingId] ?: continue
+            val localSession = perDeviceSessions[locationMemberKey] ?: continue
+            val remoteSession = remote.locationSessions[locationMemberKey]
+            val needsUpload = remoteSession == null || localSession.lastUpdatedMillis > remoteSession.lastUpdatedMillis
+            if (!needsUpload) continue
+            val res = repository.updateBookingLocationSession(
+                bookingId = bookingId,
+                memberKey = locationMemberKey,
+                session = localSession
+            )
+            handleCloudLocationSyncResult(ctx, res)
+            if (res.isSuccess) {
+                LocationTrackingPrefs.removePendingLocationUpdate(
+                    context = ctx,
+                    workspaceOwnerId = currentUserId,
+                    bookingId = bookingId,
+                    memberKey = locationMemberKey
+                )
+            } else {
+                val err = res.exceptionOrNull()
+                if (err != null && isFirestorePermissionDenied(err)) {
+                    return
+                }
+            }
         }
     }
 
@@ -2606,6 +2771,7 @@ class StudioViewModel(
         val ctx = appContext ?: return
         LocationTrackingPrefs.setAutoTrackingEnabled(ctx, enabled)
         _locationAutoTrackingEnabled.value = enabled
+        registerCurrentDeviceHeartbeat(synced = false)
         viewModelScope.launch {
             if (enabled) {
                 triggerVenueGeofenceRefresh(forceReRegister = true, checkProximity = true)
@@ -2633,11 +2799,44 @@ class StudioViewModel(
     fun setDeviceMemberName(name: String) {
         val ctx = appContext ?: return
         LocationTrackingPrefs.setMemberDisplayName(ctx, name)
-        _deviceMemberName.value = LocationTrackingPrefs.getMemberDisplayName(ctx, localDeviceName)
+        val resolvedName = LocationTrackingPrefs.getMemberDisplayName(ctx, localDeviceName)
+        _deviceMemberName.value = resolvedName
+        registerCurrentDeviceHeartbeat(synced = false)
+
+        val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+        val activeSessions = currentBookings.mapNotNull { booking ->
+            val session = booking.locationSessions[locationMemberKey]
+            if (session != null && session.isOnSite && session.memberName != resolvedName) {
+                booking to session.copy(memberName = resolvedName, lastUpdatedMillis = System.currentTimeMillis())
+            } else {
+                null
+            }
+        }
+        if (activeSessions.isNotEmpty()) {
+            viewModelScope.launch {
+                for ((booking, updatedSession) in activeSessions) {
+                    LocationTrackingPrefs.saveLocalLocationSession(
+                        context = ctx,
+                        workspaceOwnerId = currentUserId,
+                        bookingId = booking.id,
+                        memberKey = locationMemberKey,
+                        session = updatedSession
+                    )
+                    _localLocationOverlay.value = LocationTrackingPrefs.loadLocalOverlay(ctx, currentUserId)
+                    val res = repository.updateBookingLocationSession(
+                        bookingId = booking.id,
+                        memberKey = locationMemberKey,
+                        session = updatedSession
+                    )
+                    handleCloudLocationSyncResult(ctx, res)
+                }
+            }
+        }
+
         emitMessage(
             AppLocalization.tr(
-                "تم حفظ اسم المصور على هذا الجهاز: ${_deviceMemberName.value} ✓",
-                "Saved photographer name for this device: ${_deviceMemberName.value} ✓"
+                "تم حفظ اسم المصور على هذا الجهاز: $resolvedName ✓",
+                "Saved photographer name for this device: $resolvedName ✓"
             )
         )
     }
@@ -2717,8 +2916,8 @@ class StudioViewModel(
             saveRes.onSuccess {
                 emitMessage(
                     AppLocalization.tr(
-                        "تم تحديد موقع اللوكيشن وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
-                        "Venue pin saved & automatic geofence armed (${safeRadius}m) ✓"
+                        "تم تحديد موقع اللوكيشن ومزامنته مع كل الأجهزة (${safeRadius}م) ✓",
+                        "Venue pin saved & synced across all devices (${safeRadius}m) ✓"
                     )
                 )
                 onDone(true)
@@ -2726,8 +2925,8 @@ class StudioViewModel(
                 if (ctx != null && isFirestorePermissionDenied(err)) {
                     emitMessage(
                         AppLocalization.tr(
-                            "تم تحديد موقع اللوكيشن وتفعيل التتبع على هذا الجهاز (${safeRadius}م) ✓",
-                            "Venue pin saved & automatic geofence armed on this device (${safeRadius}m) ✓"
+                            "⚠️ محفوظ على هذا الجهاز فقط (${safeRadius}م) — لمزامنته مع كل الأجهزة انشر firestore.rules في Firebase.",
+                            "⚠️ Saved on this device only (${safeRadius}m) — publish firestore.rules in Firebase to sync across all devices."
                         )
                     )
                     onDone(true)
@@ -2806,8 +3005,8 @@ class StudioViewModel(
             saveRes.onSuccess {
                 emitMessage(
                     AppLocalization.tr(
-                        "تم حفظ موقعك الحالي وتفعيل التتبع التلقائي (${safeRadius}م) ✓",
-                        "Current GPS location saved & geofence armed (${safeRadius}m) ✓"
+                        "تم حفظ موقعك الحالي ومزامنته مع كل الأجهزة (${safeRadius}م) ✓",
+                        "Current GPS location saved & synced across all devices (${safeRadius}m) ✓"
                     )
                 )
                 onDone(true)
@@ -2815,8 +3014,8 @@ class StudioViewModel(
                 if (isFirestorePermissionDenied(err)) {
                     emitMessage(
                         AppLocalization.tr(
-                            "تم حفظ موقعك الحالي وتفعيل التتبع على هذا الجهاز (${safeRadius}م) ✓",
-                            "Current GPS saved & geofence armed on this device (${safeRadius}m) ✓"
+                            "⚠️ محفوظ على هذا الجهاز فقط (${safeRadius}م) — لمزامنته مع كل الأجهزة انشر firestore.rules في Firebase.",
+                            "⚠️ Saved on this device only (${safeRadius}m) — publish firestore.rules in Firebase to sync across all devices."
                         )
                     )
                     onDone(true)
@@ -2965,10 +3164,16 @@ class StudioViewModel(
                         memberKey = memberKey
                     )
                 }
-                emitMessage(successMessage)
+                registerCurrentDeviceHeartbeat(synced = true)
+                emitMessage(
+                    AppLocalization.tr(
+                        "$successMessage — ظاهر لكل الأجهزة ✓",
+                        "$successMessage — visible on all devices ✓"
+                    )
+                )
             }.onFailure { err ->
                 if (isFirestorePermissionDenied(err)) {
-                    // Durable local session is already saved & ticking — avoid futile outbox retries
+                    // Durable local session is preserved in _localLocationOverlay so it auto-syncs once rules are published
                     appContext?.let { ctx ->
                         LocationTrackingPrefs.removePendingLocationUpdate(
                             context = ctx,
@@ -2977,7 +3182,12 @@ class StudioViewModel(
                             memberKey = memberKey
                         )
                     }
-                    emitMessage(successMessage)
+                    emitMessage(
+                        AppLocalization.tr(
+                            "⚠️ تم التسجيل على هذا الجهاز فقط — لمشاركته مع كل الأجهزة المتصلة انشر firestore.rules في Firebase.",
+                            "⚠️ Logged on this device only — publish firestore.rules in Firebase so all connected devices see it."
+                        )
+                    )
                 } else {
                     appContext?.let { ctx -> LocationSessionSyncScheduler.enqueueDrain(ctx) }
                     emitMessage(successMessage)
@@ -3064,25 +3274,80 @@ class StudioViewModel(
     // --- UNIFIED MULTI-DEVICE SYNC & IN-APP UPDATER ---
 
     private fun registerCurrentDeviceHeartbeat(synced: Boolean) {
-        if (appContext == null) return
+        val ctx = appContext ?: return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val syncedMillis = if (synced) now else {
                 connectedDevices.value.firstOrNull { it.deviceId == localDeviceId }?.lastSyncedAtMillis ?: now
             }
-            repository.upsertDeviceHeartbeat(
+            val res = repository.upsertDeviceHeartbeat(
                 deviceId = localDeviceId,
                 deviceName = localDeviceName,
                 appVersionName = BuildConfig.VERSION_NAME,
                 appVersionCode = BuildConfig.VERSION_CODE,
-                lastSyncedAtMillis = syncedMillis
+                lastSyncedAtMillis = syncedMillis,
+                memberName = _deviceMemberName.value,
+                autoTrackingEnabled = _locationAutoTrackingEnabled.value
             )
+            handleCloudLocationSyncResult(ctx, res)
+        }
+    }
+
+    fun retryCloudTeamSync() {
+        val ctx = appContext
+        cloudReconnectEpoch.value += 1
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val hbRes = repository.upsertDeviceHeartbeat(
+                deviceId = localDeviceId,
+                deviceName = localDeviceName,
+                appVersionName = BuildConfig.VERSION_NAME,
+                appVersionCode = BuildConfig.VERSION_CODE,
+                lastSyncedAtMillis = connectedDevices.value.firstOrNull { it.deviceId == localDeviceId }?.lastSyncedAtMillis ?: now,
+                memberName = _deviceMemberName.value,
+                autoTrackingEnabled = _locationAutoTrackingEnabled.value
+            )
+            if (ctx != null) {
+                handleCloudLocationSyncResult(ctx, hbRes)
+                val remote = _latestRemoteBookings.value.orEmpty()
+                if (hbRes.isSuccess && remote.isNotEmpty()) {
+                    localCloudCatchUpMutex.withLock {
+                        syncUnsyncedLocalLocationDataToCloudLocked(ctx, remote)
+                    }
+                }
+            }
+            if (hbRes.isSuccess) {
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم الاتصال بالسحابة وتحديث الأجهزة المتصلة وسجلات اللوكيشن ✓",
+                        "Cloud sync active — connected devices & venue logs synced ✓"
+                    )
+                )
+            } else {
+                val err = hbRes.exceptionOrNull()
+                if (err != null && isFirestorePermissionDenied(err)) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "ما زالت قواعد Firebase القديمة مفعّلة — انشر أحدث firestore.rules في Firebase Console لتظهر كل الأجهزة والعدادات للجميع.",
+                            "Legacy Firebase rules are still active — publish the updated firestore.rules in Firebase Console so every device sees all devices & timers."
+                        )
+                    )
+                } else {
+                    emitMessage(
+                        err?.message ?: AppLocalization.tr(
+                            "تعذر إعادة الاتصال بالسحابة حالياً",
+                            "Could not reconnect cloud sync right now"
+                        )
+                    )
+                }
+            }
         }
     }
 
     fun triggerUnifiedSyncAcrossDevices() {
         viewModelScope.launch {
             withSavingState {
+                cloudReconnectEpoch.value += 1
                 val sheetsUrl = studioProfile.value.googleSheetsUrl.trim()
                 if (sheetsUrl.isNotBlank()) {
                     runGoogleSheetsSync(manualTrigger = true)
@@ -3100,6 +3365,11 @@ class StudioViewModel(
                         lastSyncedAtMillis = now,
                         workspaceOwnerId = currentUserId
                     )
+                    _latestRemoteBookings.value?.let { remoteList ->
+                        localCloudCatchUpMutex.withLock {
+                            syncUnsyncedLocalLocationDataToCloudLocked(ctx, remoteList)
+                        }
+                    }
                 }
                 val publishRes = repository.publishWorkspaceSyncState(
                     currentState = workspaceSyncState.value,
