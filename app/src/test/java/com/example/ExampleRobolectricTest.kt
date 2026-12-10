@@ -980,4 +980,49 @@ class ExampleRobolectricTest {
     }
     assertFalse(pushed)
   }
+
+  @Test
+  fun `auto-update pre-download preferences, 15-minute cadence, and ready notification copy work cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val shadowApp = shadowOf(context as Application)
+    shadowApp.grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    nm.cancelAll()
+    StudioDeviceIdentity.clearNotifiedUpdateState(context)
+
+    assertEquals(15L * 60L * 1000L, AppUpdateManager.AUTO_CHECK_INTERVAL_MILLIS)
+    assertTrue(StudioDeviceIdentity.isAutoDownloadUpdatesEnabled(context))
+    StudioDeviceIdentity.setAutoDownloadUpdatesEnabled(context, false)
+    assertFalse(StudioDeviceIdentity.isAutoDownloadUpdatesEnabled(context))
+    StudioDeviceIdentity.setAutoDownloadUpdatesEnabled(context, true)
+    assertTrue(StudioDeviceIdentity.isAutoDownloadUpdatesEnabled(context))
+
+    assertEquals(0, StudioDeviceIdentity.getLastPromptedUpdateVersionCode(context))
+    StudioDeviceIdentity.recordPromptedUpdateVersionCode(context, 65)
+    assertEquals(65, StudioDeviceIdentity.getLastPromptedUpdateVersionCode(context))
+    StudioDeviceIdentity.recordPromptedUpdateVersionCode(context, 40)
+    assertEquals(65, StudioDeviceIdentity.getLastPromptedUpdateVersionCode(context))
+
+    assertNull(AppUpdateManager.findReadyDownloadedApk(context, 999))
+
+    val postedReady = AppUpdateManager.postUpdateAvailableNotification(
+      context = context,
+      update = AppUpdateInfo(
+        versionCode = 65,
+        versionName = "2.0.55",
+        apkUrl = AppUpdateManager.DEFAULT_LATEST_APK_URL,
+        releaseNotes = "تحديث تلقائي"
+      ),
+      currentVersionCode = 42,
+      force = true,
+      isPreDownloaded = true
+    )
+    assertTrue(postedReady)
+    val activeNotifs = shadowOf(nm).allNotifications
+    assertTrue(activeNotifs.isNotEmpty())
+
+    nm.cancelAll()
+    StudioDeviceIdentity.clearNotifiedUpdateState(context)
+    assertEquals(0, StudioDeviceIdentity.getLastPromptedUpdateVersionCode(context))
+  }
 }

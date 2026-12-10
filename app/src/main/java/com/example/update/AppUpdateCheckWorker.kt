@@ -123,7 +123,8 @@ object AppUpdateCheckScheduler {
         db: FirebaseFirestore,
         workspaceOwnerId: String,
         allowGitHubCheck: Boolean = true,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        allowPreDownload: Boolean = true
     ): Boolean {
         val appCtx = context.applicationContext ?: context
         val syncDocRef = db.collection("users").document(workspaceOwnerId)
@@ -161,6 +162,15 @@ object AppUpdateCheckScheduler {
 
         if (bestUpdate == null) return false
 
+        var isReady = AppUpdateManager.findReadyDownloadedApk(appCtx, bestUpdate.versionCode) != null
+        if (!isReady &&
+            allowPreDownload &&
+            bestUpdate.versionCode > BuildConfig.VERSION_CODE &&
+            StudioDeviceIdentity.isAutoDownloadUpdatesEnabled(appCtx)
+        ) {
+            isReady = AppUpdateManager.preDownloadUpdateIfNeeded(appCtx, bestUpdate).isSuccess
+        }
+
         val localDeviceId = StudioDeviceIdentity.getOrCreateDeviceId(appCtx)
         val fromOtherDevice = syncState != null &&
             syncState.triggeredByDeviceId.isNotBlank() &&
@@ -180,7 +190,8 @@ object AppUpdateCheckScheduler {
             context = appCtx,
             update = bestUpdate,
             senderDeviceName = senderName,
-            syncNonce = effectiveNonce
+            syncNonce = effectiveNonce,
+            isPreDownloaded = isReady
         )
     }
 }

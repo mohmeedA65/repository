@@ -25,6 +25,8 @@ import com.example.notifications.SessionReminderScheduler
 import com.example.ui.i18n.AppLocalization
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -90,6 +92,8 @@ object StudioDeviceIdentity {
     private const val KEY_LAST_NOTIFIED_VERSION_CODE = "last_notified_update_version_code"
     private const val KEY_LAST_NOTIFIED_NONCE = "last_notified_update_nonce"
     private const val KEY_INTERNAL_INTENT_TOKEN = "internal_intent_token"
+    private const val KEY_AUTO_DOWNLOAD_UPDATES = "auto_download_updates"
+    private const val KEY_LAST_PROMPTED_UPDATE_CODE = "last_prompted_update_version_code"
     private val INTERNAL_TOKEN_REGEX = Regex("^[a-f0-9]{48}$")
 
     fun getOrCreateDeviceId(context: Context): String {
@@ -185,6 +189,36 @@ object StudioDeviceIdentity {
             .edit()
             .remove(KEY_LAST_NOTIFIED_VERSION_CODE)
             .remove(KEY_LAST_NOTIFIED_NONCE)
+            .remove(KEY_LAST_PROMPTED_UPDATE_CODE)
+            .apply()
+    }
+
+    fun isAutoDownloadUpdatesEnabled(context: Context): Boolean {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_DOWNLOAD_UPDATES, true)
+    }
+
+    fun setAutoDownloadUpdatesEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_DOWNLOAD_UPDATES, enabled)
+            .apply()
+    }
+
+    fun getLastPromptedUpdateVersionCode(context: Context): Int {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_LAST_PROMPTED_UPDATE_CODE, 0)
+    }
+
+    fun recordPromptedUpdateVersionCode(context: Context, versionCode: Int) {
+        if (versionCode <= 0) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prev = prefs.getInt(KEY_LAST_PROMPTED_UPDATE_CODE, 0)
+        prefs.edit()
+            .putInt(KEY_LAST_PROMPTED_UPDATE_CODE, maxOf(prev, versionCode))
             .apply()
     }
 
@@ -222,7 +256,7 @@ object AppUpdateManager {
         "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/latest-app/update-manifest.json"
     const val GITHUB_RELEASES_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
-    const val AUTO_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
+    const val AUTO_CHECK_INTERVAL_MILLIS = 15L * 60L * 1000L
     const val UPDATE_NOTIFICATION_CHANNEL_ID = "farouk_studio_app_updates_v1"
     const val UPDATE_AVAILABLE_NOTIFICATION_ID = 9952
     const val EXTRA_OPEN_APP_UPDATE = "extra_open_app_update"
@@ -235,6 +269,7 @@ object AppUpdateManager {
     const val EXTRA_INTERNAL_INTENT_TOKEN = "extra_internal_intent_token"
     private const val MIN_VALID_APK_BYTES = 50_000L
     private const val UPDATE_READY_NOTIFICATION_ID = 9951
+    private val downloadMutex = Mutex()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -511,6 +546,45 @@ object AppUpdateManager {
         }
     }
 
+    fun findReadyDownloadedApk(context: Context, versionCode: Int): File? {
+        if (versionCode <= 0) return null
+        val appCtx = context.applicationContext ?: context
+        val (savedPath, savedCode) = StudioDeviceIdentity.loadPendingDownloadedApk(appCtx) ?: return null
+        if (savedCode != versionCode) return null
+        val file = File(savedPath)
+        if (!file.exists() || file.length() < MIN_VALID_APK_BYTES || !hasValidZipHeader(file)) {
+            return null
+        }
+        if (!verifyApkPackageMatches(appCtx, file)) {
+            return null
+        }
+        return file
+    }
+
+    suspend fun preDownloadUpdateIfNeeded(
+        context: Context,
+        update: AppUpdateInfo,
+        onProgress: (Int) -> Unit = {}
+    ): Result<File> = downloadMutex.withLock {
+        val appCtx = context.applicationContext ?: context
+        val existing = findReadyDownloadedApk(appCtx, update.versionCode)
+        if (existing != null) {
+            onProgress(100)
+            return@withLock Result.success(existing)
+        }
+        val res = downloadApk(
+            context = appCtx,
+            apkUrl = update.apkUrl,
+            expectedSha256 = update.sha256,
+            expectedSizeBytes = update.sizeBytes,
+            onProgress = onProgress
+        )
+        res.onSuccess { file ->
+            StudioDeviceIdentity.savePendingDownloadedApk(appCtx, file.absolutePath, update.versionCode)
+        }
+        res
+    }
+
     fun installApk(context: Context, apkFile: File): ApkInstallResult {
         if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES || !hasValidZipHeader(apkFile)) {
             return ApkInstallResult.FAILED
@@ -673,7 +747,8 @@ object AppUpdateManager {
         senderDeviceName: String = "",
         syncNonce: Long = 0L,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
-        force: Boolean = false
+        force: Boolean = false,
+        isPreDownloaded: Boolean = false
     ): Boolean {
         if (!force && !shouldNotifyForUpdate(context, currentVersionCode, update.versionCode, syncNonce)) {
             return false
@@ -686,10 +761,17 @@ object AppUpdateManager {
 
         val cleanSender = senderDeviceName.trim()
         val cleanVersion = update.versionName.trim().ifBlank { "v${update.versionCode}" }
-        val title = AppLocalization.tr(
-            "تحديث جديد متاح لتطبيق استوديو فاروق (v$cleanVersion)",
-            "New Farouk Studio Update Available (v$cleanVersion)"
-        )
+        val title = if (isPreDownloaded) {
+            AppLocalization.tr(
+                "التحديث جاهز للتثبيت الفوري (v$cleanVersion) ⚡",
+                "Update Ready to Install Instantly (v$cleanVersion) ⚡"
+            )
+        } else {
+            AppLocalization.tr(
+                "تحديث جديد متاح لتطبيق استوديو فاروق (v$cleanVersion)",
+                "New Farouk Studio Update Available (v$cleanVersion)"
+            )
+        }
         val cleanNotes = update.releaseNotes.trim()
         val body = buildString {
             if (cleanSender.isNotBlank()) {
@@ -705,10 +787,17 @@ object AppUpdateManager {
                 append("\n")
             }
             append(
-                AppLocalization.tr(
-                    "اضغط لفتح التطبيق وتحميل التحديث الآن.",
-                    "Tap to open the app and install the update now."
-                )
+                if (isPreDownloaded) {
+                    AppLocalization.tr(
+                        "تم تحميل التحديث تلقائياً في الخلفية — اضغط الآن للتثبيت مباشرة بضغطة واحدة.",
+                        "Downloaded automatically in the background — tap now to install in one tap."
+                    )
+                } else {
+                    AppLocalization.tr(
+                        "اضغط لفتح التطبيق وتحميل التحديث الآن.",
+                        "Tap to open the app and install the update now."
+                    )
+                }
             )
         }
 

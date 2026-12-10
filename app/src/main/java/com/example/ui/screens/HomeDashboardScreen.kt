@@ -268,20 +268,34 @@ fun HomeDashboardScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = tr(
-                                            "تحديث موحّد جديد (v${availableUpdate.versionName})",
-                                            "Unified Update Available (v${availableUpdate.versionName})"
-                                        ),
+                                        text = if (appUpdateState.isDownloadedApkCurrent()) {
+                                            tr(
+                                                "التحديث جاهز للتثبيت الفوري (v${availableUpdate.versionName}) ⚡",
+                                                "Update Ready for 1-Tap Install (v${availableUpdate.versionName}) ⚡"
+                                            )
+                                        } else {
+                                            tr(
+                                                "تحديث موحّد جديد (v${availableUpdate.versionName})",
+                                                "Unified Update Available (v${availableUpdate.versionName})"
+                                            )
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = availableUpdate.releaseNotes.ifBlank {
+                                        text = if (appUpdateState.isDownloadedApkCurrent()) {
                                             tr(
-                                                "إصدار موحّد جديد متاح لجميع الأجهزة المتصلة.",
-                                                "A new unified build is ready for all connected devices."
+                                                "تم التحميل تلقائياً في الخلفية — اضغط «تثبيت» للتحديث فوراً بدون انتظار.",
+                                                "Downloaded automatically in the background — tap Install to update immediately."
                                             )
+                                        } else {
+                                            availableUpdate.releaseNotes.ifBlank {
+                                                tr(
+                                                    "إصدار موحّد جديد متاح لجميع الأجهزة المتصلة.",
+                                                    "A new unified build is ready for all connected devices."
+                                                )
+                                            }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

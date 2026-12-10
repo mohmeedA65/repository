@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -216,6 +217,8 @@ class StudioViewModel(
 
     private val creatingBookingGuard = AtomicBoolean(false)
     private val addingStartersGuard = AtomicBoolean(false)
+    private val autoPreDownloadInProgressCode = AtomicInteger(0)
+    private val autoOwnerBroadcastChecked = AtomicBoolean(false)
 
     private val initialSnapshot: StudioCachedSnapshot? = appContext?.let { ctx ->
         StudioLocalSnapshotCache.load(ctx, currentUserId)
@@ -430,20 +433,40 @@ class StudioViewModel(
                 ?.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
 
         if (resolvedUpdate != null) {
-            val currentState = _appUpdateState.value
-            val keepDownloaded = currentState.downloadedVersionCode == resolvedUpdate.versionCode
-            _appUpdateState.value = currentState.copy(
-                availableUpdate = resolvedUpdate,
-                downloadedApkPath = if (keepDownloaded) currentState.downloadedApkPath else null,
-                downloadedVersionCode = if (keepDownloaded) currentState.downloadedVersionCode else null,
-                downloadProgress = if (keepDownloaded) currentState.downloadProgress else 0
-            )
-            _pendingUpdateAlert.value = PendingUpdateAlert(
-                update = resolvedUpdate,
-                senderDeviceName = intentAlert?.senderDeviceName.orEmpty()
-                    .ifBlank { workspaceSyncState.value?.triggeredByDeviceName.orEmpty() },
-                syncNonce = intentAlert?.syncNonce ?: (workspaceSyncState.value?.syncNonce ?: 0L)
-            )
+            val ctx = appContext
+            val sender = intentAlert?.senderDeviceName.orEmpty()
+                .ifBlank { workspaceSyncState.value?.triggeredByDeviceName.orEmpty() }
+            val nonce = intentAlert?.syncNonce ?: (workspaceSyncState.value?.syncNonce ?: 0L)
+            viewModelScope.launch {
+                val readyFile = if (ctx != null) {
+                    withContext(Dispatchers.IO) {
+                        AppUpdateManager.findReadyDownloadedApk(ctx, resolvedUpdate.versionCode)
+                    }
+                } else {
+                    null
+                }
+                val currentState = _appUpdateState.value
+                val isReady = readyFile != null
+                val keepInMem = isReady || currentState.downloadedVersionCode == resolvedUpdate.versionCode
+                _appUpdateState.value = currentState.copy(
+                    availableUpdate = resolvedUpdate,
+                    downloadedApkPath = readyFile?.absolutePath ?: if (keepInMem) currentState.downloadedApkPath else null,
+                    downloadedVersionCode = if (keepInMem) resolvedUpdate.versionCode else null,
+                    downloadProgress = if (isReady) 100 else if (keepInMem) currentState.downloadProgress else 0
+                )
+                if (readyFile != null &&
+                    ctx != null &&
+                    (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ctx.packageManager.canRequestPackageInstalls())
+                ) {
+                    handleApkInstallResult(AppUpdateManager.installApk(ctx, readyFile))
+                } else {
+                    _pendingUpdateAlert.value = PendingUpdateAlert(
+                        update = resolvedUpdate,
+                        senderDeviceName = sender,
+                        syncNonce = nonce
+                    )
+                }
+            }
         } else {
             checkForAppUpdate(manual = true)
         }
@@ -859,6 +882,7 @@ class StudioViewModel(
 
                         val fromOtherDevice = state.triggeredByDeviceId.isNotBlank() &&
                             state.triggeredByDeviceId != localDeviceId
+                        val senderName = if (fromOtherDevice) state.triggeredByDeviceName.trim() else ""
                         val shouldAlert = AppUpdateManager.shouldNotifyForUpdate(
                             context = appContext,
                             currentVersionCode = BuildConfig.VERSION_CODE,
@@ -866,13 +890,14 @@ class StudioViewModel(
                             syncNonce = state.syncNonce
                         )
                         if (shouldAlert) {
-                            val senderName = if (fromOtherDevice) state.triggeredByDeviceName.trim() else ""
-                            withContext(Dispatchers.IO) {
+                            val isAlreadyReady = withContext(Dispatchers.IO) {
+                                val ready = AppUpdateManager.findReadyDownloadedApk(appContext, ownerUpdate.versionCode) != null
                                 val ok = AppUpdateManager.postUpdateAvailableNotification(
                                     context = appContext,
                                     update = ownerUpdate,
                                     senderDeviceName = senderName,
-                                    syncNonce = state.syncNonce
+                                    syncNonce = state.syncNonce,
+                                    isPreDownloaded = ready
                                 )
                                 if (!ok) {
                                     StudioDeviceIdentity.recordNotifiedUpdate(
@@ -881,6 +906,10 @@ class StudioViewModel(
                                         state.syncNonce
                                     )
                                 }
+                                ready
+                            }
+                            if (isAlreadyReady) {
+                                StudioDeviceIdentity.recordPromptedUpdateVersionCode(appContext, ownerUpdate.versionCode)
                             }
                             _pendingUpdateAlert.value = PendingUpdateAlert(
                                 update = ownerUpdate,
@@ -888,6 +917,35 @@ class StudioViewModel(
                                 syncNonce = state.syncNonce
                             )
                             handledUpdateBroadcast = true
+                        }
+                        startSilentPreDownload(
+                            update = ownerUpdate,
+                            senderDeviceName = senderName,
+                            syncNonce = state.syncNonce,
+                            promptWhenReady = true
+                        )
+                    } else if (
+                        BuildConfig.VERSION_CODE > state.latestAppVersionCode &&
+                        Firebase.auth.currentUser?.uid == currentUserId &&
+                        autoOwnerBroadcastChecked.compareAndSet(false, true)
+                    ) {
+                        viewModelScope.launch {
+                            val ghUpdate = AppUpdateManager.fetchLatestUpdate(
+                                currentVersionCode = 0,
+                                workspaceSyncState = null
+                            )
+                            if (ghUpdate != null && ghUpdate.versionCode >= BuildConfig.VERSION_CODE) {
+                                repository.publishWorkspaceSyncState(
+                                    currentState = state,
+                                    triggeredByDeviceId = localDeviceId,
+                                    triggeredByDeviceName = localDeviceName,
+                                    incrementNonce = true,
+                                    latestAppVersionCode = ghUpdate.versionCode,
+                                    latestAppVersionName = ghUpdate.versionName,
+                                    latestApkUrl = ghUpdate.apkUrl,
+                                    updateNotes = ghUpdate.releaseNotes
+                                )
+                            }
                         }
                     }
 
@@ -997,6 +1055,9 @@ class StudioViewModel(
                 }
                 triggerVenueGeofenceRefresh(forceReRegister = false, checkProximity = true)
                 maybeAutoSyncSheetsOnResume(now, hasPendingDeletions)
+                if ((now - StudioDeviceIdentity.getLastUpdateCheckMillis(ctx)) >= AppUpdateManager.AUTO_CHECK_INTERVAL_MILLIS) {
+                    checkForAppUpdate(manual = false)
+                }
             }
         } else {
             maybeAutoSyncSheetsOnResume(now, hasPendingDeletions = false)
@@ -3410,6 +3471,108 @@ class StudioViewModel(
         }
     }
 
+    private fun startSilentPreDownload(
+        update: AppUpdateInfo,
+        senderDeviceName: String = "",
+        syncNonce: Long = 0L,
+        promptWhenReady: Boolean = true
+    ) {
+        val ctx = appContext ?: return
+        if (update.versionCode <= BuildConfig.VERSION_CODE) return
+        if (!StudioDeviceIdentity.isAutoDownloadUpdatesEnabled(ctx)) return
+
+        viewModelScope.launch {
+            val alreadyReady = withContext(Dispatchers.IO) {
+                AppUpdateManager.findReadyDownloadedApk(ctx, update.versionCode)
+            }
+            if (alreadyReady != null) {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    availableUpdate = update,
+                    isDownloading = false,
+                    downloadProgress = 100,
+                    downloadedApkPath = alreadyReady.absolutePath,
+                    downloadedVersionCode = update.versionCode,
+                    statusMessage = AppLocalization.tr(
+                        "التحديث v${update.versionName} جاهز للتثبيت الفوري ✓",
+                        "Update v${update.versionName} is ready for 1-tap install ✓"
+                    )
+                )
+                if (promptWhenReady &&
+                    StudioDeviceIdentity.getLastPromptedUpdateVersionCode(ctx) < update.versionCode
+                ) {
+                    StudioDeviceIdentity.recordPromptedUpdateVersionCode(ctx, update.versionCode)
+                    _pendingUpdateAlert.value = PendingUpdateAlert(
+                        update = update,
+                        senderDeviceName = senderDeviceName,
+                        syncNonce = syncNonce
+                    )
+                }
+                return@launch
+            }
+
+            if (!autoPreDownloadInProgressCode.compareAndSet(0, update.versionCode)) {
+                return@launch
+            }
+            try {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    availableUpdate = update,
+                    isDownloading = true,
+                    downloadProgress = 0,
+                    statusMessage = AppLocalization.tr(
+                        "جاري تحميل التحديث تلقائياً في الخلفية...",
+                        "Auto-downloading update in background..."
+                    )
+                )
+                val res = AppUpdateManager.preDownloadUpdateIfNeeded(
+                    context = ctx,
+                    update = update
+                ) { pct ->
+                    _appUpdateState.value = _appUpdateState.value.copy(downloadProgress = pct)
+                }
+                res.onSuccess { apkFile ->
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        availableUpdate = update,
+                        isDownloading = false,
+                        downloadProgress = 100,
+                        downloadedApkPath = apkFile.absolutePath,
+                        downloadedVersionCode = update.versionCode,
+                        statusMessage = AppLocalization.tr(
+                            "تم تحميل التحديث v${update.versionName} تلقائياً وجاهز للتثبيت ✓",
+                            "Update v${update.versionName} downloaded & ready to install ✓"
+                        )
+                    )
+                    withContext(Dispatchers.IO) {
+                        AppUpdateManager.postUpdateAvailableNotification(
+                            context = ctx,
+                            update = update,
+                            senderDeviceName = senderDeviceName,
+                            syncNonce = syncNonce,
+                            isPreDownloaded = true,
+                            force = false
+                        )
+                    }
+                    if (promptWhenReady &&
+                        StudioDeviceIdentity.getLastPromptedUpdateVersionCode(ctx) < update.versionCode
+                    ) {
+                        StudioDeviceIdentity.recordPromptedUpdateVersionCode(ctx, update.versionCode)
+                        _pendingUpdateAlert.value = PendingUpdateAlert(
+                            update = update,
+                            senderDeviceName = senderDeviceName,
+                            syncNonce = syncNonce
+                        )
+                    }
+                }.onFailure {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        isDownloading = false,
+                        downloadProgress = 0
+                    )
+                }
+            } finally {
+                autoPreDownloadInProgressCode.compareAndSet(update.versionCode, 0)
+            }
+        }
+    }
+
     fun checkForAppUpdate(manual: Boolean = true) {
         if (_appUpdateState.value.isChecking || _appUpdateState.value.isDownloading) return
         val isOnline = appContext?.let { GoogleSheetsSyncClient.isNetworkAvailable(it) } ?: true
@@ -3461,7 +3624,7 @@ class StudioViewModel(
                             "New update available: ${found.versionName} ✓"
                         )
                     )
-                } else {
+                } else if (appContext?.let { StudioDeviceIdentity.isAutoDownloadUpdatesEnabled(it) } != true) {
                     appContext?.let { ctx ->
                         withContext(Dispatchers.IO) {
                             AppUpdateManager.postUpdateAvailableNotification(
@@ -3473,6 +3636,10 @@ class StudioViewModel(
                         }
                     }
                 }
+                startSilentPreDownload(
+                    update = found,
+                    promptWhenReady = !manual
+                )
                 val currentRemoteCode = workspaceSyncState.value?.latestAppVersionCode ?: 0
                 if (found.versionCode > currentRemoteCode) {
                     repository.publishWorkspaceSyncState(
@@ -3530,6 +3697,20 @@ class StudioViewModel(
         }
 
         viewModelScope.launch {
+            val existingReady = withContext(Dispatchers.IO) {
+                AppUpdateManager.findReadyDownloadedApk(ctx, update.versionCode)
+            }
+            if (existingReady != null) {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isDownloading = false,
+                    downloadProgress = 100,
+                    downloadedApkPath = existingReady.absolutePath,
+                    downloadedVersionCode = update.versionCode,
+                    statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري فتح التثبيت...", "Download complete; opening installer...")
+                )
+                handleApkInstallResult(AppUpdateManager.installApk(ctx, existingReady))
+                return@launch
+            }
             _appUpdateState.value = _appUpdateState.value.copy(
                 isDownloading = true,
                 downloadProgress = 0,
@@ -3538,11 +3719,9 @@ class StudioViewModel(
                 statusMessage = AppLocalization.tr("جاري تحميل التحديث...", "Downloading update...")
             )
             StudioDeviceIdentity.clearPendingDownloadedApk(ctx)
-            val downloadRes = AppUpdateManager.downloadApk(
+            val downloadRes = AppUpdateManager.preDownloadUpdateIfNeeded(
                 context = ctx,
-                apkUrl = update.apkUrl,
-                expectedSha256 = update.sha256,
-                expectedSizeBytes = update.sizeBytes
+                update = update
             ) { pct ->
                 _appUpdateState.value = _appUpdateState.value.copy(downloadProgress = pct)
             }

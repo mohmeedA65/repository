@@ -1743,12 +1743,30 @@ private fun UpdateAvailableAlertDialog(
                     )
                     Text(
                         text = tr(
-                            "جاري تحميل التحديث... ${appUpdateState.downloadProgress}%",
-                            "Downloading update... ${appUpdateState.downloadProgress}%"
+                            "جاري التحميل التلقائي... ${appUpdateState.downloadProgress}%",
+                            "Auto-downloading update... ${appUpdateState.downloadProgress}%"
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = emerald
                     )
+                } else if (appUpdateState.isDownloadedApkCurrent()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = emerald.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = tr(
+                                "✓ تم تحميل التحديث تلقائياً وجاهز للتثبيت بضغطة واحدة",
+                                "✓ Downloaded automatically — ready for 1-tap install"
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = emerald,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         },
