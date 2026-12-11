@@ -181,6 +181,8 @@ fun LiveConnectedTeamCard(
     localMemberName: String,
     cloudLocationRulesPending: Boolean,
     clockMillis: Long = System.currentTimeMillis(),
+    localUserEmail: String = "",
+    localDeviceModelName: String = "",
     onOpenBooking: (Booking) -> Unit,
     onOpenTeamDevices: () -> Unit,
     onRetryCloudSync: () -> Unit = {},
@@ -192,14 +194,24 @@ fun LiveConnectedTeamCard(
     val amber = semanticAmberColor()
     val indigo = semanticIndigoColor()
 
-    val statuses = remember(connectedDevices, bookings, localDeviceId, localMemberName, clockMillis) {
+    val statuses = remember(
+        connectedDevices,
+        bookings,
+        localDeviceId,
+        localMemberName,
+        clockMillis,
+        localUserEmail,
+        localDeviceModelName
+    ) {
         TeamPresenceResolver.buildDeviceStatuses(
             connectedDevices = connectedDevices,
             bookings = bookings,
             localDeviceId = localDeviceId,
             localMemberName = localMemberName,
             nowMillis = clockMillis,
-            includeLocalFallback = false
+            includeLocalFallback = false,
+            localUserEmail = localUserEmail,
+            localDeviceModelName = localDeviceModelName
         )
     }
     val onSiteCount = remember(statuses) {
@@ -210,7 +222,7 @@ fun LiveConnectedTeamCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("home_live_team_card"),
+            .testTag("management_live_team_card"),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
@@ -272,7 +284,7 @@ fun LiveConnectedTeamCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable(onClick = onOpenTeamDevices)
-                            .testTag("home_team_devices_pill")
+                            .testTag("management_team_devices_pill")
                     ) {
                         Text(
                             text = if (connectedCount > 0) {
@@ -442,11 +454,18 @@ fun LiveConnectedTeamCard(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
+                                        val isNameSameAsDevice = status.deviceModelName.isNotBlank() &&
+                                            status.deviceModelName.equals(status.photographerName, ignoreCase = true)
+                                        val displayPrimaryName = if (isNameSameAsDevice) {
+                                            "📱 ${status.photographerName}"
+                                        } else {
+                                            status.photographerName
+                                        }
                                         Text(
                                             text = when (status.presenceState) {
-                                                DeviceVenuePresenceState.ON_SITE_NOW -> "🟢 ${status.photographerName}"
-                                                DeviceVenuePresenceState.COMPLETED_TODAY -> "✅ ${status.photographerName}"
-                                                DeviceVenuePresenceState.NOT_AT_VENUE_YET -> "⚪ ${status.photographerName}"
+                                                DeviceVenuePresenceState.ON_SITE_NOW -> "🟢 $displayPrimaryName"
+                                                DeviceVenuePresenceState.COMPLETED_TODAY -> "✅ $displayPrimaryName"
+                                                DeviceVenuePresenceState.NOT_AT_VENUE_YET -> "⚪ $displayPrimaryName"
                                             },
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
@@ -496,7 +515,19 @@ fun LiveConnectedTeamCard(
                                     !status.deviceModelName.equals(status.photographerName, ignoreCase = true)
                                 ) {
                                     Text(
-                                        text = status.deviceModelName,
+                                        text = "📱 ${status.deviceModelName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (status.userEmail.isNotBlank()) {
+                                    Text(
+                                        text = "✉️ ${status.userEmail}",
+                                        fontFamily = JetBrainsMonoFontFamily,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1245,19 +1276,31 @@ fun VenueLocationTrackingCard(
                                         color = if (session.isOnSite) emerald else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                if (!isThisDevice &&
-                                    matchedDevice != null &&
-                                    matchedDevice.deviceName.isNotBlank() &&
-                                    !matchedDevice.deviceName.equals(resolvedDisplayName, ignoreCase = true)
-                                ) {
-                                    Text(
-                                        text = matchedDevice.deviceName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                if (matchedDevice != null) {
+                                    if (matchedDevice.deviceName.isNotBlank() &&
+                                        !matchedDevice.deviceName.equals(resolvedDisplayName, ignoreCase = true)
+                                    ) {
+                                        Text(
+                                            text = "📱 ${matchedDevice.deviceName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (matchedDevice.userEmail.isNotBlank()) {
+                                        Text(
+                                            text = "✉️ ${matchedDevice.userEmail}",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1321,12 +1364,23 @@ fun VenueLocationTrackingCard(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (device.memberName.isNotBlank() &&
-                                        device.deviceName.isNotBlank() &&
-                                        !device.deviceName.equals(device.memberName, ignoreCase = true)
+                                    if (device.deviceName.isNotBlank() &&
+                                        !device.deviceName.equals(cleanMember, ignoreCase = true)
                                     ) {
                                         Text(
-                                            text = device.deviceName,
+                                            text = "📱 ${device.deviceName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (device.userEmail.isNotBlank()) {
+                                        Text(
+                                            text = "✉️ ${device.userEmail}",
+                                            fontFamily = JetBrainsMonoFontFamily,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,

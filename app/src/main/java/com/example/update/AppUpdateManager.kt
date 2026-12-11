@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -56,6 +57,7 @@ data class AppUpdateInfo(
 enum class ApkInstallResult {
     LAUNCHED,
     NEEDS_INSTALL_PERMISSION,
+    SIGNATURE_CONFLICT,
     FAILED
 }
 
@@ -107,15 +109,30 @@ object StudioDeviceIdentity {
         return generated
     }
 
-    fun getDeviceDisplayName(): String {
+    fun getDeviceDisplayName(context: Context? = null): String {
         val manufacturer = (Build.MANUFACTURER ?: "").trim()
         val model = (Build.MODEL ?: "").trim()
-        val combined = when {
+        val hardware = when {
             manufacturer.isEmpty() && model.isEmpty() -> "Android Phone"
             model.isEmpty() -> manufacturer
             manufacturer.isEmpty() -> model
             model.startsWith(manufacturer, ignoreCase = true) -> model
             else -> "${manufacturer.replaceFirstChar { it.titlecase(Locale.US) }} $model"
+        }.trim()
+        val friendly = if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            runCatching {
+                val appCtx = context.applicationContext ?: context
+                Settings.Global.getString(appCtx.contentResolver, Settings.Global.DEVICE_NAME)
+            }.getOrNull()?.trim().orEmpty()
+        } else {
+            ""
+        }
+        val combined = when {
+            friendly.isEmpty() -> hardware
+            friendly.equals(hardware, ignoreCase = true) || friendly.equals(model, ignoreCase = true) -> hardware
+            hardware == "Android Phone" -> friendly
+            model.isNotEmpty() && friendly.contains(model, ignoreCase = true) -> friendly
+            else -> "$friendly ($hardware)"
         }
         return combined.take(100)
     }
@@ -453,6 +470,84 @@ object AppUpdateManager {
         return pkgInfo.packageName == context.packageName
     }
 
+    internal fun computeSha256Hex(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        return MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(Locale.US, it) }
+    }
+
+    internal fun areSigningDigestsCompatible(
+        installedDigests: Set<String>,
+        candidateDigests: Set<String>
+    ): Boolean {
+        if (installedDigests.isEmpty() || candidateDigests.isEmpty()) return true
+        return installedDigests.any { it in candidateDigests }
+    }
+
+    private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo
+            val current = signingInfo?.apkContentsSigners?.toList().orEmpty()
+            val history = signingInfo?.signingCertificateHistory?.toList().orEmpty()
+            val combined = current + history
+            if (combined.isNotEmpty()) {
+                combined
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.signatures.orEmpty().toList()
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures.orEmpty().toList()
+        }
+        return rawSignatures.mapNotNullTo(HashSet()) { sig ->
+            runCatching { computeSha256Hex(sig.toByteArray()) }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    fun isApkSignatureCompatibleWithInstalledApp(context: Context, apkFile: File): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            val installedInfo = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                    pm.getPackageInfo(
+                        context.packageName,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                    )
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                }
+            }
+            val candidateInfo = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                    pm.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                    )
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+                }
+            } ?: return true
+
+            val installedDigests = extractSigningDigests(installedInfo)
+            val candidateDigests = extractSigningDigests(candidateInfo)
+            areSigningDigestsCompatible(installedDigests, candidateDigests)
+        }.getOrDefault(true)
+    }
+
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
@@ -591,6 +686,9 @@ object AppUpdateManager {
         }
         if (!verifyApkPackageMatches(context, apkFile)) {
             return ApkInstallResult.FAILED
+        }
+        if (!isApkSignatureCompatibleWithInstalledApp(context, apkFile)) {
+            return ApkInstallResult.SIGNATURE_CONFLICT
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()

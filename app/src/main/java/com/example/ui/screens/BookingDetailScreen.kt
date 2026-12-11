@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.ConnectedDevice
-import com.example.data.DeliveryStage
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
@@ -101,7 +100,6 @@ import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.components.BookingStatusBadge
-import com.example.ui.components.DeliveryWorkflowCard
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.PaymentHistoryCard
 import com.example.ui.components.PhoneActionPickerDialog
@@ -153,7 +151,6 @@ fun BookingDetailScreen(
     onEditBooking: (Booking) -> Unit,
     onDuplicateBooking: ((Booking) -> Unit)? = null,
     onRecordPayment: (Booking, Double, PaymentMethod?) -> Unit,
-    onUpdateDelivery: (Booking, DeliveryStage, String) -> Unit = { _, _, _ -> },
     onReopenBooking: (Booking) -> Unit,
     onAddFollowUpTask: (FollowUpTask) -> Unit,
     onToggleFollowUpTask: (FollowUpTask, Boolean) -> Unit,
@@ -714,34 +711,6 @@ fun BookingDetailScreen(
 
                         item(key = "detail_payment_history", contentType = "payment_history") {
                             PaymentHistoryCard(booking = booking, currency = currency)
-                        }
-
-                        if (status != BookingStatus.CANCELLED) {
-                            item(key = "detail_delivery_workflow", contentType = "delivery_workflow") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    StudioSectionHeader(
-                                        title = tr("مراحل المونتاج والتسليم", "Editing & Delivery"),
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                    DeliveryWorkflowCard(
-                                        booking = booking,
-                                        onUpdateDelivery = { stage, link ->
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onUpdateDelivery(booking, stage, link)
-                                        },
-                                        onSendGalleryWhatsApp = { link ->
-                                            val studio = profile.studioName.ifBlank { "استوديو فاروق" }
-                                            val msg = "أهلاً أ/ ${booking.clientName} 🎉📸\nصورك من $studio أصبحت جاهزة للتحميل بأعلى جودة:\n$link\nنتمنى أن تنال إعجابك 🤍"
-                                            dispatchPhoneAction(
-                                                context = context,
-                                                clientName = booking.clientName,
-                                                phones = resolvedPhones,
-                                                whatsappMessage = msg
-                                            ) { phonePickerRequest = it }
-                                        }
-                                    )
-                                }
-                            }
                         }
                     }
 

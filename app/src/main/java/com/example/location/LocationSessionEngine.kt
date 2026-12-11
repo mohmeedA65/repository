@@ -374,7 +374,9 @@ object TeamPresenceResolver {
         localDeviceId: String,
         localMemberName: String = "",
         nowMillis: Long = System.currentTimeMillis(),
-        includeLocalFallback: Boolean = false
+        includeLocalFallback: Boolean = false,
+        localUserEmail: String = "",
+        localDeviceModelName: String = ""
     ): List<DeviceLivePresenceStatus> {
         val localKey = if (localDeviceId.isNotBlank()) {
             LocationSessionEngine.sanitizeMemberKey(localDeviceId)
@@ -477,8 +479,10 @@ object TeamPresenceResolver {
                 deviceKey = key,
                 deviceId = device?.deviceId?.ifBlank { key } ?: key,
                 photographerName = resolvedPhotographerName,
-                deviceModelName = device?.deviceName.orEmpty().trim(),
-                userEmail = device?.userEmail.orEmpty().trim(),
+                deviceModelName = device?.deviceName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (isThisDevice) localDeviceModelName.trim() else "",
+                userEmail = device?.userEmail?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (isThisDevice) localUserEmail.trim() else "",
                 isThisDevice = isThisDevice,
                 presenceState = presenceState,
                 activeBooking = focusPair?.first,

@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
-import com.example.data.ConnectedDevice
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.receipt.ReceiptGenerator
@@ -79,7 +78,6 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
-import com.example.ui.components.LiveConnectedTeamCard
 import com.example.ui.components.LiveOnSiteBadge
 import com.example.ui.components.StudioLoadingSkeleton
 import com.example.ui.components.StudioSectionHeader
@@ -122,11 +120,6 @@ fun HomeDashboardScreen(
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onDownloadAndInstallUpdate: () -> Unit = {},
     onOpenTeamDevices: () -> Unit = {},
-    connectedDevices: List<ConnectedDevice> = emptyList(),
-    localDeviceId: String = "",
-    localMemberName: String = "",
-    cloudLocationRulesPending: Boolean = false,
-    onRetryCloudSync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -550,81 +543,6 @@ fun HomeDashboardScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            item(key = "home_live_team_devices", contentType = "team_devices") {
-                LiveConnectedTeamCard(
-                    connectedDevices = connectedDevices,
-                    bookings = allBookings,
-                    localDeviceId = localDeviceId,
-                    localMemberName = localMemberName,
-                    cloudLocationRulesPending = cloudLocationRulesPending,
-                    clockMillis = nowMillis,
-                    onOpenBooking = onOpenBooking,
-                    onOpenTeamDevices = onOpenTeamDevices,
-                    onRetryCloudSync = onRetryCloudSync
-                )
-            }
-
-            if (kpis.pendingDeliveriesCount > 0 || kpis.urgentDeliveriesCount > 0) {
-                item(key = "home_delivery_banner", contentType = "banner") {
-                    val hasUrgent = kpis.urgentDeliveriesCount > 0
-                    val deliveryAccent = if (hasUrgent) crimson else indigo
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(onClick = onOpenFollowUpsTab)
-                            .testTag("home_delivery_queue_banner"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = deliveryAccent.copy(alpha = 0.11f),
-                        border = BorderStroke(1.dp, deliveryAccent.copy(alpha = 0.42f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.TaskAlt,
-                                contentDescription = null,
-                                tint = deliveryAccent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr("طابور التسليمات والمونتاج", "Delivery & Editing Queue"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (hasUrgent) {
-                                        tr(
-                                            "${kpis.pendingDeliveriesCount} قيد التسليم • ${kpis.urgentDeliveriesCount} موعد تسليم عاجل أو متأخر",
-                                            "${kpis.pendingDeliveriesCount} in delivery • ${kpis.urgentDeliveriesCount} urgent or overdue"
-                                        )
-                                    } else {
-                                        tr(
-                                            "${kpis.pendingDeliveriesCount} جلسة بانتظار إكمال المونتاج والتسليم",
-                                            "${kpis.pendingDeliveriesCount} sessions awaiting final editing & delivery"
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = deliveryAccent
-                                )
-                            }
-                            Text(
-                                text = tr("عرض", "View"),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = deliveryAccent
-                            )
                         }
                     }
                 }

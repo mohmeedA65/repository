@@ -110,14 +110,14 @@ object LocationTrackingPrefs {
     ): String {
         val custom = getCustomMemberName(context)
         if (custom.isNotEmpty()) return custom.take(80)
-        val cleanFallback = fallbackName.trim()
-        if (cleanFallback.isNotEmpty()) return cleanFallback.take(80)
         val firebaseUser = runCatching { Firebase.auth.currentUser }.getOrNull()
         val googleName = firebaseUser?.displayName?.trim().orEmpty()
         if (googleName.isNotEmpty()) return googleName.take(80)
+        val cleanFallback = fallbackName.trim()
+        if (cleanFallback.isNotEmpty()) return cleanFallback.take(80)
         val emailPrefix = firebaseUser?.email?.substringBefore("@")?.trim().orEmpty()
         if (emailPrefix.isNotEmpty()) return emailPrefix.take(80)
-        return StudioDeviceIdentity.getDeviceDisplayName().take(80)
+        return StudioDeviceIdentity.getDeviceDisplayName(context).take(80)
     }
 
     fun setMemberDisplayName(context: Context, name: String) {

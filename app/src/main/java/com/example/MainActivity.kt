@@ -1196,9 +1196,6 @@ private fun HomeTabHost(
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
-    val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
-    val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
-    val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
 
     HomeDashboardScreen(
         bookingsState = bookingsState,
@@ -1224,11 +1221,6 @@ private fun HomeTabHost(
         appUpdateState = appUpdateState,
         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
         onOpenTeamDevices = { onOpenSettingsSection(SettingsSection.TEAM_ACCESS, false) },
-        connectedDevices = connectedDevices,
-        localDeviceId = viewModel.localDeviceId,
-        localMemberName = deviceMemberName,
-        cloudLocationRulesPending = cloudLocationRulesPending,
-        onRetryCloudSync = { viewModel.retryCloudTeamSync() },
         modifier = modifier
     )
 }
@@ -1403,6 +1395,7 @@ private fun SettingsTabHost(
         studioMembers = studioMembers,
         connectedDevices = connectedDevices,
         localDeviceId = viewModel.localDeviceId,
+        localDeviceName = viewModel.localDeviceName,
         workspaceSyncState = workspaceSyncState,
         appUpdateState = appUpdateState,
         isSharedWorkspace = isSharedWorkspace,
@@ -1603,9 +1596,6 @@ private fun OverlaySubScreenHost(
                         },
                         onRecordPayment = { booking, added, method ->
                             viewModel.recordPayment(booking, added, method)
-                        },
-                        onUpdateDelivery = { booking, stage, link ->
-                            viewModel.updateBookingDelivery(booking, stage, link)
                         },
                         onReopenBooking = { booking ->
                             viewModel.reopenCompletedBooking(booking)

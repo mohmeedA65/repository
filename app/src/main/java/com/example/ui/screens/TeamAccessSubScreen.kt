@@ -129,6 +129,7 @@ internal fun TeamAccessSubScreen(
     onEnsureTeamLinkToken: () -> Unit = {},
     bookings: List<Booking> = emptyList(),
     localMemberName: String = "",
+    localDeviceName: String = "",
     cloudLocationRulesPending: Boolean = false,
     onOpenBooking: (String) -> Unit = {},
     onRetryCloudSync: () -> Unit = {},
@@ -535,13 +536,22 @@ internal fun TeamAccessSubScreen(
 
         // Card 0B: Connected Devices Live Registry
         item {
-            val presenceByKey = remember(connectedDevices, bookings, localDeviceId, localMemberName) {
+            val presenceByKey = remember(
+                connectedDevices,
+                bookings,
+                localDeviceId,
+                localMemberName,
+                userEmail,
+                localDeviceName
+            ) {
                 TeamPresenceResolver.buildDeviceStatuses(
                     connectedDevices = connectedDevices,
                     bookings = bookings,
                     localDeviceId = localDeviceId,
                     localMemberName = localMemberName,
-                    includeLocalFallback = false
+                    includeLocalFallback = false,
+                    localUserEmail = userEmail.orEmpty(),
+                    localDeviceModelName = localDeviceName
                 ).associateBy { it.deviceKey }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -687,11 +697,9 @@ internal fun TeamAccessSubScreen(
                                                     }
                                                 }
                                             }
-                                            if (device.deviceName.isNotBlank() &&
-                                                !device.deviceName.equals(primaryName, ignoreCase = true)
-                                            ) {
+                                            if (device.deviceName.isNotBlank()) {
                                                 Text(
-                                                    text = device.deviceName,
+                                                    text = "📱 ${device.deviceName}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -700,7 +708,7 @@ internal fun TeamAccessSubScreen(
                                             }
                                             if (device.userEmail.isNotBlank()) {
                                                 Text(
-                                                    text = device.userEmail,
+                                                    text = "✉️ ${device.userEmail}",
                                                     fontFamily = JetBrainsMonoFontFamily,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

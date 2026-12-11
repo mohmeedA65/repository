@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Immutable
@@ -363,7 +365,7 @@ class StudioViewModel(
         )
 
     val localDeviceId: String = appContext?.let { StudioDeviceIdentity.getOrCreateDeviceId(it) } ?: "local_device"
-    val localDeviceName: String = StudioDeviceIdentity.getDeviceDisplayName()
+    val localDeviceName: String = StudioDeviceIdentity.getDeviceDisplayName(appContext)
     val locationMemberKey: String = appContext?.let { LocationTrackingPrefs.getMemberKey(it) }
         ?: LocationSessionEngine.sanitizeMemberKey(localDeviceId)
 
@@ -3765,6 +3767,32 @@ class StudioViewModel(
                     "Enable 'Install unknown apps' for this app, then tap Install again"
                 )
             )
+            ApkInstallResult.SIGNATURE_CONFLICT -> {
+                val conflictMsg = AppLocalization.tr(
+                    "النسخة المثبتة حالياً موقّعة بشهادة مختلفة (مثل نسخة AI Studio القديمة). احذف التطبيق القديم مرة واحدة ثم حمّل التحديث الرسمي من هنا — بياناتك محفوظة بالكامل على السحابة — وبعدها ستتحدث كل الإصدارات تلقائياً بضغطة واحدة.",
+                    "Installed app uses a different signing key (e.g. AI Studio build). Uninstall the old app once (your cloud data is safe in Firebase) and install the official APK once — all future updates will install smoothly in place."
+                )
+                _appUpdateState.value = _appUpdateState.value.copy(statusMessage = conflictMsg)
+                val fallbackUrl = _appUpdateState.value.availableUpdate?.apkUrl
+                    ?: AppUpdateManager.DEFAULT_LATEST_APK_URL
+                emitMessageWithAction(
+                    message = AppLocalization.tr(
+                        "تعارض توقيع: احذف النسخة القديمة مرة واحدة وثبّت التحديث من الرابط (بياناتك محفوظة في السحابة)",
+                        "Signature mismatch: uninstall old copy once & install official APK (data is safe)"
+                    ),
+                    actionLabel = AppLocalization.tr("فتح رابط التحميل", "Open Download Link"),
+                    onAction = {
+                        appContext?.let { ctx ->
+                            runCatching {
+                                val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                ctx.startActivity(openIntent)
+                            }
+                        }
+                    }
+                )
+            }
             ApkInstallResult.FAILED -> emitMessage(
                 AppLocalization.tr("تعذر فتح ملف التحديث", "Could not launch update installer")
             )

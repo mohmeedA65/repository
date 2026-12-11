@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
 import com.example.data.Booking
@@ -1024,5 +1025,27 @@ class ExampleRobolectricTest {
     nm.cancelAll()
     StudioDeviceIdentity.clearNotifiedUpdateState(context)
     assertEquals(0, StudioDeviceIdentity.getLastPromptedUpdateVersionCode(context))
+  }
+
+  @Test
+  fun `device display name and member name resolution prefer friendly device name and custom member name`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    LocationTrackingPrefs.setMemberDisplayName(context, "")
+
+    Settings.Global.putString(context.contentResolver, Settings.Global.DEVICE_NAME, "Ahmed Studio Phone")
+    val resolvedDeviceName = StudioDeviceIdentity.getDeviceDisplayName(context)
+    assertTrue(resolvedDeviceName.contains("Ahmed Studio Phone"))
+
+    assertEquals(
+      resolvedDeviceName,
+      LocationTrackingPrefs.getMemberDisplayName(context, fallbackName = resolvedDeviceName)
+    )
+
+    LocationTrackingPrefs.setMemberDisplayName(context, "أحمد فاروق")
+    assertEquals(
+      "أحمد فاروق",
+      LocationTrackingPrefs.getMemberDisplayName(context, fallbackName = resolvedDeviceName)
+    )
+    LocationTrackingPrefs.setMemberDisplayName(context, "")
   }
 }

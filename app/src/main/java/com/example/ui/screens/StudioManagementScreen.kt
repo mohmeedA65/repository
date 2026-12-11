@@ -73,6 +73,7 @@ import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
+import com.example.ui.components.LiveConnectedTeamCard
 import com.example.ui.components.StudioDesignTokens
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
@@ -120,6 +121,7 @@ fun StudioManagementScreen(
     studioMembers: List<StudioMember> = emptyList(),
     connectedDevices: List<ConnectedDevice> = emptyList(),
     localDeviceId: String = "",
+    localDeviceName: String = "",
     workspaceSyncState: WorkspaceSyncState? = null,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     isSharedWorkspace: Boolean = false,
@@ -238,6 +240,15 @@ fun StudioManagementScreen(
                     outdatedDevicesCount = outdatedDevicesCount,
                     hasAvailableUpdate = appUpdateState.availableUpdate != null,
                     isSharedWorkspace = isSharedWorkspace,
+                    bookings = bookings,
+                    connectedDevices = connectedDevices,
+                    localDeviceId = localDeviceId,
+                    localMemberName = deviceMemberName,
+                    localDeviceName = localDeviceName,
+                    cloudLocationRulesPending = cloudLocationRulesPending,
+                    clockMillis = clockMillis,
+                    onOpenBooking = { booking -> onBookingClick(booking.id) },
+                    onRetryCloudSync = onRetryCloudSync,
                     onSelectSection = { activeSection = it },
                     modifier = modifier
                 )
@@ -338,6 +349,7 @@ fun StudioManagementScreen(
                     onEnsureTeamLinkToken = onEnsureTeamLinkToken,
                     bookings = bookings,
                     localMemberName = deviceMemberName,
+                    localDeviceName = localDeviceName,
                     cloudLocationRulesPending = cloudLocationRulesPending,
                     onOpenBooking = onBookingClick,
                     onRetryCloudSync = onRetryCloudSync,
@@ -418,6 +430,15 @@ private fun SettingsHubList(
     outdatedDevicesCount: Int = 0,
     hasAvailableUpdate: Boolean = false,
     isSharedWorkspace: Boolean,
+    bookings: List<Booking> = emptyList(),
+    connectedDevices: List<ConnectedDevice> = emptyList(),
+    localDeviceId: String = "",
+    localMemberName: String = "",
+    localDeviceName: String = "",
+    cloudLocationRulesPending: Boolean = false,
+    clockMillis: Long = System.currentTimeMillis(),
+    onOpenBooking: (Booking) -> Unit = {},
+    onRetryCloudSync: () -> Unit = {},
     onSelectSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -556,6 +577,23 @@ private fun SettingsHubList(
                     }
                 }
             }
+        }
+
+        // Connected Studio Devices & Live Photographers Attendance
+        item(key = "management_live_team_devices", contentType = "team_devices") {
+            LiveConnectedTeamCard(
+                connectedDevices = connectedDevices,
+                bookings = bookings,
+                localDeviceId = localDeviceId,
+                localMemberName = localMemberName,
+                cloudLocationRulesPending = cloudLocationRulesPending,
+                clockMillis = clockMillis,
+                localUserEmail = userEmail.orEmpty(),
+                localDeviceModelName = localDeviceName,
+                onOpenBooking = onOpenBooking,
+                onOpenTeamDevices = { onSelectSection(SettingsSection.TEAM_ACCESS) },
+                onRetryCloudSync = onRetryCloudSync
+            )
         }
 
         // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools)

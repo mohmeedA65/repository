@@ -44,6 +44,7 @@ import com.example.ui.BookingListLogic
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
 import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -3427,6 +3428,53 @@ class StudioCoreUnitTest {
         val defaultDevice = ConnectedDevice()
         assertEquals("", defaultDevice.memberName)
         assertTrue(defaultDevice.autoTrackingEnabled)
+    }
+
+    @Test
+    fun `TeamPresenceResolver surfaces deviceModelName and userEmail for remote devices and local fallback`() {
+        val remoteDevice = ConnectedDevice(
+            deviceId = "dev_remote_1",
+            deviceName = "Samsung Galaxy S24 Ultra",
+            memberName = "كريم مصور",
+            userEmail = "kareem.cam@gmail.com",
+            lastSeenAtMillis = 500_000L,
+            lastSyncedAtMillis = 490_000L
+        )
+        val statuses = TeamPresenceResolver.buildDeviceStatuses(
+            connectedDevices = listOf(remoteDevice),
+            bookings = emptyList(),
+            localDeviceId = "dev_local_self",
+            localMemberName = "أحمد فاروق",
+            nowMillis = 505_000L,
+            includeLocalFallback = true,
+            localUserEmail = "ahmed.farouk@gmail.com",
+            localDeviceModelName = "Realme RMX3771"
+        )
+        assertEquals(2, statuses.size)
+        val localStatus = statuses.first { it.isThisDevice }
+        val remoteStatus = statuses.first { !it.isThisDevice }
+
+        assertEquals("أحمد فاروق", localStatus.photographerName)
+        assertEquals("Realme RMX3771", localStatus.deviceModelName)
+        assertEquals("ahmed.farouk@gmail.com", localStatus.userEmail)
+
+        assertEquals("كريم مصور", remoteStatus.photographerName)
+        assertEquals("Samsung Galaxy S24 Ultra", remoteStatus.deviceModelName)
+        assertEquals("kareem.cam@gmail.com", remoteStatus.userEmail)
+    }
+
+    @Test
+    fun `AppUpdateManager signing digest compatibility handles match, conflict, and fail-open empty sets`() {
+        val digestA = AppUpdateManager.computeSha256Hex("cert-a".toByteArray(StandardCharsets.UTF_8))
+        val digestB = AppUpdateManager.computeSha256Hex("cert-b".toByteArray(StandardCharsets.UTF_8))
+        assertEquals(64, digestA.length)
+        assertTrue(digestA != digestB)
+
+        assertTrue(AppUpdateManager.areSigningDigestsCompatible(setOf(digestA), setOf(digestA)))
+        assertTrue(AppUpdateManager.areSigningDigestsCompatible(setOf(digestA, digestB), setOf(digestB)))
+        assertFalse(AppUpdateManager.areSigningDigestsCompatible(setOf(digestA), setOf(digestB)))
+        assertTrue(AppUpdateManager.areSigningDigestsCompatible(emptySet(), setOf(digestB)))
+        assertTrue(AppUpdateManager.areSigningDigestsCompatible(setOf(digestA), emptySet()))
     }
 }
 
