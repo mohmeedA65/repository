@@ -1,0 +1,472 @@
+import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  findBookingConflicts,
+  findPhotographerConflicts,
+  generateReceiptNumber,
+  normalizeToLatin,
+  parseExtras,
+  parseNumberOrZero,
+  serializeExtras,
+  splitBookingPhones,
+  sumExtras,
+} from '../lib/studioLogic';
+import type {
+  AppLanguage,
+  Booking,
+  BookingStatus,
+  PaymentMethod,
+  ReceiptExtra,
+  StudioPackage,
+  StudioProfile,
+} from '../types/studio';
+
+interface BookingEditorModalProps {
+  initialBooking: Booking | null;
+  existingBookings: Booking[];
+  packages: StudioPackage[];
+  profile: StudioProfile;
+  lang: AppLanguage;
+  onClose: () => void;
+  onSave: (draft: Partial<Booking>, existingBooking: Booking | null) => Promise<void>;
+  onToast: (msg: string, tone?: 'info' | 'error') => void;
+}
+
+function toLocalDateInput(millis: number): string {
+  const d = new Date(millis > 0 ? millis : Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function toLocalTimeInput(millis: number): string {
+  const d = new Date(millis > 0 ? millis : Date.now());
+  const h = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${h}:${min}`;
+}
+
+export function BookingEditorModal({
+  initialBooking,
+  existingBookings,
+  packages,
+  profile,
+  lang,
+  onClose,
+  onSave,
+  onToast,
+}: BookingEditorModalProps) {
+  const isEditing = Boolean(initialBooking);
+  const defaultReceipt = useMemo(
+    () =>
+      initialBooking?.receiptNumber ||
+      generateReceiptNumber(existingBookings.map((b) => b.receiptNumber)),
+    [initialBooking, existingBookings]
+  );
+
+  const initialExtras = useMemo(
+    () => parseExtras(initialBooking?.extrasSummary ?? ''),
+    [initialBooking]
+  );
+  const initialBaseAmount = useMemo(() => {
+    if (!initialBooking) return '';
+    const extraAmt = initialBooking.extrasTotal || sumExtras(initialExtras);
+    const base = Math.max(0, initialBooking.totalAmount - extraAmt);
+    return base > 0 ? String(base) : '';
+  }, [initialBooking, initialExtras]);
+
+  const [receiptNumber, setReceiptNumber] = useState(defaultReceipt);
+  const [clientName, setClientName] = useState(initialBooking?.clientName ?? '');
+  const [clientPhone, setClientPhone] = useState(
+    [initialBooking?.clientPhone, initialBooking?.clientPhone2].filter(Boolean).join(' / ')
+  );
+  const [occasionType, setOccasionType] = useState(initialBooking?.occasionType ?? '');
+  const [packageName, setPackageName] = useState(initialBooking?.packageName ?? '');
+  const [dateStr, setDateStr] = useState(() =>
+    toLocalDateInput(initialBooking?.sessionDateMillis || Date.now() + 24 * 60 * 60 * 1000)
+  );
+  const [hasExplicitTime, setHasExplicitTime] = useState(initialBooking?.hasExplicitTime ?? true);
+  const [timeStr, setTimeStr] = useState(() =>
+    initialBooking?.sessionDateMillis ? toLocalTimeInput(initialBooking.sessionDateMillis) : '16:00'
+  );
+  const [location, setLocation] = useState(initialBooking?.location ?? '');
+  const [photographerName, setPhotographerName] = useState(initialBooking?.photographerName ?? '');
+  const [baseAmountText, setBaseAmountText] = useState(initialBaseAmount);
+  const [extras, setExtras] = useState<ReceiptExtra[]>(initialExtras);
+  const [depositText, setDepositText] = useState(
+    initialBooking && initialBooking.depositAmount > 0 ? String(initialBooking.depositAmount) : ''
+  );
+  const [printCostText, setPrintCostText] = useState(
+    initialBooking && initialBooking.printCost > 0 ? String(initialBooking.printCost) : ''
+  );
+  const [photographerFeeText, setPhotographerFeeText] = useState(
+    initialBooking && initialBooking.photographerFee > 0 ? String(initialBooking.photographerFee) : ''
+  );
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialBooking?.paymentMethod ?? 'CASH');
+  const [status, setStatus] = useState<BookingStatus>(initialBooking?.status ?? 'CONFIRMED');
+  const [notes, setNotes] = useState(initialBooking?.notes ?? '');
+  const [saving, setSaving] = useState(false);
+
+  const sessionDateMillis = useMemo(() => {
+    if (!dateStr) return 0;
+    const t = hasExplicitTime && timeStr ? timeStr : '12:00';
+    const parsed = new Date(`${dateStr}T${t}:00`).getTime();
+    return Number.isFinite(parsed) ? parsed : 0;
+  }, [dateStr, timeStr, hasExplicitTime]);
+
+  const baseAmt = parseNumberOrZero(normalizeToLatin(baseAmountText));
+  const extrasTotal = sumExtras(extras);
+  const totalAmount = baseAmt + extrasTotal;
+  const depositAmount = parseNumberOrZero(normalizeToLatin(depositText));
+
+  const slotConflicts = useMemo(
+    () =>
+      findBookingConflicts(
+        sessionDateMillis,
+        existingBookings,
+        initialBooking?.id ?? '',
+        hasExplicitTime
+      ),
+    [sessionDateMillis, existingBookings, initialBooking?.id, hasExplicitTime]
+  );
+  const photoConflicts = useMemo(
+    () =>
+      findPhotographerConflicts(
+        sessionDateMillis,
+        photographerName,
+        existingBookings,
+        initialBooking?.id ?? '',
+        hasExplicitTime
+      ),
+    [sessionDateMillis, photographerName, existingBookings, initialBooking?.id, hasExplicitTime]
+  );
+
+  const applyPackageTemplate = (pkgId: string) => {
+    const found = packages.find((p) => p.id === pkgId);
+    if (!found) return;
+    setPackageName(found.name);
+    if (found.category && !occasionType.trim()) {
+      setOccasionType(found.category);
+    }
+    setBaseAmountText(String(found.price));
+    if (found.defaultPrintCost > 0) {
+      setPrintCostText(String(found.defaultPrintCost));
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!clientName.trim()) {
+      onToast(lang === 'en' ? 'Enter client name' : 'يرجى إدخال اسم العميل', 'error');
+      return;
+    }
+    if (!packageName.trim()) {
+      onToast(lang === 'en' ? 'Enter package / session name' : 'يرجى إدخال الباقة أو نوع السيشن', 'error');
+      return;
+    }
+    const [phone1, phone2] = splitBookingPhones(clientPhone, '');
+    setSaving(true);
+    try {
+      await onSave(
+        {
+          id: initialBooking?.id,
+          receiptNumber: receiptNumber.trim() || defaultReceipt,
+          clientName: clientName.trim(),
+          clientPhone: phone1,
+          clientPhone2: phone2,
+          occasionType: occasionType.trim(),
+          packageName: packageName.trim(),
+          sessionDateMillis,
+          hasExplicitTime,
+          location: location.trim(),
+          photographerName: photographerName.trim(),
+          totalAmount,
+          depositAmount,
+          extrasSummary: serializeExtras(extras),
+          extrasTotal,
+          printCost: parseNumberOrZero(normalizeToLatin(printCostText)),
+          photographerFee: parseNumberOrZero(normalizeToLatin(photographerFeeText)),
+          paymentMethod,
+          status:
+            !isEditing && depositAmount <= 0 && status === 'CONFIRMED'
+              ? 'PENDING'
+              : status,
+          notes: notes.trim(),
+          reminderMinutesBefore: profile.defaultReminderMinutes || 1440,
+        },
+        initialBooking
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-header">
+          <strong style={{ fontSize: 16.5 }}>
+            {isEditing
+              ? lang === 'en'
+                ? 'Edit Booking'
+                : 'تعديل الحجز'
+              : lang === 'en'
+                ? 'New Booking & Receipt'
+                : 'حجز وإيصال جديد'}
+          </strong>
+          <button type="button" className="btn btn-sm btn-soft" onClick={onClose} aria-label="Close">
+            <X size={17} />
+          </button>
+        </div>
+
+        <form className="sheet-body" onSubmit={handleSubmit}>
+          {(slotConflicts.length > 0 || photoConflicts.length > 0) && (
+            <div className="card" style={{ borderColor: 'var(--amber)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13 }}>
+                <AlertTriangle size={16} />
+                <span>
+                  {photoConflicts.length > 0
+                    ? lang === 'en'
+                      ? `Photographer ${photographerName} has another session (${photoConflicts[0].clientName})`
+                      : `تنبيه: المصور ${photographerName} لديه حجز متعارض (${photoConflicts[0].clientName})`
+                    : lang === 'en'
+                      ? `Time slot overlaps with ${slotConflicts[0].clientName}`
+                      : `تنبيه تعارض وقت مع حجز: ${slotConflicts[0].clientName}`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {packages.length > 0 && (
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Quick Package Fill' : 'اختر باقة جاهزة'}</label>
+              <select className="field-select" defaultValue="" onChange={(e) => applyPackageTemplate(e.target.value)}>
+                <option value="">{lang === 'en' ? '— Choose saved package —' : '— اختر من باقات الاستوديو —'}</option>
+                {packages.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.price} {profile.currency})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Receipt #' : 'رقم الإيصال'}</label>
+              <input className="field-input mono" value={receiptNumber} onChange={(e) => setReceiptNumber(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Status' : 'الحالة'}</label>
+              <select className="field-select" value={status} onChange={(e) => setStatus(e.target.value as BookingStatus)}>
+                <option value="CONFIRMED">{lang === 'en' ? 'Confirmed' : 'مؤكد'}</option>
+                <option value="PENDING">{lang === 'en' ? 'Pending Deposit' : 'بانتظار العربون'}</option>
+                <option value="IN_PROGRESS">{lang === 'en' ? 'In Progress' : 'جاري التنفيذ'}</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">{lang === 'en' ? 'Client Name *' : 'اسم العميل *'}</label>
+            <input className="field-input" required value={clientName} onChange={(e) => setClientName(e.target.value)} />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Phone(s)' : 'رقم الهاتف (أو رقمين)'}</label>
+              <input
+                className="field-input"
+                type="tel"
+                value={clientPhone}
+                onChange={(e) => setClientPhone(e.target.value)}
+                placeholder="01xxxxxxxxx"
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Occasion' : 'المناسبة'}</label>
+              <input className="field-input" value={occasionType} onChange={(e) => setOccasionType(e.target.value)} placeholder="زفاف / خطوبة" />
+            </div>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">{lang === 'en' ? 'Package / Session Type *' : 'الباقة / نوع السيشن *'}</label>
+            <input className="field-input" required value={packageName} onChange={(e) => setPackageName(e.target.value)} />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Session Date' : 'تاريخ الجلسة'}</label>
+              <input type="date" className="field-input" value={dateStr} onChange={(e) => setDateStr(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <label className="field-label">
+                <input
+                  type="checkbox"
+                  checked={hasExplicitTime}
+                  onChange={(e) => setHasExplicitTime(e.target.checked)}
+                  style={{ marginInlineEnd: 6 }}
+                />
+                {lang === 'en' ? 'Specific Time' : 'وقت محدد'}
+              </label>
+              <input
+                type="time"
+                className="field-input"
+                disabled={!hasExplicitTime}
+                value={timeStr}
+                onChange={(e) => setTimeStr(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Venue / Location' : 'المكان / القاعة'}</label>
+              <input className="field-input" value={location} onChange={(e) => setLocation(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Photographer' : 'المصور المكلف'}</label>
+              <input className="field-input" value={photographerName} onChange={(e) => setPhotographerName(e.target.value)} />
+            </div>
+          </div>
+
+          {/* Pricing & Extras */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Package Price' : 'سعر الباقة الأساسي'}</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="field-input mono"
+                value={baseAmountText}
+                onChange={(e) => setBaseAmountText(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Deposit Paid' : 'العربون المدفوع'}</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="field-input mono"
+                value={depositText}
+                onChange={(e) => setDepositText(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="row-between">
+              <span className="field-label">{lang === 'en' ? 'Extras' : 'الإضافات'}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => setExtras((prev) => [...prev, { label: '', price: 0 }])}
+              >
+                <Plus size={14} />
+                <span>{lang === 'en' ? 'Add Extra' : 'إضافة بند'}</span>
+              </button>
+            </div>
+            {extras.map((ex, idx) => (
+              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr auto', gap: 6, alignItems: 'center' }}>
+                <input
+                  className="field-input"
+                  value={ex.label}
+                  onChange={(e) =>
+                    setExtras((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))
+                  }
+                  placeholder={lang === 'en' ? 'Item name' : 'اسم الإضافة'}
+                />
+                <input
+                  className="field-input mono"
+                  inputMode="decimal"
+                  value={ex.price > 0 ? String(ex.price) : ''}
+                  onChange={(e) =>
+                    setExtras((prev) =>
+                      prev.map((it, i) =>
+                        i === idx ? { ...it, price: parseNumberOrZero(normalizeToLatin(e.target.value)) } : it
+                      )
+                    )
+                  }
+                  placeholder="0"
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => setExtras((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+            <div className="row-between" style={{ paddingTop: 4 }}>
+              <span className="muted-text">{lang === 'en' ? 'Final Total:' : 'الإجمالي النهائي:'}</span>
+              <strong className="mono" style={{ color: 'var(--accent)', fontSize: 15 }}>
+                {totalAmount.toLocaleString('en-US')} {profile.currency}
+              </strong>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Method' : 'طريقة الدفع'}</label>
+              <select
+                className="field-select"
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+              >
+                <option value="CASH">{lang === 'en' ? 'Cash' : 'نقدي'}</option>
+                <option value="INSTAPAY">InstaPay</option>
+                <option value="VODAFONE_CASH">{lang === 'en' ? 'Vodafone' : 'فودافون'}</option>
+                <option value="BANK_TRANSFER">{lang === 'en' ? 'Bank' : 'تحويل'}</option>
+                <option value="CARD">{lang === 'en' ? 'Card' : 'كارت'}</option>
+              </select>
+            </div>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Print Cost' : 'الطباعة'}</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="field-input mono"
+                value={printCostText}
+                onChange={(e) => setPrintCostText(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Photo Fee' : 'أجر المصور'}</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="field-input mono"
+                value={photographerFeeText}
+                onChange={(e) => setPhotographerFeeText(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">{lang === 'en' ? 'Notes' : 'ملاحظات'}</label>
+            <textarea className="field-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving
+              ? lang === 'en'
+                ? 'Saving...'
+                : 'جاري الحفظ...'
+              : isEditing
+                ? lang === 'en'
+                  ? 'Save Changes'
+                  : 'حفظ التعديلات'
+                : lang === 'en'
+                  ? 'Create Booking & Issue Receipt'
+                  : 'حفظ الحجز وإصدار الإيصال'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

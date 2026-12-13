@@ -1,0 +1,854 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  writeBatch,
+  type DocumentData,
+  type Unsubscribe,
+  type UpdateData,
+  type WithFieldValue,
+} from 'firebase/firestore';
+import { auth, db } from '../firebase';
+import type {
+  Booking,
+  BookingStatus,
+  ConnectedDevice,
+  FollowUpTask,
+  LocationSession,
+  PaymentMethod,
+  SharedWorkspaceAccess,
+  StudioExpense,
+  StudioMember,
+  StudioPackage,
+  StudioProfile,
+  WorkspaceSyncState,
+} from '../types/studio';
+import {
+  applyPaymentDelta,
+  buildConnectedDevicePayload,
+  buildCreateBookingPayload,
+  buildUpdateBookingPayload,
+  DEFAULT_RECEIPT_TERMS,
+  DEFAULT_STUDIO_ENGLISH_NAME,
+  DEFAULT_STUDIO_NAME,
+  DEFAULT_STUDIO_PHONE_1,
+  DEFAULT_STUDIO_PHONE_2,
+  DEFAULT_STUDIO_QR_URL,
+  effectiveDeviceSeenMillis,
+  isBookingEditableStatus,
+  normalizeBookingStatus,
+  normalizePaymentMethod,
+  sanitizeLocationSessionsForFirestore,
+  sanitizeMemberKey,
+} from './studioLogic';
+
+const DEVICE_ID_STORAGE_KEY = 'farouk_studio_ios_device_id';
+const MEMBER_NAME_STORAGE_KEY = 'farouk_studio_member_name';
+
+export function getOrCreateIosDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY)?.trim();
+    if (existing && /^[a-zA-Z0-9_-]{6,64}$/.test(existing)) {
+      return existing;
+    }
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const created = `ios_${hex}`;
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return `ios_${Math.random().toString(16).slice(2, 14)}`;
+  }
+}
+
+export function detectIosDeviceDisplayName(): string {
+  if (typeof navigator === 'undefined') return 'iOS Web App';
+  const ua = navigator.userAgent || '';
+  if (/iPhone/i.test(ua)) return 'iPhone (Safari PWA)';
+  if (/iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    return 'iPad (Safari PWA)';
+  }
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac (Web PWA)';
+  if (/Android/i.test(ua)) return 'Android Browser';
+  return 'Web Studio App';
+}
+
+export function getLocalMemberName(fallbackName: string): string {
+  try {
+    const saved = localStorage.getItem(MEMBER_NAME_STORAGE_KEY)?.trim();
+    if (saved) return saved;
+  } catch {
+    // Ignore storage errors in private mode
+  }
+  const authName = auth.currentUser?.displayName?.trim();
+  if (authName) return authName;
+  const emailPrefix = auth.currentUser?.email?.split('@')[0]?.trim();
+  return emailPrefix || fallbackName;
+}
+
+export function setLocalMemberName(name: string): void {
+  try {
+    const clean = name.trim().slice(0, 80);
+    if (clean) {
+      localStorage.setItem(MEMBER_NAME_STORAGE_KEY, clean);
+    } else {
+      localStorage.removeItem(MEMBER_NAME_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function toMillis(val: unknown): number {
+  if (!val) return 0;
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  return 0;
+}
+
+function mapLocationSessions(raw: unknown): Record<string, LocationSession> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, LocationSession> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue;
+    const m = v as Record<string, unknown>;
+    result[k] = {
+      deviceId: String(m.deviceId ?? k),
+      memberName: String(m.memberName ?? ''),
+      checkInMillis: Number(m.checkInMillis ?? 0) || 0,
+      checkOutMillis: Number(m.checkOutMillis ?? 0) || 0,
+      totalMinutes: Number(m.totalMinutes ?? 0) || 0,
+      isOnSite: Boolean(m.isOnSite),
+      segmentStartMillis: Number(m.segmentStartMillis ?? 0) || 0,
+      lastUpdatedMillis: Number(m.lastUpdatedMillis ?? 0) || 0,
+    };
+  }
+  return result;
+}
+
+function mapBooking(id: string, d: Record<string, unknown>): Booking {
+  return {
+    id,
+    userId: String(d.userId ?? ''),
+    receiptNumber: String(d.receiptNumber ?? ''),
+    clientName: String(d.clientName ?? ''),
+    clientPhone: String(d.clientPhone ?? ''),
+    clientPhone2: String(d.clientPhone2 ?? ''),
+    occasionType: String(d.occasionType ?? ''),
+    packageName: String(d.packageName ?? ''),
+    sessionDateMillis: Number(d.sessionDateMillis ?? 0) || 0,
+    hasExplicitTime: d.hasExplicitTime === undefined ? true : Boolean(d.hasExplicitTime),
+    deliveryDate: String(d.deliveryDate ?? ''),
+    location: String(d.location ?? ''),
+    totalAmount: Number(d.totalAmount ?? 0) || 0,
+    depositAmount: Number(d.depositAmount ?? 0) || 0,
+    extrasSummary: String(d.extrasSummary ?? ''),
+    extrasTotal: Number(d.extrasTotal ?? 0) || 0,
+    photographerName: String(d.photographerName ?? ''),
+    printCost: Number(d.printCost ?? 0) || 0,
+    photographerFee: Number(d.photographerFee ?? 0) || 0,
+    paymentMethod: normalizePaymentMethod(String(d.paymentMethod ?? 'CASH')),
+    status: normalizeBookingStatus(String(d.status ?? 'CONFIRMED')),
+    reminderMinutesBefore: Number(d.reminderMinutesBefore ?? 1440) || 0,
+    notes: String(d.notes ?? ''),
+    followUpNote: String(d.followUpNote ?? ''),
+    followUpDone: Boolean(d.followUpDone),
+    pendingSync: Boolean(d.pendingSync),
+    syncedToSheet: Boolean(d.syncedToSheet),
+    deliveryStage: String(d.deliveryStage ?? 'NOT_STARTED'),
+    galleryLink: String(d.galleryLink ?? ''),
+    paymentHistory: String(d.paymentHistory ?? ''),
+    photographerPaid: Boolean(d.photographerPaid),
+    venueLat: typeof d.venueLat === 'number' ? d.venueLat : null,
+    venueLng: typeof d.venueLng === 'number' ? d.venueLng : null,
+    venueRadiusMeters: Number(d.venueRadiusMeters ?? 250) || 250,
+    locationSessions: mapLocationSessions(d.locationSessions),
+    createdAtMillis: toMillis(d.createdAt),
+    updatedAtMillis: toMillis(d.updatedAt),
+  };
+}
+
+export function observeSharedWorkspaceAccess(
+  memberEmail: string | null | undefined,
+  onData: (access: SharedWorkspaceAccess | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const cleanEmail = (memberEmail ?? '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(cleanEmail)) {
+    onData(null);
+    return () => undefined;
+  }
+  const ref = doc(db, 'studio_access', cleanEmail);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      const signedInUid = auth.currentUser?.uid ?? '';
+      if (!d.active || !d.ownerUid || d.ownerUid === signedInUid) {
+        onData(null);
+        return;
+      }
+      onData({
+        id: snap.id,
+        ownerUid: String(d.ownerUid),
+        ownerEmail: String(d.ownerEmail ?? ''),
+        memberEmail: String(d.memberEmail ?? cleanEmail),
+        studioName: String(d.studioName ?? DEFAULT_STUDIO_NAME),
+        role: 'FULL_ACCESS',
+        active: Boolean(d.active),
+        accepted: d.accepted === undefined ? null : Boolean(d.accepted),
+      });
+    },
+    (err) => {
+      onData(null);
+      onError?.(err);
+    }
+  );
+}
+
+export async function acceptSharedWorkspaceInvite(memberEmail: string): Promise<void> {
+  const clean = memberEmail.trim().toLowerCase();
+  await updateDoc(doc(db, 'studio_access', clean), {
+    accepted: true,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function leaveSharedWorkspace(memberEmail: string, ownerUid: string): Promise<void> {
+  const clean = memberEmail.trim().toLowerCase();
+  const signedInUid = auth.currentUser?.uid;
+  if (ownerUid && ownerUid !== signedInUid) {
+    try {
+      await deleteDoc(doc(db, 'users', ownerUid, 'members', clean));
+    } catch {
+      // Ignore if already removed by owner
+    }
+  }
+  try {
+    await deleteDoc(doc(db, 'studio_access', clean));
+  } catch {
+    // Ignore
+  }
+}
+
+export function observeBookings(
+  ownerUid: string,
+  onData: (list: Booking[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'users', ownerUid, 'bookings'),
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => mapBooking(docSnap.id, docSnap.data()))
+        .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis);
+      onData(list);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function createBooking(ownerUid: string, draft: Partial<Booking>): Promise<string> {
+  const colRef = collection(db, 'users', ownerUid, 'bookings');
+  const newRef = doc(colRef);
+  const payload = buildCreateBookingPayload(draft, ownerUid, serverTimestamp());
+  await setDoc(newRef, payload);
+  return newRef.id;
+}
+
+export async function updateBooking(
+  ownerUid: string,
+  existingStatus: BookingStatus,
+  updated: Booking
+): Promise<void> {
+  const ref = doc(db, 'users', ownerUid, 'bookings', updated.id);
+  const updates = buildUpdateBookingPayload(existingStatus, updated, serverTimestamp());
+  await updateDoc(ref, updates as UpdateData<DocumentData>);
+}
+
+export async function deleteBooking(ownerUid: string, bookingId: string): Promise<void> {
+  await deleteDoc(doc(db, 'users', ownerUid, 'bookings', bookingId));
+}
+
+export async function recordBookingPayment(params: {
+  ownerUid: string;
+  bookingId: string;
+  addedAmount: number;
+  paymentMethod: PaymentMethod;
+  note?: string;
+}): Promise<void> {
+  const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      throw new Error('Booking not found');
+    }
+    const cur = mapBooking(snap.id, snap.data());
+    const mutation = applyPaymentDelta({
+      currentDeposit: cur.depositAmount,
+      totalAmount: cur.totalAmount,
+      currentStatus: cur.status,
+      currentPaymentMethod: cur.paymentMethod,
+      currentHistory: cur.paymentHistory,
+      createdAtMillis: cur.createdAtMillis,
+      sessionDateMillis: cur.sessionDateMillis,
+      addedAmount: params.addedAmount,
+      paymentMethod: params.paymentMethod,
+      note: params.note,
+      nowMillis: Date.now(),
+    });
+    const updates: Record<string, unknown> = {
+      depositAmount: mutation.newDepositAmount,
+      paymentMethod: mutation.effectiveMethod,
+      paymentHistory: mutation.updatedHistory,
+      updatedAt: serverTimestamp(),
+    };
+    // Only transition status on active (Action 1) bookings; COMPLETED (Action 2) forbids changing status to COMPLETED/etc. unless already in Action 2 keys
+    if (isBookingEditableStatus(cur.status) && mutation.newStatus !== cur.status) {
+      updates.status = mutation.newStatus;
+    }
+    tx.update(ref, updates as UpdateData<DocumentData>);
+  });
+}
+
+export async function toggleVenueCheckInOut(params: {
+  ownerUid: string;
+  bookingId: string;
+  deviceId: string;
+  memberName: string;
+}): Promise<boolean> {
+  const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
+  const memberKey = sanitizeMemberKey(params.deviceId);
+  let checkedInNow = false;
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Booking not found');
+    const cur = mapBooking(snap.id, snap.data());
+    const now = Date.now();
+    const sessions = { ...cur.locationSessions };
+    const existing = sessions[memberKey];
+
+    if (existing && existing.isOnSite) {
+      const segStart = existing.segmentStartMillis > 0 ? existing.segmentStartMillis : existing.checkInMillis;
+      const segMinutes = segStart > 0 ? Math.max(1, Math.round((now - segStart) / 60_000)) : 0;
+      sessions[memberKey] = {
+        ...existing,
+        memberName: params.memberName.trim().slice(0, 80) || existing.memberName,
+        checkOutMillis: now,
+        totalMinutes: Math.max(0, (existing.totalMinutes || 0) + segMinutes),
+        isOnSite: false,
+        segmentStartMillis: 0,
+        lastUpdatedMillis: now,
+      };
+      checkedInNow = false;
+    } else {
+      sessions[memberKey] = {
+        deviceId: params.deviceId.trim().slice(0, 64),
+        memberName: params.memberName.trim().slice(0, 80) || 'مصور',
+        checkInMillis: existing?.checkInMillis && existing.checkInMillis > 0 ? existing.checkInMillis : now,
+        checkOutMillis: 0,
+        totalMinutes: existing?.totalMinutes ?? 0,
+        isOnSite: true,
+        segmentStartMillis: now,
+        lastUpdatedMillis: now,
+      };
+      checkedInNow = true;
+    }
+
+    const updates: Record<string, unknown> = {
+      locationSessions: sanitizeLocationSessionsForFirestore(sessions),
+      updatedAt: serverTimestamp(),
+    };
+    if (checkedInNow && (cur.status === 'PENDING' || cur.status === 'CONFIRMED')) {
+      updates.status = 'IN_PROGRESS';
+    }
+    tx.update(ref, updates as UpdateData<DocumentData>);
+  });
+
+  return checkedInNow;
+}
+
+export function observeFollowUps(
+  ownerUid: string,
+  onData: (list: FollowUpTask[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'users', ownerUid, 'followups'),
+    (snap) => {
+      const list: FollowUpTask[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            userId: String(d.userId ?? ownerUid),
+            bookingId: String(d.bookingId ?? ''),
+            clientName: String(d.clientName ?? ''),
+            clientPhone: String(d.clientPhone ?? ''),
+            dueDateMillis: Number(d.dueDateMillis ?? 0) || 0,
+            stage: (String(d.stage ?? 'BEFORE_EVENT').toUpperCase() as FollowUpTask['stage']) || 'BEFORE_EVENT',
+            priority: (String(d.priority ?? 'MEDIUM').toUpperCase() as FollowUpTask['priority']) || 'MEDIUM',
+            done: Boolean(d.done),
+            note: String(d.note ?? ''),
+            createdAtMillis: toMillis(d.createdAt),
+            updatedAtMillis: toMillis(d.updatedAt),
+          };
+        })
+        .sort((a, b) => Number(a.done) - Number(b.done) || a.dueDateMillis - b.dueDateMillis);
+      onData(list);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function saveFollowUp(ownerUid: string, task: Partial<FollowUpTask>): Promise<void> {
+  const payload = {
+    bookingId: (task.bookingId ?? '').trim().slice(0, 128),
+    clientName: (task.clientName?.trim() || 'متابعة').slice(0, 100),
+    clientPhone: (task.clientPhone?.trim() || '').slice(0, 30),
+    dueDateMillis: Math.max(0, Math.trunc(task.dueDateMillis || Date.now())),
+    stage: task.stage ?? 'BEFORE_EVENT',
+    priority: task.priority ?? 'MEDIUM',
+    done: Boolean(task.done),
+    note: (task.note?.trim() || '').slice(0, 500),
+    updatedAt: serverTimestamp(),
+  };
+  if (task.id) {
+    await updateDoc(doc(db, 'users', ownerUid, 'followups', task.id), payload);
+  } else {
+    const newRef = doc(collection(db, 'users', ownerUid, 'followups'));
+    await setDoc(newRef, {
+      ...payload,
+      userId: ownerUid,
+      createdAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function toggleFollowUpDone(ownerUid: string, taskId: string, done: boolean): Promise<void> {
+  await updateDoc(doc(db, 'users', ownerUid, 'followups', taskId), {
+    done,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteFollowUp(ownerUid: string, taskId: string): Promise<void> {
+  await deleteDoc(doc(db, 'users', ownerUid, 'followups', taskId));
+}
+
+export function observePackages(
+  ownerUid: string,
+  onData: (list: StudioPackage[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'users', ownerUid, 'packages'),
+    (snap) => {
+      const list: StudioPackage[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            userId: String(d.userId ?? ownerUid),
+            name: String(d.name ?? ''),
+            category: String(d.category ?? ''),
+            price: Number(d.price ?? 0) || 0,
+            defaultPrintCost: Number(d.defaultPrintCost ?? 0) || 0,
+            deliveryDays: Number(d.deliveryDays ?? 14) || 0,
+            durationHours: Number(d.durationHours ?? 2) || 0,
+            deliverables: String(d.deliverables ?? ''),
+            createdAtMillis: toMillis(d.createdAt),
+            updatedAtMillis: toMillis(d.updatedAt),
+          };
+        })
+        .sort((a, b) => a.price - b.price);
+      onData(list);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function savePackage(ownerUid: string, pkg: Partial<StudioPackage>): Promise<void> {
+  const payload = {
+    name: (pkg.name?.trim() || 'باقة تصوير').slice(0, 100),
+    category: (pkg.category?.trim() || '').slice(0, 60),
+    price: Math.min(100_000_000, Math.max(0, Number(pkg.price) || 0)),
+    defaultPrintCost: Math.min(100_000_000, Math.max(0, Number(pkg.defaultPrintCost) || 0)),
+    deliveryDays: Math.min(365, Math.max(0, Math.trunc(pkg.deliveryDays ?? 14))),
+    durationHours: Math.min(720, Math.max(0, Number(pkg.durationHours ?? 2) || 0)),
+    deliverables: (pkg.deliverables?.trim() || '').slice(0, 500),
+    updatedAt: serverTimestamp(),
+  };
+  if (pkg.id) {
+    await updateDoc(doc(db, 'users', ownerUid, 'packages', pkg.id), payload);
+  } else {
+    const newRef = doc(collection(db, 'users', ownerUid, 'packages'));
+    await setDoc(newRef, {
+      ...payload,
+      userId: ownerUid,
+      createdAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function deletePackage(ownerUid: string, packageId: string): Promise<void> {
+  await deleteDoc(doc(db, 'users', ownerUid, 'packages', packageId));
+}
+
+export function observeExpenses(
+  ownerUid: string,
+  onData: (list: StudioExpense[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'users', ownerUid, 'expenses'),
+    (snap) => {
+      const list: StudioExpense[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            userId: String(d.userId ?? ownerUid),
+            title: String(d.title ?? ''),
+            category: (String(d.category ?? 'OTHER').toUpperCase() as StudioExpense['category']) || 'OTHER',
+            amount: Number(d.amount ?? 0) || 0,
+            dateMillis: Number(d.dateMillis ?? 0) || 0,
+            note: String(d.note ?? ''),
+            createdAtMillis: toMillis(d.createdAt),
+            updatedAtMillis: toMillis(d.updatedAt),
+          };
+        })
+        .sort((a, b) => b.dateMillis - a.dateMillis);
+      onData(list);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function saveExpense(ownerUid: string, expense: Partial<StudioExpense>): Promise<void> {
+  const payload = {
+    title: (expense.title?.trim() || 'مصروف').slice(0, 160),
+    category: expense.category ?? 'OTHER',
+    amount: Math.min(100_000_000, Math.max(0, Number(expense.amount) || 0)),
+    dateMillis: Math.max(0, Math.trunc(expense.dateMillis || Date.now())),
+    note: (expense.note?.trim() || '').slice(0, 1000),
+    updatedAt: serverTimestamp(),
+  };
+  if (expense.id) {
+    await updateDoc(doc(db, 'users', ownerUid, 'expenses', expense.id), payload);
+  } else {
+    const newRef = doc(collection(db, 'users', ownerUid, 'expenses'));
+    await setDoc(newRef, {
+      ...payload,
+      userId: ownerUid,
+      createdAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function deleteExpense(ownerUid: string, expenseId: string): Promise<void> {
+  await deleteDoc(doc(db, 'users', ownerUid, 'expenses', expenseId));
+}
+
+export function defaultStudioProfile(ownerUid: string): StudioProfile {
+  return {
+    id: 'studio',
+    userId: ownerUid,
+    studioName: DEFAULT_STUDIO_NAME,
+    studioEnglishName: DEFAULT_STUDIO_ENGLISH_NAME,
+    studioPhone: DEFAULT_STUDIO_PHONE_1,
+    studioPhone2: DEFAULT_STUDIO_PHONE_2,
+    studioAddress: '',
+    qrUrl: DEFAULT_STUDIO_QR_URL,
+    googleSheetsUrl: '',
+    googleSheetsSecret: '',
+    deletedReceiptNumbers: [],
+    receiptTheme: 'CLASSIC',
+    currency: 'ج.م',
+    receiptTerms: DEFAULT_RECEIPT_TERMS,
+    defaultReminderMinutes: 1440,
+    teamLinkToken: '',
+    createdAtMillis: 0,
+    updatedAtMillis: 0,
+  };
+}
+
+export function observeStudioProfile(
+  ownerUid: string,
+  onData: (profile: StudioProfile) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'users', ownerUid, 'settings', 'studio'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(defaultStudioProfile(ownerUid));
+        return;
+      }
+      const d = snap.data();
+      onData({
+        id: snap.id,
+        userId: String(d.userId ?? ownerUid),
+        studioName: String(d.studioName ?? DEFAULT_STUDIO_NAME) || DEFAULT_STUDIO_NAME,
+        studioEnglishName: String(d.studioEnglishName ?? DEFAULT_STUDIO_ENGLISH_NAME),
+        studioPhone: String(d.studioPhone ?? DEFAULT_STUDIO_PHONE_1),
+        studioPhone2: String(d.studioPhone2 ?? ''),
+        studioAddress: String(d.studioAddress ?? ''),
+        qrUrl: String(d.qrUrl ?? DEFAULT_STUDIO_QR_URL),
+        googleSheetsUrl: String(d.googleSheetsUrl ?? ''),
+        googleSheetsSecret: String(d.googleSheetsSecret ?? ''),
+        deletedReceiptNumbers: Array.isArray(d.deletedReceiptNumbers) ? d.deletedReceiptNumbers.map(String) : [],
+        receiptTheme: d.receiptTheme === 'EDITORIAL' ? 'EDITORIAL' : 'CLASSIC',
+        currency: String(d.currency ?? 'ج.م') || 'ج.م',
+        receiptTerms: String(d.receiptTerms ?? DEFAULT_RECEIPT_TERMS),
+        defaultReminderMinutes: Number(d.defaultReminderMinutes ?? 1440) || 0,
+        teamLinkToken: String(d.teamLinkToken ?? ''),
+        createdAtMillis: toMillis(d.createdAt),
+        updatedAtMillis: toMillis(d.updatedAt),
+      });
+    },
+    (err) => {
+      onData(defaultStudioProfile(ownerUid));
+      onError?.(err);
+    }
+  );
+}
+
+export async function saveStudioProfile(ownerUid: string, profile: StudioProfile): Promise<void> {
+  const ref = doc(db, 'users', ownerUid, 'settings', 'studio');
+  const existing = await getDoc(ref);
+  const baseUpdates: Record<string, unknown> = {
+    studioName: (profile.studioName.trim() || DEFAULT_STUDIO_NAME).slice(0, 100),
+    studioEnglishName: profile.studioEnglishName.trim().slice(0, 100),
+    studioPhone: profile.studioPhone.trim().slice(0, 30),
+    studioPhone2: profile.studioPhone2.trim().slice(0, 30),
+    studioAddress: profile.studioAddress.trim().slice(0, 200),
+    qrUrl: profile.qrUrl.trim().slice(0, 300),
+    receiptTheme: profile.receiptTheme === 'EDITORIAL' ? 'EDITORIAL' : 'CLASSIC',
+    currency: (profile.currency.trim() || 'ج.م').slice(0, 15),
+    receiptTerms: profile.receiptTerms.trim().slice(0, 1000),
+    defaultReminderMinutes: Math.min(43_200, Math.max(0, Math.trunc(profile.defaultReminderMinutes || 1440))),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (existing.exists()) {
+    await updateDoc(ref, baseUpdates as UpdateData<DocumentData>);
+  } else {
+    await setDoc(ref, {
+      ...baseUpdates,
+      userId: ownerUid,
+      googleSheetsUrl: profile.googleSheetsUrl.trim().slice(0, 500),
+      googleSheetsSecret: profile.googleSheetsSecret.trim().slice(0, 200),
+      deletedReceiptNumbers: profile.deletedReceiptNumbers.slice(0, 500),
+      createdAt: serverTimestamp(),
+    } as WithFieldValue<DocumentData>);
+  }
+}
+
+export function observeStudioMembers(
+  ownerUid: string,
+  onData: (members: StudioMember[]) => void
+): Unsubscribe {
+  if (auth.currentUser?.uid !== ownerUid) {
+    onData([]);
+    return () => undefined;
+  }
+  return onSnapshot(
+    collection(db, 'users', ownerUid, 'members'),
+    (snap) => {
+      const members: StudioMember[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            ownerUid: String(d.ownerUid ?? ownerUid),
+            ownerEmail: String(d.ownerEmail ?? ''),
+            memberEmail: String(d.memberEmail ?? docSnap.id),
+            label: String(d.label ?? ''),
+            role: 'FULL_ACCESS' as const,
+            active: Boolean(d.active),
+            createdAtMillis: toMillis(d.createdAt),
+            updatedAtMillis: toMillis(d.updatedAt),
+          };
+        })
+        .sort((a, b) => a.memberEmail.localeCompare(b.memberEmail));
+      onData(members);
+    },
+    () => onData([])
+  );
+}
+
+export async function grantStudioMemberAccess(
+  memberEmailRaw: string,
+  label: string,
+  studioName: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('يجب تسجيل الدخول أولاً');
+  const cleanEmail = memberEmailRaw.trim().toLowerCase();
+  if (!/^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(cleanEmail)) {
+    throw new Error('يرجى إدخال بريد Gmail صحيح');
+  }
+  const ownerEmail = (user.email ?? '').trim().toLowerCase();
+  if (cleanEmail === ownerEmail) {
+    throw new Error('هذا هو حسابك الحالي بالفعل');
+  }
+  const ownerUid = user.uid;
+  const memberRef = doc(db, 'users', ownerUid, 'members', cleanEmail);
+  const accessRef = doc(db, 'studio_access', cleanEmail);
+
+  const [existingMember, existingAccess] = await Promise.all([
+    getDoc(memberRef).catch(() => null),
+    getDoc(accessRef).catch(() => null),
+  ]);
+
+  const existingMemberCreatedAt = existingMember?.exists() ? existingMember.data()?.createdAt : null;
+  const existingAccessCreatedAt =
+    existingAccess?.exists() && existingAccess.data()?.ownerUid === ownerUid
+      ? existingAccess.data()?.createdAt
+      : null;
+
+  const batch = writeBatch(db);
+  batch.set(memberRef, {
+    ownerUid,
+    ownerEmail: ownerEmail.slice(0, 160),
+    memberEmail: cleanEmail,
+    label: label.trim().slice(0, 80),
+    role: 'FULL_ACCESS',
+    active: true,
+    createdAt: existingMemberCreatedAt ?? serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(accessRef, {
+    ownerUid,
+    ownerEmail: ownerEmail.slice(0, 160),
+    memberEmail: cleanEmail,
+    studioName: (studioName.trim() || DEFAULT_STUDIO_NAME).slice(0, 100),
+    role: 'FULL_ACCESS',
+    active: true,
+    createdAt: existingAccessCreatedAt ?? serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
+export async function revokeStudioMemberAccess(memberEmailRaw: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('يجب تسجيل الدخول أولاً');
+  const cleanEmail = memberEmailRaw.trim().toLowerCase();
+  await deleteDoc(doc(db, 'users', user.uid, 'members', cleanEmail));
+  try {
+    const accessSnap = await getDoc(doc(db, 'studio_access', cleanEmail));
+    if (accessSnap.exists() && accessSnap.data()?.ownerUid === user.uid) {
+      await deleteDoc(doc(db, 'studio_access', cleanEmail));
+    }
+  } catch {
+    // Ignore if already absent
+  }
+}
+
+export function observeConnectedDevices(
+  ownerUid: string,
+  onData: (devices: ConnectedDevice[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'users', ownerUid, 'devices'),
+    (snap) => {
+      const devices: ConnectedDevice[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            deviceId: String(d.deviceId ?? docSnap.id),
+            deviceName: String(d.deviceName ?? ''),
+            memberName: String(d.memberName ?? ''),
+            userEmail: String(d.userEmail ?? ''),
+            appVersionName: String(d.appVersionName ?? ''),
+            appVersionCode: Number(d.appVersionCode ?? 1) || 1,
+            lastSyncedAtMillis: Number(d.lastSyncedAtMillis ?? 0) || 0,
+            lastSeenAtMillis: Number(d.lastSeenAtMillis ?? 0) || 0,
+            autoTrackingEnabled: d.autoTrackingEnabled === undefined ? true : Boolean(d.autoTrackingEnabled),
+            updatedAtMillis: toMillis(d.updatedAt),
+          };
+        })
+        .sort((a, b) => effectiveDeviceSeenMillis(b) - effectiveDeviceSeenMillis(a));
+      onData(devices);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export async function upsertDeviceHeartbeat(params: {
+  ownerUid: string;
+  deviceId: string;
+  deviceName: string;
+  memberName: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !params.deviceId) return;
+  const now = Date.now();
+  const payload = buildConnectedDevicePayload({
+    deviceId: params.deviceId,
+    deviceName: params.deviceName,
+    memberName: params.memberName,
+    userEmail: user.email ?? '',
+    appVersionName: 'iOS PWA 1.0',
+    appVersionCode: 1,
+    lastSyncedAtMillis: now,
+    lastSeenAtMillis: now,
+    autoTrackingEnabled: true,
+    updatedAtToken: serverTimestamp(),
+  });
+  await setDoc(doc(db, 'users', params.ownerUid, 'devices', params.deviceId), payload as WithFieldValue<DocumentData>);
+}
+
+export async function removeConnectedDevice(ownerUid: string, deviceId: string): Promise<void> {
+  await deleteDoc(doc(db, 'users', ownerUid, 'devices', deviceId));
+}
+
+export function observeWorkspaceSyncState(
+  ownerUid: string,
+  onData: (state: WorkspaceSyncState | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'users', ownerUid, 'sync_state', 'live'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        syncNonce: Number(d.syncNonce ?? 0) || 0,
+        triggeredByDeviceId: String(d.triggeredByDeviceId ?? ''),
+        triggeredByDeviceName: String(d.triggeredByDeviceName ?? ''),
+        lastSyncAtMillis: Number(d.lastSyncAtMillis ?? 0) || 0,
+        latestAppVersionCode: Number(d.latestAppVersionCode ?? 0) || 0,
+        latestAppVersionName: String(d.latestAppVersionName ?? ''),
+        latestApkUrl: String(d.latestApkUrl ?? ''),
+        updateNotes: String(d.updateNotes ?? ''),
+        updatedAtMillis: toMillis(d.updatedAt),
+      });
+    },
+    () => onData(null)
+  );
+}

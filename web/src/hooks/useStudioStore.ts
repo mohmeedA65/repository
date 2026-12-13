@@ -1,0 +1,305 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
+import {
+  acceptSharedWorkspaceInvite,
+  defaultStudioProfile,
+  detectIosDeviceDisplayName,
+  getLocalMemberName,
+  getOrCreateIosDeviceId,
+  leaveSharedWorkspace,
+  observeBookings,
+  observeConnectedDevices,
+  observeExpenses,
+  observeFollowUps,
+  observePackages,
+  observeSharedWorkspaceAccess,
+  observeStudioMembers,
+  observeStudioProfile,
+  observeWorkspaceSyncState,
+  setLocalMemberName,
+  upsertDeviceHeartbeat,
+} from '../lib/repository';
+import { DEFAULT_STUDIO_NAME } from '../lib/studioLogic';
+import type {
+  Booking,
+  ConnectedDevice,
+  FollowUpTask,
+  SharedWorkspaceAccess,
+  StudioExpense,
+  StudioMember,
+  StudioPackage,
+  StudioProfile,
+  WorkspaceSyncState,
+} from '../types/studio';
+
+export interface ToastNotice {
+  id: number;
+  message: string;
+  tone?: 'info' | 'error';
+}
+
+export function useStudioStore(lang: 'ar' | 'en') {
+  const [user, setUser] = useState<User | null>(auth.currentUser);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [sharedAccess, setSharedAccess] = useState<SharedWorkspaceAccess | null>(null);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [followUps, setFollowUps] = useState<FollowUpTask[]>([]);
+  const [packages, setPackages] = useState<StudioPackage[]>([]);
+  const [expenses, setExpenses] = useState<StudioExpense[]>([]);
+  const [profile, setProfile] = useState<StudioProfile>(() => defaultStudioProfile(''));
+  const [studioMembers, setStudioMembers] = useState<StudioMember[]>([]);
+  const [connectedDevices, setConnectedDevices] = useState<ConnectedDevice[]>([]);
+  const [syncState, setSyncState] = useState<WorkspaceSyncState | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [nowMillis, setNowMillis] = useState(() => Date.now());
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+
+  const localDeviceId = useMemo(() => getOrCreateIosDeviceId(), []);
+  const localDeviceName = useMemo(() => detectIosDeviceDisplayName(), []);
+  const [memberName, setMemberNameState] = useState(() => getLocalMemberName(localDeviceName));
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
+    setToast({ id: Date.now(), message, tone });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  const updateMemberName = useCallback((nextName: string) => {
+    setLocalMemberName(nextName);
+    setMemberNameState(getLocalMemberName(localDeviceName));
+  }, [localDeviceName]);
+
+  // Network online/offline + 1s live timer tick while foreground visible
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    const tick = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNowMillis(Date.now());
+      }
+    }, 1000);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.clearInterval(tick);
+    };
+  }, []);
+
+  // Auth listener + redirect callback resolution
+  useEffect(() => {
+    getRedirectResult(auth).catch((err) => {
+      if (err?.code && err.code !== 'auth/null-user') {
+        setAuthError(err.message || (lang === 'en' ? 'Google sign-in failed.' : 'تعذر تسجيل الدخول بحساب Google.'));
+      }
+    });
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        setAuthError(null);
+        setMemberNameState(getLocalMemberName(localDeviceName));
+      } else {
+        setSharedAccess(null);
+        setBookings([]);
+        setFollowUps([]);
+        setPackages([]);
+        setExpenses([]);
+        setStudioMembers([]);
+        setConnectedDevices([]);
+        setSyncState(null);
+      }
+    });
+    return unsub;
+  }, [lang, localDeviceName]);
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-browser') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirErr: unknown) {
+          setAuthError((redirErr as { message?: string })?.message || 'Google sign-in failed.');
+        }
+      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setAuthError(
+          code === 'auth/unauthorized-domain'
+            ? lang === 'en'
+              ? 'This domain is not authorized in Firebase Auth.'
+              : 'هذا الدومين غير مضاف في Authorized Domains بـ Firebase.'
+            : (err as { message?: string })?.message ||
+                (lang === 'en' ? 'Google sign-in failed. Please try again.' : 'تعذر تسجيل الدخول بحساب Google، يرجى المحاولة مجدداً.')
+        );
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [lang]);
+
+  const signOutUser = useCallback(async () => {
+    await signOut(auth);
+  }, []);
+
+  // Observe shared workspace access by signed-in email
+  useEffect(() => {
+    if (!user?.email) {
+      setSharedAccess(null);
+      return;
+    }
+    return observeSharedWorkspaceAccess(user.email, (acc) => setSharedAccess(acc));
+  }, [user?.uid, user?.email]);
+
+  const isInviteAccepted = Boolean(sharedAccess && sharedAccess.accepted === true);
+  const pendingWorkspaceInvite = sharedAccess && sharedAccess.accepted !== true ? sharedAccess : null;
+  const workspaceOwnerId = isInviteAccepted && sharedAccess ? sharedAccess.ownerUid : user?.uid ?? '';
+  const isSharedWorkspace = Boolean(user && workspaceOwnerId && workspaceOwnerId !== user.uid);
+
+  const acceptInvite = useCallback(async () => {
+    if (!user?.email) return;
+    await acceptSharedWorkspaceInvite(user.email);
+    showToast(lang === 'en' ? 'Joined shared studio workspace ✓' : 'تم الانضمام لمساحة الاستوديو المشتركة ✓');
+  }, [user?.email, lang, showToast]);
+
+  const declineOrLeaveShared = useCallback(async () => {
+    if (!user?.email) return;
+    await leaveSharedWorkspace(user.email, sharedAccess?.ownerUid ?? '');
+    showToast(lang === 'en' ? 'Left shared studio workspace' : 'تم مغادرة مساحة الاستوديو المشتركة');
+  }, [user?.email, sharedAccess?.ownerUid, lang, showToast]);
+
+  // Observe all workspace collections once owner UID is resolved
+  useEffect(() => {
+    if (!user || !workspaceOwnerId) return;
+    setDataLoading(true);
+    let settled = false;
+    const markSettled = () => {
+      if (!settled) {
+        settled = true;
+        setDataLoading(false);
+      }
+    };
+
+    const unsubs = [
+      observeBookings(
+        workspaceOwnerId,
+        (list) => {
+          setBookings(list);
+          markSettled();
+        },
+        (err) => {
+          markSettled();
+          showToast(err.message, 'error');
+        }
+      ),
+      observeFollowUps(workspaceOwnerId, setFollowUps),
+      observePackages(workspaceOwnerId, setPackages),
+      observeExpenses(workspaceOwnerId, setExpenses),
+      observeStudioProfile(workspaceOwnerId, (p) => {
+        setProfile(p);
+        markSettled();
+      }),
+      observeStudioMembers(workspaceOwnerId, setStudioMembers),
+      observeConnectedDevices(workspaceOwnerId, setConnectedDevices),
+      observeWorkspaceSyncState(workspaceOwnerId, setSyncState),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [user?.uid, workspaceOwnerId, showToast]);
+
+  // Live 30s device presence heartbeat
+  const pingPresence = useCallback(async () => {
+    if (!user || !workspaceOwnerId) return;
+    try {
+      await upsertDeviceHeartbeat({
+        ownerUid: workspaceOwnerId,
+        deviceId: localDeviceId,
+        deviceName: localDeviceName,
+        memberName,
+      });
+    } catch {
+      // Offline or rules pending — ignore quietly in background loop
+    }
+  }, [user, workspaceOwnerId, localDeviceId, localDeviceName, memberName]);
+
+  useEffect(() => {
+    if (!user || !workspaceOwnerId) return;
+    void pingPresence();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pingPresence();
+      }
+    }, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        setNowMillis(Date.now());
+        void pingPresence();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user?.uid, workspaceOwnerId, pingPresence]);
+
+  const effectiveStudioName = useMemo(() => {
+    if (isSharedWorkspace && sharedAccess?.studioName) return sharedAccess.studioName;
+    return profile.studioName || DEFAULT_STUDIO_NAME;
+  }, [isSharedWorkspace, sharedAccess?.studioName, profile.studioName]);
+
+  return {
+    user,
+    authReady,
+    authBusy,
+    authError,
+    signInWithGoogle,
+    signOutUser,
+    sharedAccess,
+    pendingWorkspaceInvite,
+    acceptInvite,
+    declineOrLeaveShared,
+    workspaceOwnerId,
+    isSharedWorkspace,
+    effectiveStudioName,
+    bookings,
+    followUps,
+    packages,
+    expenses,
+    profile,
+    studioMembers,
+    connectedDevices,
+    syncState,
+    dataLoading,
+    isOnline,
+    nowMillis,
+    localDeviceId,
+    localDeviceName,
+    memberName,
+    updateMemberName,
+    pingPresence,
+    toast,
+    dismissToast: () => setToast(null),
+    showToast,
+  };
+}

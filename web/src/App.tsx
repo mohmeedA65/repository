@@ -1,0 +1,388 @@
+import { WifiOff, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AuthScreen } from './components/AuthScreen';
+import { BookingDetailModal } from './components/BookingDetailModal';
+import { BookingEditorModal } from './components/BookingEditorModal';
+import { BookingsTab } from './components/BookingsTab';
+import { BottomTabBar, type StudioTabId } from './components/BottomTabBar';
+import { FollowUpsTab } from './components/FollowUpsTab';
+import { HomeTab } from './components/HomeTab';
+import { ManagementTab } from './components/ManagementTab';
+import { useStudioStore } from './hooks/useStudioStore';
+import {
+  createBooking,
+  deleteBooking,
+  deleteExpense,
+  deleteFollowUp,
+  deletePackage,
+  grantStudioMemberAccess,
+  recordBookingPayment,
+  removeConnectedDevice,
+  revokeStudioMemberAccess,
+  saveExpense,
+  saveFollowUp,
+  savePackage,
+  saveStudioProfile,
+  toggleFollowUpDone,
+  toggleVenueCheckInOut,
+  updateBooking,
+} from './lib/repository';
+import { applyDocumentTheme, loadSavedPreferences, savePreferences } from './lib/theme';
+import type { AppLanguage, AppThemeMode, AppThemeStyle, Booking, BookingStatus } from './types/studio';
+
+export function App() {
+  const initialPrefs = useMemo(() => loadSavedPreferences(), []);
+  const [themeStyle, setThemeStyle] = useState<AppThemeStyle>(initialPrefs.style);
+  const [themeMode, setThemeMode] = useState<AppThemeMode>(initialPrefs.mode);
+  const [lang, setLang] = useState<AppLanguage>(initialPrefs.lang);
+  const [activeTab, setActiveTab] = useState<StudioTabId>('HOME');
+  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const [editingBooking, setEditingBooking] = useState<Booking | null | undefined>(undefined);
+
+  useEffect(() => {
+    applyDocumentTheme(themeStyle, themeMode, lang);
+    savePreferences(themeStyle, themeMode, lang);
+  }, [themeStyle, themeMode, lang]);
+
+  useEffect(() => {
+    if (themeMode !== 'SYSTEM' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => applyDocumentTheme(themeStyle, themeMode, lang);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, [themeStyle, themeMode, lang]);
+
+  const store = useStudioStore(lang);
+  const selectedBooking = useMemo(
+    () => (selectedBookingId ? store.bookings.find((b) => b.id === selectedBookingId) ?? null : null),
+    [store.bookings, selectedBookingId]
+  );
+
+  const openFollowUpsCount = useMemo(
+    () => store.followUps.filter((t) => !t.done).length,
+    [store.followUps]
+  );
+
+  const toggleLanguage = () => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'));
+
+  if (!store.authReady) {
+    return (
+      <div className="app-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100dvh' }}>
+        <div style={{ textAlign: 'center' }}>
+          <div className="wordmark" style={{ color: 'var(--accent)', fontSize: 19, fontWeight: 700 }}>
+            FAROUK STUDIO
+          </div>
+          <div className="muted-text" style={{ marginTop: 6 }}>
+            {lang === 'en' ? 'Connecting to studio cloud...' : 'جاري الاتصال بسيرفر الاستوديو...'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!store.user) {
+    return (
+      <AuthScreen
+        lang={lang}
+        onToggleLang={toggleLanguage}
+        busy={store.authBusy}
+        error={store.authError}
+        onSignIn={() => void store.signInWithGoogle()}
+      />
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      {store.toast && (
+        <div
+          className="toast-banner"
+          style={{
+            borderColor: store.toast.tone === 'error' ? 'var(--crimson)' : 'var(--hero-accent)',
+          }}
+        >
+          <span>{store.toast.message}</span>
+          <button
+            type="button"
+            onClick={store.dismissToast}
+            style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', padding: 2 }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <header className="top-header">
+        <div className="brand-row">
+          <div className="brand-avatar">
+            <img src="./icons/icon-192.png" alt="Farouk Studio" />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 800, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {store.effectiveStudioName}
+            </div>
+            <div className="muted-text" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span className={`live-dot ${store.isOnline ? 'online' : 'offline'}`} />
+              <span>
+                {store.isOnline
+                  ? lang === 'en'
+                    ? 'Live Firebase Sync'
+                    : 'مزامنة مباشرة نشطة'
+                  : lang === 'en'
+                    ? 'Offline Cache Mode'
+                    : 'وضع عدم الاتصال'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="row-wrap">
+          {!store.isOnline && (
+            <span className="pill pill-amber">
+              <WifiOff size={13} />
+            </span>
+          )}
+          {store.dataLoading && (
+            <span className="pill pill-accent" style={{ fontSize: 11 }}>
+              {lang === 'en' ? 'Syncing...' : 'جاري التحديث...'}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {store.pendingWorkspaceInvite && (
+        <div className="screen-body" style={{ paddingBottom: 0 }}>
+          <div className="card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--on-accent-soft)' }}>
+            <div style={{ fontWeight: 800, fontSize: 15 }}>
+              {lang === 'en' ? 'Shared Studio Invitation' : 'دعوة للانضمام إلى استوديو مشترك'}
+            </div>
+            <div style={{ fontSize: 13, marginTop: 4, marginBottom: 10 }}>
+              {lang === 'en'
+                ? `${store.pendingWorkspaceInvite.ownerEmail || 'Owner'} invited you to join "${store.pendingWorkspaceInvite.studioName}".`
+                : `دعاك ${store.pendingWorkspaceInvite.ownerEmail || 'صاحب الاستوديو'} للانضمام إلى "${store.pendingWorkspaceInvite.studioName}".`}
+            </div>
+            <div className="row-wrap">
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => void store.acceptInvite()}>
+                {lang === 'en' ? 'Accept & Join' : 'قبول والانضمام'}
+              </button>
+              <button type="button" className="btn btn-sm btn-outline" onClick={() => void store.declineOrLeaveShared()}>
+                {lang === 'en' ? 'Decline' : 'رفض'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'HOME' && (
+        <HomeTab
+          bookings={store.bookings}
+          profile={store.profile}
+          localDeviceId={store.localDeviceId}
+          nowMillis={store.nowMillis}
+          lang={lang}
+          onCreateBooking={() => setEditingBooking(null)}
+          onOpenBooking={(b) => setSelectedBookingId(b.id)}
+          onToggleCheckIn={async (b) => {
+            const checkedIn = await toggleVenueCheckInOut({
+              ownerUid: store.workspaceOwnerId,
+              bookingId: b.id,
+              deviceId: store.localDeviceId,
+              memberName: store.memberName,
+            });
+            store.showToast(
+              checkedIn
+                ? lang === 'en'
+                  ? 'Checked in at venue — timer started ✓'
+                  : 'تم تسجيل الوصول وبدء العداد اللحظي ✓'
+                : lang === 'en'
+                  ? 'Checked out from venue ✓'
+                  : 'تم تسجيل الانصراف وحفظ المدة ✓'
+            );
+          }}
+        />
+      )}
+
+      {activeTab === 'BOOKINGS' && (
+        <BookingsTab
+          bookings={store.bookings}
+          profile={store.profile}
+          nowMillis={store.nowMillis}
+          lang={lang}
+          onOpenBooking={(b) => setSelectedBookingId(b.id)}
+          onCreateBooking={() => setEditingBooking(null)}
+        />
+      )}
+
+      {activeTab === 'FOLLOW_UPS' && (
+        <FollowUpsTab
+          tasks={store.followUps}
+          nowMillis={store.nowMillis}
+          lang={lang}
+          onToggleDone={async (id, done) => {
+            await toggleFollowUpDone(store.workspaceOwnerId, id, done);
+          }}
+          onSaveTask={async (task) => {
+            await saveFollowUp(store.workspaceOwnerId, task);
+            store.showToast(lang === 'en' ? 'Follow-up saved ✓' : 'تم حفظ مهمة المتابعة ✓');
+          }}
+          onDeleteTask={async (id) => {
+            await deleteFollowUp(store.workspaceOwnerId, id);
+            store.showToast(lang === 'en' ? 'Task deleted' : 'تم حذف المهمة');
+          }}
+          onToast={store.showToast}
+        />
+      )}
+
+      {activeTab === 'MANAGEMENT' && (
+        <ManagementTab
+          userEmail={store.user.email ?? ''}
+          isSharedWorkspace={store.isSharedWorkspace}
+          sharedOwnerEmail={store.sharedAccess?.ownerEmail ?? ''}
+          effectiveStudioName={store.effectiveStudioName}
+          bookings={store.bookings}
+          packages={store.packages}
+          expenses={store.expenses}
+          profile={store.profile}
+          studioMembers={store.studioMembers}
+          connectedDevices={store.connectedDevices}
+          localDeviceId={store.localDeviceId}
+          localDeviceName={store.localDeviceName}
+          memberName={store.memberName}
+          nowMillis={store.nowMillis}
+          themeStyle={themeStyle}
+          themeMode={themeMode}
+          lang={lang}
+          onChangeMemberName={store.updateMemberName}
+          onPingDevices={store.pingPresence}
+          onRemoveDevice={async (devId) => {
+            await removeConnectedDevice(store.workspaceOwnerId, devId);
+            store.showToast(lang === 'en' ? 'Device removed' : 'تمت إزالة الجهاز');
+          }}
+          onSaveExpense={async (exp) => {
+            await saveExpense(store.workspaceOwnerId, exp);
+            store.showToast(lang === 'en' ? 'Expense saved ✓' : 'تم تسجيل المصروف ✓');
+          }}
+          onDeleteExpense={async (id) => {
+            await deleteExpense(store.workspaceOwnerId, id);
+            store.showToast(lang === 'en' ? 'Expense deleted' : 'تم حذف المصروف');
+          }}
+          onSavePackage={async (pkg) => {
+            await savePackage(store.workspaceOwnerId, pkg);
+            store.showToast(lang === 'en' ? 'Package saved ✓' : 'تم حفظ الباقة ✓');
+          }}
+          onDeletePackage={async (id) => {
+            await deletePackage(store.workspaceOwnerId, id);
+            store.showToast(lang === 'en' ? 'Package deleted' : 'تم حذف الباقة');
+          }}
+          onGrantMember={async (email, label) => {
+            try {
+              await grantStudioMemberAccess(email, label, store.effectiveStudioName);
+              store.showToast(lang === 'en' ? 'Member added ✓' : 'تمت إضافة العضو وصلاحيته الفورية ✓');
+            } catch (err: unknown) {
+              store.showToast((err as { message?: string })?.message || 'Error', 'error');
+            }
+          }}
+          onRevokeMember={async (email) => {
+            await revokeStudioMemberAccess(email);
+            store.showToast(lang === 'en' ? 'Member revoked' : 'تم إلغاء صلاحية العضو');
+          }}
+          onLeaveSharedWorkspace={store.declineOrLeaveShared}
+          onSaveProfile={async (nextProfile) => {
+            await saveStudioProfile(store.workspaceOwnerId, nextProfile);
+            store.showToast(lang === 'en' ? 'Studio settings saved ✓' : 'تم حفظ إعدادات الاستوديو ✓');
+          }}
+          onChangeThemeStyle={setThemeStyle}
+          onChangeThemeMode={setThemeMode}
+          onToggleLanguage={toggleLanguage}
+          onSignOut={store.signOutUser}
+          onToast={store.showToast}
+        />
+      )}
+
+      <BottomTabBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        openFollowUpsCount={openFollowUpsCount}
+        lang={lang}
+      />
+
+      {selectedBooking && (
+        <BookingDetailModal
+          booking={selectedBooking}
+          profile={store.profile}
+          localDeviceId={store.localDeviceId}
+          nowMillis={store.nowMillis}
+          lang={lang}
+          onClose={() => setSelectedBookingId(null)}
+          onEdit={(b) => {
+            setSelectedBookingId(null);
+            setEditingBooking(b);
+          }}
+          onDelete={async (id) => {
+            await deleteBooking(store.workspaceOwnerId, id);
+            setSelectedBookingId(null);
+            store.showToast(lang === 'en' ? 'Booking deleted' : 'تم حذف الحجز');
+          }}
+          onRecordPayment={async (id, amt, method, note) => {
+            await recordBookingPayment({
+              ownerUid: store.workspaceOwnerId,
+              bookingId: id,
+              addedAmount: amt,
+              paymentMethod: method,
+              note,
+            });
+            store.showToast(lang === 'en' ? 'Payment recorded ✓' : 'تم تسجيل الدفعة بنجاح ✓');
+          }}
+          onChangeStatus={async (b, nextStatus: BookingStatus) => {
+            await updateBooking(store.workspaceOwnerId, b.status, { ...b, status: nextStatus });
+            store.showToast(lang === 'en' ? 'Status updated ✓' : 'تم تحديث حالة الحجز ✓');
+          }}
+          onToggleCheckIn={async (b) => {
+            const checkedIn = await toggleVenueCheckInOut({
+              ownerUid: store.workspaceOwnerId,
+              bookingId: b.id,
+              deviceId: store.localDeviceId,
+              memberName: store.memberName,
+            });
+            store.showToast(
+              checkedIn
+                ? lang === 'en'
+                  ? 'Checked in at venue ✓'
+                  : 'تم تسجيل الوصول للوكيشن ✓'
+                : lang === 'en'
+                  ? 'Checked out from venue ✓'
+                  : 'تم تسجيل الانصراف من اللوكيشن ✓'
+            );
+          }}
+          onToast={store.showToast}
+        />
+      )}
+
+      {editingBooking !== undefined && (
+        <BookingEditorModal
+          initialBooking={editingBooking}
+          existingBookings={store.bookings}
+          packages={store.packages}
+          profile={store.profile}
+          lang={lang}
+          onClose={() => setEditingBooking(undefined)}
+          onSave={async (draft, existing) => {
+            if (existing) {
+              await updateBooking(store.workspaceOwnerId, existing.status, {
+                ...existing,
+                ...draft,
+              });
+              store.showToast(lang === 'en' ? 'Booking updated ✓' : 'تم تحديث الحجز بنجاح ✓');
+            } else {
+              await createBooking(store.workspaceOwnerId, draft);
+              store.showToast(lang === 'en' ? 'Booking created ✓' : 'تم إنشاء الحجز والإيصال ✓');
+            }
+            setEditingBooking(undefined);
+          }}
+          onToast={store.showToast}
+        />
+      )}
+    </div>
+  );
+}
+export default App;
