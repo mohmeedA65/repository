@@ -364,10 +364,13 @@ data class DeviceLivePresenceStatus(
     val appVersionCode: Int = 0,
     val lastSeenAtMillis: Long = 0L,
     val lastSyncedAtMillis: Long = 0L,
-    val autoTrackingEnabled: Boolean = true
+    val autoTrackingEnabled: Boolean = true,
+    val isOnlineNow: Boolean = false
 )
 
 object TeamPresenceResolver {
+    const val ONLINE_THRESHOLD_MILLIS = 90_000L
+
     fun buildDeviceStatuses(
         connectedDevices: List<ConnectedDevice>,
         bookings: List<Booking>,
@@ -468,12 +471,16 @@ object TeamPresenceResolver {
                 device?.userEmail?.substringBefore("@")?.trim()?.takeIf { it.isNotEmpty() }
             ).firstOrNull() ?: "مصور"
 
+            val serverUpdatedMillis = device?.updatedAt?.toDate()?.time ?: 0L
             val lastSeen = maxOf(
+                serverUpdatedMillis,
                 device?.lastSeenAtMillis ?: 0L,
                 device?.lastSyncedAtMillis ?: 0L,
                 activePair?.second?.lastUpdatedMillis ?: 0L,
                 completedPair?.second?.lastUpdatedMillis ?: 0L
             )
+            val isOnlineNow = isThisDevice ||
+                (lastSeen > 0L && (nowMillis - lastSeen) <= ONLINE_THRESHOLD_MILLIS)
 
             DeviceLivePresenceStatus(
                 deviceKey = key,
@@ -492,7 +499,8 @@ object TeamPresenceResolver {
                 appVersionCode = device?.appVersionCode ?: 0,
                 lastSeenAtMillis = lastSeen,
                 lastSyncedAtMillis = device?.lastSyncedAtMillis ?: 0L,
-                autoTrackingEnabled = device?.autoTrackingEnabled ?: true
+                autoTrackingEnabled = device?.autoTrackingEnabled ?: true,
+                isOnlineNow = isOnlineNow
             )
         }
 
@@ -504,6 +512,13 @@ object TeamPresenceResolver {
                         if (checkIn > 0L) checkIn else Long.MAX_VALUE
                     } else {
                         0L
+                    }
+                }
+                .thenByDescending { status ->
+                    if (status.presenceState == DeviceVenuePresenceState.NOT_AT_VENUE_YET && status.isOnlineNow) {
+                        1
+                    } else {
+                        0
                     }
                 }
                 .thenByDescending { status ->
@@ -543,9 +558,12 @@ object TeamPresenceResolver {
         isEnglish: Boolean = false
     ): String {
         if (lastSeenMillis <= 0L) return ""
-        val diffMins = ((nowMillis - lastSeenMillis).coerceAtLeast(0L)) / 60_000L
+        val diffMillis = (nowMillis - lastSeenMillis).coerceAtLeast(0L)
+        if (diffMillis < ONLINE_THRESHOLD_MILLIS) {
+            return if (isEnglish) "Active now" else "متصل الآن"
+        }
+        val diffMins = diffMillis / 60_000L
         return when {
-            diffMins < 2L -> if (isEnglish) "Active now" else "متصل الآن"
             diffMins < 60L -> if (isEnglish) "${diffMins}m ago" else "منذ $diffMins د"
             diffMins < 24L * 60L -> {
                 val hours = (diffMins / 60L).coerceAtLeast(1L)

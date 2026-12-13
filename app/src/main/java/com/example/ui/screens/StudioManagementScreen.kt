@@ -166,6 +166,7 @@ fun StudioManagementScreen(
     isDeviceLocationEnabled: Boolean = true,
     geofenceRuntime: GeofenceRuntimeSnapshot = GeofenceRuntimeSnapshot(),
     cloudLocationRulesPending: Boolean = false,
+    livePresenceError: String? = null,
     onToggleLocationAutoTracking: (Boolean) -> Unit = {},
     onSaveDeviceMemberName: (String) -> Unit = {},
     onRequestLocationPermissions: () -> Unit = {},
@@ -174,6 +175,7 @@ fun StudioManagementScreen(
     onSendTestNotification: () -> Unit,
     onSignOut: () -> Unit,
     onRetryCloudSync: () -> Unit = {},
+    onPingLiveTeam: () -> Unit = onRetryCloudSync,
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
@@ -240,15 +242,18 @@ fun StudioManagementScreen(
                     outdatedDevicesCount = outdatedDevicesCount,
                     hasAvailableUpdate = appUpdateState.availableUpdate != null,
                     isSharedWorkspace = isSharedWorkspace,
+                    sharedOwnerEmail = sharedOwnerEmail,
                     bookings = bookings,
                     connectedDevices = connectedDevices,
                     localDeviceId = localDeviceId,
                     localMemberName = deviceMemberName,
                     localDeviceName = localDeviceName,
                     cloudLocationRulesPending = cloudLocationRulesPending,
+                    livePresenceError = livePresenceError,
                     clockMillis = clockMillis,
                     onOpenBooking = { booking -> onBookingClick(booking.id) },
                     onRetryCloudSync = onRetryCloudSync,
+                    onPingLiveTeam = onPingLiveTeam,
                     onSelectSection = { activeSection = it },
                     modifier = modifier
                 )
@@ -350,9 +355,12 @@ fun StudioManagementScreen(
                     bookings = bookings,
                     localMemberName = deviceMemberName,
                     localDeviceName = localDeviceName,
+                    clockMillis = clockMillis,
                     cloudLocationRulesPending = cloudLocationRulesPending,
+                    livePresenceError = livePresenceError,
                     onOpenBooking = onBookingClick,
                     onRetryCloudSync = onRetryCloudSync,
+                    onPingLiveTeam = onPingLiveTeam,
                     onOpenSheetsSettings = { activeSection = SettingsSection.SHEETS },
                     onFeedback = onFeedback,
                     onBack = { activeSection = SettingsSection.HUB },
@@ -430,15 +438,18 @@ private fun SettingsHubList(
     outdatedDevicesCount: Int = 0,
     hasAvailableUpdate: Boolean = false,
     isSharedWorkspace: Boolean,
+    sharedOwnerEmail: String? = null,
     bookings: List<Booking> = emptyList(),
     connectedDevices: List<ConnectedDevice> = emptyList(),
     localDeviceId: String = "",
     localMemberName: String = "",
     localDeviceName: String = "",
     cloudLocationRulesPending: Boolean = false,
+    livePresenceError: String? = null,
     clockMillis: Long = System.currentTimeMillis(),
     onOpenBooking: (Booking) -> Unit = {},
     onRetryCloudSync: () -> Unit = {},
+    onPingLiveTeam: () -> Unit = onRetryCloudSync,
     onSelectSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -590,9 +601,13 @@ private fun SettingsHubList(
                 clockMillis = clockMillis,
                 localUserEmail = userEmail.orEmpty(),
                 localDeviceModelName = localDeviceName,
+                isSharedWorkspace = isSharedWorkspace,
+                sharedOwnerEmail = sharedOwnerEmail,
+                livePresenceError = livePresenceError,
                 onOpenBooking = onOpenBooking,
                 onOpenTeamDevices = { onSelectSection(SettingsSection.TEAM_ACCESS) },
-                onRetryCloudSync = onRetryCloudSync
+                onRetryCloudSync = onRetryCloudSync,
+                onPingLiveTeam = onPingLiveTeam
             )
         }
 

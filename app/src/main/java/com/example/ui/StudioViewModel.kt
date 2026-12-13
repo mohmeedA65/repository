@@ -48,6 +48,7 @@ import com.example.location.LocationSessionSyncScheduler
 import com.example.location.LocationTrackingPrefs
 import com.example.location.PendingLocationSessionUpdate
 import com.example.location.ProximityAction
+import com.example.location.TeamPresenceResolver
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
@@ -221,6 +222,7 @@ class StudioViewModel(
     private val addingStartersGuard = AtomicBoolean(false)
     private val autoPreDownloadInProgressCode = AtomicInteger(0)
     private val autoOwnerBroadcastChecked = AtomicBoolean(false)
+    private val autoEnsureTeamTokenChecked = AtomicBoolean(false)
 
     private val initialSnapshot: StudioCachedSnapshot? = appContext?.let { ctx ->
         StudioLocalSnapshotCache.load(ctx, currentUserId)
@@ -236,6 +238,10 @@ class StudioViewModel(
     )
     val cloudLocationRulesPending: StateFlow<Boolean> = _cloudLocationRulesPending.asStateFlow()
 
+    private val _isAppInForeground = MutableStateFlow(true)
+    private val _livePresenceError = MutableStateFlow<String?>(null)
+    val livePresenceError: StateFlow<String?> = _livePresenceError.asStateFlow()
+
     private val _latestRemoteBookings = MutableStateFlow<List<Booking>?>(null)
     private val cloudReconnectEpoch = MutableStateFlow(0)
     private val localCloudCatchUpMutex = Mutex()
@@ -244,6 +250,10 @@ class StudioViewModel(
     private var hasSeededRemoteOnSiteSnapshot = false
     @Volatile
     private var lastRemoteOnSiteByBooking: Map<String, Set<String>> = emptyMap()
+    @Volatile
+    private var hasSeededConnectedDevices = false
+    @Volatile
+    private var knownOnlineDeviceIds: Set<String> = emptySet()
     @Volatile
     private var lastLocalCloudCatchUpAtMillis: Long = 0L
 
@@ -403,7 +413,7 @@ class StudioViewModel(
         .catch { emit(emptyList()) }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
 
@@ -413,7 +423,7 @@ class StudioViewModel(
         .catch { emit(null) }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            started = SharingStarted.Eagerly,
             initialValue = null
         )
 
@@ -851,9 +861,82 @@ class StudioViewModel(
                 }
         }
 
-        // Connected devices heartbeat, cross-device unified sync listener, and automatic update check
+        // Connected devices live foreground heartbeat, auto teamLinkToken, cross-device unified sync, and arrival alerts
         if (appContext != null) {
-            registerCurrentDeviceHeartbeat(synced = false)
+            viewModelScope.launch {
+                _isAppInForeground.collectLatest { foreground ->
+                    if (!foreground) return@collectLatest
+                    pushCurrentDeviceHeartbeat(synced = false)
+                    while (true) {
+                        delay(LIVE_HEARTBEAT_INTERVAL_MS)
+                        _clockMillis.value = System.currentTimeMillis()
+                        pushCurrentDeviceHeartbeat(synced = false)
+                    }
+                }
+            }
+
+            viewModelScope.launch {
+                studioProfile.collect { profile ->
+                    if (Firebase.auth.currentUser?.uid == currentUserId &&
+                        profile.createdAt != null &&
+                        profile.teamLinkToken.trim().length < 16 &&
+                        autoEnsureTeamTokenChecked.compareAndSet(false, true)
+                    ) {
+                        repository.ensureTeamLinkToken(profile)
+                    }
+                }
+            }
+
+            viewModelScope.launch {
+                connectedDevices.collect { devices ->
+                    val now = System.currentTimeMillis()
+                    val remoteDevices = devices.filter {
+                        it.deviceId.isNotBlank() && it.deviceId != localDeviceId
+                    }
+                    val onlineNowIds = remoteDevices
+                        .filter { device ->
+                            val last = maxOf(
+                                device.updatedAt?.toDate()?.time ?: 0L,
+                                device.lastSeenAtMillis,
+                                device.lastSyncedAtMillis
+                            )
+                            last > 0L && (now - last) <= TeamPresenceResolver.ONLINE_THRESHOLD_MILLIS
+                        }
+                        .mapTo(HashSet()) { it.deviceId }
+
+                    if (!hasSeededConnectedDevices) {
+                        if (devices.isNotEmpty() || (now - viewModelStartedAtMillis) > 4_000L) {
+                            hasSeededConnectedDevices = true
+                            knownOnlineDeviceIds = onlineNowIds
+                        }
+                        return@collect
+                    }
+
+                    val newlyOnline = remoteDevices.firstOrNull {
+                        it.deviceId in onlineNowIds && it.deviceId !in knownOnlineDeviceIds
+                    }
+                    knownOnlineDeviceIds = onlineNowIds
+                    if (newlyOnline != null) {
+                        val label = newlyOnline.memberName.trim()
+                            .ifBlank { newlyOnline.deviceName.trim() }
+                            .ifBlank {
+                                newlyOnline.userEmail.substringBefore("@").ifBlank {
+                                    AppLocalization.tr("جهاز متصل", "Connected device")
+                                }
+                            }
+                        val emailPart = newlyOnline.userEmail.trim()
+                            .takeIf { it.isNotBlank() }
+                            ?.let { " ($it)" }
+                            .orEmpty()
+                        emitMessage(
+                            AppLocalization.tr(
+                                "🟢 متصل الآن: $label$emailPart",
+                                "🟢 Online now: $label$emailPart"
+                            )
+                        )
+                    }
+                }
+            }
 
             viewModelScope.launch {
                 workspaceSyncState.collect { state ->
@@ -1029,6 +1112,7 @@ class StudioViewModel(
     }
 
     fun onAppResumed() {
+        _isAppInForeground.value = true
         val now = System.currentTimeMillis()
         _clockMillis.value = now
         val ctx = appContext
@@ -1064,6 +1148,10 @@ class StudioViewModel(
         } else {
             maybeAutoSyncSheetsOnResume(now, hasPendingDeletions = false)
         }
+    }
+
+    fun onAppStopped() {
+        _isAppInForeground.value = false
     }
 
     private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -2301,9 +2389,20 @@ class StudioViewModel(
                 if (pullOk) {
                     lastSyncedSheetConfig = targetConfig
                     val baseOk = sheetRes?.message ?: AppLocalization.tr("تم تفعيل الربط وجلب البيانات بنجاح ✓", "Connected and synced data ✓")
+                    val sheetsOnlyNote = if (!hasCloudWorkspaceToken) {
+                        AppLocalization.tr(
+                            "تنبيه: هذا الربط لـ Google Sheets فقط ولن يُظهر الأجهزة المتصلة لحظياً — للرؤية المتبادلة استخدم نفس حساب Google أو الصلاحية المباشرة عبر Gmail.",
+                            "Note: Sheets-only link does not share live connected devices — use the same Google account or direct Gmail access for live two-way visibility."
+                        )
+                    } else {
+                        null
+                    }
+                    val notesJoined = listOfNotNull(cloudJoinFailureNote, sheetsOnlyNote)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
                     _accessCodeStatus.value = SheetSyncResult(
                         success = true,
-                        message = if (cloudJoinFailureNote.isNullOrBlank()) baseOk else "$baseOk ($cloudJoinFailureNote)",
+                        message = if (notesJoined.isBlank()) baseOk else "$baseOk ($notesJoined)",
                         httpCode = sheetRes?.httpCode ?: 200
                     )
                     onLinked()
@@ -2683,9 +2782,11 @@ class StudioViewModel(
 
     private fun handleCloudLocationSyncResult(ctx: Context, result: Result<Unit>) {
         result.onSuccess {
+            _livePresenceError.value = null
             if (_cloudLocationRulesPending.value) {
                 LocationTrackingPrefs.setCloudRulesSyncNeeded(ctx, false)
                 _cloudLocationRulesPending.value = false
+                cloudReconnectEpoch.value += 1
             }
         }.onFailure { err ->
             if (isFirestorePermissionDenied(err)) {
@@ -3336,23 +3437,75 @@ class StudioViewModel(
 
     // --- UNIFIED MULTI-DEVICE SYNC & IN-APP UPDATER ---
 
-    private fun registerCurrentDeviceHeartbeat(synced: Boolean) {
-        val ctx = appContext ?: return
-        viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val syncedMillis = if (synced) now else {
-                connectedDevices.value.firstOrNull { it.deviceId == localDeviceId }?.lastSyncedAtMillis ?: now
+    private suspend fun pushCurrentDeviceHeartbeat(synced: Boolean): Result<Unit> {
+        val ctx = appContext ?: return Result.success(Unit)
+        val now = System.currentTimeMillis()
+        val syncedMillis = if (synced) now else {
+            connectedDevices.value.firstOrNull { it.deviceId == localDeviceId }?.lastSyncedAtMillis ?: now
+        }
+        val res = repository.upsertDeviceHeartbeat(
+            deviceId = localDeviceId,
+            deviceName = localDeviceName,
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            lastSyncedAtMillis = syncedMillis,
+            memberName = _deviceMemberName.value,
+            autoTrackingEnabled = _locationAutoTrackingEnabled.value
+        )
+        handleCloudLocationSyncResult(ctx, res)
+        res.onSuccess {
+            _livePresenceError.value = null
+        }.onFailure { err ->
+            _livePresenceError.value = if (isFirestorePermissionDenied(err)) {
+                AppLocalization.tr(
+                    "صلاحيات Firebase الحالية تمنع رؤية الأجهزة المتصلة — انشر أحدث firestore.rules.",
+                    "Current Firebase rules block connected devices sync — deploy updated firestore.rules."
+                )
+            } else {
+                err.localizedMessage ?: AppLocalization.tr(
+                    "تعذر تحديث حالة الاتصال اللحظي بالخادم السحابي",
+                    "Unable to reach cloud live presence server"
+                )
             }
-            val res = repository.upsertDeviceHeartbeat(
-                deviceId = localDeviceId,
-                deviceName = localDeviceName,
-                appVersionName = BuildConfig.VERSION_NAME,
-                appVersionCode = BuildConfig.VERSION_CODE,
-                lastSyncedAtMillis = syncedMillis,
-                memberName = _deviceMemberName.value,
-                autoTrackingEnabled = _locationAutoTrackingEnabled.value
+        }
+        return res
+    }
+
+    private fun registerCurrentDeviceHeartbeat(synced: Boolean) {
+        if (appContext == null) return
+        viewModelScope.launch {
+            pushCurrentDeviceHeartbeat(synced = synced)
+        }
+    }
+
+    fun pingConnectedDevicesNow() {
+        val now = System.currentTimeMillis()
+        _clockMillis.value = now
+        cloudReconnectEpoch.value += 1
+        viewModelScope.launch {
+            val hbRes = pushCurrentDeviceHeartbeat(synced = true)
+            repository.publishWorkspaceSyncState(
+                currentState = workspaceSyncState.value,
+                triggeredByDeviceId = localDeviceId,
+                triggeredByDeviceName = localDeviceName,
+                incrementNonce = true
             )
-            handleCloudLocationSyncResult(ctx, res)
+            if (hbRes.isSuccess) {
+                val totalCount = maxOf(connectedDevices.value.size, 1)
+                emitMessage(
+                    AppLocalization.tr(
+                        "تم تحديث السيرفر اللحظي ✓ • $totalCount جهاز مسجل في هذه الغرفة",
+                        "Live server pinged ✓ • $totalCount device(s) in this studio room"
+                    )
+                )
+            } else {
+                emitMessage(
+                    _livePresenceError.value ?: AppLocalization.tr(
+                        "تعذر الوصول للسيرفر اللحظي؛ تحقق من الاتصال بالإنترنت",
+                        "Could not reach live cloud server; check internet connection"
+                    )
+                )
+            }
         }
     }
 
@@ -3360,18 +3513,8 @@ class StudioViewModel(
         val ctx = appContext
         cloudReconnectEpoch.value += 1
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val hbRes = repository.upsertDeviceHeartbeat(
-                deviceId = localDeviceId,
-                deviceName = localDeviceName,
-                appVersionName = BuildConfig.VERSION_NAME,
-                appVersionCode = BuildConfig.VERSION_CODE,
-                lastSyncedAtMillis = connectedDevices.value.firstOrNull { it.deviceId == localDeviceId }?.lastSyncedAtMillis ?: now,
-                memberName = _deviceMemberName.value,
-                autoTrackingEnabled = _locationAutoTrackingEnabled.value
-            )
+            val hbRes = pushCurrentDeviceHeartbeat(synced = true)
             if (ctx != null) {
-                handleCloudLocationSyncResult(ctx, hbRes)
                 val remote = _latestRemoteBookings.value.orEmpty()
                 if (hbRes.isSuccess && remote.isNotEmpty()) {
                     localCloudCatchUpMutex.withLock {
@@ -3886,6 +4029,7 @@ class StudioViewModel(
     private companion object {
         const val TAG = "StudioViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val LIVE_HEARTBEAT_INTERVAL_MS = 30_000L
         const val AUTO_SHEET_SYNC_INTERVAL_MS = 15L * 60L * 1000L
         const val AUTO_PROXIMITY_COOLDOWN_MS = 25_000L
     }

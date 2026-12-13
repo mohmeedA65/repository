@@ -183,9 +183,13 @@ fun LiveConnectedTeamCard(
     clockMillis: Long = System.currentTimeMillis(),
     localUserEmail: String = "",
     localDeviceModelName: String = "",
+    isSharedWorkspace: Boolean = false,
+    sharedOwnerEmail: String? = null,
+    livePresenceError: String? = null,
     onOpenBooking: (Booking) -> Unit,
     onOpenTeamDevices: () -> Unit,
     onRetryCloudSync: () -> Unit = {},
+    onPingLiveTeam: () -> Unit = onRetryCloudSync,
     modifier: Modifier = Modifier
 ) {
     val appLanguage = LocalAppLanguage.current
@@ -209,13 +213,16 @@ fun LiveConnectedTeamCard(
             localDeviceId = localDeviceId,
             localMemberName = localMemberName,
             nowMillis = clockMillis,
-            includeLocalFallback = false,
+            includeLocalFallback = true,
             localUserEmail = localUserEmail,
             localDeviceModelName = localDeviceModelName
         )
     }
     val onSiteCount = remember(statuses) {
         statuses.count { it.presenceState == DeviceVenuePresenceState.ON_SITE_NOW }
+    }
+    val onlineCount = remember(statuses) {
+        statuses.count { it.isOnlineNow }
     }
     val connectedCount = maxOf(connectedDevices.size, statuses.size)
 
@@ -297,6 +304,119 @@ fun LiveConnectedTeamCard(
                             color = studioTheme.accent,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
+                    }
+                }
+            }
+
+            // Live Server Status Bar (Real-time room indicator + 1-tap bidirectional ping)
+            val cleanOwnerEmail = sharedOwnerEmail?.trim().orEmpty()
+            val roomLabel = if (isSharedWorkspace && cleanOwnerEmail.isNotBlank()) {
+                tr("غرفة الاستوديو: $cleanOwnerEmail", "Studio Room: $cleanOwnerEmail")
+            } else if (isSharedWorkspace) {
+                tr("غرفة الاستوديو المشتركة", "Shared Studio Room")
+            } else {
+                tr("غرفة الاستوديو السحابية", "Studio Cloud Room")
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (!cloudLocationRulesPending && livePresenceError == null) {
+                    emerald.copy(alpha = 0.08f)
+                } else {
+                    amber.copy(alpha = 0.09f)
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (!cloudLocationRulesPending && livePresenceError == null) {
+                        emerald.copy(alpha = 0.28f)
+                    } else {
+                        amber.copy(alpha = 0.35f)
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (!cloudLocationRulesPending && livePresenceError == null) {
+                                tr("🟢 مباشر • $onlineCount أونلاين الآن", "🟢 Live • $onlineCount online now")
+                            } else {
+                                tr("⚠️ الاتصال اللحظي متوقف مؤقتاً", "⚠️ Live server paused")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (!cloudLocationRulesPending && livePresenceError == null) emerald else amber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = roomLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onPingLiveTeam,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("management_ping_live_team_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = tr("تحديث الاتصال اللحظي", "Ping Live Server"),
+                            tint = if (!cloudLocationRulesPending && livePresenceError == null) emerald else amber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!cloudLocationRulesPending && !livePresenceError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = amber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = amber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = livePresenceError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onPingLiveTeam,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(
+                                text = tr("إعادة المحاولة", "Retry"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = amber
+                            )
+                        }
                     }
                 }
             }
@@ -405,7 +525,7 @@ fun LiveConnectedTeamCard(
                     }
                 }
             } else {
-                val visibleStatuses = statuses.take(6)
+                val visibleStatuses = statuses.take(12)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     visibleStatuses.forEach { status ->
                         val activeBooking = status.activeBooking
@@ -425,6 +545,7 @@ fun LiveConnectedTeamCard(
                                 color = when {
                                     isOnSite -> emerald.copy(alpha = 0.45f)
                                     isDoneToday -> indigo.copy(alpha = 0.30f)
+                                    status.isOnlineNow -> emerald.copy(alpha = 0.30f)
                                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                                 }
                             ),
@@ -488,24 +609,45 @@ fun LiveConnectedTeamCard(
                                             }
                                         }
                                     }
-                                    if (activeSession != null && (isOnSite || isDoneToday)) {
-                                        LiveSessionTimerText(
-                                            session = activeSession,
-                                            isEnglish = appLanguage.isEnglish,
-                                            fontSize = if (isOnSite) 14.sp else 12.sp,
-                                            color = if (isOnSite) emerald else indigo
-                                        )
-                                    } else {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         val seenLabel = TeamPresenceResolver.formatRelativeSeenLabel(
                                             lastSeenMillis = status.lastSeenAtMillis,
                                             nowMillis = clockMillis,
                                             isEnglish = appLanguage.isEnglish
                                         )
-                                        if (seenLabel.isNotBlank()) {
+                                        val presencePillText = if (status.isOnlineNow) {
+                                            tr("🟢 متصل الآن", "🟢 Online")
+                                        } else {
+                                            val suffix = seenLabel.ifBlank { tr("غير متصل", "Offline") }
+                                            "⚫ $suffix"
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (status.isOnlineNow) {
+                                                emerald.copy(alpha = 0.14f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                            }
+                                        ) {
                                             Text(
-                                                text = seenLabel,
+                                                text = presencePillText,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (status.isOnlineNow) emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (activeSession != null && (isOnSite || isDoneToday)) {
+                                            LiveSessionTimerText(
+                                                session = activeSession,
+                                                isEnglish = appLanguage.isEnglish,
+                                                fontSize = if (isOnSite) 14.sp else 12.sp,
+                                                color = if (isOnSite) emerald else indigo
                                             )
                                         }
                                     }
@@ -603,6 +745,46 @@ fun LiveConnectedTeamCard(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (statuses.size <= 1 && !cloudLocationRulesPending) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenTeamDevices)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "جهازك متصل بالسيرفر اللحظي ✓ — ليظهر جهاز المصور هنا (ويراك عنده لحظياً)، اربطه من «صلاحيات الأجهزة والفريق» ببريده الـ Gmail أو افتح نفس حساب Google على الهاتف الآخر.",
+                                        "Your device is live ✓ — to see team phones mutually, link their Gmail in Devices & Team Access or sign in with the same Google account."
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = onOpenTeamDevices,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("ربط جهاز آخر", "Link Device"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }

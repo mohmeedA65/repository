@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -130,9 +131,12 @@ internal fun TeamAccessSubScreen(
     bookings: List<Booking> = emptyList(),
     localMemberName: String = "",
     localDeviceName: String = "",
+    clockMillis: Long = System.currentTimeMillis(),
     cloudLocationRulesPending: Boolean = false,
+    livePresenceError: String? = null,
     onOpenBooking: (String) -> Unit = {},
     onRetryCloudSync: () -> Unit = {},
+    onPingLiveTeam: () -> Unit = onRetryCloudSync,
     onOpenSheetsSettings: () -> Unit,
     onFeedback: (String) -> Unit,
     onBack: () -> Unit,
@@ -542,25 +546,110 @@ internal fun TeamAccessSubScreen(
                 localDeviceId,
                 localMemberName,
                 userEmail,
-                localDeviceName
+                localDeviceName,
+                clockMillis
             ) {
                 TeamPresenceResolver.buildDeviceStatuses(
                     connectedDevices = connectedDevices,
                     bookings = bookings,
                     localDeviceId = localDeviceId,
                     localMemberName = localMemberName,
-                    includeLocalFallback = false,
+                    nowMillis = clockMillis,
+                    includeLocalFallback = true,
                     localUserEmail = userEmail.orEmpty(),
                     localDeviceModelName = localDeviceName
                 ).associateBy { it.deviceKey }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(
-                    title = tr(
-                        "الأجهزة المتصلة بالاستوديو (${connectedDevices.size})",
-                        "Connected Studio Devices (${connectedDevices.size})"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioSectionHeader(
+                        title = tr(
+                            "الأجهزة المتصلة بالاستوديو (${connectedDevices.size})",
+                            "Connected Studio Devices (${connectedDevices.size})"
+                        ),
+                        modifier = Modifier.weight(1f)
                     )
-                )
+                    OutlinedButton(
+                        onClick = onPingLiveTeam,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.55f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp).testTag("team_access_ping_live_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            tint = emerald,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = tr("تحديث لحظي", "Live Ping"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = emerald
+                        )
+                    }
+                }
+                val cleanRoomOwner = sharedOwnerEmail?.trim().orEmpty()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (!cloudLocationRulesPending && livePresenceError == null) {
+                        emerald.copy(alpha = 0.08f)
+                    } else {
+                        amber.copy(alpha = 0.09f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (!cloudLocationRulesPending && livePresenceError == null) {
+                            emerald.copy(alpha = 0.3f)
+                        } else {
+                            amber.copy(alpha = 0.4f)
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (!cloudLocationRulesPending && livePresenceError == null) {
+                                Icons.Outlined.CloudDone
+                            } else {
+                                Icons.Outlined.CloudOff
+                            },
+                            contentDescription = null,
+                            tint = if (!cloudLocationRulesPending && livePresenceError == null) emerald else amber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = when {
+                                !cloudLocationRulesPending && livePresenceError == null && isSharedWorkspace ->
+                                    tr(
+                                        "متصل بالغرفة السحابية المشتركة (${cleanRoomOwner.ifBlank { sharedStudioName.orEmpty() }})",
+                                        "Connected to Shared Cloud Room (${cleanRoomOwner.ifBlank { sharedStudioName.orEmpty() }})"
+                                    )
+                                !cloudLocationRulesPending && livePresenceError == null ->
+                                    tr(
+                                        "غرفة السيرفر اللحظي نشطة — كل الأجهزة المربوطة هنا ترى بعضها لحظياً",
+                                        "Live cloud server room active — all linked devices here see each other in real time"
+                                    )
+                                else -> livePresenceError ?: tr(
+                                    "تحقق من اتصال السحابة أو قواعد Firebase",
+                                    "Check cloud connection or Firebase rules"
+                                )
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 if (cloudLocationRulesPending) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -717,8 +806,45 @@ internal fun TeamAccessSubScreen(
                                                 )
                                             }
                                             val lastTime = formatDeviceTimestamp(
-                                                maxOf(device.lastSeenAtMillis, device.lastSyncedAtMillis)
+                                                maxOf(
+                                                    device.updatedAt?.toDate()?.time ?: 0L,
+                                                    device.lastSeenAtMillis,
+                                                    device.lastSyncedAtMillis
+                                                )
                                             )
+                                            val seenRelative = TeamPresenceResolver.formatRelativeSeenLabel(
+                                                lastSeenMillis = presence?.lastSeenAtMillis
+                                                    ?: maxOf(device.lastSeenAtMillis, device.lastSyncedAtMillis),
+                                                nowMillis = clockMillis,
+                                                isEnglish = appLanguage.isEnglish
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val isOnline = presence?.isOnlineNow == true || isCurrent
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isOnline) {
+                                                        emerald.copy(alpha = 0.14f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceVariant
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (isOnline) {
+                                                            tr("🟢 متصل الآن", "🟢 Online now")
+                                                        } else {
+                                                            val offSuffix = seenRelative.ifBlank { lastTime }
+                                                            tr("⚫ غير متصل • $offSuffix", "⚫ Offline • $offSuffix")
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isOnline) emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = if (isUpToDate) {
                                                     tr(

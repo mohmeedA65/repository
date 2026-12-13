@@ -327,7 +327,9 @@ fun AppContent(
         val cachedSharedAccess = remember(uid) {
             StudioLocalSnapshotCache.loadSharedWorkspace(appContext, uid)
         }
-        val sharedAccessFlow = remember(uid, userEmail, sessionEpoch) {
+        var sharedAccessRetryEpoch by remember(uid) { mutableIntStateOf(0) }
+        var sharedAccessResumeCount by remember(uid) { mutableIntStateOf(0) }
+        val sharedAccessFlow = remember(uid, userEmail, sessionEpoch, sharedAccessRetryEpoch) {
             val databaseId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
             StudioRepository(db).observeSharedWorkspaceAccess(userEmail)
@@ -335,6 +337,12 @@ fun AppContent(
         val rawSharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
             initialValue = cachedSharedAccess
         )
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (sharedAccessResumeCount > 0 && rawSharedAccess == null) {
+                sharedAccessRetryEpoch += 1
+            }
+            sharedAccessResumeCount += 1
+        }
         var inviteAcceptanceVersion by remember(uid) { mutableIntStateOf(0) }
         val isInviteAccepted = remember(rawSharedAccess, uid, inviteAcceptanceVersion) {
             val access = rawSharedAccess ?: return@remember false
@@ -511,6 +519,9 @@ private fun AuthenticatedStudioShell(
         hasBackgroundLocationPermission = LocationTrackingPrefs.hasBackgroundLocationPermission(context)
         isDeviceLocationEnabled = LocationTrackingPrefs.isDeviceLocationEnabled(context)
         viewModel.onAppResumed()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.onAppStopped()
     }
 
     val backgroundLocationLauncher = rememberLauncherForActivityResult(
@@ -1059,6 +1070,7 @@ private fun AuthenticatedStudioShell(
                                 onRequestLocationPermissions = requestLocationPermissions,
                                 onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
                                 onRequestNotificationPermission = requestNotifications,
+                                onForceReloadSession = onForceReloadSession,
                                 onSignOut = performSignOut,
                                 modifier = constrainedModifier
                             )
@@ -1350,6 +1362,7 @@ private fun SettingsTabHost(
     onRequestLocationPermissions: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onForceReloadSession: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1374,6 +1387,7 @@ private fun SettingsTabHost(
     val deviceMemberName by viewModel.deviceMemberName.collectAsStateWithLifecycle()
     val geofenceRuntime by viewModel.geofenceRuntime.collectAsStateWithLifecycle()
     val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
+    val livePresenceError by viewModel.livePresenceError.collectAsStateWithLifecycle()
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
@@ -1428,7 +1442,10 @@ private fun SettingsTabHost(
         },
         onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
         onApplyAccessCode = { code, onDone ->
-            viewModel.applyStudioAccessCode(code, onDone)
+            viewModel.applyStudioAccessCode(code) {
+                onDone()
+                onForceReloadSession()
+            }
         },
         onGrantMemberAccess = { email, label, onDone ->
             viewModel.grantStudioMemberAccess(email, label, onDone)
@@ -1436,7 +1453,11 @@ private fun SettingsTabHost(
         onRevokeMemberAccess = { email ->
             viewModel.revokeStudioMemberAccess(email)
         },
-        onLeaveSharedWorkspace = { viewModel.leaveSharedWorkspace() },
+        onLeaveSharedWorkspace = {
+            viewModel.leaveSharedWorkspace {
+                onForceReloadSession()
+            }
+        },
         onTriggerUnifiedSync = { viewModel.triggerUnifiedSyncAcrossDevices() },
         onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
@@ -1454,6 +1475,7 @@ private fun SettingsTabHost(
         isDeviceLocationEnabled = isDeviceLocationEnabled,
         geofenceRuntime = geofenceRuntime,
         cloudLocationRulesPending = cloudLocationRulesPending,
+        livePresenceError = livePresenceError,
         onToggleLocationAutoTracking = { enabled ->
             viewModel.setLocationAutoTrackingEnabled(enabled)
         },
@@ -1479,6 +1501,7 @@ private fun SettingsTabHost(
         },
         onSignOut = onSignOut,
         onRetryCloudSync = { viewModel.retryCloudTeamSync() },
+        onPingLiveTeam = { viewModel.pingConnectedDevicesNow() },
         modifier = modifier.imePadding()
     )
 }

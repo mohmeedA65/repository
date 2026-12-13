@@ -2064,7 +2064,13 @@ class StudioRepository(
                 val devices = snapshot?.toObjects(
                     ConnectedDevice::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedByDescending { it.lastSeenAtMillis }.orEmpty()
+                )?.sortedByDescending {
+                    maxOf(
+                        it.updatedAt?.toDate()?.time ?: 0L,
+                        it.lastSeenAtMillis,
+                        it.lastSyncedAtMillis
+                    )
+                }.orEmpty()
                 trySend(devices)
             }
         awaitClose { registration.remove() }
@@ -2102,10 +2108,18 @@ class StudioRepository(
                 "autoTrackingEnabled" to autoTrackingEnabled
             )
             try {
-                docRef.set(extendedPayload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+                docRef.set(extendedPayload).awaitWriteOrLocalQueue(
+                    docPath = docRef.path,
+                    operation = OperationType.WRITE,
+                    timeoutMs = 8_000L
+                )
             } catch (e: Exception) {
                 if (e.isFirestorePermissionDenied()) {
-                    docRef.set(basePayload).awaitWriteOrLocalQueue(docRef.path, OperationType.WRITE)
+                    docRef.set(basePayload).awaitWriteOrLocalQueue(
+                        docPath = docRef.path,
+                        operation = OperationType.WRITE,
+                        timeoutMs = 8_000L
+                    )
                 } else {
                     throw e
                 }

@@ -46,6 +46,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -3475,6 +3476,102 @@ class StudioCoreUnitTest {
         assertFalse(AppUpdateManager.areSigningDigestsCompatible(setOf(digestA), setOf(digestB)))
         assertTrue(AppUpdateManager.areSigningDigestsCompatible(emptySet(), setOf(digestB)))
         assertTrue(AppUpdateManager.areSigningDigestsCompatible(setOf(digestA), emptySet()))
+    }
+
+    @Test
+    fun `TeamPresenceResolver uses server Timestamp for online status, sorts online first, and enforces 90s threshold`() {
+        val nowMillis = 1_800_000_100_000L
+        val skewedOnlineDevice = ConnectedDevice(
+            deviceId = "dev_skewed_online",
+            deviceName = "Pixel 9 Pro",
+            memberName = "مصطفى",
+            userEmail = "mostafa@gmail.com",
+            lastSeenAtMillis = nowMillis - 10 * 60_000L,
+            lastSyncedAtMillis = nowMillis - 10 * 60_000L,
+            updatedAt = Timestamp((nowMillis - 15_000L) / 1000L, 0)
+        )
+        val offlineDevice = ConnectedDevice(
+            deviceId = "dev_offline_old",
+            deviceName = "Galaxy A55",
+            memberName = "حسن",
+            userEmail = "hassan@gmail.com",
+            lastSeenAtMillis = nowMillis - (TeamPresenceResolver.ONLINE_THRESHOLD_MILLIS + 30_000L),
+            lastSyncedAtMillis = nowMillis - (TeamPresenceResolver.ONLINE_THRESHOLD_MILLIS + 30_000L)
+        )
+        val onSiteDevice = ConnectedDevice(
+            deviceId = "dev_onsite_now",
+            deviceName = "Realme GT",
+            memberName = "علي",
+            userEmail = "ali@gmail.com",
+            lastSeenAtMillis = nowMillis - 20_000L,
+            lastSyncedAtMillis = nowMillis - 20_000L
+        )
+        val onSiteBooking = Booking(
+            id = "b_live_1",
+            clientName = "حجز تجريبي",
+            locationSessions = mapOf(
+                "dev_onsite_now" to LocationSession(
+                    deviceId = "dev_onsite_now",
+                    memberName = "علي",
+                    checkInMillis = nowMillis - 600_000L,
+                    isOnSite = true,
+                    segmentStartMillis = nowMillis - 600_000L,
+                    lastUpdatedMillis = nowMillis - 20_000L
+                )
+            )
+        )
+
+        val statuses = TeamPresenceResolver.buildDeviceStatuses(
+            connectedDevices = listOf(offlineDevice, skewedOnlineDevice, onSiteDevice),
+            bookings = listOf(onSiteBooking),
+            localDeviceId = "dev_local_self",
+            localMemberName = "أحمد",
+            nowMillis = nowMillis,
+            includeLocalFallback = true,
+            localUserEmail = "ahmed@gmail.com",
+            localDeviceModelName = "Realme RMX3771"
+        )
+
+        assertEquals(4, statuses.size)
+        // Top-level order preserved: ON_SITE_NOW first
+        assertEquals("dev_onsite_now", statuses[0].deviceId)
+        assertEquals(DeviceVenuePresenceState.ON_SITE_NOW, statuses[0].presenceState)
+        assertTrue(statuses[0].isOnlineNow)
+
+        // Among NOT_AT_VENUE_YET: online devices (local + server-timestamp online remote) come BEFORE offline device
+        val notAtVenue = statuses.drop(1)
+        assertEquals(3, notAtVenue.size)
+        assertTrue(notAtVenue.all { it.presenceState == DeviceVenuePresenceState.NOT_AT_VENUE_YET })
+        assertTrue(notAtVenue[0].isOnlineNow)
+        assertTrue(notAtVenue[1].isOnlineNow)
+        assertFalse(notAtVenue[2].isOnlineNow)
+        assertEquals("dev_offline_old", notAtVenue[2].deviceId)
+
+        // Verify 90s boundary in formatRelativeSeenLabel
+        assertEquals(
+            "متصل الآن",
+            TeamPresenceResolver.formatRelativeSeenLabel(
+                lastSeenMillis = nowMillis - 75_000L,
+                nowMillis = nowMillis,
+                isEnglish = false
+            )
+        )
+        assertEquals(
+            "Active now",
+            TeamPresenceResolver.formatRelativeSeenLabel(
+                lastSeenMillis = nowMillis - 75_000L,
+                nowMillis = nowMillis,
+                isEnglish = true
+            )
+        )
+        assertEquals(
+            "منذ 2 د",
+            TeamPresenceResolver.formatRelativeSeenLabel(
+                lastSeenMillis = nowMillis - 125_000L,
+                nowMillis = nowMillis,
+                isEnglish = false
+            )
+        )
     }
 }
 
