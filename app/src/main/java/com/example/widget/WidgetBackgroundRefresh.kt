@@ -569,6 +569,14 @@ class WidgetBootAndTimeReceiver : BroadcastReceiver() {
                     WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
                     WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
                 }
+                if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    runCatching {
+                        StudioDeviceIdentity.clearPendingDownloadedApk(appCtx)
+                        java.io.File(appCtx.cacheDir, "updates").listFiles()?.forEach { file ->
+                            runCatching { file.delete() }
+                        }
+                    }
+                }
                 if (LocationTrackingPrefs.loadPendingLocationUpdates(appCtx).isNotEmpty()) {
                     runCatching { LocationSessionSyncScheduler.enqueueDrain(appCtx) }
                 }

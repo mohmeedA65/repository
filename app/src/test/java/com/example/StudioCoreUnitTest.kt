@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.pm.PackageInstaller
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
@@ -46,6 +47,8 @@ import com.example.ui.i18n.AppLocalization
 import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
+import com.example.update.formatInstallFailureMessage
+import com.example.update.isSignatureOrConflictFailure
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -3572,6 +3575,80 @@ class StudioCoreUnitTest {
                 isEnglish = false
             )
         )
+    }
+
+    @Test
+    fun `AppUpdateManager selectNewestUpdate prefers manifest metadata on versionCode tie`() {
+        val validCertHex = "e25160fcfa47ca17eb6239b38354754a50237fe72ab02ee0fde722aa728d912d"
+        val manifestCandidateWithHashes = AppUpdateInfo(
+            versionCode = 61,
+            versionName = "2.0.51",
+            apkUrl = AppUpdateManager.DEFAULT_LATEST_APK_URL,
+            source = "github",
+            sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            signingCertSha256 = validCertHex,
+            sizeBytes = 28878406L
+        )
+        val ownerCandidateWithoutHashes = AppUpdateInfo(
+            versionCode = 61,
+            versionName = "2.0.51",
+            apkUrl = AppUpdateManager.DEFAULT_LATEST_APK_URL,
+            source = "studio_owner"
+        )
+        val pickedFirstOrder = AppUpdateManager.selectNewestUpdate(
+            currentVersionCode = 60,
+            candidates = listOf(ownerCandidateWithoutHashes, manifestCandidateWithHashes)
+        )
+        assertEquals(manifestCandidateWithHashes.sha256, pickedFirstOrder?.sha256)
+        assertEquals(validCertHex, pickedFirstOrder?.signingCertSha256)
+        assertEquals(28878406L, pickedFirstOrder?.sizeBytes)
+
+        val pickedReverseOrder = AppUpdateManager.selectNewestUpdate(
+            currentVersionCode = 60,
+            candidates = listOf(manifestCandidateWithHashes, ownerCandidateWithoutHashes)
+        )
+        assertEquals(manifestCandidateWithHashes.sha256, pickedReverseOrder?.sha256)
+        assertEquals(validCertHex, pickedReverseOrder?.signingCertSha256)
+    }
+
+    @Test
+    fun `AppUpdateInstallReceiver helpers classify conflicts and format install failures`() {
+        val prevLang = AppLocalization.currentLanguage
+        try {
+            AppLocalization.setLanguage(AppLanguage.ARABIC)
+
+            assertTrue(isSignatureOrConflictFailure(PackageInstaller.STATUS_FAILURE_CONFLICT, ""))
+            assertTrue(
+                isSignatureOrConflictFailure(
+                    PackageInstaller.STATUS_FAILURE,
+                    "INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match"
+                )
+            )
+            assertFalse(isSignatureOrConflictFailure(PackageInstaller.STATUS_FAILURE_STORAGE, "No space left"))
+
+            val downgradeMsg = formatInstallFailureMessage(
+                PackageInstaller.STATUS_FAILURE_INVALID,
+                "INSTALL_FAILED_VERSION_DOWNGRADE"
+            )
+            assertTrue(downgradeMsg.contains("أقدم"))
+
+            val conflictMsg = formatInstallFailureMessage(PackageInstaller.STATUS_FAILURE_CONFLICT, "")
+            assertTrue(conflictMsg.contains("تعارض"))
+
+            val abortedMsg = formatInstallFailureMessage(PackageInstaller.STATUS_FAILURE_ABORTED, "")
+            assertTrue(abortedMsg.contains("إلغاء"))
+
+            val storageMsg = formatInstallFailureMessage(PackageInstaller.STATUS_FAILURE_STORAGE, "")
+            assertTrue(storageMsg.contains("مساحة"))
+
+            val genericMsg = formatInstallFailureMessage(
+                PackageInstaller.STATUS_FAILURE,
+                "INSTALL_FAILED_TEST_ONLY"
+            )
+            assertTrue(genericMsg.contains("INSTALL_FAILED_TEST_ONLY"))
+        } finally {
+            AppLocalization.setLanguage(prevLang)
+        }
     }
 }
 

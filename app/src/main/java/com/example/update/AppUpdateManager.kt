@@ -5,9 +5,11 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -17,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
@@ -51,6 +54,7 @@ data class AppUpdateInfo(
     val publishedAtMillis: Long = 0L,
     val source: String = "github",
     val sha256: String = "",
+    val signingCertSha256: String = "",
     val sizeBytes: Long = 0L
 )
 
@@ -58,6 +62,7 @@ enum class ApkInstallResult {
     LAUNCHED,
     NEEDS_INSTALL_PERMISSION,
     SIGNATURE_CONFLICT,
+    VERSION_DOWNGRADE,
     FAILED
 }
 
@@ -321,6 +326,8 @@ object AppUpdateManager {
             val publishedAt = obj.optLong("publishedAtMillis", 0L).coerceAtLeast(0L)
             val sha256 = obj.optString("sha256", "").trim().lowercase(Locale.US)
                 .takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }.orEmpty()
+            val signingCertSha256 = obj.optString("signingCertSha256", "").trim().lowercase(Locale.US)
+                .takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }.orEmpty()
             val sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L)
             if (versionCode <= 0 || !isValidApkDownloadUrl(apkUrl)) return null
             AppUpdateInfo(
@@ -331,6 +338,7 @@ object AppUpdateManager {
                 publishedAtMillis = publishedAt,
                 source = "github",
                 sha256 = sha256,
+                signingCertSha256 = signingCertSha256,
                 sizeBytes = sizeBytes
             )
         }.getOrNull()
@@ -405,7 +413,12 @@ object AppUpdateManager {
         return candidates
             .filterNotNull()
             .filter { it.versionCode > currentVersionCode && isValidApkDownloadUrl(it.apkUrl) }
-            .maxByOrNull { it.versionCode }
+            .maxWithOrNull(
+                compareBy<AppUpdateInfo> { it.versionCode }
+                    .thenBy { if (it.sha256.isNotBlank()) 1 else 0 }
+                    .thenBy { if (it.signingCertSha256.isNotBlank()) 1 else 0 }
+                    .thenBy { if (it.sizeBytes > 0L) 1 else 0 }
+            )
     }
 
     suspend fun fetchLatestUpdate(
@@ -434,6 +447,8 @@ object AppUpdateManager {
             val request = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache")
+                .header("Pragma", "no-cache")
                 .header("User-Agent", "FaroukStudio-Android")
                 .get()
                 .build()
@@ -468,6 +483,33 @@ object AppUpdateManager {
             }
         }.getOrNull() ?: return false
         return pkgInfo.packageName == context.packageName
+    }
+
+    fun getApkVersionCode(context: Context, apkFile: File): Long? {
+        val pm = context.packageManager
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        }.getOrNull() ?: return null
+        return PackageInfoCompat.getLongVersionCode(pkgInfo)
+    }
+
+    fun getInstalledVersionCode(context: Context): Long {
+        val pm = context.packageManager
+        val installedInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+        }.getOrNull()
+        return installedInfo?.let { PackageInfoCompat.getLongVersionCode(it) }
+            ?: BuildConfig.VERSION_CODE.toLong()
     }
 
     internal fun computeSha256Hex(bytes: ByteArray): String {
@@ -565,6 +607,8 @@ object AppUpdateManager {
 
             val request = Request.Builder()
                 .url(apkUrl.trim())
+                .header("Cache-Control", "no-cache")
+                .header("Pragma", "no-cache")
                 .header("User-Agent", "FaroukStudio-Android")
                 .get()
                 .build()
@@ -623,6 +667,10 @@ object AppUpdateManager {
                 if (!verifyApkPackageMatches(context.applicationContext, partFile)) {
                     throw IllegalStateException("APK package identifier does not match this app")
                 }
+                val apkCode = getApkVersionCode(context.applicationContext, partFile)
+                if (apkCode != null && apkCode < getInstalledVersionCode(context.applicationContext)) {
+                    throw IllegalStateException("Downloaded APK version ($apkCode) is older than installed version")
+                }
                 if (targetFile.exists()) targetFile.delete()
                 if (!partFile.renameTo(targetFile)) {
                     partFile.copyTo(targetFile, overwrite = true)
@@ -653,6 +701,10 @@ object AppUpdateManager {
         if (!verifyApkPackageMatches(appCtx, file)) {
             return null
         }
+        val apkCode = getApkVersionCode(appCtx, file)
+        if (apkCode != null && apkCode < getInstalledVersionCode(appCtx)) {
+            return null
+        }
         return file
     }
 
@@ -680,12 +732,16 @@ object AppUpdateManager {
         res
     }
 
-    fun installApk(context: Context, apkFile: File): ApkInstallResult {
+    private fun validateApkForInstall(context: Context, apkFile: File): ApkInstallResult? {
         if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES || !hasValidZipHeader(apkFile)) {
             return ApkInstallResult.FAILED
         }
         if (!verifyApkPackageMatches(context, apkFile)) {
             return ApkInstallResult.FAILED
+        }
+        val apkVersion = getApkVersionCode(context, apkFile)
+        if (apkVersion != null && apkVersion < getInstalledVersionCode(context)) {
+            return ApkInstallResult.VERSION_DOWNGRADE
         }
         if (!isApkSignatureCompatibleWithInstalledApp(context, apkFile)) {
             return ApkInstallResult.SIGNATURE_CONFLICT
@@ -705,6 +761,92 @@ object AppUpdateManager {
             }.getOrDefault(false)
             return if (opened) ApkInstallResult.NEEDS_INSTALL_PERMISSION else ApkInstallResult.FAILED
         }
+        return null
+    }
+
+    suspend fun installApkAsync(context: Context, apkFile: File): ApkInstallResult =
+        withContext(Dispatchers.IO) {
+            installApk(context, apkFile)
+        }
+
+    fun installApk(context: Context, apkFile: File): ApkInstallResult {
+        validateApkForInstall(context, apkFile)?.let { return it }
+
+        val sessionAttempt = runCatching {
+            val appCtx = context.applicationContext ?: context
+            val installer = appCtx.packageManager.packageInstaller
+            runCatching {
+                installer.mySessions.forEach { info ->
+                    if (!info.isActive) {
+                        runCatching { installer.abandonSession(info.sessionId) }
+                    }
+                }
+            }
+            val totalBytes = apkFile.length()
+            val params = PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setAppPackageName(appCtx.packageName)
+                setSize(totalBytes)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    setInstallReason(PackageManager.INSTALL_REASON_USER)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
+                }
+            }
+            val sessionId = installer.createSession(params)
+            var session: PackageInstaller.Session? = null
+            try {
+                session = installer.openSession(sessionId)
+                session.openWrite("base.apk", 0L, totalBytes).use { outStream ->
+                    FileInputStream(apkFile).use { inStream ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = inStream.read(buffer)
+                            if (read <= 0) break
+                            outStream.write(buffer, 0, read)
+                        }
+                    }
+                    session.fsync(outStream)
+                }
+                val callbackIntent = Intent(appCtx, AppUpdateInstallReceiver::class.java).apply {
+                    action = AppUpdateInstallReceiver.ACTION_INSTALL_SESSION_STATUS
+                    putExtra(AppUpdateInstallReceiver.EXTRA_INSTALL_SESSION_ID, sessionId)
+                    putExtra(
+                        AppUpdateInstallReceiver.EXTRA_INSTALL_INTERNAL_TOKEN,
+                        StudioDeviceIdentity.getOrCreateInternalIntentToken(appCtx)
+                    )
+                }
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val statusReceiver = PendingIntent.getBroadcast(
+                    appCtx,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                )
+                session.commit(statusReceiver.intentSender)
+                ApkInstallResult.LAUNCHED
+            } catch (t: Throwable) {
+                runCatching { session?.abandon() }
+                runCatching { installer.abandonSession(sessionId) }
+                throw t
+            } finally {
+                runCatching { session?.close() }
+            }
+        }
+        if (sessionAttempt.isSuccess) {
+            return sessionAttempt.getOrThrow()
+        }
+        return launchLegacyApkInstaller(context, apkFile)
+    }
+
+    fun launchLegacyApkInstaller(context: Context, apkFile: File): ApkInstallResult {
+        validateApkForInstall(context, apkFile)?.let { return it }
 
         return runCatching {
             val apkUri = FileProvider.getUriForFile(
@@ -714,7 +856,9 @@ object AppUpdateManager {
             )
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("APK", apkUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
                 if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             // Post a tappable notification fallback on Android 14+ in case Background Activity Launch

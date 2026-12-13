@@ -57,10 +57,13 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
 import com.example.update.ApkInstallResult
 import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateInstallBus
+import com.example.update.AppUpdateInstallEvent
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.update.PendingUpdateAlert
 import com.example.update.StudioDeviceIdentity
+import com.example.update.formatInstallFailureMessage
 import com.example.widget.NextSessionWidgetUpdater
 import com.example.widget.WidgetBackgroundRefreshScheduler
 import com.google.firebase.Firebase
@@ -470,7 +473,7 @@ class StudioViewModel(
                     ctx != null &&
                     (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ctx.packageManager.canRequestPackageInstalls())
                 ) {
-                    handleApkInstallResult(AppUpdateManager.installApk(ctx, readyFile))
+                    handleApkInstallResult(AppUpdateManager.installApkAsync(ctx, readyFile))
                 } else {
                     _pendingUpdateAlert.value = PendingUpdateAlert(
                         update = resolvedUpdate,
@@ -685,6 +688,92 @@ class StudioViewModel(
                     )
                 } else {
                     StudioDeviceIdentity.clearPendingDownloadedApk(ctx)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            AppUpdateInstallBus.events.collect { event ->
+                when (event) {
+                    is AppUpdateInstallEvent.InstallSucceeded -> {
+                        appContext?.let { StudioDeviceIdentity.clearPendingDownloadedApk(it) }
+                        _appUpdateState.value = _appUpdateState.value.copy(
+                            availableUpdate = null,
+                            isDownloading = false,
+                            downloadProgress = 0,
+                            downloadedApkPath = null,
+                            downloadedVersionCode = null,
+                            statusMessage = AppLocalization.tr(
+                                "تم تثبيت التحديث بنجاح ✓",
+                                "Update installed successfully ✓"
+                            )
+                        )
+                        emitMessage(
+                            AppLocalization.tr(
+                                "تم تثبيت التحديث بنجاح ✓",
+                                "Update installed successfully ✓"
+                            )
+                        )
+                    }
+                    is AppUpdateInstallEvent.InstallFailed -> {
+                        if (event.isConflict) {
+                            handleApkInstallResult(
+                                result = ApkInstallResult.SIGNATURE_CONFLICT,
+                                diagnosticDetail = event.statusMessage
+                            )
+                        } else if (event.isAborted) {
+                            val abortMsg = formatInstallFailureMessage(event.status, event.statusMessage)
+                            _appUpdateState.value = _appUpdateState.value.copy(statusMessage = abortMsg)
+                            emitMessage(abortMsg)
+                        } else {
+                            val errMsg = formatInstallFailureMessage(event.status, event.statusMessage)
+                            _appUpdateState.value = _appUpdateState.value.copy(statusMessage = errMsg)
+                            val readyPath = _appUpdateState.value.downloadedApkPath
+                            val availCode = _appUpdateState.value.availableUpdate?.versionCode ?: 0
+                            val ctx = appContext
+                            val readyFile = withContext(Dispatchers.IO) {
+                                readyPath?.let { File(it) }
+                                    ?.takeIf { it.exists() && it.length() >= 50_000L }
+                                    ?: if (ctx != null && availCode > 0) {
+                                        AppUpdateManager.findReadyDownloadedApk(ctx, availCode)
+                                    } else {
+                                        null
+                                    }
+                            }
+                            if (ctx != null && readyFile != null) {
+                                emitMessageWithAction(
+                                    message = errMsg,
+                                    actionLabel = AppLocalization.tr("المثبّت البديل", "Legacy Installer"),
+                                    onAction = {
+                                        viewModelScope.launch {
+                                            val legacyResult = withContext(Dispatchers.IO) {
+                                                AppUpdateManager.launchLegacyApkInstaller(ctx, readyFile)
+                                            }
+                                            handleApkInstallResult(legacyResult)
+                                        }
+                                    }
+                                )
+                            } else {
+                                val fallbackUrl = _appUpdateState.value.availableUpdate?.apkUrl
+                                    ?: AppUpdateManager.DEFAULT_LATEST_APK_URL
+                                emitMessageWithAction(
+                                    message = errMsg,
+                                    actionLabel = AppLocalization.tr("فتح رابط التحميل", "Open Download Link"),
+                                    onAction = {
+                                        appContext?.let { c ->
+                                            runCatching {
+                                                val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                c.startActivity(openIntent)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    is AppUpdateInstallEvent.ConfirmationRequired -> Unit
                 }
             }
         }
@@ -957,8 +1046,20 @@ class StudioViewModel(
                         if (shouldReplace) {
                             val keepDownloaded = currentState.downloadedVersionCode == ownerUpdate.versionCode &&
                                 currentAvail?.apkUrl == ownerUpdate.apkUrl
+                            val resolvedOwnerUpdate = if (currentAvail != null &&
+                                ownerUpdate.versionCode == currentAvail.versionCode &&
+                                ownerUpdate.apkUrl == currentAvail.apkUrl
+                            ) {
+                                ownerUpdate.copy(
+                                    sha256 = ownerUpdate.sha256.ifBlank { currentAvail.sha256 },
+                                    signingCertSha256 = ownerUpdate.signingCertSha256.ifBlank { currentAvail.signingCertSha256 },
+                                    sizeBytes = if (ownerUpdate.sizeBytes > 0L) ownerUpdate.sizeBytes else currentAvail.sizeBytes
+                                )
+                            } else {
+                                ownerUpdate
+                            }
                             _appUpdateState.value = currentState.copy(
-                                availableUpdate = ownerUpdate,
+                                availableUpdate = resolvedOwnerUpdate,
                                 downloadedApkPath = if (keepDownloaded) currentState.downloadedApkPath else null,
                                 downloadedVersionCode = if (keepDownloaded) currentState.downloadedVersionCode else null,
                                 downloadProgress = if (keepDownloaded) currentState.downloadProgress else 0
@@ -3836,7 +3937,9 @@ class StudioViewModel(
         if (state.isDownloadedApkCurrent() && !existingPath.isNullOrBlank()) {
             val existingFile = File(existingPath)
             if (existingFile.exists() && existingFile.length() > 50_000L) {
-                handleApkInstallResult(AppUpdateManager.installApk(ctx, existingFile))
+                viewModelScope.launch {
+                    handleApkInstallResult(AppUpdateManager.installApkAsync(ctx, existingFile))
+                }
                 return
             }
         }
@@ -3851,9 +3954,9 @@ class StudioViewModel(
                     downloadProgress = 100,
                     downloadedApkPath = existingReady.absolutePath,
                     downloadedVersionCode = update.versionCode,
-                    statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري فتح التثبيت...", "Download complete; opening installer...")
+                    statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري تحضير التثبيت...", "Download complete; preparing installer...")
                 )
-                handleApkInstallResult(AppUpdateManager.installApk(ctx, existingReady))
+                handleApkInstallResult(AppUpdateManager.installApkAsync(ctx, existingReady))
                 return@launch
             }
             _appUpdateState.value = _appUpdateState.value.copy(
@@ -3877,9 +3980,9 @@ class StudioViewModel(
                     downloadProgress = 100,
                     downloadedApkPath = apkFile.absolutePath,
                     downloadedVersionCode = update.versionCode,
-                    statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري فتح التثبيت...", "Download complete; opening installer...")
+                    statusMessage = AppLocalization.tr("اكتمل التحميل؛ جاري تحضير التثبيت...", "Download complete; preparing installer...")
                 )
-                handleApkInstallResult(AppUpdateManager.installApk(ctx, apkFile))
+                handleApkInstallResult(AppUpdateManager.installApkAsync(ctx, apkFile))
             }.onFailure { err ->
                 _appUpdateState.value = _appUpdateState.value.copy(
                     isDownloading = false,
@@ -3899,18 +4002,43 @@ class StudioViewModel(
         }
     }
 
-    private fun handleApkInstallResult(result: ApkInstallResult) {
+    private fun handleApkInstallResult(
+        result: ApkInstallResult,
+        diagnosticDetail: String = ""
+    ) {
         when (result) {
-            ApkInstallResult.LAUNCHED -> emitMessage(
-                AppLocalization.tr("تم فتح شاشة تثبيت التحديث ✓", "Opened update installer ✓")
-            )
+            ApkInstallResult.LAUNCHED -> {
+                val msg = AppLocalization.tr(
+                    "جاري تثبيت التحديث فوق النسخة الحالية...",
+                    "Installing update over the current version..."
+                )
+                _appUpdateState.value = _appUpdateState.value.copy(statusMessage = msg)
+                emitMessage(msg)
+            }
             ApkInstallResult.NEEDS_INSTALL_PERMISSION -> emitMessage(
                 AppLocalization.tr(
                     "فعّل «السماح بتثبيت التطبيقات من هذا المصدر» ثم اضغط تثبيت مجدداً",
                     "Enable 'Install unknown apps' for this app, then tap Install again"
                 )
             )
+            ApkInstallResult.VERSION_DOWNGRADE -> {
+                appContext?.let { StudioDeviceIdentity.clearPendingDownloadedApk(it) }
+                val downgradeMsg = AppLocalization.tr(
+                    "ملف التحديث المحفوظ أقدم من نسختك الحالية. اضغط «فحص التحديث» لتحميل أحدث إصدار.",
+                    "Cached APK is older than your current version. Tap 'Check Update' to fetch the latest build."
+                )
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    downloadedApkPath = null,
+                    downloadedVersionCode = null,
+                    downloadProgress = 0,
+                    statusMessage = downgradeMsg
+                )
+                emitMessage(downgradeMsg)
+            }
             ApkInstallResult.SIGNATURE_CONFLICT -> {
+                if (diagnosticDetail.isNotBlank()) {
+                    Log.w(TAG, "APK signature conflict detail: $diagnosticDetail")
+                }
                 val conflictMsg = AppLocalization.tr(
                     "النسخة المثبتة حالياً موقّعة بشهادة مختلفة (مثل نسخة AI Studio القديمة). احذف التطبيق القديم مرة واحدة ثم حمّل التحديث الرسمي من هنا — بياناتك محفوظة بالكامل على السحابة — وبعدها ستتحدث كل الإصدارات تلقائياً بضغطة واحدة.",
                     "Installed app uses a different signing key (e.g. AI Studio build). Uninstall the old app once (your cloud data is safe in Firebase) and install the official APK once — all future updates will install smoothly in place."

@@ -105,6 +105,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -126,6 +127,8 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.components.semanticEmeraldColor
 import com.example.update.AppUpdateCheckScheduler
+import com.example.update.AppUpdateInstallBus
+import com.example.update.AppUpdateInstallEvent
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.update.PendingUpdateAlert
@@ -189,6 +192,15 @@ class MainActivity : ComponentActivity() {
         AppUpdateManager.ensureUpdateNotificationChannel(this)
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                AppUpdateInstallBus.events.collect { event ->
+                    if (event is AppUpdateInstallEvent.ConfirmationRequired) {
+                        runCatching { startActivity(event.confirmIntent) }
+                    }
+                }
+            }
         }
 
         setContent {
@@ -256,6 +268,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppUpdateInstallBus.isForegroundActivityActive = true
+    }
+
+    override fun onPause() {
+        AppUpdateInstallBus.isForegroundActivityActive = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

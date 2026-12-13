@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
@@ -36,6 +37,9 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
 import com.example.update.AppUpdateCheckScheduler
 import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateInstallBus
+import com.example.update.AppUpdateInstallEvent
+import com.example.update.AppUpdateInstallReceiver
 import com.example.update.AppUpdateManager
 import com.example.update.StudioDeviceIdentity
 import com.example.widget.ACTION_REFRESH_WIDGET
@@ -46,7 +50,11 @@ import com.example.widget.NextSessionWidgetProvider
 import com.example.widget.NextSessionWidgetSnapshot
 import com.example.widget.NextSessionWidgetUpdater
 import com.example.widget.WidgetBackgroundRefreshScheduler
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1047,5 +1055,113 @@ class ExampleRobolectricTest {
       LocationTrackingPrefs.getMemberDisplayName(context, fallbackName = resolvedDeviceName)
     )
     LocationTrackingPrefs.setMemberDisplayName(context, "")
+  }
+
+  @Test
+  fun `AppUpdateInstallReceiver validates internal token and emits install bus events`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val receiver = AppUpdateInstallReceiver()
+    val validToken = StudioDeviceIdentity.getOrCreateInternalIntentToken(context)
+    val prevForeground = AppUpdateInstallBus.isForegroundActivityActive
+    try {
+      // 1) Missing/invalid token must be ignored cleanly before a valid event arrives
+      val successDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+        withTimeout(2_000L) { AppUpdateInstallBus.events.first() }
+      }
+      receiver.onReceive(
+        context,
+        Intent(AppUpdateInstallReceiver.ACTION_INSTALL_SESSION_STATUS).apply {
+          putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_SUCCESS)
+          putExtra(PackageInstaller.EXTRA_SESSION_ID, 999)
+          putExtra(AppUpdateInstallReceiver.EXTRA_INSTALL_INTERNAL_TOKEN, "invalid_token")
+        }
+      )
+      receiver.onReceive(
+        context,
+        Intent(AppUpdateInstallReceiver.ACTION_INSTALL_SESSION_STATUS).apply {
+          putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_SUCCESS)
+          putExtra(PackageInstaller.EXTRA_SESSION_ID, 101)
+          putExtra(AppUpdateInstallReceiver.EXTRA_INSTALL_INTERNAL_TOKEN, validToken)
+        }
+      )
+      val successEvent = successDeferred.await()
+      assertTrue(successEvent is AppUpdateInstallEvent.InstallSucceeded)
+      assertEquals(101, (successEvent as AppUpdateInstallEvent.InstallSucceeded).sessionId)
+
+      // 2) Conflict failure must flag isConflict = true
+      val conflictDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+        withTimeout(2_000L) { AppUpdateInstallBus.events.first() }
+      }
+      receiver.onReceive(
+        context,
+        Intent(AppUpdateInstallReceiver.ACTION_INSTALL_SESSION_STATUS).apply {
+          putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_CONFLICT)
+          putExtra(PackageInstaller.EXTRA_SESSION_ID, 102)
+          putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+          putExtra(AppUpdateInstallReceiver.EXTRA_INSTALL_INTERNAL_TOKEN, validToken)
+        }
+      )
+      val conflictEvent = conflictDeferred.await()
+      assertTrue(conflictEvent is AppUpdateInstallEvent.InstallFailed)
+      conflictEvent as AppUpdateInstallEvent.InstallFailed
+      assertEquals(102, conflictEvent.sessionId)
+      assertTrue(conflictEvent.isConflict)
+      assertFalse(conflictEvent.isAborted)
+
+      // 3) Pending user action while foreground activity is active emits ConfirmationRequired
+      AppUpdateInstallBus.isForegroundActivityActive = true
+      val confirmDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+        withTimeout(2_000L) { AppUpdateInstallBus.events.first() }
+      }
+      val confirmPayload = Intent("android.content.pm.action.CONFIRM_INSTALL").apply {
+        putExtra("test_marker", "confirm_ok")
+      }
+      receiver.onReceive(
+        context,
+        Intent(AppUpdateInstallReceiver.ACTION_INSTALL_SESSION_STATUS).apply {
+          putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+          putExtra(PackageInstaller.EXTRA_SESSION_ID, 103)
+          putExtra(Intent.EXTRA_INTENT, confirmPayload)
+          putExtra(AppUpdateInstallReceiver.EXTRA_INSTALL_INTERNAL_TOKEN, validToken)
+        }
+      )
+      val confirmEvent = confirmDeferred.await()
+      assertTrue(confirmEvent is AppUpdateInstallEvent.ConfirmationRequired)
+      confirmEvent as AppUpdateInstallEvent.ConfirmationRequired
+      assertEquals(103, confirmEvent.sessionId)
+      assertEquals("confirm_ok", confirmEvent.confirmIntent.getStringExtra("test_marker"))
+    } finally {
+      AppUpdateInstallBus.isForegroundActivityActive = prevForeground
+    }
+  }
+
+  @Test
+  fun `parseUpdateManifestJson parses valid signingCertSha256 and ignores malformed values`() {
+    val validCertHex = "E25160FCFA47CA17EB6239B38354754A50237FE72AB02EE0FDE722AA728D912D"
+    val validJson = """
+      {
+        "versionCode": 61,
+        "versionName": "2.0.51",
+        "apkUrl": "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "signingCertSha256": "$validCertHex",
+        "sizeBytes": 28878406
+      }
+    """.trimIndent()
+    val parsedValid = AppUpdateManager.parseUpdateManifestJson(validJson)
+    assertNotNull(parsedValid)
+    assertEquals(validCertHex.lowercase(), parsedValid!!.signingCertSha256)
+
+    val badCertJson = """
+      {
+        "versionCode": 61,
+        "versionName": "2.0.51",
+        "apkUrl": "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk",
+        "signingCertSha256": "not-a-sha256"
+      }
+    """.trimIndent()
+    val parsedBad = AppUpdateManager.parseUpdateManifestJson(badCertJson)
+    assertNotNull(parsedBad)
+    assertEquals("", parsedBad!!.signingCertSha256)
   }
 }

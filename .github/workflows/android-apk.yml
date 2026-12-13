@@ -239,6 +239,14 @@ jobs:
           mkdir -p dist
           APK_SRC=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
           cp "$APK_SRC" dist/FaroukStudio-latest.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          SIGNING_CERT_SHA256=""
+          if [ -n "$APKSIGNER" ]; then
+            CERT_OUTPUT=$("$APKSIGNER" verify --print-certs dist/FaroukStudio-latest.apk)
+            echo "$CERT_OUTPUT" | grep -E "SHA-256|SHA-1" || true
+            SIGNING_CERT_SHA256=$(echo "$CERT_OUTPUT" | grep -i "certificate SHA-256 digest:" | head -n 1 | awk -F': ' '{print tolower($2)}' | tr -d ':\r\n ')
+          fi
+          export SIGNING_CERT_SHA256
           COMMIT_MSG=$(git log -1 --pretty=%s)
           export COMMIT_MSG
           python3 - <<'PY'
@@ -254,6 +262,7 @@ jobs:
               "versionName": os.environ["VERSION_NAME"],
               "apkUrl": f"https://github.com/{os.environ['REPO']}/releases/download/latest-app/FaroukStudio-latest.apk",
               "sha256": h.hexdigest(),
+              "signingCertSha256": os.environ.get("SIGNING_CERT_SHA256", ""),
               "sizeBytes": size_bytes,
               "releaseNotes": os.environ.get("COMMIT_MSG", "Unified Farouk Studio Update"),
               "publishedAtMillis": int(time.time() * 1000),
