@@ -812,6 +812,10 @@ data class Booking(
     val locationSessions: Map<String, LocationSession> = emptyMap(),
     /** Team members' Gmail addresses (lowercase) this booking is assigned to. */
     val assignedEmails: List<String> = emptyList(),
+    /** Each team member's fee for this order, keyed by their email. Only the admin side reads it. */
+    val crewFees: Map<String, Double> = emptyMap(),
+    /** Instructions the team sees on their copy of the order (never prices). */
+    val crewNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

@@ -154,6 +154,7 @@ fun StudioManagementScreen(
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
     onRevokeMemberAccess: (String) -> Unit = {},
     onChangeMemberRole: (String, com.example.data.StudioRole) -> Unit = { _, _ -> },
+    onSetMemberActive: (String, Boolean) -> Unit = { _, _ -> },
     onLeaveSharedWorkspace: () -> Unit = {},
     onTriggerUnifiedSync: () -> Unit = {},
     onCheckAppUpdate: () -> Unit = {},
@@ -357,6 +358,7 @@ fun StudioManagementScreen(
                     onGrantMemberAccess = onGrantMemberAccess,
                     onRevokeMemberAccess = onRevokeMemberAccess,
                     onChangeMemberRole = onChangeMemberRole,
+                    onSetMemberActive = onSetMemberActive,
                     onLeaveSharedWorkspace = {
                         onLeaveSharedWorkspace()
                         activeSection = SettingsSection.HUB

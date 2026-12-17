@@ -96,6 +96,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.background
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -193,6 +197,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.auth.FirebaseEmulatorSetup.ensure(applicationContext)
         enableEdgeToEdge()
         AppLocalization.load(this)
         SessionReminderScheduler.ensureChannel(this)
@@ -366,9 +371,12 @@ fun AppContent(
             val db = FirebaseFirestore.getInstance(databaseId)
             StudioRepository(db).observeSharedWorkspaceAccess(userEmail)
         }
-        val rawSharedAccess: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
+        val accessFromCloud: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
             initialValue = cachedSharedAccess
         )
+        // The admin can suspend a member: they then get a "suspended" screen, not the studio.
+        val suspendedAccess = accessFromCloud?.takeIf { !it.active && it.accepted != false }
+        val rawSharedAccess = accessFromCloud?.takeIf { it.active }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
             if (sharedAccessResumeCount > 0 && rawSharedAccess == null) {
                 sharedAccessRetryEpoch += 1
@@ -437,7 +445,20 @@ fun AppContent(
         // The owner sets the role; a change rebuilds the shell so listeners match what the rules allow.
         val memberRole = if (isSharedWorkspace) StudioRole.fromStored(activeSharedAccess?.role) else StudioRole.OWNER
 
-        key(uid, workspaceOwnerId, sessionEpoch, memberRole) {
+        if (suspendedAccess != null) {
+            SuspendedMemberScreen(
+                studioName = suspendedAccess.studioName,
+                ownerEmail = suspendedAccess.ownerEmail,
+                onSignOut = {
+                    StudioLocalSnapshotCache.clearAll(appContext)
+                    signOutGoogle(
+                        credentialManager = androidx.credentials.CredentialManager.create(appContext),
+                        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+                    )
+                    sessionEpoch += 1
+                }
+            )
+        } else key(uid, workspaceOwnerId, sessionEpoch, memberRole) {
             AuthenticatedStudioShell(
                 signedInUserId = uid,
                 workspaceOwnerId = workspaceOwnerId,
@@ -459,6 +480,43 @@ fun AppContent(
                 onThemeModeChange = onThemeModeChange,
                 onLanguageChange = onLanguageChange
             )
+        }
+    }
+}
+
+@Composable
+private fun SuspendedMemberScreen(studioName: String, ownerEmail: String, onSignOut: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .padding(24.dp)
+            .testTag("suspended_member_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = tr("حسابك موقوف مؤقتًا", "Your account is suspended"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = tr(
+                    "مدير ${studioName.ifBlank { "الاستوديو" }} وقّف حسابك، فمش هتقدر تشوف الأوردرات لحد ما يرجّعه.${if (ownerEmail.isNotBlank()) "\nكلّمه على: $ownerEmail" else ""}",
+                    "The manager of ${studioName.ifBlank { "the studio" }} suspended your account, so orders are hidden until they turn it back on.${if (ownerEmail.isNotBlank()) "\nContact: $ownerEmail" else ""}"
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            OutlinedButton(onClick = onSignOut, modifier = Modifier.testTag("suspended_sign_out")) {
+                Text(tr("تسجيل الخروج", "Sign out"))
+            }
         }
     }
 }
@@ -1254,6 +1312,7 @@ private fun HomeTabHost(
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val myAssignments by viewModel.myAssignments.collectAsStateWithLifecycle()
 
     HomeDashboardScreen(
         bookingsState = bookingsState,
@@ -1279,6 +1338,7 @@ private fun HomeTabHost(
         appUpdateState = appUpdateState,
         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
         onOpenTeamDevices = { onOpenSettingsSection(SettingsSection.TEAM_ACCESS, false) },
+        myAssignments = myAssignments.values,
         modifier = modifier
     )
 }
@@ -1503,6 +1563,9 @@ private fun SettingsTabHost(
         onChangeMemberRole = { email, role ->
             viewModel.changeStudioMemberRole(email, role)
         },
+        onSetMemberActive = { email, active ->
+            viewModel.setStudioMemberActive(email, active)
+        },
         onLeaveSharedWorkspace = {
             viewModel.leaveSharedWorkspace {
                 onForceReloadSession()
@@ -1595,6 +1658,8 @@ private fun OverlaySubScreenHost(
     val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
     val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
     val teamMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
+    val myAssignments by viewModel.myAssignments.collectAsStateWithLifecycle()
+    val crewAssignmentsByBooking by viewModel.crewAssignmentsByBooking.collectAsStateWithLifecycle()
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
@@ -1612,6 +1677,7 @@ private fun OverlaySubScreenHost(
                     profile = studioProfile,
                     isSaving = isSaving,
                     teamMembers = teamMembers,
+                    onFeedback = { msg -> viewModel.emitMessage(msg) },
                     onSave = { updated, _ ->
                         viewModel.updateBooking(updated) {
                             onFinishEdit(updated.id)
@@ -1636,6 +1702,7 @@ private fun OverlaySubScreenHost(
                 prefillClientPhone2 = prefillClientPhone2,
                 prefillDateMillis = prefillDateMillis,
                 teamMembers = teamMembers,
+                onFeedback = { msg -> viewModel.emitMessage(msg) },
                 onSave = { newBooking, autoFollowUp ->
                     viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
                         onFinishCreate(createdId)
@@ -1735,6 +1802,10 @@ private fun OverlaySubScreenHost(
                         cloudLocationRulesPending = cloudLocationRulesPending,
                         onRetryCloudSync = { viewModel.retryCloudTeamSync() },
                         onOpenTeamDevices = onOpenTeamDevices,
+                        myAssignment = myAssignments[detailBooking.id],
+                        onMarkMyAssignment = { status -> viewModel.markMyAssignment(detailBooking.id, status) },
+                        crewAssignments = crewAssignmentsByBooking[detailBooking.id].orEmpty(),
+                        onSetCrewFeePaid = { id, paid -> viewModel.setCrewFeePaid(id, paid) },
                         modifier = modifier
                     )
                 }

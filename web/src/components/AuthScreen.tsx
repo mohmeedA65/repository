@@ -1,4 +1,7 @@
 import { Globe, LogIn, ShieldCheck, Smartphone } from 'lucide-react';
+import { useState } from 'react';
+import { signInWithEmailAndPassword } from 'firebase/auth';
+import { auth, USE_FIREBASE_EMULATOR } from '../firebase';
 import type { AppLanguage } from '../types/studio';
 import { IosInstallBanner } from './IosInstallBanner';
 
@@ -78,6 +81,8 @@ export function AuthScreen({ lang, onToggleLang, busy, error, onSignIn }: AuthSc
             </span>
           </button>
 
+          {USE_FIREBASE_EMULATOR && <EmulatorTestSignIn />}
+
           {error && (
             <div
               className="pill pill-crimson"
@@ -118,5 +123,29 @@ export function AuthScreen({ lang, onToggleLang, busy, error, onSignIn }: AuthSc
         </div>
       </div>
     </div>
+  );
+}
+
+/** Local emulator testing only: sign in with a test account. Never shown in the published app. */
+function EmulatorTestSignIn() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [testError, setTestError] = useState('');
+  return (
+    <form
+      style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTestError('');
+        signInWithEmailAndPassword(auth, email.trim(), password).catch((err: unknown) =>
+          setTestError((err as { message?: string })?.message ?? 'error')
+        );
+      }}
+    >
+      <input className="field-input" placeholder="Test email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="test-email" />
+      <input className="field-input" placeholder="Test password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="test-password" />
+      <button type="submit" className="btn btn-outline" data-testid="test-sign-in">Test sign-in (emulator)</button>
+      {testError && <div className="pill pill-crimson">{testError}</div>}
+    </form>
   );
 }

@@ -10,6 +10,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.Booking
+import com.example.data.CrewAssignment
+import com.example.data.CrewAssignmentPlanner
+import com.example.data.CrewAssignmentStatus
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
@@ -85,6 +88,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -298,10 +304,46 @@ class StudioViewModel(
         appContext?.let { ctx -> LocationTrackingPrefs.setCloudRulesSyncNeeded(ctx, true) }
     }
 
+    /**
+     * A team member's orders: their own copies (fee, client, date, place), never the bookings,
+     * which the Firestore rules keep admin-only because they hold the client's price.
+     */
+    private val memberAssignmentsFlow: Flow<List<CrewAssignment>> =
+        if (permissions.seesOnlyAssignedBookings && assignedToEmail != null) {
+            repository.observeCrewAssignments(currentUserId, onlyForEmail = assignedToEmail)
+                .catch { emit(emptyList()) }
+                .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
+        } else {
+            flowOf(emptyList())
+        }
+
+    @Volatile
+    private var crewSyncBlockedByRules = false
+    private val crewSyncMutex = Mutex()
+
+    /** This member's copy of each order they were sent, by booking id. Empty for the admin side. */
+    val myAssignments: StateFlow<Map<String, CrewAssignment>> = memberAssignmentsFlow
+        .map { list -> list.associateBy { it.bookingId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    /** Admin side: every member's copy, grouped by booking, to see who received and who finished. */
+    private val allAssignmentsFlow: Flow<List<CrewAssignment>> =
+        if (permissions.canCreateAndEditBookings) {
+            repository.observeCrewAssignments(currentUserId)
+                .catch { emit(emptyList()) }
+                .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
+        } else {
+            flowOf(emptyList())
+        }
+
+    val crewAssignmentsByBooking: StateFlow<Map<String, List<CrewAssignment>>> = allAssignmentsFlow
+        .map { list -> list.groupBy { it.bookingId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
     val bookingsState: StateFlow<UiState<List<Booking>>> = combine(
         when {
             !permissions.seesOnlyAssignedBookings -> repository.observeBookings(currentUserId)
-            assignedToEmail != null -> repository.observeBookings(currentUserId, onlyAssignedToEmail = assignedToEmail)
+            assignedToEmail != null -> memberAssignmentsFlow.map { list -> list.map { it.toMemberBooking() } }
             else -> flowOf(emptyList())
         },
         _localLocationOverlay
@@ -727,6 +769,7 @@ class StudioViewModel(
 
     init {
         loadPersistedReopenedIds()
+        startCrewAssignmentSync()
 
         // Restore persisted downloaded APK metadata across Android 11+ permission restarts
         appContext?.let { ctx ->
@@ -3542,6 +3585,92 @@ class StudioViewModel(
             }.onFailure { err ->
                 emitMessage(err.message ?: AppLocalization.tr("تعذر منح الصلاحية", "Failed to grant access"))
             }
+        }
+    }
+
+    /**
+     * Admin side: keeps every member's copy of an order in step with the bookings, whichever
+     * screen, device or the iPhone app changed the booking. Writes only what differs.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun startCrewAssignmentSync() {
+        if (!permissions.canCreateAndEditBookings) return
+        viewModelScope.launch {
+            combine(
+                _latestRemoteBookings.filterNotNull(),
+                allAssignmentsFlow,
+                studioMembers
+            ) { bookings, assignments, members -> Triple(bookings, assignments, members) }
+                .debounce(1_200L)
+                .collectLatest { (bookings, assignments, members) ->
+                    if (crewSyncBlockedByRules) return@collectLatest
+                    val names = members.associate { StudioAccessLinkCodec.normalizeEmail(it.memberEmail) to it.label }
+                    val ops = CrewAssignmentPlanner.plan(currentUserId, bookings, assignments, names)
+                    if (ops.isEmpty()) return@collectLatest
+                    crewSyncMutex.withLock {
+                        val result = repository.applyCrewAssignmentOps(ops)
+                        val error = result.exceptionOrNull() ?: return@withLock
+                        if (error.isPermissionDenied()) {
+                            // Rules without assignments are still live; try again next app start.
+                            crewSyncBlockedByRules = true
+                        } else if (ops.size > 1) {
+                            // One stale write fails the whole batch: apply the rest one by one.
+                            ops.forEach { op -> repository.applyCrewAssignmentOps(listOf(op)) }
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun Throwable.isPermissionDenied(): Boolean =
+        generateSequence(this) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .any { it.code == FirebaseFirestoreException.Code.PERMISSION_DENIED }
+
+    /** Team member: "استلمت الأوردر" / "خلصت التصوير" on their own copy. */
+    fun markMyAssignment(bookingId: String, status: CrewAssignmentStatus) {
+        val assignment = myAssignments.value[bookingId] ?: return
+        viewModelScope.launch {
+            repository.updateMyCrewAssignmentStatus(assignment.id, status)
+                .onSuccess {
+                    emitMessage(
+                        when (status) {
+                            CrewAssignmentStatus.ACCEPTED -> AppLocalization.tr("تم: استلمت الأوردر ✓", "Marked as received ✓")
+                            CrewAssignmentStatus.DONE -> AppLocalization.tr("تم: خلصت التصوير ✓", "Marked as done ✓")
+                            CrewAssignmentStatus.ASSIGNED -> AppLocalization.tr("تم الرجوع للحالة الجديدة", "Moved back to new")
+                        }
+                    )
+                }
+                .onFailure { emitMessage(AppLocalization.tr("تعذر تحديث حالة الأوردر", "Could not update the order")) }
+        }
+    }
+
+    /** Admin: a member's fee for one order paid or not. */
+    fun setCrewFeePaid(assignmentId: String, paid: Boolean) {
+        viewModelScope.launch {
+            repository.setCrewAssignmentFeePaid(assignmentId, paid)
+                .onSuccess {
+                    emitMessage(
+                        if (paid) AppLocalization.tr("اتسجل إن أجر العضو اتدفع ✓", "Member fee marked paid ✓")
+                        else AppLocalization.tr("اتلغى تسجيل الدفع", "Payment mark removed")
+                    )
+                }
+                .onFailure { emitMessage(AppLocalization.tr("تعذر الحفظ", "Could not save")) }
+        }
+    }
+
+    /** Owner: suspends a member at once (rules block all their access) or turns them back on. */
+    fun setStudioMemberActive(memberEmail: String, active: Boolean) {
+        viewModelScope.launch {
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
+            withSavingState { repository.setStudioMemberActive(cleanEmail, active) }
+                .onSuccess {
+                    emitMessage(
+                        if (active) AppLocalization.tr("رجّعنا حساب $cleanEmail ✓", "$cleanEmail is active again ✓")
+                        else AppLocalization.tr("اتوقف حساب $cleanEmail ✓ مش هيقدر يشوف أي حاجة لحد ما ترجّعه", "$cleanEmail is suspended ✓")
+                    )
+                }
+                .onFailure { err -> emitMessage(err.message ?: AppLocalization.tr("تعذر التنفيذ", "Failed")) }
         }
     }
 

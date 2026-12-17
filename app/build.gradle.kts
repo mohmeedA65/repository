@@ -27,6 +27,14 @@ android {
     versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Local testing only: `gradle assembleDebug -PuseFirebaseEmulator=true` points the app at the
+    // Firebase emulators on this PC and shows test-account sign-in. CI never passes it, so the
+    // APK that reaches phones always talks to the real Firebase.
+    val useFirebaseEmulator = project.findProperty("useFirebaseEmulator")?.toString() == "true"
+    buildConfigField("boolean", "USE_FIREBASE_EMULATOR", useFirebaseEmulator.toString())
+    // The emulators speak plain HTTP; every normal build keeps cleartext off.
+    manifestPlaceholders["usesCleartextTraffic"] = useFirebaseEmulator.toString()
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

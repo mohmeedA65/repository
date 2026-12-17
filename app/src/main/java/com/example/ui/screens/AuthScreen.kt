@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
+import com.google.firebase.auth.auth
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.tr
@@ -305,6 +306,43 @@ fun AuthScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
+                    }
+
+                    if (com.example.auth.FirebaseEmulatorSetup.isEnabled) {
+                        // Local test build only: sign in with a test account on the Auth emulator.
+                        var testEmail by rememberSaveable { mutableStateOf("") }
+                        var testPassword by rememberSaveable { mutableStateOf("") }
+                        androidx.compose.material3.OutlinedTextField(
+                            value = testEmail,
+                            onValueChange = { testEmail = it.trim() },
+                            label = { Text("Test email") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("test_email_input")
+                        )
+                        androidx.compose.material3.OutlinedTextField(
+                            value = testPassword,
+                            onValueChange = { testPassword = it },
+                            label = { Text("Test password") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("test_password_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                isLoading = true
+                                com.google.firebase.Firebase.auth.signInWithEmailAndPassword(testEmail, testPassword)
+                                    .addOnSuccessListener {
+                                        isLoading = false
+                                        onAuthSuccess()
+                                    }
+                                    .addOnFailureListener { e ->
+                                        isLoading = false
+                                        errorMessage = e.message
+                                    }
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth().testTag("test_sign_in_button")
+                        ) { Text("Test sign-in (emulator)") }
                     }
 
                     Text(

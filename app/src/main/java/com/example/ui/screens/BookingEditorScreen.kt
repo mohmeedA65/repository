@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.contacts.SaveToContactsButton
 import com.example.data.LocalStudioPermissions
 import com.example.data.StudioMember
 import com.example.data.Booking
@@ -140,6 +141,7 @@ fun BookingEditorScreen(
     prefillClientPhone2: String = "",
     prefillDateMillis: Long? = null,
     teamMembers: List<StudioMember> = emptyList(),
+    onFeedback: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val studioTheme = LocalStudioTheme.current
@@ -238,6 +240,23 @@ fun BookingEditorScreen(
     val initialAssignedRaw = remember(editorKey) { existingBooking?.assignedEmails.orEmpty().joinToString(",") }
     var assignedRaw by rememberSaveable(editorKey) { mutableStateOf(initialAssignedRaw) }
     val assignedList = remember(assignedRaw) { assignedRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
+    // Each member's fee for this order, "email=amount;email=amount" so it survives rotation
+    val initialCrewFeesRaw = remember(editorKey) {
+        existingBooking?.crewFees.orEmpty().entries.joinToString(";") { (email, fee) ->
+            "$email=${if (fee % 1.0 == 0.0) fee.toLong().toString() else fee.toString()}"
+        }
+    }
+    var crewFeesRaw by rememberSaveable(editorKey) { mutableStateOf(initialCrewFeesRaw) }
+    val crewFeeTexts = remember(crewFeesRaw) {
+        crewFeesRaw.split(';').mapNotNull { part ->
+            val email = part.substringBefore('=', "").trim()
+            if (email.isEmpty()) null else email to part.substringAfter('=', "").trim()
+        }.toMap()
+    }
+    fun setCrewFeeText(email: String, text: String) {
+        crewFeesRaw = (crewFeeTexts + (email to text)).entries.joinToString(";") { "${it.key}=${it.value}" }
+    }
+    var crewNote by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.crewNote ?: "") }
     var photographerName by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.photographerName ?: "")
     }
@@ -320,6 +339,8 @@ fun BookingEditorScreen(
             depositText != initialDepositText ||
             photographerName != (existingBooking?.photographerName ?: "") ||
             assignedRaw != initialAssignedRaw ||
+            crewFeesRaw != initialCrewFeesRaw ||
+            crewNote != (existingBooking?.crewNote ?: "") ||
             printCostText != initialPrintCostText ||
             photographerFeeText != initialPhotoFeeText ||
             notes != (existingBooking?.notes ?: "") ||
@@ -456,6 +477,10 @@ fun BookingEditorScreen(
             venueRadiusMeters = immediateResolved?.third ?: (existingBooking?.venueRadiusMeters ?: 250),
             locationSessions = existingBooking?.locationSessions ?: emptyMap(),
             assignedEmails = assignedList,
+            crewFees = assignedList.associateWith { email ->
+                StudioDigits.normalizeToLatin(crewFeeTexts[email].orEmpty()).toDoubleOrNull()?.coerceIn(0.0, 100_000_000.0) ?: 0.0
+            }.filterValues { it > 0.0 },
+            crewNote = crewNote.trim().take(1000),
             pendingSync = true,
             syncedToSheet = false
         )
@@ -648,6 +673,16 @@ fun BookingEditorScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("client_phone2_input")
+            )
+            SaveToContactsButton(
+                clientName = clientName,
+                sessionDateMillis = combinedSessionMillis,
+                phone1 = clientPhone,
+                phone2 = clientPhone2,
+                occasion = occasionType,
+                packageName = packageName,
+                location = location,
+                onResult = onFeedback
             )
             if (!isEdit && existingBookings.isNotEmpty()) {
                 val clientSuggestions = remember(clientName, clientPhone, existingBookings) {
@@ -1060,8 +1095,8 @@ fun BookingEditorScreen(
                 SectionFormCard(title = tr("فريق التصوير", "Shoot Team")) {
                     Text(
                         text = tr(
-                            "اختار مين من الفريق رايح الحجز ده. المصور يشوف بس الحجوزات اللي هو فيها، من غير أسعار.",
-                            "Pick who is on this shoot. A photographer only sees the bookings they are on, without prices."
+                            "اختار مين من الفريق رايح الأوردر ده وحدد أجر كل واحد. العضو يشوف الأوردرات اللي اتبعتت له بس وأجره هو، من غير سعر العميل.",
+                            "Pick who is on this order and set each person's fee. A member only sees orders sent to them and their own fee, never the client's price."
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1083,6 +1118,38 @@ fun BookingEditorScreen(
                                 modifier = Modifier.testTag("assign_member_$email")
                             )
                         }
+                    }
+                    val nameByEmail = chipEntries.toMap()
+                    assignedList.forEach { email ->
+                        OutlinedTextField(
+                            value = crewFeeTexts[email].orEmpty(),
+                            onValueChange = { input -> setCrewFeeText(email, StudioDigits.sanitizeDecimalInput(input, maxLength = 9)) },
+                            label = {
+                                Text(
+                                    tr(
+                                        "أجر ${nameByEmail[email] ?: email.substringBefore('@')} ($displayCurrency)",
+                                        "${nameByEmail[email] ?: email.substringBefore('@')}'s fee ($displayCurrency)"
+                                    )
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("crew_fee_$email")
+                        )
+                    }
+                    if (assignedList.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = crewNote,
+                            onValueChange = { crewNote = it.take(1000) },
+                            label = { Text(tr("التفاصيل المطلوبة من الفريق", "What the team needs to do")) },
+                            supportingText = {
+                                Text(tr("بتظهر للعضو في الأوردر بتاعه", "Shown to the member on their order"))
+                            },
+                            minLines = 2,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("crew_note_input")
+                        )
                     }
                 }
             }

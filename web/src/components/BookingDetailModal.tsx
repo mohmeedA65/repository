@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { usePermissions } from '../lib/roles';
+import type { CrewAssignment, CrewAssignmentStatus } from '../types/studio';
+import { CrewStatusCard, MyAssignmentCard } from './CrewCards';
+import { SaveContactButton } from './SaveContactButton';
 import { shareOrDownloadReceiptPng } from '../lib/receiptCanvas';
 import {
   calculateFinancials,
@@ -45,6 +48,12 @@ interface BookingDetailModalProps {
   onChangeStatus: (booking: Booking, nextStatus: BookingStatus) => Promise<void>;
   onToggleCheckIn: (booking: Booking) => Promise<void>;
   onToast: (msg: string, tone?: 'info' | 'error') => void;
+  /** Team member: their own copy of this order (fee, status). */
+  myAssignment?: CrewAssignment | null;
+  onMarkMyAssignment?: (status: CrewAssignmentStatus) => Promise<void>;
+  /** Admin: every member's copy of this order. */
+  crewAssignments?: CrewAssignment[];
+  onSetCrewFeePaid?: (assignmentId: string, paid: boolean) => Promise<void>;
 }
 
 export function BookingDetailModal({
@@ -60,6 +69,10 @@ export function BookingDetailModal({
   onChangeStatus,
   onToggleCheckIn,
   onToast,
+  myAssignment = null,
+  onMarkMyAssignment,
+  crewAssignments = [],
+  onSetCrewFeePaid,
 }: BookingDetailModalProps) {
   const perms = usePermissions();
   const [busy, setBusy] = useState(false);
@@ -170,6 +183,17 @@ export function BookingDetailModal({
                   <span>WhatsApp</span>
                 </a>
               )}
+              <SaveContactButton
+                clientName={booking.clientName}
+                sessionDateMillis={booking.sessionDateMillis}
+                phone1={booking.clientPhone}
+                phone2={booking.clientPhone2}
+                occasion={booking.occasionType}
+                packageName={booking.packageName}
+                location={booking.location}
+                lang={lang}
+                onToast={onToast}
+              />
               {booking.location && (
                 <a
                   href={`https://maps.google.com/?q=${encodeURIComponent(booking.location)}`}
@@ -182,6 +206,32 @@ export function BookingDetailModal({
               )}
             </div>
           </div>
+
+          {myAssignment && (
+            <MyAssignmentCard
+              assignment={myAssignment}
+              currency={currency}
+              lang={lang}
+              busy={busy}
+              onMark={async (status) => {
+                if (!onMarkMyAssignment) return;
+                setBusy(true);
+                try {
+                  await onMarkMyAssignment(status);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          )}
+          {perms.canCreateAndEditBookings && crewAssignments.length > 0 && (
+            <CrewStatusCard
+              assignments={crewAssignments}
+              currency={currency}
+              lang={lang}
+              onSetFeePaid={(id, paid) => void onSetCrewFeePaid?.(id, paid)}
+            />
+          )}
 
           {/* Session Info */}
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

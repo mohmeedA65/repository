@@ -1,0 +1,161 @@
+package com.example
+
+import com.example.data.Booking
+import com.example.data.BookingStatus
+import com.example.data.CrewAssignment
+import com.example.data.CrewAssignmentOp
+import com.example.data.CrewAssignmentPlanner
+import com.example.data.CrewAssignmentStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CrewAssignmentPlannerTest {
+
+    private val owner = "owner_uid"
+    private val ahmed = "ahmed@gmail.com"
+    private val sara = "sara@gmail.com"
+
+    private fun booking(
+        id: String = "b1",
+        crew: List<String> = listOf(ahmed),
+        fees: Map<String, Double> = mapOf(ahmed to 1500.0),
+        date: Long = 1_800_000_000_000L,
+        status: BookingStatus = BookingStatus.CONFIRMED
+    ) = Booking(
+        id = id,
+        userId = owner,
+        receiptNumber = "FS-1",
+        clientName = "أحمد علي",
+        clientPhone = "01001234567",
+        occasionType = "زفاف",
+        packageName = "باقة ذهبية",
+        sessionDateMillis = date,
+        location = "قاعة الماسة",
+        totalAmount = 20_000.0,
+        depositAmount = 5_000.0,
+        photographerFee = 900.0,
+        status = status.name,
+        assignedEmails = crew,
+        crewFees = fees,
+        crewNote = "الزفة والكوشة"
+    )
+
+    /** What the member's copy looks like after the planner's create ran. */
+    private fun created(b: Booking, email: String, names: Map<String, String> = emptyMap()): CrewAssignment {
+        val op = CrewAssignmentPlanner.plan(owner, listOf(b), emptyList(), names)
+            .filterIsInstance<CrewAssignmentOp.Create>()
+            .first { it.fields["memberEmail"] == email }
+        val f = op.fields
+        return CrewAssignment(
+            id = op.assignmentId,
+            ownerUid = f["ownerUid"] as String,
+            bookingId = f["bookingId"] as String,
+            memberEmail = f["memberEmail"] as String,
+            memberName = f["memberName"] as String,
+            receiptNumber = f["receiptNumber"] as String,
+            clientName = f["clientName"] as String,
+            clientPhone = f["clientPhone"] as String,
+            clientPhone2 = f["clientPhone2"] as String,
+            occasionType = f["occasionType"] as String,
+            packageName = f["packageName"] as String,
+            sessionDateMillis = f["sessionDateMillis"] as Long,
+            hasExplicitTime = f["hasExplicitTime"] as Boolean,
+            location = f["location"] as String,
+            venueLat = f["venueLat"] as Double?,
+            venueLng = f["venueLng"] as Double?,
+            venueRadiusMeters = f["venueRadiusMeters"] as Int,
+            crewNote = f["crewNote"] as String,
+            reminderMinutesBefore = f["reminderMinutesBefore"] as Long,
+            bookingStatus = f["bookingStatus"] as String,
+            fee = f["fee"] as Double
+        )
+    }
+
+    @Test
+    fun newOrder_createsOneCopyPerMember_withOnlyTheirFee_andNoClientPrice() {
+        val b = booking(crew = listOf(ahmed, sara), fees = mapOf(ahmed to 1500.0, sara to 800.0))
+        val ops = CrewAssignmentPlanner.plan(owner, listOf(b), emptyList(), mapOf(ahmed to "أحمد", sara to "سارة"))
+        assertEquals(2, ops.size)
+        val byEmail = ops.filterIsInstance<CrewAssignmentOp.Create>().associateBy { it.fields["memberEmail"] }
+        assertEquals(1500.0, byEmail[ahmed]!!.fields["fee"])
+        assertEquals(800.0, byEmail[sara]!!.fields["fee"])
+        assertEquals("أحمد", byEmail[ahmed]!!.fields["memberName"])
+        for (op in byEmail.values) {
+            assertFalse(op.fields.containsKey("totalAmount"))
+            assertFalse(op.fields.containsKey("depositAmount"))
+            assertFalse(op.fields.containsKey("paymentHistory"))
+            assertFalse(op.fields.containsKey("status"))
+            assertFalse(op.fields.containsKey("feePaid"))
+        }
+    }
+
+    @Test
+    fun unchangedOrder_writesNothing() {
+        val b = booking()
+        val existing = created(b, ahmed)
+        assertTrue(CrewAssignmentPlanner.plan(owner, listOf(b), listOf(existing), emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun changedDateOrFee_updatesOnlyThoseFields_andKeepsMemberProgress() {
+        val b = booking()
+        val existing = created(b, ahmed).copy(status = CrewAssignmentStatus.ACCEPTED.name, feePaid = true)
+        val moved = booking(date = b.sessionDateMillis + 86_400_000L, fees = mapOf(ahmed to 2000.0))
+        val ops = CrewAssignmentPlanner.plan(owner, listOf(moved), listOf(existing), emptyMap())
+        assertEquals(1, ops.size)
+        val update = ops.single() as CrewAssignmentOp.Update
+        assertEquals(setOf("sessionDateMillis", "fee"), update.changedFields.keys)
+    }
+
+    @Test
+    fun cancellingOrder_tellsTheMember() {
+        val b = booking()
+        val existing = created(b, ahmed)
+        val ops = CrewAssignmentPlanner.plan(owner, listOf(booking(status = BookingStatus.CANCELLED)), listOf(existing), emptyMap())
+        val update = ops.single() as CrewAssignmentOp.Update
+        assertEquals(mapOf("bookingStatus" to "CANCELLED"), update.changedFields)
+    }
+
+    @Test
+    fun memberTakenOff_losesTheirCopy_deletedBooking_isCheckedFirst() {
+        val b = booking(crew = listOf(ahmed, sara), fees = emptyMap())
+        val a = created(b, ahmed)
+        val s = created(b, sara)
+        val onlyAhmed = booking(crew = listOf(ahmed), fees = emptyMap())
+        val removed = CrewAssignmentPlanner.plan(owner, listOf(onlyAhmed), listOf(a, s), emptyMap())
+        assertTrue(removed.any { it is CrewAssignmentOp.Delete && it.assignmentId == s.id })
+
+        val gone = CrewAssignmentPlanner.plan(owner, emptyList(), listOf(a), emptyMap())
+        assertEquals(listOf(CrewAssignmentOp.DeleteIfBookingGone(a.id, "b1")), gone)
+    }
+
+    @Test
+    fun singlePhotographer_withoutPerMemberFee_usesTheBookingPhotographerFee() {
+        val b = booking(fees = emptyMap())
+        val op = CrewAssignmentPlanner.plan(owner, listOf(b), emptyList(), emptyMap()).single() as CrewAssignmentOp.Create
+        assertEquals(900.0, op.fields["fee"])
+        val two = booking(crew = listOf(ahmed, sara), fees = emptyMap())
+        val ops = CrewAssignmentPlanner.plan(owner, listOf(two), emptyList(), emptyMap()).filterIsInstance<CrewAssignmentOp.Create>()
+        assertTrue(ops.all { it.fields["fee"] == 0.0 })
+    }
+
+    @Test
+    fun assignmentId_isStableAndMatchesTheWebApp() {
+        // Same value is asserted in web/src/lib/__tests__/crew.test.ts
+        assertEquals("b1__ahmed_gmail_com_0440ca27", CrewAssignmentPlanner.assignmentId("b1", "Ahmed@Gmail.com"))
+        assertTrue(CrewAssignmentPlanner.assignmentId("b1", "a.b@x.com") != CrewAssignmentPlanner.assignmentId("b1", "a_b@x.com"))
+    }
+
+    @Test
+    fun memberBooking_carriesNoMoney_exceptTheirOwnFeeOnTheCopy() {
+        val copy = created(booking(), ahmed).copy(status = CrewAssignmentStatus.DONE.name)
+        val asBooking = copy.toMemberBooking()
+        assertEquals(0.0, asBooking.totalAmount, 0.0)
+        assertEquals(0.0, asBooking.depositAmount, 0.0)
+        assertEquals(BookingStatus.COMPLETED.name, asBooking.status)
+        assertEquals(listOf(ahmed), asBooking.assignedEmails)
+        assertEquals("الزفة والكوشة", asBooking.notes)
+    }
+}

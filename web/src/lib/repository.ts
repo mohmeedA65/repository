@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   onSnapshot,
   query,
   runTransaction,
@@ -19,10 +20,13 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { roleFromStored } from './roles';
+import type { CrewAssignmentOp } from './crew';
 import type {
   Booking,
   BookingStatus,
   ConnectedDevice,
+  CrewAssignment,
+  CrewAssignmentStatus,
   FollowUpTask,
   LocationSession,
   MemberRole,
@@ -181,9 +185,165 @@ function mapBooking(id: string, d: Record<string, unknown>): Booking {
     assignedEmails: Array.isArray(d.assignedEmails)
       ? d.assignedEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean)
       : [],
+    crewFees: mapCrewFees(d.crewFees),
+    crewNote: String(d.crewNote ?? ''),
     createdAtMillis: toMillis(d.createdAt),
     updatedAtMillis: toMillis(d.updatedAt),
   };
+}
+
+function mapCrewFees(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) out[k.trim().toLowerCase()] = n;
+  }
+  return out;
+}
+
+function normalizeCrewStatus(raw: unknown): CrewAssignmentStatus {
+  const s = String(raw ?? '').toUpperCase();
+  return s === 'ACCEPTED' || s === 'DONE' ? s : 'ASSIGNED';
+}
+
+function mapAssignment(id: string, d: Record<string, unknown>): CrewAssignment {
+  return {
+    id,
+    ownerUid: String(d.ownerUid ?? ''),
+    bookingId: String(d.bookingId ?? ''),
+    memberEmail: String(d.memberEmail ?? '').toLowerCase(),
+    memberName: String(d.memberName ?? ''),
+    receiptNumber: String(d.receiptNumber ?? ''),
+    clientName: String(d.clientName ?? ''),
+    clientPhone: String(d.clientPhone ?? ''),
+    clientPhone2: String(d.clientPhone2 ?? ''),
+    occasionType: String(d.occasionType ?? ''),
+    packageName: String(d.packageName ?? ''),
+    sessionDateMillis: Number(d.sessionDateMillis ?? 0) || 0,
+    hasExplicitTime: d.hasExplicitTime === undefined ? true : Boolean(d.hasExplicitTime),
+    location: String(d.location ?? ''),
+    venueLat: typeof d.venueLat === 'number' ? d.venueLat : null,
+    venueLng: typeof d.venueLng === 'number' ? d.venueLng : null,
+    venueRadiusMeters: Number(d.venueRadiusMeters ?? 250) || 250,
+    crewNote: String(d.crewNote ?? ''),
+    reminderMinutesBefore: Number(d.reminderMinutesBefore ?? 1440) || 0,
+    bookingStatus: normalizeBookingStatus(String(d.bookingStatus ?? 'CONFIRMED')),
+    fee: Number(d.fee ?? 0) || 0,
+    feePaid: Boolean(d.feePaid),
+    status: normalizeCrewStatus(d.status),
+    acceptedAtMillis: Number(d.acceptedAtMillis ?? 0) || 0,
+    doneAtMillis: Number(d.doneAtMillis ?? 0) || 0,
+    locationSessions: mapLocationSessions(d.locationSessions),
+    createdAtMillis: toMillis(d.createdAt),
+    updatedAtMillis: toMillis(d.updatedAt),
+  };
+}
+
+/** All copies (admin side) or only the member's own (the rules allow nothing else). */
+export function observeCrewAssignments(
+  ownerUid: string,
+  onData: (list: CrewAssignment[]) => void,
+  onlyForEmail?: string
+): Unsubscribe {
+  const col = collection(db, 'users', ownerUid, 'assignments');
+  const email = (onlyForEmail ?? '').trim().toLowerCase();
+  return onSnapshot(
+    email ? query(col, where('memberEmail', '==', email)) : col,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((docSnap) => mapAssignment(docSnap.id, docSnap.data()))
+          .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis)
+      );
+    },
+    // Rules not published yet, or the member was suspended: show nothing.
+    () => onData([])
+  );
+}
+
+/** Applies the planner's writes; returns how many documents changed. */
+export async function applyCrewAssignmentOps(ownerUid: string, ops: CrewAssignmentOp[]): Promise<number> {
+  let changed = 0;
+  for (let i = 0; i < ops.length; i += 200) {
+    const batch = writeBatch(db);
+    let inBatch = 0;
+    for (const op of ops.slice(i, i + 200)) {
+      const ref = doc(db, 'users', ownerUid, 'assignments', op.id);
+      if (op.kind === 'create') {
+        batch.set(ref, {
+          ...op.fields,
+          status: 'ASSIGNED',
+          feePaid: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        inBatch++;
+      } else if (op.kind === 'update') {
+        batch.update(ref, { ...op.changed, updatedAt: serverTimestamp() } as UpdateData<DocumentData>);
+        inBatch++;
+      } else if (op.kind === 'delete') {
+        batch.delete(ref);
+        inBatch++;
+      } else {
+        let gone = false;
+        try {
+          gone = !(await getDocFromServer(doc(db, 'users', ownerUid, 'bookings', op.bookingId))).exists();
+        } catch {
+          gone = false;
+        }
+        if (gone) {
+          batch.delete(ref);
+          inBatch++;
+        }
+      }
+    }
+    if (inBatch > 0) {
+      await batch.commit();
+      changed += inBatch;
+    }
+  }
+  return changed;
+}
+
+/** A team member marks their own order as received or done. */
+export async function updateMyCrewAssignmentStatus(
+  ownerUid: string,
+  id: string,
+  status: CrewAssignmentStatus
+): Promise<void> {
+  const updates: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
+  if (status === 'ACCEPTED') updates.acceptedAtMillis = Date.now();
+  if (status === 'DONE') updates.doneAtMillis = Date.now();
+  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), updates as UpdateData<DocumentData>);
+}
+
+/** Admin: a member's fee for one order paid or not. */
+export async function setCrewAssignmentFeePaid(ownerUid: string, id: string, paid: boolean): Promise<void> {
+  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), { feePaid: paid, updatedAt: serverTimestamp() });
+}
+
+/** Owner: suspend a member at once (the rules block all their access) or turn them back on. */
+export async function setStudioMemberActive(memberEmailRaw: string, active: boolean): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('يجب تسجيل الدخول أولاً');
+  const cleanEmail = memberEmailRaw.trim().toLowerCase();
+  const ownerEmail = (user.email ?? '').trim().toLowerCase();
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', user.uid, 'members', cleanEmail), { active, updatedAt: serverTimestamp() });
+  try {
+    const accessSnap = await getDoc(doc(db, 'studio_access', cleanEmail));
+    if (accessSnap.exists() && accessSnap.data()?.ownerUid === user.uid) {
+      batch.update(doc(db, 'studio_access', cleanEmail), {
+        active,
+        ownerEmail: ownerEmail.slice(0, 160),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // No pointer doc: the members doc alone decides access
+  }
+  await batch.commit();
 }
 
 export function observeSharedWorkspaceAccess(
@@ -281,8 +441,8 @@ export async function createBooking(ownerUid: string, draft: Partial<Booking>): 
   try {
     await setDoc(newRef, payload);
   } catch (err) {
-    if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in payload)) throw err;
-    const { assignedEmails: _dropped, ...legacy } = payload;
+    if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in payload || 'crewNote' in payload)) throw err;
+    const { assignedEmails: _dropped, crewFees: _fees, crewNote: _note, ...legacy } = payload;
     await setDoc(newRef, legacy);
   }
   return newRef.id;
@@ -300,7 +460,7 @@ export async function updateBooking(
   } catch (err) {
     // Rules published before team roles reject the new assignedEmails field: save the rest.
     if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in updates)) throw err;
-    const { assignedEmails: _dropped, ...legacy } = updates;
+    const { assignedEmails: _dropped, crewFees: _fees, crewNote: _note, ...legacy } = updates;
     await updateDoc(ref, legacy as UpdateData<DocumentData>);
   }
 }
@@ -350,6 +510,43 @@ export async function recordBookingPayment(params: {
   });
 }
 
+function nextVenueSession(
+  existing: LocationSession | undefined,
+  deviceId: string,
+  memberName: string,
+  now: number
+): { session: LocationSession; checkedIn: boolean } {
+  if (existing && existing.isOnSite) {
+    const segStart = existing.segmentStartMillis > 0 ? existing.segmentStartMillis : existing.checkInMillis;
+    const segMinutes = segStart > 0 ? Math.max(1, Math.round((now - segStart) / 60_000)) : 0;
+    return {
+      checkedIn: false,
+      session: {
+        ...existing,
+        memberName: memberName.trim().slice(0, 80) || existing.memberName,
+        checkOutMillis: now,
+        totalMinutes: Math.max(0, (existing.totalMinutes || 0) + segMinutes),
+        isOnSite: false,
+        segmentStartMillis: 0,
+        lastUpdatedMillis: now,
+      },
+    };
+  }
+  return {
+    checkedIn: true,
+    session: {
+      deviceId: deviceId.trim().slice(0, 64),
+      memberName: memberName.trim().slice(0, 80) || 'مصور',
+      checkInMillis: existing?.checkInMillis && existing.checkInMillis > 0 ? existing.checkInMillis : now,
+      checkOutMillis: 0,
+      totalMinutes: existing?.totalMinutes ?? 0,
+      isOnSite: true,
+      segmentStartMillis: now,
+      lastUpdatedMillis: now,
+    },
+  };
+}
+
 export async function toggleVenueCheckInOut(params: {
   ownerUid: string;
   bookingId: string;
@@ -357,45 +554,38 @@ export async function toggleVenueCheckInOut(params: {
   memberName: string;
   /** Photographers may only write their check-in; the booking status stays as it is. */
   canChangeStatus?: boolean;
+  /**
+   * A team member cannot read the booking (it holds the client's price): their session is read
+   * from their own copy of the order and written to both, the booking with a blind field update.
+   */
+  memberAssignmentId?: string;
 }): Promise<boolean> {
   const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
   const memberKey = sanitizeMemberKey(params.deviceId);
-  let checkedInNow = false;
 
+  if (params.memberAssignmentId) {
+    const assignmentRef = doc(db, 'users', params.ownerUid, 'assignments', params.memberAssignmentId);
+    const snap = await getDoc(assignmentRef);
+    if (!snap.exists()) throw new Error('Order not found');
+    const current = mapAssignment(snap.id, snap.data()).locationSessions[memberKey];
+    const { session, checkedIn } = nextVenueSession(current, params.deviceId, params.memberName, Date.now());
+    const clean = sanitizeLocationSessionsForFirestore({ [memberKey]: session })[memberKey];
+    const batch = writeBatch(db);
+    batch.update(ref, { [`locationSessions.${memberKey}`]: clean, updatedAt: serverTimestamp() } as UpdateData<DocumentData>);
+    batch.update(assignmentRef, { [`locationSessions.${memberKey}`]: clean, updatedAt: serverTimestamp() } as UpdateData<DocumentData>);
+    await batch.commit();
+    return checkedIn;
+  }
+
+  let checkedInNow = false;
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error('Booking not found');
     const cur = mapBooking(snap.id, snap.data());
-    const now = Date.now();
     const sessions = { ...cur.locationSessions };
-    const existing = sessions[memberKey];
-
-    if (existing && existing.isOnSite) {
-      const segStart = existing.segmentStartMillis > 0 ? existing.segmentStartMillis : existing.checkInMillis;
-      const segMinutes = segStart > 0 ? Math.max(1, Math.round((now - segStart) / 60_000)) : 0;
-      sessions[memberKey] = {
-        ...existing,
-        memberName: params.memberName.trim().slice(0, 80) || existing.memberName,
-        checkOutMillis: now,
-        totalMinutes: Math.max(0, (existing.totalMinutes || 0) + segMinutes),
-        isOnSite: false,
-        segmentStartMillis: 0,
-        lastUpdatedMillis: now,
-      };
-      checkedInNow = false;
-    } else {
-      sessions[memberKey] = {
-        deviceId: params.deviceId.trim().slice(0, 64),
-        memberName: params.memberName.trim().slice(0, 80) || 'مصور',
-        checkInMillis: existing?.checkInMillis && existing.checkInMillis > 0 ? existing.checkInMillis : now,
-        checkOutMillis: 0,
-        totalMinutes: existing?.totalMinutes ?? 0,
-        isOnSite: true,
-        segmentStartMillis: now,
-        lastUpdatedMillis: now,
-      };
-      checkedInNow = true;
-    }
+    const { session, checkedIn } = nextVenueSession(sessions[memberKey], params.deviceId, params.memberName, Date.now());
+    sessions[memberKey] = session;
+    checkedInNow = checkedIn;
 
     const updates: Record<string, unknown> = {
       locationSessions: sanitizeLocationSessionsForFirestore(sessions),

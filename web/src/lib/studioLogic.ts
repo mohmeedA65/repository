@@ -823,7 +823,20 @@ export function sanitizeLocationSessionsForFirestore(
   return out;
 }
 
-function cleanAssignedEmails(list: unknown): string[] {
+/** Fees only for people on the order, keyed by normalized email. */
+export function cleanCrewFees(fees: unknown, crew: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!fees || typeof fees !== 'object') return out;
+  for (const [rawEmail, rawFee] of Object.entries(fees as Record<string, unknown>)) {
+    const email = rawEmail.trim().toLowerCase();
+    const fee = Number(rawFee);
+    if (!crew.includes(email) || !Number.isFinite(fee) || fee <= 0) continue;
+    out[email] = Math.min(100_000_000, fee);
+  }
+  return out;
+}
+
+export function cleanAssignedEmails(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<string>();
   for (const raw of list) {
@@ -887,7 +900,13 @@ export function buildCreateBookingPayload(
     payload.locationSessions = sanitizeLocationSessionsForFirestore(booking.locationSessions);
   }
   const assigned = cleanAssignedEmails(booking.assignedEmails);
-  if (assigned.length > 0) payload.assignedEmails = assigned;
+  if (assigned.length > 0) {
+    payload.assignedEmails = assigned;
+    const fees = cleanCrewFees(booking.crewFees, assigned);
+    if (Object.keys(fees).length > 0) payload.crewFees = fees;
+  }
+  const crewNote = (booking.crewNote?.trim() || '').slice(0, 1000);
+  if (crewNote) payload.crewNote = crewNote;
   return payload;
 }
 
@@ -964,6 +983,8 @@ export function buildUpdateBookingPayload(
   };
   if (Array.isArray(booking.assignedEmails)) {
     payload.assignedEmails = cleanAssignedEmails(booking.assignedEmails);
+    payload.crewFees = cleanCrewFees(booking.crewFees, payload.assignedEmails as string[]);
+    payload.crewNote = (booking.crewNote?.trim() || '').slice(0, 1000);
   }
   if (
     typeof booking.venueLat === 'number' &&

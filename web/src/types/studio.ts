@@ -100,6 +100,47 @@ export interface Booking {
   locationSessions: Record<string, LocationSession>;
   /** Team members on this shoot. A photographer only receives bookings they are on. */
   assignedEmails: string[];
+  /** Each team member's fee for this order, keyed by email (admin side only). */
+  crewFees: Record<string, number>;
+  /** Instructions the team sees on their copy of the order. */
+  crewNote: string;
+  createdAtMillis: number;
+  updatedAtMillis: number;
+}
+
+export type CrewAssignmentStatus = 'ASSIGNED' | 'ACCEPTED' | 'DONE';
+
+/**
+ * One team member's copy of one order (users/{owner}/assignments/{id}). Written by the admin's app
+ * from the booking; never holds the client's price, only the member's own fee.
+ */
+export interface CrewAssignment {
+  id: string;
+  ownerUid: string;
+  bookingId: string;
+  memberEmail: string;
+  memberName: string;
+  receiptNumber: string;
+  clientName: string;
+  clientPhone: string;
+  clientPhone2: string;
+  occasionType: string;
+  packageName: string;
+  sessionDateMillis: number;
+  hasExplicitTime: boolean;
+  location: string;
+  venueLat: number | null;
+  venueLng: number | null;
+  venueRadiusMeters: number;
+  crewNote: string;
+  reminderMinutesBefore: number;
+  bookingStatus: BookingStatus;
+  fee: number;
+  feePaid: boolean;
+  status: CrewAssignmentStatus;
+  acceptedAtMillis: number;
+  doneAtMillis: number;
+  locationSessions: Record<string, LocationSession>;
   createdAtMillis: number;
   updatedAtMillis: number;
 }

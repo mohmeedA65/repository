@@ -24,8 +24,9 @@ import {
   sanitizeMemberKey,
   toWhatsAppDigits,
 } from '../lib/studioLogic';
-import type { AppLanguage, Booking, StudioProfile } from '../types/studio';
+import type { AppLanguage, Booking, CrewAssignment, StudioProfile } from '../types/studio';
 import { IosInstallBanner } from './IosInstallBanner';
+import { MyEarningsCard } from './CrewCards';
 
 interface HomeTabProps {
   bookings: Booking[];
@@ -36,6 +37,8 @@ interface HomeTabProps {
   onCreateBooking: () => void;
   onOpenBooking: (booking: Booking) => void;
   onToggleCheckIn: (booking: Booking) => Promise<void>;
+  /** Team member: their copies, for the earnings card. */
+  myAssignments?: CrewAssignment[];
 }
 
 function formatCountdown(targetMillis: number, nowMillis: number, lang: AppLanguage): string {
@@ -65,6 +68,7 @@ export function HomeTab({
   onCreateBooking,
   onOpenBooking,
   onToggleCheckIn,
+  myAssignments = [],
 }: HomeTabProps) {
   const perms = usePermissions();
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
@@ -127,6 +131,9 @@ export function HomeTab({
   return (
     <div className="screen-body">
       <IosInstallBanner lang={lang} />
+      {perms.seesOnlyAssignedBookings && (
+        <MyEarningsCard assignments={myAssignments} currency={profile.currency || 'ج.م'} lang={lang} />
+      )}
 
       <div className="row-between">
         <h2 className="section-title">

@@ -2,6 +2,7 @@ import { initializeApp, getApps } from 'firebase/app';
 import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
+  connectAuthEmulator,
   getAuth,
   GoogleAuthProvider,
   indexedDBLocalPersistence,
@@ -9,6 +10,7 @@ import {
   type Auth,
 } from 'firebase/auth';
 import {
+  connectFirestoreEmulator,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
@@ -58,3 +60,13 @@ try {
   dbInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
 }
 export const db = dbInstance;
+
+/**
+ * Local testing only: `VITE_USE_FIREBASE_EMULATOR=true npm run dev` talks to the Firebase
+ * emulators on this PC instead of the real project. The published app never sets it.
+ */
+export const USE_FIREBASE_EMULATOR = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
+if (USE_FIREBASE_EMULATOR) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8085);
+}

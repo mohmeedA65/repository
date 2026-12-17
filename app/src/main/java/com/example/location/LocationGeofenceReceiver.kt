@@ -250,6 +250,21 @@ object LocationSessionFirestoreSync {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                // A team member's app reads their check-in back from their own copy of the order.
+                val email = signedIn.email.orEmpty().trim().lowercase()
+                if (signedIn.uid != workspaceOwnerId && email.contains('@')) {
+                    runCatching {
+                        db.collection("users").document(workspaceOwnerId)
+                            .collection("assignments")
+                            .document(com.example.data.CrewAssignmentPlanner.assignmentId(bookingId, email))
+                            .update(
+                                mapOf(
+                                    "locationSessions.$safeKey" to session.toFirestoreMap(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
+                }
                 true
             } ?: false
             if (!completed) {

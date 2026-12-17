@@ -10,6 +10,7 @@ import {
 import { auth, googleProvider } from '../firebase';
 import {
   acceptSharedWorkspaceInvite,
+  applyCrewAssignmentOps,
   defaultStudioProfile,
   detectIosDeviceDisplayName,
   getLocalMemberName,
@@ -17,6 +18,7 @@ import {
   leaveSharedWorkspace,
   observeBookings,
   observeConnectedDevices,
+  observeCrewAssignments,
   observeExpenses,
   observeFollowUps,
   observePackages,
@@ -29,9 +31,11 @@ import {
 } from '../lib/repository';
 import { DEFAULT_STUDIO_NAME } from '../lib/studioLogic';
 import { permissionsFor, stripBookingMoney } from '../lib/roles';
+import { assignmentToMemberBooking, planCrewAssignments } from '../lib/crew';
 import type {
   Booking,
   ConnectedDevice,
+  CrewAssignment,
   FollowUpTask,
   SharedWorkspaceAccess,
   StudioExpense,
@@ -56,6 +60,10 @@ export function useStudioStore(lang: 'ar' | 'en') {
 
   const [sharedAccess, setSharedAccess] = useState<SharedWorkspaceAccess | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  /** Admin side: every member's copy. Member side: only their own. */
+  const [crewAssignments, setCrewAssignments] = useState<CrewAssignment[]>([]);
+  const [bookingsLoaded, setBookingsLoaded] = useState(false);
+  const [assignmentsLoaded, setAssignmentsLoaded] = useState(false);
   const [followUps, setFollowUps] = useState<FollowUpTask[]>([]);
   const [packages, setPackages] = useState<StudioPackage[]>([]);
   const [expenses, setExpenses] = useState<StudioExpense[]>([]);
@@ -139,6 +147,7 @@ export function useStudioStore(lang: 'ar' | 'en') {
       } else {
         setSharedAccess(null);
         setBookings([]);
+        setCrewAssignments([]);
         setFollowUps([]);
         setPackages([]);
         setExpenses([]);
@@ -226,19 +235,33 @@ export function useStudioStore(lang: 'ar' | 'en') {
 
     // Listen only to what this role may read; the rules refuse the rest.
     const perms = permissionsFor(memberRole);
+    setBookingsLoaded(false);
+    setAssignmentsLoaded(false);
     const unsubs = [
-      observeBookings(
-        workspaceOwnerId,
-        (list) => {
-          setBookings(perms.canSeeBookingMoney ? list : list.map(stripBookingMoney));
-          markSettled();
-        },
-        (err) => {
-          markSettled();
-          showToast(err.message, 'error');
-        },
-        perms.seesOnlyAssignedBookings ? memberEmail || 'none@invalid.local' : undefined
-      ),
+      perms.seesOnlyAssignedBookings
+        ? // A team member never reads bookings (they hold the client's price): their orders
+          // are their own copies, which carry only their fee.
+          observeCrewAssignments(
+            workspaceOwnerId,
+            (list) => {
+              setCrewAssignments(list);
+              setBookings(list.map(assignmentToMemberBooking));
+              markSettled();
+            },
+            memberEmail || 'none@invalid.local'
+          )
+        : observeBookings(
+            workspaceOwnerId,
+            (list) => {
+              setBookings(perms.canSeeBookingMoney ? list : list.map(stripBookingMoney));
+              setBookingsLoaded(true);
+              markSettled();
+            },
+            (err) => {
+              markSettled();
+              showToast(err.message, 'error');
+            }
+          ),
       observeConnectedDevices(workspaceOwnerId, setConnectedDevices),
       observeWorkspaceSyncState(workspaceOwnerId, setSyncState),
     ];
@@ -260,11 +283,53 @@ export function useStudioStore(lang: 'ar' | 'en') {
     if (perms.canSeeProfitAndExpenses) unsubs.push(observeExpenses(workspaceOwnerId, setExpenses));
     else setExpenses([]);
     unsubs.push(observeStudioMembers(workspaceOwnerId, setStudioMembers, perms.canCreateAndEditBookings));
+    if (perms.canCreateAndEditBookings) {
+      unsubs.push(
+        observeCrewAssignments(workspaceOwnerId, (list) => {
+          setCrewAssignments(list);
+          setAssignmentsLoaded(true);
+        })
+      );
+    }
 
     return () => {
       unsubs.forEach((u) => u());
     };
   }, [user?.uid, workspaceOwnerId, memberRole, memberEmail, showToast]);
+
+  // Admin side: keep every member's copy of an order in step with the bookings (only what differs).
+  const crewSyncBlocked = useRef(false);
+  const crewSyncRunning = useRef(false);
+  useEffect(() => {
+    if (!permissions.canCreateAndEditBookings || !workspaceOwnerId || !bookingsLoaded || !assignmentsLoaded) return;
+    if (crewSyncBlocked.current) return;
+    const names: Record<string, string> = {};
+    for (const m of studioMembers) names[m.memberEmail.trim().toLowerCase()] = m.label;
+    const ops = planCrewAssignments(workspaceOwnerId, bookings, crewAssignments, names);
+    if (ops.length === 0) return;
+    const timer = window.setTimeout(async () => {
+      if (crewSyncRunning.current) return;
+      crewSyncRunning.current = true;
+      try {
+        await applyCrewAssignmentOps(workspaceOwnerId, ops);
+      } catch (err) {
+        if (String((err as { code?: string })?.code ?? '').endsWith('permission-denied')) {
+          crewSyncBlocked.current = true; // rules without assignments still live
+        } else {
+          for (const op of ops) {
+            try {
+              await applyCrewAssignmentOps(workspaceOwnerId, [op]);
+            } catch {
+              // one stale copy; the next change retries it
+            }
+          }
+        }
+      } finally {
+        crewSyncRunning.current = false;
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [permissions.canCreateAndEditBookings, workspaceOwnerId, bookingsLoaded, assignmentsLoaded, bookings, crewAssignments, studioMembers]);
 
   // Live 30s device presence heartbeat
   const pingPresence = useCallback(async () => {
@@ -324,6 +389,7 @@ export function useStudioStore(lang: 'ar' | 'en') {
     permissions,
     effectiveStudioName,
     bookings,
+    crewAssignments,
     followUps,
     packages,
     expenses,

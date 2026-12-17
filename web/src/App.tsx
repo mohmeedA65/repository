@@ -25,10 +25,14 @@ import {
   saveStudioProfile,
   toggleFollowUpDone,
   toggleVenueCheckInOut,
+  setCrewAssignmentFeePaid,
+  setStudioMemberActive,
+  updateMyCrewAssignmentStatus,
   updateBooking,
   updateStudioMemberRole,
 } from './lib/repository';
 import { PermissionsContext } from './lib/roles';
+import { assignmentId } from './lib/crew';
 import { applyDocumentTheme, loadSavedPreferences, savePreferences } from './lib/theme';
 import type { AppLanguage, AppThemeMode, AppThemeStyle, Booking, BookingStatus } from './types/studio';
 
@@ -185,6 +189,7 @@ export function App() {
           lang={lang}
           onCreateBooking={() => setEditingBooking(null)}
           onOpenBooking={(b) => setSelectedBookingId(b.id)}
+          myAssignments={store.crewAssignments}
           onToggleCheckIn={async (b) => {
             const checkedIn = await toggleVenueCheckInOut({
               ownerUid: store.workspaceOwnerId,
@@ -192,6 +197,9 @@ export function App() {
               deviceId: store.localDeviceId,
               memberName: store.memberName,
               canChangeStatus: store.permissions.canCreateAndEditBookings,
+              memberAssignmentId: store.permissions.seesOnlyAssignedBookings
+                ? assignmentId(b.id, store.user?.email ?? '')
+                : undefined,
             });
             store.showToast(
               checkedIn
@@ -314,6 +322,18 @@ export function App() {
                 }
               : undefined
           }
+          onSetMemberActive={
+            store.permissions.canManageTeam
+              ? async (email, active) => {
+                  await setStudioMemberActive(email, active);
+                  store.showToast(
+                    active
+                      ? lang === 'en' ? 'Member is active again ✓' : 'رجّعنا حساب العضو ✓'
+                      : lang === 'en' ? 'Member suspended ✓' : 'اتوقف حساب العضو ✓ مش هيقدر يشوف أي حاجة لحد ما ترجّعه'
+                  );
+                }
+              : undefined
+          }
           onRevokeMember={async (email) => {
             await revokeStudioMemberAccess(email);
             store.showToast(lang === 'en' ? 'Member revoked' : 'تم إلغاء صلاحية العضو');
@@ -376,6 +396,9 @@ export function App() {
               deviceId: store.localDeviceId,
               memberName: store.memberName,
               canChangeStatus: store.permissions.canCreateAndEditBookings,
+              memberAssignmentId: store.permissions.seesOnlyAssignedBookings
+                ? assignmentId(b.id, store.user?.email ?? '')
+                : undefined,
             });
             store.showToast(
               checkedIn
@@ -388,6 +411,34 @@ export function App() {
             );
           }}
           onToast={store.showToast}
+          myAssignment={
+            store.permissions.seesOnlyAssignedBookings
+              ? store.crewAssignments.find((a) => a.bookingId === selectedBooking.id) ?? null
+              : null
+          }
+          onMarkMyAssignment={async (status) => {
+            const mine = store.crewAssignments.find((a) => a.bookingId === selectedBooking.id);
+            if (!mine) return;
+            await updateMyCrewAssignmentStatus(store.workspaceOwnerId, mine.id, status);
+            store.showToast(
+              status === 'DONE'
+                ? lang === 'en' ? 'Marked as done ✓' : 'تم: خلصت التصوير ✓'
+                : lang === 'en' ? 'Marked as received ✓' : 'تم: استلمت الأوردر ✓'
+            );
+          }}
+          crewAssignments={
+            store.permissions.canCreateAndEditBookings
+              ? store.crewAssignments.filter((a) => a.bookingId === selectedBooking.id)
+              : []
+          }
+          onSetCrewFeePaid={async (id, paid) => {
+            await setCrewAssignmentFeePaid(store.workspaceOwnerId, id, paid);
+            store.showToast(
+              paid
+                ? lang === 'en' ? 'Member fee marked paid ✓' : 'اتسجل إن أجر العضو اتدفع ✓'
+                : lang === 'en' ? 'Payment mark removed' : 'اتلغى تسجيل الدفع'
+            );
+          }}
         />
       )}
 

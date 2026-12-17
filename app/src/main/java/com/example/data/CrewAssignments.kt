@@ -1,0 +1,256 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
+import com.example.ui.i18n.AppLocalization
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+/** Where a team member is with one order they were sent. */
+enum class CrewAssignmentStatus(val arabicLabel: String, val englishLabel: String) {
+    ASSIGNED("جديد، لسه ما استلمش", "New, not received yet"),
+    ACCEPTED("استلم الأوردر", "Received"),
+    DONE("خلّص التصوير", "Done");
+
+    fun label(): String = AppLocalization.tr(arabicLabel, englishLabel)
+
+    companion object {
+        fun fromRaw(raw: String?): CrewAssignmentStatus =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: ASSIGNED
+    }
+}
+
+/**
+ * One team member's copy of one order, at `users/{owner}/assignments/{id}`.
+ *
+ * The admin's app writes it from the booking (see [CrewAssignmentPlanner]). It holds only what the
+ * member needs for the shoot and their own fee, never the client's price or payments, which is why
+ * the Firestore rules can let a photographer read it while the booking itself stays admin-only.
+ */
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class CrewAssignment(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val bookingId: String = "",
+    val memberEmail: String = "",
+    val memberName: String = "",
+    val receiptNumber: String = "",
+    val clientName: String = "",
+    val clientPhone: String = "",
+    val clientPhone2: String = "",
+    val occasionType: String = "",
+    val packageName: String = "",
+    val sessionDateMillis: Long = 0L,
+    val hasExplicitTime: Boolean = true,
+    val location: String = "",
+    val venueLat: Double? = null,
+    val venueLng: Double? = null,
+    val venueRadiusMeters: Int = 250,
+    val crewNote: String = "",
+    val reminderMinutesBefore: Long = 1440L,
+    val bookingStatus: String = BookingStatus.CONFIRMED.name,
+    val fee: Double = 0.0,
+    val feePaid: Boolean = false,
+    val status: String = CrewAssignmentStatus.ASSIGNED.name,
+    val acceptedAtMillis: Long = 0L,
+    val doneAtMillis: Long = 0L,
+    val locationSessions: Map<String, LocationSession> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun statusEnum(): CrewAssignmentStatus = CrewAssignmentStatus.fromRaw(status)
+    fun isCancelled(): Boolean = BookingStatus.fromRaw(bookingStatus) == BookingStatus.CANCELLED
+
+    /**
+     * The member's screens are built for bookings, so a member sees each assignment as a booking
+     * that has no client price at all: there is nothing to hide because it was never sent.
+     */
+    fun toMemberBooking(): Booking = Booking(
+        id = bookingId,
+        userId = ownerUid,
+        receiptNumber = receiptNumber,
+        clientName = clientName,
+        clientPhone = clientPhone,
+        clientPhone2 = clientPhone2,
+        occasionType = occasionType,
+        packageName = packageName.ifBlank { occasionType },
+        sessionDateMillis = sessionDateMillis,
+        hasExplicitTime = hasExplicitTime,
+        location = location,
+        photographerName = memberName,
+        status = when {
+            isCancelled() -> BookingStatus.CANCELLED.name
+            statusEnum() == CrewAssignmentStatus.DONE -> BookingStatus.COMPLETED.name
+            else -> BookingStatus.fromRaw(bookingStatus).let {
+                if (it == BookingStatus.COMPLETED) BookingStatus.CONFIRMED.name else it.name
+            }
+        },
+        reminderMinutesBefore = reminderMinutesBefore,
+        notes = crewNote,
+        crewNote = crewNote,
+        venueLat = venueLat,
+        venueLng = venueLng,
+        venueRadiusMeters = venueRadiusMeters,
+        locationSessions = locationSessions,
+        assignedEmails = listOf(memberEmail),
+        createdAt = createdAt,
+        updatedAt = updatedAt
+    )
+}
+
+/** A write the admin's app makes so every member's copy matches the bookings. */
+sealed class CrewAssignmentOp {
+    abstract val assignmentId: String
+
+    data class Create(override val assignmentId: String, val fields: Map<String, Any?>) : CrewAssignmentOp()
+    data class Update(override val assignmentId: String, val changedFields: Map<String, Any?>) : CrewAssignmentOp()
+
+    /** The booking is gone from the list; the repository checks the server before deleting. */
+    data class DeleteIfBookingGone(override val assignmentId: String, val bookingId: String) : CrewAssignmentOp()
+
+    /** The member was taken off the order. */
+    data class Delete(override val assignmentId: String) : CrewAssignmentOp()
+}
+
+object CrewAssignmentPlanner {
+
+    /** Stable id shared with the web app: `{bookingId}__{email letters}_{fnv32 of email}`. */
+    fun assignmentId(bookingId: String, memberEmail: String): String {
+        val email = memberEmail.trim().lowercase()
+        val readable = email.map { if (it in 'a'..'z' || it in '0'..'9') it else '_' }.joinToString("").take(40)
+        return "${bookingId.take(60)}__${readable}_${fnv1a32Hex(email)}"
+    }
+
+    fun fnv1a32Hex(text: String): String {
+        var hash = 0x811c9dc5.toInt()
+        for (byte in text.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (byte.toInt() and 0xff)
+            hash *= 0x01000193
+        }
+        return "%08x".format(hash)
+    }
+
+    /**
+     * The member's fee for this order: what the admin typed for them, or, for an order with one
+     * photographer and no per-member fee yet, the booking's photographer fee.
+     */
+    fun feeFor(booking: Booking, email: String, crewCount: Int): Double {
+        val explicit = booking.crewFees.entries.firstOrNull { it.key.equals(email, ignoreCase = true) }?.value
+        val fee = explicit ?: if (crewCount == 1) booking.photographerFee else 0.0
+        return fee.coerceIn(0.0, 100_000_000.0)
+    }
+
+    /** The fields the admin owns on a member's copy (never status, check-ins or paid flag). */
+    fun adminFields(
+        ownerUid: String,
+        booking: Booking,
+        email: String,
+        memberName: String,
+        crewCount: Int
+    ): Map<String, Any?> {
+        val (phone1, phone2) = StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
+        val hasVenue = booking.hasResolvedVenueCoordinates()
+        return linkedMapOf(
+            "ownerUid" to ownerUid,
+            "bookingId" to booking.id,
+            "memberEmail" to email,
+            "memberName" to memberName.trim().take(100),
+            "receiptNumber" to booking.receiptNumber.trim().take(40),
+            "clientName" to booking.clientName.trim().take(100).ifBlank { "-" },
+            "clientPhone" to phone1.take(30),
+            "clientPhone2" to phone2.take(30),
+            "occasionType" to booking.occasionType.trim().take(80),
+            "packageName" to booking.packageName.trim().take(120),
+            "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
+            "hasExplicitTime" to booking.hasExplicitTime,
+            "location" to booking.location.trim().take(200),
+            "venueLat" to if (hasVenue) booking.venueLat else null,
+            "venueLng" to if (hasVenue) booking.venueLng else null,
+            "venueRadiusMeters" to booking.venueRadiusMeters.coerceIn(50, 5000),
+            "crewNote" to booking.crewNote.trim().take(1000),
+            "reminderMinutesBefore" to booking.reminderMinutesBefore.coerceIn(0L, 43_200L),
+            "bookingStatus" to BookingStatus.fromRaw(booking.status).name,
+            "fee" to feeFor(booking, email, crewCount)
+        )
+    }
+
+    private fun currentValue(a: CrewAssignment, key: String): Any? = when (key) {
+        "ownerUid" -> a.ownerUid
+        "bookingId" -> a.bookingId
+        "memberEmail" -> a.memberEmail
+        "memberName" -> a.memberName
+        "receiptNumber" -> a.receiptNumber
+        "clientName" -> a.clientName
+        "clientPhone" -> a.clientPhone
+        "clientPhone2" -> a.clientPhone2
+        "occasionType" -> a.occasionType
+        "packageName" -> a.packageName
+        "sessionDateMillis" -> a.sessionDateMillis
+        "hasExplicitTime" -> a.hasExplicitTime
+        "location" -> a.location
+        "venueLat" -> a.venueLat
+        "venueLng" -> a.venueLng
+        "venueRadiusMeters" -> a.venueRadiusMeters
+        "crewNote" -> a.crewNote
+        "reminderMinutesBefore" -> a.reminderMinutesBefore
+        "bookingStatus" -> a.bookingStatus
+        "fee" -> a.fee
+        else -> null
+    }
+
+    private fun sameValue(current: Any?, wanted: Any?): Boolean {
+        if (current is Number && wanted is Number) return kotlin.math.abs(current.toDouble() - wanted.toDouble()) < 0.005
+        return current == wanted
+    }
+
+    /**
+     * Works out the writes that make the assignments match the bookings: a copy for every member
+     * on every order, updated when the order changes, and removed when the member is taken off.
+     */
+    fun plan(
+        ownerUid: String,
+        bookings: List<Booking>,
+        existing: List<CrewAssignment>,
+        memberNames: Map<String, String>
+    ): List<CrewAssignmentOp> {
+        val ops = mutableListOf<CrewAssignmentOp>()
+        val existingById = existing.associateBy { it.id }
+        val wantedIds = HashSet<String>()
+        val bookingIds = bookings.mapTo(HashSet()) { it.id }
+
+        for (booking in bookings) {
+            if (booking.id.isBlank()) continue
+            val crew = booking.assignedEmails
+                .map { it.trim().lowercase() }
+                .filter { it.contains('@') }
+                .distinct()
+                .take(10)
+            for (email in crew) {
+                val id = assignmentId(booking.id, email)
+                wantedIds += id
+                val name = memberNames[email]?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
+                val fields = adminFields(ownerUid, booking, email, name, crew.size)
+                val current = existingById[id]
+                if (current == null) {
+                    ops += CrewAssignmentOp.Create(id, fields)
+                } else {
+                    val changed = fields.filter { (key, value) -> !sameValue(currentValue(current, key), value) }
+                    if (changed.isNotEmpty()) ops += CrewAssignmentOp.Update(id, changed)
+                }
+            }
+        }
+        for (assignment in existing) {
+            if (assignment.id in wantedIds) continue
+            ops += if (assignment.bookingId in bookingIds) {
+                CrewAssignmentOp.Delete(assignment.id)
+            } else {
+                CrewAssignmentOp.DeleteIfBookingGone(assignment.id, assignment.bookingId)
+            }
+        }
+        return ops
+    }
+}

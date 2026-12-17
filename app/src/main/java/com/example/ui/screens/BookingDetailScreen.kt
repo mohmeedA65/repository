@@ -65,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.contacts.SaveToContactsButton
+import com.example.data.CrewAssignment
+import com.example.data.CrewAssignmentStatus
+import com.example.ui.components.CrewStatusCard
+import com.example.ui.components.MyAssignmentCard
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingStatus
@@ -179,6 +185,10 @@ fun BookingDetailScreen(
     cloudLocationRulesPending: Boolean = false,
     onRetryCloudSync: () -> Unit = {},
     onOpenTeamDevices: () -> Unit = {},
+    myAssignment: CrewAssignment? = null,
+    onMarkMyAssignment: (CrewAssignmentStatus) -> Unit = {},
+    crewAssignments: List<CrewAssignment> = emptyList(),
+    onSetCrewFeePaid: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -423,13 +433,42 @@ fun BookingDetailScreen(
             label = "booking_detail_tab_content",
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) { currentTab ->
+            val tabListState = androidx.compose.foundation.lazy.rememberLazyListState()
+            // The team cards load a moment after the receipt; without this the list stays
+            // anchored on the receipt and the cards sit hidden above it.
+            val hasCrewCards = myAssignment != null ||
+                (permissions.canCreateAndEditBookings && crewAssignments.isNotEmpty())
+            LaunchedEffect(hasCrewCards) {
+                if (hasCrewCards && currentTab == BookingDetailTab.RECEIPT && tabListState.firstVisibleItemIndex <= 1) {
+                    tabListState.scrollToItem(0)
+                }
+            }
             LazyColumn(
+                state = tabListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (currentTab) {
                     BookingDetailTab.RECEIPT -> {
+                        if (myAssignment != null) item(key = "detail_my_assignment", contentType = "crew_card") {
+                            MyAssignmentCard(
+                                assignment = myAssignment,
+                                currency = currency,
+                                accent = studioTheme.accent,
+                                onMark = onMarkMyAssignment
+                            )
+                        }
+                        if (permissions.canCreateAndEditBookings && crewAssignments.isNotEmpty()) {
+                            item(key = "detail_crew_status", contentType = "crew_card") {
+                                CrewStatusCard(
+                                    assignments = crewAssignments,
+                                    currency = currency,
+                                    accent = studioTheme.accent,
+                                    onSetFeePaid = onSetCrewFeePaid
+                                )
+                            }
+                        }
                         // Official ReceiptPaper Card with Async HD Share PNG, WhatsApp & Save to Gallery
                         if (permissions.canSeeBookingMoney) item(key = "detail_receipt_card", contentType = "receipt_card") {
                             EditorialReceiptCard(
@@ -601,6 +640,17 @@ fun BookingDetailScreen(
                                         )
                                     }
                                 }
+
+                                SaveToContactsButton(
+                                    clientName = booking.clientName,
+                                    sessionDateMillis = booking.sessionDateMillis,
+                                    phone1 = booking.clientPhone,
+                                    phone2 = booking.clientPhone2,
+                                    occasion = booking.occasionType,
+                                    packageName = booking.packageName,
+                                    location = booking.location,
+                                    onResult = onShareFeedback
+                                )
                             }
                         }
 

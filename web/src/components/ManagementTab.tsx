@@ -74,6 +74,7 @@ interface ManagementTabProps {
   onGrantMember: (email: string, label: string) => Promise<void>;
   onRevokeMember: (email: string) => Promise<void>;
   onChangeMemberRole?: (email: string, role: MemberRole) => Promise<void>;
+  onSetMemberActive?: (email: string, active: boolean) => Promise<void>;
   onLeaveSharedWorkspace: () => Promise<void>;
   onSaveProfile: (profile: StudioProfile) => Promise<void>;
   onChangeThemeStyle: (style: AppThemeStyle) => void;
@@ -111,6 +112,7 @@ export function ManagementTab({
   onGrantMember,
   onRevokeMember,
   onChangeMemberRole,
+  onSetMemberActive,
   onLeaveSharedWorkspace,
   onSaveProfile,
   onChangeThemeStyle,
@@ -715,6 +717,33 @@ export function ManagementTab({
                           </div>
                           <div className="muted-text" style={{ fontSize: 12 }}>{roleDescription(m.role, lang)}</div>
                         </>
+                      )}
+                      {onSetMemberActive && (
+                        <label className="row-between" style={{ fontSize: 13 }}>
+                          <span style={{ color: m.active ? undefined : 'var(--crimson)', fontWeight: m.active ? 400 : 700 }}>
+                            {m.active
+                              ? lang === 'en'
+                                ? 'Account active'
+                                : 'الحساب شغال'
+                              : lang === 'en'
+                                ? 'Account suspended'
+                                : 'الحساب موقوف'}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={m.active}
+                            disabled={busy}
+                            data-testid={`member-active-${m.memberEmail}`}
+                            onChange={async (e) => {
+                              setBusy(true);
+                              try {
+                                await onSetMemberActive(m.memberEmail, e.target.checked);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          />
+                        </label>
                       )}
                     </div>
                   ))}

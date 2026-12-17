@@ -65,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CrewAssignment
+import com.example.ui.components.MyEarningsCard
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
@@ -121,6 +123,7 @@ fun HomeDashboardScreen(
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onDownloadAndInstallUpdate: () -> Unit = {},
     onOpenTeamDevices: () -> Unit = {},
+    myAssignments: Collection<CrewAssignment> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val permissions = LocalStudioPermissions.current
@@ -375,6 +378,13 @@ fun HomeDashboardScreen(
             }
 
             // 3 Compact KPI Tiles in one balanced row
+            if (permissions.seesOnlyAssignedBookings) item(key = "home_my_earnings", contentType = "earnings") {
+                MyEarningsCard(
+                    assignments = myAssignments,
+                    currency = profile.currency.ifBlank { "ج.م" },
+                    accent = LocalStudioTheme.current.accent
+                )
+            }
             item(key = "home_kpi_strip", contentType = "kpi_row") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

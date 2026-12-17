@@ -342,10 +342,14 @@ class StudioRepository(
             val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
             if (cleanAssigned.isNotEmpty()) {
                 payload["assignedEmails"] = cleanAssigned
+                val fees = cleanCrewFees(booking.crewFees, cleanAssigned)
+                if (fees.isNotEmpty()) payload["crewFees"] = fees
             }
+            booking.crewNote.trim().take(1000).takeIf { it.isNotEmpty() }?.let { payload["crewNote"] = it }
             val hasExtendedLocationFields = payload.containsKey("venueLat") ||
                 payload.containsKey("locationSessions") ||
-                payload.containsKey("assignedEmails")
+                payload.containsKey("assignedEmails") ||
+                payload.containsKey("crewNote")
             try {
                 docRef.set(payload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             } catch (e: Exception) {
@@ -357,6 +361,8 @@ class StudioRepository(
                         remove("venueRadiusMeters")
                         remove("locationSessions")
                         remove("assignedEmails")
+                        remove("crewFees")
+                        remove("crewNote")
                     }
                     docRef.set(compatPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
                 } else {
@@ -433,7 +439,10 @@ class StudioRepository(
                 updates["venueLng"] = booking.venueLng!!
                 updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
             }
-            updates["assignedEmails"] = cleanAssignedEmails(booking.assignedEmails)
+            val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
+            updates["assignedEmails"] = cleanAssigned
+            updates["crewFees"] = cleanCrewFees(booking.crewFees, cleanAssigned)
+            updates["crewNote"] = booking.crewNote.trim().take(1000)
             val hasExtendedLocationFields = updates.containsKey("venueLat") ||
                 updates.containsKey("venueLng") ||
                 updates.containsKey("venueRadiusMeters") ||
@@ -448,6 +457,8 @@ class StudioRepository(
                         remove("venueLng")
                         remove("venueRadiusMeters")
                         remove("assignedEmails")
+                        remove("crewFees")
+                        remove("crewNote")
                     }
                     docRef.update(compatUpdates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 } else {
@@ -521,6 +532,7 @@ class StudioRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            mirrorSessionToMyAssignment(uid, bookingId, safeKey, session)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1179,6 +1191,161 @@ class StudioRepository(
         }
     }
 
+    // --- CREW ASSIGNMENTS (each member's copy of an order, without the client's price) ---
+
+    /**
+     * A team member cannot read the booking, so their own check-in is also kept on their copy of
+     * the order, which is where their app reads it back. Not an error for the admin (no copy).
+     */
+    private suspend fun mirrorSessionToMyAssignment(ownerUid: String, bookingId: String, safeKey: String, session: LocationSession) {
+        val signedIn = auth.currentUser ?: return
+        val email = StudioAccessLinkCodec.normalizeEmail(signedIn.email.orEmpty())
+        if (signedIn.uid == ownerUid || !StudioAccessLinkCodec.isValidEmail(email)) return
+        val path = "users/$ownerUid/assignments/${CrewAssignmentPlanner.assignmentId(bookingId, email)}"
+        runCatching {
+            db.document(path).update(
+                mapOf(
+                    "locationSessions.$safeKey" to session.toFirestoreMap(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWriteOrLocalQueue(path, OperationType.UPDATE)
+        }
+    }
+
+    /**
+     * All assignments (admin side), or only the ones sent to [onlyForEmail] (a team member). The
+     * Firestore rules only allow a member's query when it asks for their own email.
+     */
+    fun observeCrewAssignments(userId: String, onlyForEmail: String? = null): Flow<List<CrewAssignment>> = callbackFlow {
+        val uid = requireUserId()
+        check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
+        val path = "users/$uid/assignments"
+        val collection = db.collection("users").document(uid).collection("assignments")
+        val email = onlyForEmail?.let { StudioAccessLinkCodec.normalizeEmail(it) }
+        val query = if (email != null) collection.whereEqualTo("memberEmail", email) else collection
+        val registration = query.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    // Rules not published yet, or the member was suspended: show nothing.
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                if (auth.currentUser != null) handleFirestoreError(error, OperationType.LIST, path)
+                close(error)
+                return@addSnapshotListener
+            }
+            val list = snapshot?.toObjects(
+                CrewAssignment::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )?.sortedBy { it.sessionDateMillis }.orEmpty()
+            trySend(list)
+        }
+        awaitClose { registration.remove() }
+    }
+
+    /** Applies the planner's writes; returns how many documents changed. */
+    suspend fun applyCrewAssignmentOps(ops: List<CrewAssignmentOp>): Result<Int> {
+        if (ops.isEmpty()) return Result.success(0)
+        return try {
+            val uid = requireUserId()
+            val collection = db.collection("users").document(uid).collection("assignments")
+            val bookings = db.collection("users").document(uid).collection("bookings")
+            var changed = 0
+            for (chunk in ops.chunked(200)) {
+                val batch = db.batch()
+                var inBatch = 0
+                for (op in chunk) {
+                    val ref = collection.document(op.assignmentId)
+                    when (op) {
+                        is CrewAssignmentOp.Create -> {
+                            batch.set(
+                                ref,
+                                op.fields + mapOf(
+                                    "status" to CrewAssignmentStatus.ASSIGNED.name,
+                                    "feePaid" to false,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            inBatch++
+                        }
+                        is CrewAssignmentOp.Update -> {
+                            batch.update(ref, op.changedFields + ("updatedAt" to FieldValue.serverTimestamp()))
+                            inBatch++
+                        }
+                        is CrewAssignmentOp.Delete -> {
+                            batch.delete(ref)
+                            inBatch++
+                        }
+                        is CrewAssignmentOp.DeleteIfBookingGone -> {
+                            // A booking list can be briefly incomplete (cache, slow network): only
+                            // delete when the server confirms the booking no longer exists.
+                            val gone = runCatching {
+                                !bookings.document(op.bookingId).get(Source.SERVER).await().exists()
+                            }.getOrDefault(false)
+                            if (gone) {
+                                batch.delete(ref)
+                                inBatch++
+                            }
+                        }
+                    }
+                }
+                if (inBatch > 0) {
+                    batch.commit().awaitWriteOrLocalQueue("users/$uid/assignments", OperationType.WRITE)
+                    changed += inBatch
+                }
+            }
+            Result.success(changed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Crew assignment sync failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /** A team member marks their own order as received or done. */
+    suspend fun updateMyCrewAssignmentStatus(assignmentId: String, status: CrewAssignmentStatus): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val docPath = "users/$uid/assignments/$assignmentId"
+        return try {
+            val now = System.currentTimeMillis()
+            val updates = mutableMapOf<String, Any>(
+                "status" to status.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            when (status) {
+                CrewAssignmentStatus.ACCEPTED -> updates["acceptedAtMillis"] = now
+                CrewAssignmentStatus.DONE -> updates["doneAtMillis"] = now
+                CrewAssignmentStatus.ASSIGNED -> Unit
+            }
+            db.document(docPath).update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /** Admin: marks a member's fee for one order as paid (or not). */
+    suspend fun setCrewAssignmentFeePaid(assignmentId: String, paid: Boolean): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val docPath = "users/$uid/assignments/$assignmentId"
+        return try {
+            db.document(docPath)
+                .update(mapOf("feePaid" to paid, "updatedAt" to FieldValue.serverTimestamp()))
+                .awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- FOLLOW-UP TASKS CRUD ---
 
     suspend fun saveFollowUpTask(task: FollowUpTask): Result<String> {
@@ -1667,6 +1834,12 @@ class StudioRepository(
             .distinct()
             .take(10)
 
+    /** Fees only for people actually on the order; keys are the normalized emails. */
+    private fun cleanCrewFees(raw: Map<String, Double>, crew: List<String>): Map<String, Double> =
+        raw.mapKeys { StudioAccessLinkCodec.normalizeEmail(it.key) }
+            .filterKeys { it in crew }
+            .mapValues { it.value.coerceIn(0.0, 100_000_000.0) }
+
     /**
      * Owner only: changes a member's role on both the rules' source of truth
      * (`users/{owner}/members/{email}`) and the member app's copy (`studio_access/{email}`).
@@ -1754,8 +1927,10 @@ class StudioRepository(
                     null
                 }
                 val signedInUid = auth.currentUser?.uid
+                // A suspended member's access (active = false) is passed on too, so the app can
+                // say the account is suspended instead of opening an empty studio.
                 val resolved = access?.takeIf {
-                    it.active && it.ownerUid.isNotBlank() && it.ownerUid != signedInUid
+                    it.ownerUid.isNotBlank() && it.ownerUid != signedInUid
                 }
                 trySend(resolved)
             }
@@ -1897,6 +2072,48 @@ class StudioRepository(
                 Result.failure(e)
             }
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Owner only: suspends a member (they keep their record and their orders, but the rules stop
+     * all their reads and writes at once) or turns them back on.
+     */
+    suspend fun setStudioMemberActive(memberEmailRaw: String, active: Boolean): Result<Unit> {
+        return try {
+            val signedInUser = auth.currentUser
+                ?: throw IllegalStateException(AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first."))
+            val ownerUid = signedInUser.uid
+            if (requireUserId() != ownerUid) {
+                return Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr("فقط صاحب الحساب الأساسي يمكنه إيقاف الأعضاء.", "Only the primary account owner can suspend members.")
+                    )
+                )
+            }
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmailRaw)
+            require(StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
+                AppLocalization.tr("البريد الإلكتروني غير صالح.", "Invalid email address.")
+            }
+            val memberRef = db.collection("users").document(ownerUid).collection("members").document(cleanEmail)
+            val accessRef = db.collection("studio_access").document(cleanEmail)
+            val accessSnap = runCatching { accessRef.get().await() }.getOrNull()
+            val ownerEmail = StudioAccessLinkCodec.normalizeEmail(signedInUser.email.orEmpty()).take(160)
+            db.batch().apply {
+                update(memberRef, mapOf("active" to active, "updatedAt" to FieldValue.serverTimestamp()))
+                if (accessSnap != null && accessSnap.exists() && accessSnap.getString("ownerUid") == ownerUid) {
+                    update(
+                        accessRef,
+                        mapOf("active" to active, "ownerEmail" to ownerEmail, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+            }.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/members/active")
             Result.failure(e)
         }
     }

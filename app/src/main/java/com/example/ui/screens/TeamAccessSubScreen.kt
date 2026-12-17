@@ -56,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -131,6 +132,7 @@ internal fun TeamAccessSubScreen(
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit,
     onRevokeMemberAccess: (String) -> Unit,
     onChangeMemberRole: (String, StudioRole) -> Unit = { _, _ -> },
+    onSetMemberActive: (String, Boolean) -> Unit = { _, _ -> },
     onLeaveSharedWorkspace: () -> Unit,
     onEnsureTeamLinkToken: () -> Unit = {},
     bookings: List<Booking> = emptyList(),
@@ -1443,6 +1445,23 @@ internal fun TeamAccessSubScreen(
                                     },
                                     modifier = Modifier.testTag("member_role_${member.memberEmail}")
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (member.active) tr("الحساب شغال", "Account active")
+                                        else tr("الحساب موقوف", "Account suspended"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (member.active) MaterialTheme.colorScheme.onSurfaceVariant else crimson,
+                                        fontWeight = if (member.active) FontWeight.Normal else FontWeight.Bold,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Switch(
+                                        checked = member.active,
+                                        onCheckedChange = { onSetMemberActive(member.memberEmail, it) },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.testTag("member_active_${member.memberEmail}")
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { pendingRevokeEmail = member.memberEmail },

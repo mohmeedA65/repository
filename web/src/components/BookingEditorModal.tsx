@@ -22,6 +22,7 @@ import type {
   StudioProfile,
 } from '../types/studio';
 import { usePermissions } from '../lib/roles';
+import { SaveContactButton } from './SaveContactButton';
 
 interface BookingEditorModalProps {
   initialBooking: Booking | null;
@@ -100,6 +101,11 @@ export function BookingEditorModal({
   const [photographerName, setPhotographerName] = useState(initialBooking?.photographerName ?? '');
   // Who is on this shoot; a photographer only sees bookings they are on.
   const [assignedEmails, setAssignedEmails] = useState<string[]>(initialBooking?.assignedEmails ?? []);
+  // Each member's fee for this order, and what the team needs to do
+  const [crewFeeTexts, setCrewFeeTexts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(initialBooking?.crewFees ?? {}).map(([k, v]) => [k, String(v)]))
+  );
+  const [crewNote, setCrewNote] = useState(initialBooking?.crewNote ?? '');
   const teamChoices = useMemo(() => {
     const active = teamMembers.filter((m) => m.active && m.memberEmail);
     const known = new Set(active.map((m) => m.memberEmail.toLowerCase()));
@@ -200,6 +206,12 @@ export function BookingEditorModal({
           location: location.trim(),
           photographerName: photographerName.trim(),
           assignedEmails,
+          crewFees: Object.fromEntries(
+            assignedEmails
+              .map((email) => [email, parseNumberOrZero(normalizeToLatin(crewFeeTexts[email] ?? ''))] as const)
+              .filter(([, fee]) => fee > 0)
+          ),
+          crewNote: crewNote.trim().slice(0, 1000),
           totalAmount,
           depositAmount,
           extrasSummary: serializeExtras(extras),
@@ -311,6 +323,20 @@ export function BookingEditorModal({
             </div>
           </div>
 
+          <div className="row-wrap">
+            <SaveContactButton
+              clientName={clientName}
+              sessionDateMillis={sessionDateMillis}
+              phone1={splitBookingPhones(clientPhone, '')[0]}
+              phone2={splitBookingPhones(clientPhone, '')[1]}
+              occasion={occasionType}
+              packageName={packageName}
+              location={location}
+              lang={lang}
+              onToast={onToast}
+            />
+          </div>
+
           <div className="field-group">
             <label className="field-label">{lang === 'en' ? 'Package / Session Type *' : 'الباقة / نوع السيشن *'}</label>
             <input className="field-input" required value={packageName} onChange={(e) => setPackageName(e.target.value)} />
@@ -378,9 +404,36 @@ export function BookingEditorModal({
               </div>
               <div className="muted-text" style={{ fontSize: 12 }}>
                 {lang === 'en'
-                  ? 'A photographer only sees the bookings they are on, without prices.'
-                  : 'المصور يشوف بس الحجوزات اللي هو فيها، من غير أسعار.'}
+                  ? "A member only sees orders sent to them and their own fee, never the client's price."
+                  : 'العضو يشوف الأوردرات اللي اتبعتت له بس وأجره هو، من غير سعر العميل.'}
               </div>
+              {assignedEmails.map((email) => {
+                const name = teamChoices.find((c) => c.email === email)?.name ?? email.split('@')[0];
+                return (
+                  <div className="field-group" key={`fee-${email}`}>
+                    <label className="field-label">{lang === 'en' ? `${name}'s fee` : `أجر ${name}`}</label>
+                    <input
+                      className="field-input mono"
+                      inputMode="decimal"
+                      value={crewFeeTexts[email] ?? ''}
+                      onChange={(e) => setCrewFeeTexts((cur) => ({ ...cur, [email]: e.target.value }))}
+                      data-testid={`crew-fee-${email}`}
+                    />
+                  </div>
+                );
+              })}
+              {assignedEmails.length > 0 && (
+                <div className="field-group">
+                  <label className="field-label">{lang === 'en' ? 'What the team needs to do' : 'التفاصيل المطلوبة من الفريق'}</label>
+                  <textarea
+                    className="field-input"
+                    rows={2}
+                    value={crewNote}
+                    onChange={(e) => setCrewNote(e.target.value.slice(0, 1000))}
+                    placeholder={lang === 'en' ? 'Shown to the member on their order' : 'بتظهر للعضو في الأوردر بتاعه'}
+                  />
+                </div>
+              )}
             </div>
           )}
 

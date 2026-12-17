@@ -902,21 +902,96 @@ function memberDb(uid, email) {
   return testEnv.authenticatedContext(uid, { email, email_verified: true }).firestore();
 }
 
-test("Photographers only see bookings assigned to them, never money collections, and can only record check-ins", async () => {
+function validAssignmentPayload(uid, bookingId, email, overrides = {}) {
+  const now = new Date(Date.now() - 5000);
+  return {
+    ownerUid: uid,
+    bookingId,
+    memberEmail: email,
+    memberName: email.split("@")[0],
+    receiptNumber: "FS-26001",
+    clientName: "أحمد علي",
+    clientPhone: "01001234567",
+    occasionType: "زفاف",
+    packageName: "باقة ذهبية",
+    sessionDateMillis: Date.now() + 86400000,
+    hasExplicitTime: true,
+    location: "قاعة الماسة",
+    crewNote: "تصوير الزفة والكوشة",
+    bookingStatus: "CONFIRMED",
+    fee: 1500,
+    feePaid: false,
+    status: "ASSIGNED",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+async function seedAssignments() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${ALICE_UID}/assignments/b_assigned__carol`).set(
+      validAssignmentPayload(ALICE_UID, "b_assigned", "carol@gmail.com")
+    );
+    await db.doc(`users/${ALICE_UID}/assignments/b_other__dave`).set(
+      validAssignmentPayload(ALICE_UID, "b_other", "dave@gmail.com", { fee: 2500 })
+    );
+  });
+}
+
+test("Photographers never read bookings (client price); they see only their own assignment copy", async () => {
   const carol = "carol@gmail.com";
-  await seedRoleTeam({ [carol]: "PHOTOGRAPHER" });
+  await seedRoleTeam({ [carol]: "PHOTOGRAPHER", "dave@gmail.com": "PHOTOGRAPHER" });
+  await seedAssignments();
   const db = memberDb("uid_carol", carol);
   const bookings = db.collection(`users/${ALICE_UID}/bookings`);
 
-  // Only the assigned-to-me query is allowed
-  const mine = await assertSucceeds(bookings.where("assignedEmails", "array-contains", carol).get());
-  assert.deepEqual(mine.docs.map((d) => d.id), ["b_assigned"]);
+  // The booking itself is off limits, even the one assigned to her and even by query
+  await assertFails(bookings.where("assignedEmails", "array-contains", carol).get());
   await assertFails(bookings.get());
-  await assertSucceeds(bookings.doc("b_assigned").get());
+  await assertFails(bookings.doc("b_assigned").get());
   await assertFails(bookings.doc("b_other").get());
-  await assertFails(bookings.doc("b_legacy").get());
 
-  // Check-in on an assigned booking works; anything else does not
+  // Her own orders only
+  const assignments = db.collection(`users/${ALICE_UID}/assignments`);
+  const mine = await assertSucceeds(assignments.where("memberEmail", "==", carol).get());
+  assert.deepEqual(mine.docs.map((d) => d.id), ["b_assigned__carol"]);
+  assert.equal(mine.docs[0].data().fee, 1500);
+  assert.equal("totalAmount" in mine.docs[0].data(), false);
+  await assertFails(assignments.get());
+  await assertFails(assignments.where("memberEmail", "==", "dave@gmail.com").get());
+  await assertSucceeds(assignments.doc("b_assigned__carol").get());
+  await assertFails(assignments.doc("b_other__dave").get());
+
+  // She marks it received then done; she cannot touch the fee, the client or someone else's order
+  await assertSucceeds(
+    assignments.doc("b_assigned__carol").update({
+      status: "ACCEPTED",
+      acceptedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertSucceeds(
+    assignments.doc("b_assigned__carol").update({
+      status: "DONE",
+      doneAtMillis: Date.now() - 800,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+  await assertFails(assignments.doc("b_assigned__carol").update({ fee: 99999, updatedAt: new Date(Date.now() - 600) }));
+  await assertFails(assignments.doc("b_assigned__carol").update({ feePaid: true, updatedAt: new Date(Date.now() - 600) }));
+  await assertFails(assignments.doc("b_assigned__carol").update({ status: "LOST", updatedAt: new Date(Date.now() - 600) }));
+  await assertFails(
+    assignments.doc("b_assigned__carol").update({ memberEmail: "dave@gmail.com", updatedAt: new Date(Date.now() - 600) })
+  );
+  await assertFails(assignments.doc("b_other__dave").update({ status: "DONE", updatedAt: new Date(Date.now() - 600) }));
+  await assertFails(
+    assignments.doc("b_new__carol").set(validAssignmentPayload(ALICE_UID, "b_assigned", carol, { fee: 50000 }))
+  );
+  await assertFails(assignments.doc("b_assigned__carol").delete());
+
+  // Venue check-in still goes onto the booking (a blind update, no read), only for her own booking
   await assertSucceeds(
     bookings.doc("b_assigned").update({
       "locationSessions.dev_carol": {
@@ -956,6 +1031,65 @@ test("Photographers only see bookings assigned to them, never money collections,
   // Still part of the team for presence and app updates
   await assertSucceeds(db.collection(`users/${ALICE_UID}/devices`).get());
   await assertSucceeds(db.doc(`users/${ALICE_UID}/members/${carol}`).get());
+});
+
+test("The admin sends orders by name, sets each member's fee and sees who received and finished", async () => {
+  await seedRoleTeam({ "carol@gmail.com": "PHOTOGRAPHER" });
+  await seedAssignments();
+  const owner = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const assignments = owner.collection(`users/${ALICE_UID}/assignments`);
+  const all = await assertSucceeds(assignments.get());
+  assert.equal(all.size, 2);
+  await assertSucceeds(
+    assignments.doc("b_assigned__eve").set(validAssignmentPayload(ALICE_UID, "b_assigned", "eve@gmail.com", { fee: 800 }))
+  );
+  await assertSucceeds(assignments.doc("b_assigned__carol").update({ fee: 1750, feePaid: true, updatedAt: new Date(Date.now() - 100) }));
+  await assertSucceeds(assignments.doc("b_assigned__eve").delete());
+  // No client price, deposit or other junk can be put into a member's copy
+  await assertFails(
+    assignments.doc("b_leak__carol").set(validAssignmentPayload(ALICE_UID, "b_assigned", "carol@gmail.com", { totalAmount: 20000 }))
+  );
+  await assertFails(
+    assignments.doc("b_bad__carol").set(validAssignmentPayload(ALICE_UID, "b_assigned", "carol@gmail.com", { fee: -5 }))
+  );
+  // Another studio cannot write into Alice's assignments
+  const bob = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  await assertFails(bob.collection(`users/${ALICE_UID}/assignments`).get());
+  await assertFails(
+    bob.doc(`users/${ALICE_UID}/assignments/b_x__carol`).set(validAssignmentPayload(ALICE_UID, "b_x", "carol@gmail.com"))
+  );
+});
+
+test("A suspended member loses access at once and cannot switch themselves back on with the team link", async () => {
+  const carol = "carol@gmail.com";
+  await seedRoleTeam({ [carol]: "PHOTOGRAPHER" });
+  await seedAssignments();
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  await assertSucceeds(
+    ownerDb.doc(`users/${ALICE_UID}/members/${carol}`).update({ active: false, updatedAt: new Date(Date.now() - 100) })
+  );
+  const db = memberDb("uid_carol", carol);
+  await assertFails(db.collection(`users/${ALICE_UID}/assignments`).where("memberEmail", "==", carol).get());
+  await assertFails(db.collection(`users/${ALICE_UID}/devices`).get());
+  const now = new Date(Date.now() - 50);
+  await assertFails(
+    db.doc(`users/${ALICE_UID}/members/${carol}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: carol,
+      label: "carol",
+      role: "PHOTOGRAPHER",
+      active: true,
+      linkToken: "0123456789abcdef0123456789abcdef",
+      createdAt: new Date(Date.now() - 5000),
+      updatedAt: now,
+    })
+  );
+  // The admin turns her back on
+  await assertSucceeds(
+    ownerDb.doc(`users/${ALICE_UID}/members/${carol}`).update({ active: true, updatedAt: new Date(Date.now() - 10) })
+  );
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/assignments`).where("memberEmail", "==", carol).get());
 });
 
 test("Managers run bookings and follow-ups but cannot touch expenses, settings, package prices or delete bookings", async () => {
@@ -1085,6 +1219,8 @@ test("Members can still edit a booking that carries every optional field (rules 
         paymentHistory: "2026-12-01|4000|CASH;2026-12-10|2000|INSTAPAY",
         galleryLink: "https://example.com/gallery",
         assignedEmails: ["carol@gmail.com", "dave@gmail.com"],
+        crewFees: { "carol@gmail.com": 1500, "dave@gmail.com": 1200 },
+        crewNote: "تصوير الزفة والكوشة وفيديو ريلز",
       })
     );
   });
@@ -1094,6 +1230,8 @@ test("Members can still edit a booking that carries every optional field (rules 
         notes: `edited by ${email}`,
         depositAmount: 7000,
         assignedEmails: ["carol@gmail.com"],
+        crewFees: { "carol@gmail.com": 1800 },
+        crewNote: `edited by ${email}`,
         updatedAt: new Date(Date.now() - 500),
       })
     );

@@ -114,10 +114,12 @@ service cloud.firestore {
           'followUpDone', 'pendingSync', 'syncedToSheet',
           'deliveryStage', 'galleryLink', 'paymentHistory', 'photographerPaid',
           'venueLat', 'venueLng', 'venueRadiusMeters', 'locationSessions',
-          'assignedEmails', 'createdAt', 'updatedAt'
+          'assignedEmails', 'crewFees', 'crewNote', 'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
         (!('assignedEmails' in data) || (data.assignedEmails is list && data.assignedEmails.size() <= 10)) &&
+        (!('crewFees' in data) || (data.crewFees is map && data.crewFees.size() <= 10)) &&
+        (!('crewNote' in data) || (data.crewNote is string && data.crewNote.size() <= 1000)) &&
         data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 40 &&
         data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
         data.clientPhone is string && data.clientPhone.size() <= 30 &&
@@ -153,6 +155,49 @@ service cloud.firestore {
         (!('venueLng' in data) || data.venueLng == null || (isValidNumber(data.venueLng) && data.venueLng >= -180 && data.venueLng <= 180)) &&
         (!('venueRadiusMeters' in data) || (data.venueRadiusMeters is int && data.venueRadiusMeters >= 50 && data.venueRadiusMeters <= 5000)) &&
         (!('locationSessions' in data) || (data.locationSessions is map && data.locationSessions.size() <= 25)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // One team member's copy of one order: only what they need for the shoot and their own fee.
+    // It never carries the client's price, deposit or payments, so a photographer can read it.
+    function isValidAssignment(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'bookingId', 'memberEmail', 'memberName', 'clientName', 'clientPhone',
+          'sessionDateMillis', 'location', 'bookingStatus', 'fee', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'bookingId', 'memberEmail', 'memberName', 'receiptNumber', 'clientName',
+          'clientPhone', 'clientPhone2', 'occasionType', 'packageName', 'sessionDateMillis',
+          'hasExplicitTime', 'location', 'venueLat', 'venueLng', 'venueRadiusMeters', 'crewNote',
+          'reminderMinutesBefore', 'bookingStatus', 'fee', 'feePaid', 'status', 'acceptedAtMillis',
+          'doneAtMillis', 'locationSessions', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId &&
+        isValidId(data.bookingId) &&
+        isValidMemberEmail(data.memberEmail) &&
+        data.memberName is string && data.memberName.size() <= 100 &&
+        (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 40)) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        data.clientPhone is string && data.clientPhone.size() <= 30 &&
+        (!('clientPhone2' in data) || (data.clientPhone2 is string && data.clientPhone2.size() <= 30)) &&
+        (!('occasionType' in data) || (data.occasionType is string && data.occasionType.size() <= 80)) &&
+        (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 120)) &&
+        data.sessionDateMillis is int && data.sessionDateMillis >= 0 &&
+        (!('hasExplicitTime' in data) || data.hasExplicitTime is bool) &&
+        data.location is string && data.location.size() <= 200 &&
+        (!('venueLat' in data) || data.venueLat == null || (isValidNumber(data.venueLat) && data.venueLat >= -90 && data.venueLat <= 90)) &&
+        (!('venueLng' in data) || data.venueLng == null || (isValidNumber(data.venueLng) && data.venueLng >= -180 && data.venueLng <= 180)) &&
+        (!('venueRadiusMeters' in data) || (data.venueRadiusMeters is int && data.venueRadiusMeters >= 50 && data.venueRadiusMeters <= 5000)) &&
+        (!('crewNote' in data) || (data.crewNote is string && data.crewNote.size() <= 1000)) &&
+        (!('reminderMinutesBefore' in data) || (data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 43200)) &&
+        data.bookingStatus is string && data.bookingStatus in ['PENDING', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        isValidNumber(data.fee) && data.fee >= 0 && data.fee <= 100000000 &&
+        (!('feePaid' in data) || data.feePaid is bool) &&
+        data.status is string && data.status in ['ASSIGNED', 'ACCEPTED', 'DONE'] &&
+        (!('acceptedAtMillis' in data) || (data.acceptedAtMillis is int && data.acceptedAtMillis >= 0)) &&
+        (!('doneAtMillis' in data) || (data.doneAtMillis is int && data.doneAtMillis >= 0)) &&
+        (!('locationSessions' in data) || (data.locationSessions is map && data.locationSessions.size() <= 5)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -341,13 +386,10 @@ service cloud.firestore {
     // --- USER-SCOPED & TEAM-SHARED COLLECTIONS ---
 
     match /users/{userId}/bookings/{bookingId} {
-      // Photographers can only query bookings assigned to them
-      // (where assignedEmails array-contains their email).
-      allow list: if canManageBookings(userId) ||
-                     (isPhotographerMember(userId) && isAssignedTo(resource.data));
-      allow get: if isValidId(bookingId) && (
-                    canManageBookings(userId) ||
-                    (isPhotographerMember(userId) && isAssignedTo(resource.data)));
+      // The booking holds the client's price and payments, so photographers never read it:
+      // they read their own copy in users/{owner}/assignments instead.
+      allow list: if canManageBookings(userId);
+      allow get: if isValidId(bookingId) && canManageBookings(userId);
 
       allow create: if canManageBookings(userId) &&
                        isValidId(bookingId) &&
@@ -360,19 +402,10 @@ service cloud.firestore {
                          isValidBooking(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt && (
-                          // Action 1: Active booking editing, payment, delivery workflow, reminder, sync, or status transition
-                          (existing().status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'receiptNumber', 'clientName', 'clientPhone', 'clientPhone2',
-                             'occasionType', 'packageName', 'sessionDateMillis', 'hasExplicitTime',
-                             'deliveryDate', 'location', 'totalAmount', 'depositAmount',
-                             'extrasSummary', 'extrasTotal', 'photographerName', 'printCost',
-                             'photographerFee', 'paymentMethod', 'status', 'reminderMinutesBefore',
-                             'notes', 'followUpNote', 'followUpDone', 'pendingSync',
-                             'syncedToSheet', 'deliveryStage', 'galleryLink', 'paymentHistory',
-                             'photographerPaid', 'venueLat', 'venueLng', 'venueRadiusMeters',
-                             'locationSessions', 'assignedEmails', 'updatedAt'
-                           ])) ||
+                          // Action 1: Active booking editing, payment, delivery workflow, reminder, sync, or status transition.
+                          // Any field of the booking schema may change here; isValidBooking already limits the keys and
+                          // userId/createdAt are pinned above, so no second key list (it cost ~40 of the 1000 expressions).
+                          existing().status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] ||
                           // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up, location check-out & sync state on completed bookings
                           (existing().status == 'COMPLETED' &&
                            incoming().status == 'COMPLETED' &&
@@ -408,6 +441,38 @@ service cloud.firestore {
                        );
 
       allow delete: if hasFullStudioAccess(userId) && isValidId(bookingId);
+    }
+
+    match /users/{userId}/assignments/{assignmentId} {
+      // A photographer sees only the orders sent to them by name (query: memberEmail == me).
+      allow list: if canManageBookings(userId) ||
+                     (isPhotographerMember(userId) && resource.data.memberEmail == signedInEmail());
+      allow get: if isValidId(assignmentId) && (
+                    canManageBookings(userId) ||
+                    (isPhotographerMember(userId) && resource.data.memberEmail == signedInEmail()));
+
+      allow create: if canManageBookings(userId) &&
+                       isValidId(assignmentId) &&
+                       isValidAssignment(incoming(), userId);
+
+      allow update: if isValidId(assignmentId) &&
+                       isValidAssignment(incoming(), userId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().bookingId == existing().bookingId &&
+                       incoming().memberEmail == existing().memberEmail &&
+                       incoming().createdAt == existing().createdAt && (
+                         canManageBookings(userId) ||
+                         // The member only marks progress (received / done) and their own check-in;
+                         // the fee, the client and the shoot details stay as the admin set them.
+                         (isPhotographerMember(userId) &&
+                          existing().memberEmail == signedInEmail() &&
+                          existing().bookingStatus != 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'acceptedAtMillis', 'doneAtMillis', 'locationSessions', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if canManageBookings(userId) && isValidId(assignmentId);
     }
 
     match /users/{userId}/expenses/{expenseId} {
@@ -521,6 +586,7 @@ service cloud.firestore {
                           incoming().memberEmail == existing().memberEmail &&
                           incoming().createdAt == existing().createdAt) ||
                          (signedInEmail() == memberEmail &&
+                          existing().active == true &&
                           incoming().active == true &&
                           incoming().role == existing().role &&
                           'linkToken' in incoming() &&
@@ -615,6 +681,7 @@ service cloud.firestore {
                            existing().get('accepted', false) == true)) ||
                          (isValidStudioAccess(incoming(), memberEmail) &&
                           signedInEmail() == memberEmail &&
+                          existing().active == true &&
                           incoming().active == true &&
                           incoming().role == existing().role &&
                           'linkToken' in incoming() &&
