@@ -763,6 +763,18 @@ export async function revokeStudioMemberAccess(memberEmailRaw: string): Promise<
   } catch {
     // Ignore if already absent
   }
+  // Rotate the team join token so a removed member cannot re-join with the old Team Link Code.
+  try {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const newToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    await updateDoc(doc(db, 'users', user.uid, 'settings', 'studio'), {
+      teamLinkToken: newToken,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // No studio profile yet means there is no token to rotate
+  }
 }
 
 export function observeConnectedDevices(

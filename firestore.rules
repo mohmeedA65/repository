@@ -421,9 +421,12 @@ service cloud.firestore {
       allow list: if hasStudioAccess(userId);
       allow get: if hasStudioAccess(userId) && isValidId(settingId);
 
+      // A member must never be able to choose the team join token: otherwise they could
+      // delete + recreate this doc with a token they know and re-join after being revoked.
       allow create: if hasStudioAccess(userId) &&
                        isValidId(settingId) &&
-                       isValidStudioProfile(incoming(), userId);
+                       isValidStudioProfile(incoming(), userId) &&
+                       (isOwner(userId) || incoming().get('teamLinkToken', '') == '');
 
       allow update: if hasStudioAccess(userId) &&
                        isValidId(settingId) &&
@@ -438,7 +441,7 @@ service cloud.firestore {
                          'defaultReminderMinutes', 'teamLinkToken', 'updatedAt'
                        ]);
 
-      allow delete: if hasStudioAccess(userId) && isValidId(settingId);
+      allow delete: if isOwner(userId) && isValidId(settingId);
     }
 
     match /users/{userId}/members/{memberEmail} {
@@ -528,7 +531,12 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidMemberEmail(memberEmail) &&
                        isValidStudioAccess(incoming(), memberEmail) && (
-                         incoming().ownerUid == request.auth.uid ||
+                         // Owner invite: must show the owner's real (verified) email and must not
+                         // be pre-accepted, so nobody can silently switch another account's app
+                         // into their workspace or pose as a different studio.
+                         (incoming().ownerUid == request.auth.uid &&
+                          incoming().ownerEmail == signedInEmail() &&
+                          incoming().get('accepted', false) != true) ||
                          (signedInEmail() == memberEmail &&
                           incoming().active == true &&
                           'linkToken' in incoming() &&
@@ -541,8 +549,11 @@ service cloud.firestore {
                          (isValidStudioAccess(incoming(), memberEmail) &&
                           existing().ownerUid == request.auth.uid &&
                           incoming().ownerUid == existing().ownerUid &&
+                          incoming().ownerEmail == signedInEmail() &&
                           incoming().memberEmail == existing().memberEmail &&
-                          incoming().createdAt == existing().createdAt) ||
+                          incoming().createdAt == existing().createdAt &&
+                          (incoming().get('accepted', false) != true ||
+                           existing().get('accepted', false) == true)) ||
                          (isValidStudioAccess(incoming(), memberEmail) &&
                           signedInEmail() == memberEmail &&
                           incoming().active == true &&

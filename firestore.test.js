@@ -761,9 +761,103 @@ test("Team Link Code self-join and multi-device GPS locationSessions work across
       updatedAt: now,
     })
   );
-  await assertSucceeds(bobDb.doc(`users/${ALICE_UID}/devices`).get());
-  await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/devices`).get());
+  await assertSucceeds(bobDb.collection(`users/${ALICE_UID}/devices`).get());
+  await assertSucceeds(aliceDb.collection(`users/${ALICE_UID}/devices`).get());
 });
 
 
 
+
+test("Owner invites cannot be pre-accepted or spoof the owner's email, so no one can hijack another account's workspace", async () => {
+  const MALLORY_UID = "attacker_mallory";
+  const victimEmail = "victim@gmail.com";
+  const malloryDb = testEnv.authenticatedContext(MALLORY_UID, {
+    email: "mallory@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const victimDb = testEnv.authenticatedContext("victim_uid", {
+    email: victimEmail,
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+  const invite = (overrides = {}) => ({
+    ownerUid: MALLORY_UID,
+    ownerEmail: "mallory@gmail.com",
+    memberEmail: victimEmail,
+    studioName: "استوديو فاروق",
+    role: "FULL_ACCESS",
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
+
+  // Pre-accepted invite would silently switch the victim's app into Mallory's workspace
+  await assertFails(malloryDb.doc(`studio_access/${victimEmail}`).set(invite({ accepted: true })));
+  // Invite posing as a different studio owner's email is rejected
+  await assertFails(
+    malloryDb.doc(`studio_access/${victimEmail}`).set(invite({ ownerEmail: "farouk.studio@gmail.com" }))
+  );
+  // A normal, honest invite is still allowed (victim sees it and decides)
+  await assertSucceeds(malloryDb.doc(`studio_access/${victimEmail}`).set(invite()));
+  // Inviter cannot flip it to accepted afterwards
+  await assertFails(
+    malloryDb.doc(`studio_access/${victimEmail}`).update({ accepted: true, updatedAt: new Date(Date.now() - 1000) })
+  );
+  // Only the invited member can accept, or decline by deleting it
+  await assertSucceeds(
+    victimDb.doc(`studio_access/${victimEmail}`).update({ accepted: true, updatedAt: new Date(Date.now() - 500) })
+  );
+  await assertSucceeds(victimDb.doc(`studio_access/${victimEmail}`).delete());
+});
+
+test("Members cannot delete the studio profile or recreate it with a team link token they choose", async () => {
+  const bobEmail = "bob@gmail.com";
+  const linkToken = "0123456789abcdef0123456789abcdef";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: bobEmail,
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/settings/studio`).set(validProfilePayload(ALICE_UID, { teamLinkToken: linkToken }))
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/members/${bobEmail}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: bobEmail,
+      label: "مصوّر ب",
+      role: "FULL_ACCESS",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob (full-access member) cannot delete the owner's studio profile
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/settings/studio`).delete());
+
+  // Even if the profile is missing, Bob cannot create it with a token he picked
+  await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/settings/studio`).delete());
+  await assertFails(
+    bobDb.doc(`users/${ALICE_UID}/settings/studio`).set(
+      validProfilePayload(ALICE_UID, { teamLinkToken: "bob_controlled_token_000000000000" })
+    )
+  );
+  // ...but he can still create it without a token (normal member save flow)
+  await assertSucceeds(bobDb.doc(`users/${ALICE_UID}/settings/studio`).set(validProfilePayload(ALICE_UID)));
+
+  // Owner can still rotate the token (done automatically when a member is revoked)
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/settings/studio`).update({
+      teamLinkToken: "rotated_token_after_revoke_0000000",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

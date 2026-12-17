@@ -1813,6 +1813,19 @@ class StudioRepository(
                     accessRef.delete().await()
                 }
             }
+            // Rotate the team join token: a removed member still holds the old Team Link Code
+            // and could otherwise re-join on their own straight away. Members already in the
+            // team are unaffected; only not-yet-used link codes stop working.
+            runCatching {
+                db.collection("users").document(ownerUid)
+                    .collection("settings").document("studio")
+                    .update(
+                        mapOf(
+                            "teamLinkToken" to UUID.randomUUID().toString().replace("-", ""),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
