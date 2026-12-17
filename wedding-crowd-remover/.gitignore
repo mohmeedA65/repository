@@ -1,7 +1,0 @@
-.venv/
-models/*.pt
-models/*.onnx
-models/*.part
-__pycache__/
-*.pyc
-.DS_Store
