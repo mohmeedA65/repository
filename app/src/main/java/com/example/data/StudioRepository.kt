@@ -126,11 +126,22 @@ class StudioRepository(
         }
     }
 
-    fun observeBookings(userId: String): Flow<List<Booking>> = callbackFlow {
+    /**
+     * Live bookings of the workspace. A photographer passes [onlyAssignedToEmail]: the rules
+     * only let them query the bookings whose `assignedEmails` contains their own address.
+     */
+    fun observeBookings(userId: String, onlyAssignedToEmail: String? = null): Flow<List<Booking>> = callbackFlow {
         val uid = requireUserId()
         check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/bookings"
-        val registration = db.collection("users").document(uid).collection("bookings")
+        val collection = db.collection("users").document(uid).collection("bookings")
+        val assignedEmail = onlyAssignedToEmail?.let { StudioAccessLinkCodec.normalizeEmail(it) }
+        val query = if (assignedEmail != null) {
+            collection.whereArrayContains("assignedEmails", assignedEmail)
+        } else {
+            collection
+        }
+        val registration = query
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     if (auth.currentUser != null) {
@@ -328,16 +339,24 @@ class StudioRepository(
                     LocationSessionEngine.sanitizeMemberKey(k) to v.toFirestoreMap()
                 }
             }
-            val hasExtendedLocationFields = payload.containsKey("venueLat") || payload.containsKey("locationSessions")
+            val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
+            if (cleanAssigned.isNotEmpty()) {
+                payload["assignedEmails"] = cleanAssigned
+            }
+            val hasExtendedLocationFields = payload.containsKey("venueLat") ||
+                payload.containsKey("locationSessions") ||
+                payload.containsKey("assignedEmails")
             try {
                 docRef.set(payload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
             } catch (e: Exception) {
                 if (hasExtendedLocationFields && e.isFirestorePermissionDenied()) {
+                    // Older deployed rules do not know these fields yet
                     val compatPayload = payload.toMutableMap().apply {
                         remove("venueLat")
                         remove("venueLng")
                         remove("venueRadiusMeters")
                         remove("locationSessions")
+                        remove("assignedEmails")
                     }
                     docRef.set(compatPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
                 } else {
@@ -414,17 +433,21 @@ class StudioRepository(
                 updates["venueLng"] = booking.venueLng!!
                 updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
             }
+            updates["assignedEmails"] = cleanAssignedEmails(booking.assignedEmails)
             val hasExtendedLocationFields = updates.containsKey("venueLat") ||
                 updates.containsKey("venueLng") ||
-                updates.containsKey("venueRadiusMeters")
+                updates.containsKey("venueRadiusMeters") ||
+                updates.containsKey("assignedEmails")
             try {
                 docRef.update(updates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             } catch (e: Exception) {
                 if (hasExtendedLocationFields && e.isFirestorePermissionDenied()) {
+                    // Older deployed rules do not know these fields yet
                     val compatUpdates = updates.toMutableMap().apply {
                         remove("venueLat")
                         remove("venueLng")
                         remove("venueRadiusMeters")
+                        remove("assignedEmails")
                     }
                     docRef.update(compatUpdates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 } else {
@@ -1638,6 +1661,72 @@ class StudioRepository(
 
     // --- MULTI-DEVICE TEAM & WORKSPACE ACCESS ---
 
+    private fun cleanAssignedEmails(raw: List<String>): List<String> =
+        raw.map { StudioAccessLinkCodec.normalizeEmail(it) }
+            .filter { StudioAccessLinkCodec.isValidEmail(it) }
+            .distinct()
+            .take(10)
+
+    /**
+     * Owner only: changes a member's role on both the rules' source of truth
+     * (`users/{owner}/members/{email}`) and the member app's copy (`studio_access/{email}`).
+     */
+    suspend fun updateStudioMemberRole(memberEmailRaw: String, role: StudioRole): Result<Unit> {
+        return try {
+            val signedInUser = auth.currentUser
+                ?: throw IllegalStateException(AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first."))
+            val ownerUid = signedInUser.uid
+            if (requireUserId() != ownerUid) {
+                return Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr("فقط صاحب الحساب الأساسي يمكنه تغيير أدوار الفريق.", "Only the primary account owner can change team roles.")
+                    )
+                )
+            }
+            require(role in StudioRole.assignable) { "Invalid role" }
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmailRaw)
+            require(StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
+                AppLocalization.tr("البريد الإلكتروني غير صالح.", "Invalid email address.")
+            }
+            val memberRef = db.collection("users").document(ownerUid).collection("members").document(cleanEmail)
+            val accessRef = db.collection("studio_access").document(cleanEmail)
+            val accessSnap = runCatching { accessRef.get().await() }.getOrNull()
+            val ownerEmail = StudioAccessLinkCodec.normalizeEmail(signedInUser.email.orEmpty()).take(160)
+            db.batch().apply {
+                update(memberRef, mapOf("role" to role.raw, "updatedAt" to FieldValue.serverTimestamp()))
+                if (accessSnap != null && accessSnap.exists() && accessSnap.getString("ownerUid") == ownerUid) {
+                    update(
+                        accessRef,
+                        mapOf(
+                            "role" to role.raw,
+                            "ownerEmail" to ownerEmail,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/members/role")
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                Result.failure(
+                    IllegalStateException(
+                        AppLocalization.tr(
+                            "لازم تنشر ملف firestore.rules الجديد على Firebase الأول عشان الأدوار تشتغل.",
+                            "Deploy the new firestore.rules to Firebase first so roles can be saved."
+                        )
+                    )
+                )
+            } else {
+                Result.failure(e)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     fun observeSharedWorkspaceAccess(memberEmail: String?): Flow<SharedWorkspaceAccess?> = callbackFlow {
         val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail.orEmpty())
         if (!StudioAccessLinkCodec.isValidEmail(cleanEmail)) {
@@ -1673,8 +1762,9 @@ class StudioRepository(
         awaitClose { registration.remove() }
     }
 
-    fun observeStudioMembers(ownerUid: String): Flow<List<StudioMember>> = callbackFlow {
-        if (auth.currentUser?.uid != ownerUid) {
+    /** The team list. Managers can read it too, to assign photographers to bookings. */
+    fun observeStudioMembers(ownerUid: String, readableByMember: Boolean = false): Flow<List<StudioMember>> = callbackFlow {
+        if (auth.currentUser?.uid != ownerUid && !readableByMember) {
             trySend(emptyList())
             close()
             return@callbackFlow
@@ -1702,8 +1792,9 @@ class StudioRepository(
     suspend fun grantStudioMemberAccess(
         memberEmailRaw: String,
         label: String,
-        studioName: String
-    ): Result<Unit> {
+        studioName: String,
+        role: StudioRole? = null
+    ): Result<StudioRole> {
         return try {
             val signedInUser = auth.currentUser
                 ?: throw IllegalStateException(AppLocalization.tr("يجب تسجيل الدخول بحساب Google أولاً.", "Please sign in with Google first."))
@@ -1732,42 +1823,64 @@ class StudioRepository(
                 .collection("members").document(cleanEmail)
             val accessRef = db.collection("studio_access").document(cleanEmail)
 
-            val existingMemberCreatedAt = runCatching {
-                memberRef.get().await().takeIf { it.exists() }?.getTimestamp("createdAt")
+            val existingMember = runCatching {
+                memberRef.get().await().takeIf { it.exists() }
             }.getOrNull()
+            val existingMemberCreatedAt = existingMember?.getTimestamp("createdAt")
             val existingAccessCreatedAt = runCatching {
                 accessRef.get().await().takeIf {
                     it.exists() && it.getString("ownerUid") == ownerUid
                 }?.getTimestamp("createdAt")
             }.getOrNull()
 
-            val memberPayload = mapOf(
+            // A new person starts as a photographer; adding someone again keeps the role they had.
+            val chosenRole = role?.takeIf { it in StudioRole.assignable }
+                ?: existingMember?.let { StudioRole.fromStored(it.getString("role")) }
+                ?: StudioRole.PHOTOGRAPHER
+            fun memberPayload(roleRaw: String) = mapOf(
                 "ownerUid" to ownerUid,
                 "ownerEmail" to ownerEmail.take(160),
                 "memberEmail" to cleanEmail,
                 "label" to cleanLabel,
-                "role" to "FULL_ACCESS",
+                "role" to roleRaw,
                 "active" to true,
                 "createdAt" to (existingMemberCreatedAt ?: FieldValue.serverTimestamp()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val accessPayload = mapOf(
+            fun accessPayload(roleRaw: String) = mapOf(
                 "ownerUid" to ownerUid,
                 "ownerEmail" to ownerEmail.take(160),
                 "memberEmail" to cleanEmail,
                 "studioName" to cleanStudio,
-                "role" to "FULL_ACCESS",
+                "role" to roleRaw,
                 "active" to true,
                 "createdAt" to (existingAccessCreatedAt ?: FieldValue.serverTimestamp()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            suspend fun commitGrant(roleRaw: String) {
+                db.batch().apply {
+                    set(memberRef, memberPayload(roleRaw))
+                    set(accessRef, accessPayload(roleRaw))
+                }.commit().await()
+            }
 
-            db.batch().apply {
-                set(memberRef, memberPayload)
-                set(accessRef, accessPayload)
-            }.commit().await()
+            val grantedRole = try {
+                commitGrant(chosenRole.raw)
+                chosenRole
+            } catch (e: FirebaseFirestoreException) {
+                // Rules deployed before team roles only accept FULL_ACCESS: keep inviting working
+                // as it did until the new rules are published.
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                    chosenRole != StudioRole.FULL_ACCESS
+                ) {
+                    commitGrant(StudioRole.FULL_ACCESS.raw)
+                    StudioRole.FULL_ACCESS
+                } else {
+                    throw e
+                }
+            }
 
-            Result.success(Unit)
+            Result.success(grantedRole)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseFirestoreException) {
@@ -1873,43 +1986,67 @@ class StudioRepository(
                 .collection("members").document(cleanMemberEmail)
             val accessRef = db.collection("studio_access").document(cleanMemberEmail)
 
-            val existingMemberCreatedAt = runCatching {
-                memberRef.get().await().takeIf { it.exists() }?.getTimestamp("createdAt")
+            val existingMemberSnap = runCatching {
+                memberRef.get().await().takeIf { it.exists() }
             }.getOrNull()
+            val existingMemberCreatedAt = existingMemberSnap?.getTimestamp("createdAt")
             val existingAccessCreatedAt = runCatching {
                 accessRef.get().await().takeIf {
                     it.exists() && it.getString("ownerUid") == cleanOwnerUid
                 }?.getTimestamp("createdAt")
             }.getOrNull()
 
-            val memberPayload = mapOf(
+            // Someone joining with the team link comes in as a photographer; re-using the link
+            // keeps whatever role the owner already gave them (the rules enforce both).
+            val joinRole = existingMemberSnap?.getString("role")
+                ?.let { StudioRole.fromStored(it).raw }
+                ?: StudioRole.PHOTOGRAPHER.raw
+
+            fun memberPayload(role: String) = mapOf(
                 "ownerUid" to cleanOwnerUid,
                 "ownerEmail" to cleanOwnerEmail,
                 "memberEmail" to cleanMemberEmail,
                 "label" to cleanLabel,
-                "role" to "FULL_ACCESS",
+                "role" to role,
                 "active" to true,
                 "linkToken" to cleanToken,
                 "createdAt" to (existingMemberCreatedAt ?: FieldValue.serverTimestamp()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val accessPayload = mapOf(
+            fun accessPayload(role: String) = mapOf(
                 "ownerUid" to cleanOwnerUid,
                 "ownerEmail" to cleanOwnerEmail,
                 "memberEmail" to cleanMemberEmail,
                 "studioName" to cleanStudio,
-                "role" to "FULL_ACCESS",
+                "role" to role,
                 "active" to true,
                 "accepted" to true,
                 "linkToken" to cleanToken,
                 "createdAt" to (existingAccessCreatedAt ?: FieldValue.serverTimestamp()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            suspend fun commitJoin(role: String) {
+                db.batch().apply {
+                    set(memberRef, memberPayload(role))
+                    set(accessRef, accessPayload(role))
+                }.commit().await()
+            }
 
-            db.batch().apply {
-                set(memberRef, memberPayload)
-                set(accessRef, accessPayload)
-            }.commit().await()
+            var grantedRole = joinRole
+            try {
+                commitJoin(joinRole)
+            } catch (e: FirebaseFirestoreException) {
+                // Rules from before team roles only accept FULL_ACCESS. The new rules never
+                // accept FULL_ACCESS through a link, so this retry cannot raise anyone's role.
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                    joinRole != StudioRole.FULL_ACCESS.raw
+                ) {
+                    grantedRole = StudioRole.FULL_ACCESS.raw
+                    commitJoin(grantedRole)
+                } else {
+                    throw e
+                }
+            }
 
             Result.success(
                 SharedWorkspaceAccess(
@@ -1917,7 +2054,7 @@ class StudioRepository(
                     ownerEmail = cleanOwnerEmail,
                     memberEmail = cleanMemberEmail,
                     studioName = cleanStudio,
-                    role = "FULL_ACCESS",
+                    role = grantedRole,
                     active = true,
                     accepted = true
                 )

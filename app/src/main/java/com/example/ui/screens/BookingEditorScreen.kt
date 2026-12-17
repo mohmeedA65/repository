@@ -85,6 +85,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalStudioPermissions
+import com.example.data.StudioMember
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingConflictDetector
@@ -137,11 +139,14 @@ fun BookingEditorScreen(
     prefillClientPhone: String = "",
     prefillClientPhone2: String = "",
     prefillDateMillis: Long? = null,
+    teamMembers: List<StudioMember> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val studioTheme = LocalStudioTheme.current
     val appLanguage = LocalAppLanguage.current
     val haptic = LocalHapticFeedback.current
+    // Managers book and collect, but do not see printing costs, photographer pay or profit
+    val showInternalCosts = LocalStudioPermissions.current.canSeeProfitAndExpenses
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
@@ -229,6 +234,10 @@ fun BookingEditorScreen(
             } else ""
         )
     }
+    // Team members on this shoot; a photographer only sees bookings they are on
+    val initialAssignedRaw = remember(editorKey) { existingBooking?.assignedEmails.orEmpty().joinToString(",") }
+    var assignedRaw by rememberSaveable(editorKey) { mutableStateOf(initialAssignedRaw) }
+    val assignedList = remember(assignedRaw) { assignedRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
     var photographerName by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.photographerName ?: "")
     }
@@ -310,6 +319,7 @@ fun BookingEditorScreen(
             baseAmountText != initialBaseText ||
             depositText != initialDepositText ||
             photographerName != (existingBooking?.photographerName ?: "") ||
+            assignedRaw != initialAssignedRaw ||
             printCostText != initialPrintCostText ||
             photographerFeeText != initialPhotoFeeText ||
             notes != (existingBooking?.notes ?: "") ||
@@ -445,6 +455,7 @@ fun BookingEditorScreen(
             venueLng = immediateResolved?.second,
             venueRadiusMeters = immediateResolved?.third ?: (existingBooking?.venueRadiusMeters ?: 250),
             locationSessions = existingBooking?.locationSessions ?: emptyMap(),
+            assignedEmails = assignedList,
             pendingSync = true,
             syncedToSheet = false
         )
@@ -1043,6 +1054,40 @@ fun BookingEditorScreen(
         }
 
         // SECTION 3: الدفع والعربون
+        val activeTeam = teamMembers.filter { it.active && it.memberEmail.isNotBlank() }
+        if (activeTeam.isNotEmpty() || assignedList.isNotEmpty()) {
+            item(key = "editor_section_team", contentType = "form_section") {
+                SectionFormCard(title = tr("فريق التصوير", "Shoot Team")) {
+                    Text(
+                        text = tr(
+                            "اختار مين من الفريق رايح الحجز ده. المصور يشوف بس الحجوزات اللي هو فيها، من غير أسعار.",
+                            "Pick who is on this shoot. A photographer only sees the bookings they are on, without prices."
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val knownEmails = activeTeam.map { it.memberEmail.lowercase() }.toSet()
+                    val chipEntries = activeTeam.map { it.memberEmail.lowercase() to it.label.ifBlank { it.memberEmail.substringBefore('@') } } +
+                        assignedList.filter { it !in knownEmails }.map { it to it.substringBefore('@') }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(chipEntries, key = { it.first }) { (email, name) ->
+                            val selected = email in assignedList
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val next = if (selected) assignedList - email else (assignedList + email).take(10)
+                                    assignedRaw = next.joinToString(",")
+                                    if (!selected && photographerName.isBlank()) photographerName = name
+                                },
+                                label = { Text(name, maxLines = 1) },
+                                modifier = Modifier.testTag("assign_member_$email")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "editor_section_payment", contentType = "form_section") {
         SectionFormCard(title = tr("3. الدفع والعربون", "3. Payment & Deposit")) {
             Row(
@@ -1357,7 +1402,11 @@ fun BookingEditorScreen(
                         ) {
                             Icon(Icons.Outlined.Lock, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(15.dp))
                             Text(
-                                text = tr("تكاليف الإدارة والأرباح (لا تظهر في إيصال العميل)", "Internal Costs & Profit (Hidden from client receipt)"),
+                                text = if (showInternalCosts) {
+                                    tr("تكاليف الإدارة والأرباح (لا تظهر في إيصال العميل)", "Internal Costs & Profit (Hidden from client receipt)")
+                                } else {
+                                    tr("المصور المسؤول (لا يظهر في إيصال العميل)", "Assigned photographer (hidden from client receipt)")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1398,7 +1447,7 @@ fun BookingEditorScreen(
                                 }
                             }
                         }
-                        Row(
+                        if (showInternalCosts) Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -1421,7 +1470,7 @@ fun BookingEditorScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Surface(
+                        if (showInternalCosts) Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = emerald.copy(alpha = 0.10f),
                             modifier = Modifier.fillMaxWidth()

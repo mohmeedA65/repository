@@ -17,15 +17,19 @@ import type {
   BookingStatus,
   PaymentMethod,
   ReceiptExtra,
+  StudioMember,
   StudioPackage,
   StudioProfile,
 } from '../types/studio';
+import { usePermissions } from '../lib/roles';
 
 interface BookingEditorModalProps {
   initialBooking: Booking | null;
   existingBookings: Booking[];
   packages: StudioPackage[];
   profile: StudioProfile;
+  /** Active team, to pick who is on this shoot. */
+  teamMembers?: StudioMember[];
   lang: AppLanguage;
   onClose: () => void;
   onSave: (draft: Partial<Booking>, existingBooking: Booking | null) => Promise<void>;
@@ -52,11 +56,13 @@ export function BookingEditorModal({
   existingBookings,
   packages,
   profile,
+  teamMembers = [],
   lang,
   onClose,
   onSave,
   onToast,
 }: BookingEditorModalProps) {
+  const perms = usePermissions();
   const isEditing = Boolean(initialBooking);
   const defaultReceipt = useMemo(
     () =>
@@ -92,6 +98,18 @@ export function BookingEditorModal({
   );
   const [location, setLocation] = useState(initialBooking?.location ?? '');
   const [photographerName, setPhotographerName] = useState(initialBooking?.photographerName ?? '');
+  // Who is on this shoot; a photographer only sees bookings they are on.
+  const [assignedEmails, setAssignedEmails] = useState<string[]>(initialBooking?.assignedEmails ?? []);
+  const teamChoices = useMemo(() => {
+    const active = teamMembers.filter((m) => m.active && m.memberEmail);
+    const known = new Set(active.map((m) => m.memberEmail.toLowerCase()));
+    return [
+      ...active.map((m) => ({ email: m.memberEmail.toLowerCase(), name: m.label || m.memberEmail.split('@')[0] })),
+      ...(initialBooking?.assignedEmails ?? [])
+        .filter((e) => !known.has(e))
+        .map((e) => ({ email: e, name: e.split('@')[0] })),
+    ];
+  }, [teamMembers, initialBooking]);
   const [baseAmountText, setBaseAmountText] = useState(initialBaseAmount);
   const [extras, setExtras] = useState<ReceiptExtra[]>(initialExtras);
   const [depositText, setDepositText] = useState(
@@ -181,6 +199,7 @@ export function BookingEditorModal({
           hasExplicitTime,
           location: location.trim(),
           photographerName: photographerName.trim(),
+          assignedEmails,
           totalAmount,
           depositAmount,
           extrasSummary: serializeExtras(extras),
@@ -333,6 +352,38 @@ export function BookingEditorModal({
             </div>
           </div>
 
+          {teamChoices.length > 0 && (
+            <div className="field-group">
+              <label className="field-label">{lang === 'en' ? 'Shoot team' : 'فريق التصوير'}</label>
+              <div className="row-wrap">
+                {teamChoices.map(({ email, name }) => {
+                  const selected = assignedEmails.includes(email);
+                  return (
+                    <button
+                      key={email}
+                      type="button"
+                      className={`chip ${selected ? 'active' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setAssignedEmails((cur) =>
+                          selected ? cur.filter((e) => e !== email) : [...cur, email].slice(0, 10)
+                        );
+                        if (!selected && !photographerName.trim()) setPhotographerName(name);
+                      }}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="muted-text" style={{ fontSize: 12 }}>
+                {lang === 'en'
+                  ? 'A photographer only sees the bookings they are on, without prices.'
+                  : 'المصور يشوف بس الحجوزات اللي هو فيها، من غير أسعار.'}
+              </div>
+            </div>
+          )}
+
           {/* Pricing & Extras */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div className="field-group">
@@ -426,6 +477,7 @@ export function BookingEditorModal({
                 <option value="CARD">{lang === 'en' ? 'Card' : 'كارت'}</option>
               </select>
             </div>
+            {perms.canSeeProfitAndExpenses && (<>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Print Cost' : 'الطباعة'}</label>
               <input
@@ -448,6 +500,7 @@ export function BookingEditorModal({
                 placeholder="0"
               />
             </div>
+            </>)}
           </div>
 
           <div className="field-group">

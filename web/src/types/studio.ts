@@ -98,6 +98,8 @@ export interface Booking {
   venueLng: number | null;
   venueRadiusMeters: number;
   locationSessions: Record<string, LocationSession>;
+  /** Team members on this shoot. A photographer only receives bookings they are on. */
+  assignedEmails: string[];
   createdAtMillis: number;
   updatedAtMillis: number;
 }
@@ -164,13 +166,18 @@ export interface StudioProfile {
   updatedAtMillis: number;
 }
 
+/** What a person is in the workspace they are looking at. Same names as the Android app. */
+export type StudioRole = 'OWNER' | 'FULL_ACCESS' | 'MANAGER' | 'PHOTOGRAPHER';
+/** Roles the owner can give a member; the owner role is never stored. */
+export type MemberRole = Exclude<StudioRole, 'OWNER'>;
+
 export interface StudioMember {
   id: string;
   ownerUid: string;
   ownerEmail: string;
   memberEmail: string;
   label: string;
-  role: 'FULL_ACCESS';
+  role: MemberRole;
   active: boolean;
   createdAtMillis: number;
   updatedAtMillis: number;
@@ -182,7 +189,7 @@ export interface SharedWorkspaceAccess {
   ownerEmail: string;
   memberEmail: string;
   studioName: string;
-  role: 'FULL_ACCESS';
+  role: MemberRole;
   active: boolean;
   accepted: boolean | null;
 }

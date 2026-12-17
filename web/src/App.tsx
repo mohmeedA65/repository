@@ -26,7 +26,9 @@ import {
   toggleFollowUpDone,
   toggleVenueCheckInOut,
   updateBooking,
+  updateStudioMemberRole,
 } from './lib/repository';
+import { PermissionsContext } from './lib/roles';
 import { applyDocumentTheme, loadSavedPreferences, savePreferences } from './lib/theme';
 import type { AppLanguage, AppThemeMode, AppThemeStyle, Booking, BookingStatus } from './types/studio';
 
@@ -93,6 +95,7 @@ export function App() {
   }
 
   return (
+    <PermissionsContext.Provider value={store.permissions}>
     <div className="app-shell">
       {store.toast && (
         <div
@@ -188,6 +191,7 @@ export function App() {
               bookingId: b.id,
               deviceId: store.localDeviceId,
               memberName: store.memberName,
+              canChangeStatus: store.permissions.canCreateAndEditBookings,
             });
             store.showToast(
               checkedIn
@@ -213,7 +217,7 @@ export function App() {
         />
       )}
 
-      {activeTab === 'FOLLOW_UPS' && (
+      {activeTab === 'FOLLOW_UPS' && store.permissions.canUseFollowUps && (
         <FollowUpsTab
           tasks={store.followUps}
           nowMillis={store.nowMillis}
@@ -276,12 +280,40 @@ export function App() {
           }}
           onGrantMember={async (email, label) => {
             try {
-              await grantStudioMemberAccess(email, label, store.effectiveStudioName);
-              store.showToast(lang === 'en' ? 'Member added ✓' : 'تمت إضافة العضو وصلاحيته الفورية ✓');
+              const role = await grantStudioMemberAccess(email, label, store.effectiveStudioName);
+              store.showToast(
+                role === 'PHOTOGRAPHER'
+                  ? lang === 'en'
+                    ? 'Added as a photographer ✓ You can change the role below.'
+                    : 'اتضاف كمصور ✓ تقدر تغيّر دوره من تحت.'
+                  : lang === 'en'
+                    ? 'Member added ✓'
+                    : 'تمت إضافة العضو وصلاحيته الفورية ✓'
+              );
             } catch (err: unknown) {
               store.showToast((err as { message?: string })?.message || 'Error', 'error');
             }
           }}
+          onChangeMemberRole={
+            store.permissions.canManageTeam
+              ? async (email, role) => {
+                  try {
+                    await updateStudioMemberRole(email, role);
+                    store.showToast(lang === 'en' ? 'Role updated ✓' : 'تم تغيير الدور ✓');
+                  } catch (err: unknown) {
+                    const code = (err as { code?: string })?.code;
+                    store.showToast(
+                      code === 'permission-denied'
+                        ? lang === 'en'
+                          ? 'Roles need the new Firebase rules to be published first.'
+                          : 'الأدوار محتاجة قواعد Firebase الجديدة تتنشر الأول.'
+                        : (err as { message?: string })?.message || 'Error',
+                      'error'
+                    );
+                  }
+                }
+              : undefined
+          }
           onRevokeMember={async (email) => {
             await revokeStudioMemberAccess(email);
             store.showToast(lang === 'en' ? 'Member revoked' : 'تم إلغاء صلاحية العضو');
@@ -343,6 +375,7 @@ export function App() {
               bookingId: b.id,
               deviceId: store.localDeviceId,
               memberName: store.memberName,
+              canChangeStatus: store.permissions.canCreateAndEditBookings,
             });
             store.showToast(
               checkedIn
@@ -358,12 +391,13 @@ export function App() {
         />
       )}
 
-      {editingBooking !== undefined && (
+      {editingBooking !== undefined && store.permissions.canCreateAndEditBookings && (
         <BookingEditorModal
           initialBooking={editingBooking}
           existingBookings={store.bookings}
           packages={store.packages}
           profile={store.profile}
+          teamMembers={store.studioMembers}
           lang={lang}
           onClose={() => setEditingBooking(undefined)}
           onSave={async (draft, existing) => {
@@ -383,6 +417,7 @@ export function App() {
         />
       )}
     </div>
+    </PermissionsContext.Provider>
   );
 }
 export default App;

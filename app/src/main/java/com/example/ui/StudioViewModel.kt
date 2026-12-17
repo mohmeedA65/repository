@@ -28,6 +28,8 @@ import com.example.data.PendingSheetDeletion
 import com.example.data.SmartPriorityItem
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioAccessLinkCodec
+import com.example.data.StudioRole
+import com.example.data.StudioPermissions
 import com.example.data.StudioCachedSnapshot
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
@@ -83,6 +85,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -215,8 +218,38 @@ class StudioViewModel(
     private val repository: StudioRepository,
     private val currentUserId: String,
     private val appContext: Context? = null,
-    private val sheetsSyncClient: GoogleSheetsSyncClient = GoogleSheetsSyncClient()
+    private val sheetsSyncClient: GoogleSheetsSyncClient = GoogleSheetsSyncClient(),
+    val memberRole: StudioRole = StudioRole.OWNER,
+    private val memberEmail: String? = null
 ) : ViewModel() {
+
+    /** What this person may see and do here; the Firestore rules enforce the same split. */
+    val permissions: StudioPermissions = memberRole.permissions
+    private val assignedToEmail: String? = memberEmail
+        ?.let { StudioAccessLinkCodec.normalizeEmail(it) }
+        ?.takeIf { permissions.seesOnlyAssignedBookings }
+
+    /**
+     * Keeps a photographer's copy of the data free of prices, so no screen, widget, reminder or
+     * offline cache can show them. Also drops cached bookings from an earlier, wider role.
+     */
+    private fun List<Booking>.visibleToRole(): List<Booking> {
+        if (permissions.canSeeBookingMoney) return this
+        return filter { booking ->
+            !permissions.seesOnlyAssignedBookings ||
+                (assignedToEmail != null && assignedToEmail in booking.assignedEmails)
+        }.map { booking ->
+            booking.copy(
+                totalAmount = 0.0,
+                depositAmount = 0.0,
+                extrasSummary = "",
+                extrasTotal = 0.0,
+                printCost = 0.0,
+                photographerFee = 0.0,
+                paymentHistory = ""
+            )
+        }
+    }
 
     private val syncMutex: Mutex
         get() = GoogleSheetsSyncCoordinator.syncMutex
@@ -266,11 +299,15 @@ class StudioViewModel(
     }
 
     val bookingsState: StateFlow<UiState<List<Booking>>> = combine(
-        repository.observeBookings(currentUserId),
+        when {
+            !permissions.seesOnlyAssignedBookings -> repository.observeBookings(currentUserId)
+            assignedToEmail != null -> repository.observeBookings(currentUserId, onlyAssignedToEmail = assignedToEmail)
+            else -> flowOf(emptyList())
+        },
         _localLocationOverlay
     ) { list, overlay ->
         _latestRemoteBookings.value = list
-        val merged = LocationTrackingPrefs.applyLocalOverlay(list, overlay)
+        val merged = LocationTrackingPrefs.applyLocalOverlay(list.visibleToRole(), overlay)
         if (merged.isEmpty()) UiState.Empty else UiState.Success(merged)
     }
         .catch { error ->
@@ -286,12 +323,14 @@ class StudioViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = initialSnapshot?.bookings?.let { cachedList ->
-                val mergedInitial = LocationTrackingPrefs.applyLocalOverlay(cachedList, _localLocationOverlay.value)
+                val mergedInitial = LocationTrackingPrefs.applyLocalOverlay(cachedList.visibleToRole(), _localLocationOverlay.value)
                 if (mergedInitial.isEmpty()) UiState.Empty else UiState.Success(mergedInitial)
             } ?: UiState.Loading
         )
 
-    val followUpsState: StateFlow<UiState<List<FollowUpTask>>> = repository.observeFollowUpTasks(currentUserId)
+    val followUpsState: StateFlow<UiState<List<FollowUpTask>>> = (
+        if (permissions.canUseFollowUps) repository.observeFollowUpTasks(currentUserId) else flowOf(emptyList())
+    )
         .map<List<FollowUpTask>, UiState<List<FollowUpTask>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
         }
@@ -307,12 +346,14 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = initialSnapshot?.followUps?.let {
+            initialValue = initialSnapshot?.followUps?.takeIf { permissions.canUseFollowUps }?.let {
                 if (it.isEmpty()) UiState.Empty else UiState.Success(it)
-            } ?: UiState.Loading
+            } ?: if (permissions.canUseFollowUps) UiState.Loading else UiState.Empty
         )
 
-    val packagesState: StateFlow<UiState<List<StudioPackage>>> = repository.observePackages(currentUserId)
+    val packagesState: StateFlow<UiState<List<StudioPackage>>> = (
+        if (permissions.canSeeBookingMoney) repository.observePackages(currentUserId) else flowOf(emptyList())
+    )
         .map<List<StudioPackage>, UiState<List<StudioPackage>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
         }
@@ -328,12 +369,14 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = initialSnapshot?.packages?.let {
+            initialValue = initialSnapshot?.packages?.takeIf { permissions.canSeeBookingMoney }?.let {
                 if (it.isEmpty()) UiState.Empty else UiState.Success(it)
-            } ?: UiState.Loading
+            } ?: if (permissions.canSeeBookingMoney) UiState.Loading else UiState.Empty
         )
 
-    val expensesState: StateFlow<UiState<List<StudioExpense>>> = repository.observeExpenses(currentUserId)
+    val expensesState: StateFlow<UiState<List<StudioExpense>>> = (
+        if (permissions.canSeeProfitAndExpenses) repository.observeExpenses(currentUserId) else flowOf(emptyList())
+    )
         .map<List<StudioExpense>, UiState<List<StudioExpense>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
         }
@@ -349,12 +392,17 @@ class StudioViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = initialSnapshot?.expenses?.let {
+            initialValue = initialSnapshot?.expenses?.takeIf { permissions.canSeeProfitAndExpenses }?.let {
                 if (it.isEmpty()) UiState.Empty else UiState.Success(it)
-            } ?: UiState.Loading
+            } ?: if (permissions.canSeeProfitAndExpenses) UiState.Loading else UiState.Empty
         )
 
-    val studioProfile: StateFlow<StudioProfile> = repository.observeStudioProfile(currentUserId)
+    // Photographers cannot read the studio settings doc (it holds the Sheets secret and team link token).
+    val studioProfile: StateFlow<StudioProfile> = (
+        if (permissions.canSeeBookingMoney) repository.observeStudioProfile(currentUserId)
+        else flowOf(initialSnapshot?.profile?.copy(googleSheetsUrl = "", googleSheetsSecret = "", teamLinkToken = "")
+            ?: StudioProfile(userId = currentUserId))
+    )
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -369,7 +417,10 @@ class StudioViewModel(
             initialValue = initialSnapshot?.profile ?: StudioProfile(userId = currentUserId)
         )
 
-    val studioMembers: StateFlow<List<StudioMember>> = repository.observeStudioMembers(currentUserId)
+    val studioMembers: StateFlow<List<StudioMember>> = repository.observeStudioMembers(
+        ownerUid = currentUserId,
+        readableByMember = permissions.canCreateAndEditBookings
+    )
         .catch { emit(emptyList()) }
         .stateIn(
             scope = viewModelScope,
@@ -903,6 +954,8 @@ class StudioViewModel(
                 _clockMillis.map { BookingAutoLifecycleLogic.startOfTodayMillis(it) }.distinctUntilChanged()
             ) { state, _, _ -> state }
                 .collect { state ->
+                    // Photographers cannot change a booking's status (the rules allow check-ins only)
+                    if (!permissions.canCreateAndEditBookings) return@collect
                     val bookings = (state as? UiState.Success)?.data ?: return@collect
                     val excluded = buildSet {
                         synchronized(manuallyReopenedBookingIds) { addAll(manuallyReopenedBookingIds) }
@@ -2602,13 +2655,16 @@ class StudioViewModel(
                                 venueLng = resolved.lng,
                                 venueRadiusMeters = resolved.radiusMeters
                             )
-                            val cloudRes = repository.updateBookingVenueCoordinates(
-                                bookingId = booking.id,
-                                lat = resolved.lat,
-                                lng = resolved.lng,
-                                radiusMeters = resolved.radiusMeters
-                            )
-                            handleCloudLocationSyncResult(ctx, cloudRes)
+                            // A photographer keeps the pin on this phone only; the rules let them write check-ins, not the venue
+                            if (permissions.canCreateAndEditBookings) {
+                                val cloudRes = repository.updateBookingVenueCoordinates(
+                                    bookingId = booking.id,
+                                    lat = resolved.lat,
+                                    lng = resolved.lng,
+                                    radiusMeters = resolved.radiusMeters
+                                )
+                                handleCloudLocationSyncResult(ctx, cloudRes)
+                            }
                             val idx = updatedList.indexOfFirst { it.id == booking.id }
                             if (idx >= 0) {
                                 updatedList[idx] = updatedList[idx].copy(
@@ -3474,14 +3530,34 @@ class StudioViewModel(
                     studioName = studioProfile.value.studioName
                 )
             }
-            result.onSuccess {
+            result.onSuccess { grantedRole ->
                 val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
                 emitMessage(
-                    AppLocalization.tr("تم منح الصلاحية الكاملة لحساب $cleanEmail ✓", "Granted full access to $cleanEmail ✓")
+                    AppLocalization.tr(
+                        "تمت إضافة $cleanEmail بدور «${grantedRole.label()}» ✓ تقدر تغيّر دوره من قائمة الفريق.",
+                        "Added $cleanEmail as ${grantedRole.label()} ✓ You can change the role from the team list."
+                    )
                 )
                 onGranted()
             }.onFailure { err ->
                 emitMessage(err.message ?: AppLocalization.tr("تعذر منح الصلاحية", "Failed to grant access"))
+            }
+        }
+    }
+
+    fun changeStudioMemberRole(memberEmail: String, role: StudioRole) {
+        viewModelScope.launch {
+            val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
+            val result = withSavingState { repository.updateStudioMemberRole(cleanEmail, role) }
+            result.onSuccess {
+                emitMessage(
+                    AppLocalization.tr(
+                        "دور $cleanEmail بقى: ${role.label()} ✓",
+                        "$cleanEmail is now: ${role.label()} ✓"
+                    )
+                )
+            }.onFailure { err ->
+                emitMessage(err.message ?: AppLocalization.tr("تعذر تغيير الدور", "Failed to change role"))
             }
         }
     }

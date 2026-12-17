@@ -55,6 +55,7 @@ function makeSampleBooking(overrides: Partial<Booking> = {}): Booking {
     venueLng: null,
     venueRadiusMeters: 250,
     locationSessions: {},
+    assignedEmails: [],
     createdAtMillis: 1_799_000_000_000,
     updatedAtMillis: 1_799_000_000_000,
     ...overrides,

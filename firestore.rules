@@ -43,6 +43,43 @@ service cloud.firestore {
       return isOwner(userId) || isAuthorizedMember(userId);
     }
 
+    // --- TEAM ROLES ---
+    // The owner picks each member's role on users/{owner}/members/{email}; that doc is the
+    // only source of truth (members cannot change their own role, see the members rules).
+    //   FULL_ACCESS  : everything except managing the team (all members before roles existed)
+    //   MANAGER      : bookings, clients, payments and follow-ups; no expenses, settings,
+    //                  packages editing or deleting bookings
+    //   PHOTOGRAPHER : only bookings assigned to them, and only their own venue check-ins
+    // One lookup for both "is an active member" and "which role": rules cap each request
+    // at 1000 evaluated expressions and the booking schema check alone uses most of them.
+    function activeMemberRole(userId) {
+      let email = signedInEmail();
+      let path = /databases/$(database)/documents/users/$(userId)/members/$(email);
+      return email != '' && exists(path) && get(path).data.active == true
+        ? get(path).data.get('role', 'FULL_ACCESS')
+        : 'NONE';
+    }
+
+    function isValidRole(role) {
+      return role is string && role in ['FULL_ACCESS', 'MANAGER', 'PHOTOGRAPHER'];
+    }
+
+    function hasFullStudioAccess(userId) {
+      return isOwner(userId) || activeMemberRole(userId) == 'FULL_ACCESS';
+    }
+
+    function canManageBookings(userId) {
+      return isOwner(userId) || activeMemberRole(userId) in ['FULL_ACCESS', 'MANAGER'];
+    }
+
+    function isPhotographerMember(userId) {
+      return activeMemberRole(userId) == 'PHOTOGRAPHER';
+    }
+
+    function isAssignedTo(data) {
+      return 'assignedEmails' in data && signedInEmail() in data.assignedEmails;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -77,9 +114,10 @@ service cloud.firestore {
           'followUpDone', 'pendingSync', 'syncedToSheet',
           'deliveryStage', 'galleryLink', 'paymentHistory', 'photographerPaid',
           'venueLat', 'venueLng', 'venueRadiusMeters', 'locationSessions',
-          'createdAt', 'updatedAt'
+          'assignedEmails', 'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        (!('assignedEmails' in data) || (data.assignedEmails is list && data.assignedEmails.size() <= 10)) &&
         data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 40 &&
         data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
         data.clientPhone is string && data.clientPhone.size() <= 30 &&
@@ -223,7 +261,7 @@ service cloud.firestore {
         data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
         data.memberEmail is string && data.memberEmail == memberEmail && data.memberEmail.size() <= 160 &&
         data.label is string && data.label.size() <= 80 &&
-        data.role is string && data.role == 'FULL_ACCESS' &&
+        isValidRole(data.role) &&
         data.active is bool &&
         (!('linkToken' in data) || (data.linkToken is string && data.linkToken.size() <= 128)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -250,7 +288,7 @@ service cloud.firestore {
         data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
         data.memberEmail is string && data.memberEmail == memberEmail && data.memberEmail.size() <= 160 &&
         data.studioName is string && data.studioName.size() <= 100 &&
-        data.role is string && data.role == 'FULL_ACCESS' &&
+        isValidRole(data.role) &&
         data.active is bool &&
         (!('accepted' in data) || data.accepted is bool) &&
         (!('linkToken' in data) || (data.linkToken is string && data.linkToken.size() <= 128)) &&
@@ -303,18 +341,25 @@ service cloud.firestore {
     // --- USER-SCOPED & TEAM-SHARED COLLECTIONS ---
 
     match /users/{userId}/bookings/{bookingId} {
-      allow list: if hasStudioAccess(userId);
-      allow get: if hasStudioAccess(userId) && isValidId(bookingId);
+      // Photographers can only query bookings assigned to them
+      // (where assignedEmails array-contains their email).
+      allow list: if canManageBookings(userId) ||
+                     (isPhotographerMember(userId) && isAssignedTo(resource.data));
+      allow get: if isValidId(bookingId) && (
+                    canManageBookings(userId) ||
+                    (isPhotographerMember(userId) && isAssignedTo(resource.data)));
 
-      allow create: if hasStudioAccess(userId) &&
+      allow create: if canManageBookings(userId) &&
                        isValidId(bookingId) &&
                        isValidBooking(incoming(), userId);
 
-      allow update: if hasStudioAccess(userId) &&
-                       isValidId(bookingId) &&
-                       isValidBooking(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
+      // One update rule, and the long booking schema check only where other fields can
+      // change: Firestore caps a request at 1000 evaluated expressions.
+      allow update: if isValidId(bookingId) && (
+                        (canManageBookings(userId) &&
+                         isValidBooking(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
                           // Action 1: Active booking editing, payment, delivery workflow, reminder, sync, or status transition
                           (existing().status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
@@ -326,7 +371,7 @@ service cloud.firestore {
                              'notes', 'followUpNote', 'followUpDone', 'pendingSync',
                              'syncedToSheet', 'deliveryStage', 'galleryLink', 'paymentHistory',
                              'photographerPaid', 'venueLat', 'venueLng', 'venueRadiusMeters',
-                             'locationSessions', 'updatedAt'
+                             'locationSessions', 'assignedEmails', 'updatedAt'
                            ])) ||
                           // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up, location check-out & sync state on completed bookings
                           (existing().status == 'COMPLETED' &&
@@ -350,20 +395,30 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'pendingSync', 'syncedToSheet', 'updatedAt'
                            ]))
-                        );
+                        )) ||
+                        // A photographer may only record venue check-in / check-out on their own bookings.
+                        (isPhotographerMember(userId) &&
+                         isAssignedTo(existing()) &&
+                         existing().status != 'CANCELLED' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['locationSessions', 'updatedAt']) &&
+                         incoming().locationSessions is map &&
+                         incoming().locationSessions.size() <= 25 &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time)
+                       );
 
-      allow delete: if hasStudioAccess(userId) && isValidId(bookingId);
+      allow delete: if hasFullStudioAccess(userId) && isValidId(bookingId);
     }
 
     match /users/{userId}/expenses/{expenseId} {
-      allow list: if hasStudioAccess(userId);
-      allow get: if hasStudioAccess(userId) && isValidId(expenseId);
+      allow list: if hasFullStudioAccess(userId);
+      allow get: if hasFullStudioAccess(userId) && isValidId(expenseId);
 
-      allow create: if hasStudioAccess(userId) &&
+      allow create: if hasFullStudioAccess(userId) &&
                        isValidId(expenseId) &&
                        isValidStudioExpense(incoming(), userId);
 
-      allow update: if hasStudioAccess(userId) &&
+      allow update: if hasFullStudioAccess(userId) &&
                        isValidId(expenseId) &&
                        isValidStudioExpense(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -372,18 +427,18 @@ service cloud.firestore {
                          'title', 'category', 'amount', 'dateMillis', 'note', 'updatedAt'
                        ]);
 
-      allow delete: if hasStudioAccess(userId) && isValidId(expenseId);
+      allow delete: if hasFullStudioAccess(userId) && isValidId(expenseId);
     }
 
     match /users/{userId}/followups/{taskId} {
-      allow list: if hasStudioAccess(userId);
-      allow get: if hasStudioAccess(userId) && isValidId(taskId);
+      allow list: if canManageBookings(userId);
+      allow get: if canManageBookings(userId) && isValidId(taskId);
 
-      allow create: if hasStudioAccess(userId) &&
+      allow create: if canManageBookings(userId) &&
                        isValidId(taskId) &&
                        isValidFollowUpTask(incoming(), userId);
 
-      allow update: if hasStudioAccess(userId) &&
+      allow update: if canManageBookings(userId) &&
                        isValidId(taskId) &&
                        isValidFollowUpTask(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -393,18 +448,18 @@ service cloud.firestore {
                          'stage', 'priority', 'done', 'note', 'updatedAt'
                        ]);
 
-      allow delete: if hasStudioAccess(userId) && isValidId(taskId);
+      allow delete: if canManageBookings(userId) && isValidId(taskId);
     }
 
     match /users/{userId}/packages/{packageId} {
-      allow list: if hasStudioAccess(userId);
-      allow get: if hasStudioAccess(userId) && isValidId(packageId);
+      allow list: if canManageBookings(userId);
+      allow get: if canManageBookings(userId) && isValidId(packageId);
 
-      allow create: if hasStudioAccess(userId) &&
+      allow create: if hasFullStudioAccess(userId) &&
                        isValidId(packageId) &&
                        isValidStudioPackage(incoming(), userId);
 
-      allow update: if hasStudioAccess(userId) &&
+      allow update: if hasFullStudioAccess(userId) &&
                        isValidId(packageId) &&
                        isValidStudioPackage(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -414,21 +469,21 @@ service cloud.firestore {
                          'durationHours', 'deliverables', 'updatedAt'
                        ]);
 
-      allow delete: if hasStudioAccess(userId) && isValidId(packageId);
+      allow delete: if hasFullStudioAccess(userId) && isValidId(packageId);
     }
 
     match /users/{userId}/settings/{settingId} {
-      allow list: if hasStudioAccess(userId);
-      allow get: if hasStudioAccess(userId) && isValidId(settingId);
+      allow list: if canManageBookings(userId);
+      allow get: if canManageBookings(userId) && isValidId(settingId);
 
       // A member must never be able to choose the team join token: otherwise they could
       // delete + recreate this doc with a token they know and re-join after being revoked.
-      allow create: if hasStudioAccess(userId) &&
+      allow create: if hasFullStudioAccess(userId) &&
                        isValidId(settingId) &&
                        isValidStudioProfile(incoming(), userId) &&
                        (isOwner(userId) || incoming().get('teamLinkToken', '') == '');
 
-      allow update: if hasStudioAccess(userId) &&
+      allow update: if hasFullStudioAccess(userId) &&
                        isValidId(settingId) &&
                        isValidStudioProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -445,14 +500,16 @@ service cloud.firestore {
     }
 
     match /users/{userId}/members/{memberEmail} {
-      allow list: if isOwner(userId);
-      allow get: if (isOwner(userId) || signedInEmail() == memberEmail) && isValidMemberEmail(memberEmail);
+      // Managers read the team list to assign photographers to bookings; only the owner edits it.
+      allow list: if canManageBookings(userId);
+      allow get: if (canManageBookings(userId) || signedInEmail() == memberEmail) && isValidMemberEmail(memberEmail);
 
       allow create: if isValidMemberEmail(memberEmail) &&
                        isValidStudioMember(incoming(), userId, memberEmail) && (
                          isOwner(userId) ||
                          (signedInEmail() == memberEmail &&
                           incoming().active == true &&
+                          incoming().role == 'PHOTOGRAPHER' &&
                           'linkToken' in incoming() &&
                           hasValidTeamLinkToken(userId, incoming().linkToken))
                        );
@@ -465,6 +522,7 @@ service cloud.firestore {
                           incoming().createdAt == existing().createdAt) ||
                          (signedInEmail() == memberEmail &&
                           incoming().active == true &&
+                          incoming().role == existing().role &&
                           'linkToken' in incoming() &&
                           hasValidTeamLinkToken(userId, incoming().linkToken))
                        );
@@ -505,9 +563,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/sheet_outbox/{outboxId} {
-      allow list: if hasStudioAccess(userId);
-      allow get: if hasStudioAccess(userId) && isValidId(outboxId);
-      allow create, update: if hasStudioAccess(userId) &&
+      allow list: if canManageBookings(userId);
+      allow get: if canManageBookings(userId) && isValidId(outboxId);
+      allow create, update: if canManageBookings(userId) &&
                                isValidId(outboxId) &&
                                incoming().keys().hasAll(['receiptNumber', 'createdAt']) &&
                                incoming().keys().hasOnly([
@@ -518,7 +576,7 @@ service cloud.firestore {
                                (!('occasionType' in incoming()) || (incoming().occasionType is string && incoming().occasionType.size() <= 80)) &&
                                (!('sessionDateMillis' in incoming()) || (incoming().sessionDateMillis is int && incoming().sessionDateMillis >= 0)) &&
                                incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow delete: if hasStudioAccess(userId) && isValidId(outboxId);
+      allow delete: if canManageBookings(userId) && isValidId(outboxId);
     }
 
     match /studio_access/{memberEmail} {
@@ -539,6 +597,7 @@ service cloud.firestore {
                           incoming().get('accepted', false) != true) ||
                          (signedInEmail() == memberEmail &&
                           incoming().active == true &&
+                          incoming().role == 'PHOTOGRAPHER' &&
                           'linkToken' in incoming() &&
                           hasValidTeamLinkToken(incoming().ownerUid, incoming().linkToken))
                        );
@@ -557,6 +616,7 @@ service cloud.firestore {
                          (isValidStudioAccess(incoming(), memberEmail) &&
                           signedInEmail() == memberEmail &&
                           incoming().active == true &&
+                          incoming().role == existing().role &&
                           'linkToken' in incoming() &&
                           hasValidTeamLinkToken(incoming().ownerUid, incoming().linkToken)) ||
                          (signedInEmail() == memberEmail &&

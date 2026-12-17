@@ -309,7 +309,9 @@ object SessionReminderScheduler {
                 .format(Date(booking.sessionDateMillis))
         }
         val remaining = booking.remainingAmount()
-        val remainingText = if (remaining > 0.0) {
+        val remainingText = if (booking.totalAmount <= 0.0) {
+            "" // No price on this booking (or hidden from a photographer): say nothing about payment
+        } else if (remaining > 0.0) {
             ReceiptGenerator.formatMoney(remaining, currency)
         } else {
             AppLocalization.tr("مدفوع بالكامل", "Paid in full")

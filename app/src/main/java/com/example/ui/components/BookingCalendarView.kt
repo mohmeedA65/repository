@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingCalendarLogic
 import com.example.data.BookingConflictDetector
@@ -845,7 +846,7 @@ private fun SelectedDayDetailsCard(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
-                        if (dayRevenue > 0.0) {
+                        if (dayRevenue > 0.0 && LocalStudioPermissions.current.canSeeBookingMoney) {
                             Text(
                                 text = ReceiptGenerator.formatMoney(dayRevenue, currency),
                                 fontFamily = JetBrainsMonoFontFamily,
@@ -1193,7 +1194,7 @@ private fun CalendarAgendaBookingCard(
             }
 
             // Financial Progress Strip
-            if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED) {
+            if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED && LocalStudioPermissions.current.canSeeBookingMoney) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 LinearProgressIndicator(
                     progress = { booking.paymentProgress() },

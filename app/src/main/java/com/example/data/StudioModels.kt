@@ -810,6 +810,8 @@ data class Booking(
     val venueLng: Double? = null,
     val venueRadiusMeters: Int = 250,
     val locationSessions: Map<String, LocationSession> = emptyMap(),
+    /** Team members' Gmail addresses (lowercase) this booking is assigned to. */
+    val assignedEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

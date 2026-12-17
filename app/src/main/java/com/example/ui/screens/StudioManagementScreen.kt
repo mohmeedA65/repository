@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.BuildConfig
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.ClientCrmAggregator
 import com.example.data.ClientProfileSummary
@@ -152,6 +153,7 @@ fun StudioManagementScreen(
     onApplyAccessCode: (String, () -> Unit) -> Unit = { _, _ -> },
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
     onRevokeMemberAccess: (String) -> Unit = {},
+    onChangeMemberRole: (String, com.example.data.StudioRole) -> Unit = { _, _ -> },
     onLeaveSharedWorkspace: () -> Unit = {},
     onTriggerUnifiedSync: () -> Unit = {},
     onCheckAppUpdate: () -> Unit = {},
@@ -216,8 +218,15 @@ fun StudioManagementScreen(
         )
     }
 
+    val permissions = LocalStudioPermissions.current
+    val allowedSection = when (activeSection) {
+        SettingsSection.CLIENTS -> permissions.canSeeClientsDirectory
+        SettingsSection.ANALYTICS -> permissions.canSeeProfitAndExpenses
+        SettingsSection.PACKAGES, SettingsSection.BRANDING, SettingsSection.SHEETS -> permissions.canEditStudioSettings
+        else -> true
+    }
     AnimatedContent(
-        targetState = activeSection,
+        targetState = if (allowedSection) activeSection else SettingsSection.HUB,
         transitionSpec = { fadeIn(tween(110)) togetherWith fadeOut(tween(80)) },
         label = "management_section_transition"
     ) { section ->
@@ -347,6 +356,7 @@ fun StudioManagementScreen(
                     onApplyAccessCode = onApplyAccessCode,
                     onGrantMemberAccess = onGrantMemberAccess,
                     onRevokeMemberAccess = onRevokeMemberAccess,
+                    onChangeMemberRole = onChangeMemberRole,
                     onLeaveSharedWorkspace = {
                         onLeaveSharedWorkspace()
                         activeSection = SettingsSection.HUB
@@ -453,6 +463,7 @@ private fun SettingsHubList(
     onSelectSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val permissions = LocalStudioPermissions.current
     val context = LocalContext.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
@@ -611,15 +622,15 @@ private fun SettingsHubList(
             )
         }
 
-        // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools)
-        item {
+        // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools), filtered by role
+        if (permissions.canSeeClientsDirectory || permissions.canEditStudioSettings) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 StudioSectionHeader(title = tr("أدوات العمل اليومية", "Studio Workspace"))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    WorkspaceGridTile(
+                    if (permissions.canSeeClientsDirectory) WorkspaceGridTile(
                         icon = Icons.Outlined.PeopleOutline,
                         iconTint = indigo,
                         title = tr("دليل العملاء", "Clients CRM"),
@@ -628,7 +639,7 @@ private fun SettingsHubList(
                         onClick = { onSelectSection(SettingsSection.CLIENTS) },
                         modifier = Modifier.weight(1f)
                     )
-                    WorkspaceGridTile(
+                    if (permissions.canSeeProfitAndExpenses) WorkspaceGridTile(
                         icon = Icons.Outlined.BarChart,
                         iconTint = emerald,
                         title = tr("التقارير والأرباح", "Analytics"),
@@ -643,7 +654,7 @@ private fun SettingsHubList(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    WorkspaceGridTile(
+                    if (permissions.canEditStudioSettings) WorkspaceGridTile(
                         icon = Icons.Outlined.CameraAlt,
                         iconTint = studioAccent,
                         title = tr("باقات التصوير", "Packages"),
@@ -652,7 +663,7 @@ private fun SettingsHubList(
                         onClick = { onSelectSection(SettingsSection.PACKAGES) },
                         modifier = Modifier.weight(1f)
                     )
-                    WorkspaceGridTile(
+                    if (permissions.canEditStudioSettings) WorkspaceGridTile(
                         icon = Icons.Outlined.Storefront,
                         iconTint = studioAccent,
                         title = tr("هوية الإيصال", "Receipt Brand"),
@@ -678,8 +689,8 @@ private fun SettingsHubList(
                         tag = "settings_hub_appearance",
                         onClick = { onSelectSection(SettingsSection.APPEARANCE) }
                     )
-                    SettingsHubDivider()
-                    SettingsHubRow(
+                    if (permissions.canEditStudioSettings) SettingsHubDivider()
+                    if (permissions.canEditStudioSettings) SettingsHubRow(
                         icon = Icons.Outlined.CloudSync,
                         iconTint = if (!ignoringBatteryOpt || kpis.pendingSheetsSyncCount > 0) amber else emerald,
                         title = tr("المزامنة والخلفية والويدجت", "Sync, Background & Widget"),

@@ -1,5 +1,6 @@
 import { CalendarDays, Home, ListChecks, Settings } from 'lucide-react';
 import type { AppLanguage } from '../types/studio';
+import { usePermissions } from '../lib/roles';
 
 export type StudioTabId = 'HOME' | 'BOOKINGS' | 'FOLLOW_UPS' | 'MANAGEMENT';
 
@@ -16,6 +17,7 @@ export function BottomTabBar({
   openFollowUpsCount,
   lang,
 }: BottomTabBarProps) {
+  const perms = usePermissions();
   const tabs: Array<{ id: StudioTabId; ar: string; en: string; Icon: typeof Home; badge?: number }> = [
     { id: 'HOME', ar: 'الرئيسية', en: 'Home', Icon: Home },
     { id: 'BOOKINGS', ar: 'الحجوزات', en: 'Bookings', Icon: CalendarDays },
@@ -29,9 +31,11 @@ export function BottomTabBar({
     { id: 'MANAGEMENT', ar: 'الإدارة', en: 'Studio', Icon: Settings },
   ];
 
+  const visibleTabs = tabs.filter((t) => t.id !== 'FOLLOW_UPS' || perms.canUseFollowUps);
+
   return (
     <nav className="bottom-nav" aria-label="Main navigation">
-      {tabs.map(({ id, ar, en, Icon, badge }) => {
+      {visibleTabs.map(({ id, ar, en, Icon, badge }) => {
         const isActive = activeTab === id;
         return (
           <button

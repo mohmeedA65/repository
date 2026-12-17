@@ -28,6 +28,7 @@ import {
   upsertDeviceHeartbeat,
 } from '../lib/repository';
 import { DEFAULT_STUDIO_NAME } from '../lib/studioLogic';
+import { permissionsFor, stripBookingMoney } from '../lib/roles';
 import type {
   Booking,
   ConnectedDevice,
@@ -37,6 +38,7 @@ import type {
   StudioMember,
   StudioPackage,
   StudioProfile,
+  StudioRole,
   WorkspaceSyncState,
 } from '../types/studio';
 
@@ -194,6 +196,9 @@ export function useStudioStore(lang: 'ar' | 'en') {
   const pendingWorkspaceInvite = sharedAccess && sharedAccess.accepted !== true ? sharedAccess : null;
   const workspaceOwnerId = isInviteAccepted && sharedAccess ? sharedAccess.ownerUid : user?.uid ?? '';
   const isSharedWorkspace = Boolean(user && workspaceOwnerId && workspaceOwnerId !== user.uid);
+  const memberRole: StudioRole = isSharedWorkspace && sharedAccess ? sharedAccess.role : 'OWNER';
+  const permissions = useMemo(() => permissionsFor(memberRole), [memberRole]);
+  const memberEmail = (user?.email ?? '').trim().toLowerCase();
 
   const acceptInvite = useCallback(async () => {
     if (!user?.email) return;
@@ -219,34 +224,47 @@ export function useStudioStore(lang: 'ar' | 'en') {
       }
     };
 
+    // Listen only to what this role may read; the rules refuse the rest.
+    const perms = permissionsFor(memberRole);
     const unsubs = [
       observeBookings(
         workspaceOwnerId,
         (list) => {
-          setBookings(list);
+          setBookings(perms.canSeeBookingMoney ? list : list.map(stripBookingMoney));
           markSettled();
         },
         (err) => {
           markSettled();
           showToast(err.message, 'error');
-        }
+        },
+        perms.seesOnlyAssignedBookings ? memberEmail || 'none@invalid.local' : undefined
       ),
-      observeFollowUps(workspaceOwnerId, setFollowUps),
-      observePackages(workspaceOwnerId, setPackages),
-      observeExpenses(workspaceOwnerId, setExpenses),
-      observeStudioProfile(workspaceOwnerId, (p) => {
-        setProfile(p);
-        markSettled();
-      }),
-      observeStudioMembers(workspaceOwnerId, setStudioMembers),
       observeConnectedDevices(workspaceOwnerId, setConnectedDevices),
       observeWorkspaceSyncState(workspaceOwnerId, setSyncState),
     ];
+    if (perms.canUseFollowUps) unsubs.push(observeFollowUps(workspaceOwnerId, setFollowUps));
+    else setFollowUps([]);
+    if (perms.canSeeBookingMoney) {
+      unsubs.push(observePackages(workspaceOwnerId, setPackages));
+      unsubs.push(
+        observeStudioProfile(workspaceOwnerId, (p) => {
+          setProfile(p);
+          markSettled();
+        })
+      );
+    } else {
+      // The studio settings doc holds the Sheets secret and team link token: photographers cannot read it.
+      setPackages([]);
+      setProfile(defaultStudioProfile(workspaceOwnerId));
+    }
+    if (perms.canSeeProfitAndExpenses) unsubs.push(observeExpenses(workspaceOwnerId, setExpenses));
+    else setExpenses([]);
+    unsubs.push(observeStudioMembers(workspaceOwnerId, setStudioMembers, perms.canCreateAndEditBookings));
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [user?.uid, workspaceOwnerId, showToast]);
+  }, [user?.uid, workspaceOwnerId, memberRole, memberEmail, showToast]);
 
   // Live 30s device presence heartbeat
   const pingPresence = useCallback(async () => {
@@ -302,6 +320,8 @@ export function useStudioStore(lang: 'ar' | 'en') {
     declineOrLeaveShared,
     workspaceOwnerId,
     isSharedWorkspace,
+    memberRole,
+    permissions,
     effectiveStudioName,
     bookings,
     followUps,

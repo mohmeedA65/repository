@@ -113,6 +113,9 @@ import com.example.auth.signOutGoogle
 import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioRepository
+import com.example.data.StudioRole
+import com.example.data.StudioPermissions
+import com.example.data.LocalStudioPermissions
 import com.example.data.UiState
 import com.example.location.LocationGeofenceManager
 import com.example.location.LocationTrackingPrefs
@@ -177,6 +180,9 @@ private enum class StudioTab(
 
     fun displayLabel(language: AppLanguage): String =
         if (language.isEnglish) englishLabel else label
+
+    fun isVisibleFor(permissions: StudioPermissions): Boolean =
+        this != FOLLOW_UPS || permissions.canUseFollowUps
 }
 
 private enum class StudioOverlayMode { NONE, EDIT, CREATE, DETAIL }
@@ -428,11 +434,14 @@ fun AppContent(
 
         val workspaceOwnerId = activeSharedAccess?.ownerUid?.takeIf { it.isNotBlank() } ?: uid
         val isSharedWorkspace = workspaceOwnerId != uid
+        // The owner sets the role; a change rebuilds the shell so listeners match what the rules allow.
+        val memberRole = if (isSharedWorkspace) StudioRole.fromStored(activeSharedAccess?.role) else StudioRole.OWNER
 
-        key(uid, workspaceOwnerId, sessionEpoch) {
+        key(uid, workspaceOwnerId, sessionEpoch, memberRole) {
             AuthenticatedStudioShell(
                 signedInUserId = uid,
                 workspaceOwnerId = workspaceOwnerId,
+                memberRole = memberRole,
                 sessionEpoch = sessionEpoch,
                 onForceReloadSession = { sessionEpoch += 1 },
                 isSharedWorkspace = isSharedWorkspace,
@@ -458,6 +467,7 @@ fun AppContent(
 private fun AuthenticatedStudioShell(
     signedInUserId: String,
     workspaceOwnerId: String,
+    memberRole: StudioRole,
     sessionEpoch: Int,
     onForceReloadSession: () -> Unit,
     isSharedWorkspace: Boolean,
@@ -480,7 +490,7 @@ private fun AuthenticatedStudioShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: StudioViewModel = viewModel(
-        key = "${signedInUserId}_${workspaceOwnerId}_$sessionEpoch",
+        key = "${signedInUserId}_${workspaceOwnerId}_${sessionEpoch}_${memberRole.raw}",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -495,7 +505,9 @@ private fun AuthenticatedStudioShell(
                         isNetworkAvailable = { GoogleSheetsSyncClient.isNetworkAvailable(app) }
                     ),
                     currentUserId = workspaceOwnerId,
-                    appContext = app.applicationContext
+                    appContext = app.applicationContext,
+                    memberRole = memberRole,
+                    memberEmail = userEmail
                 )
             }
         }
@@ -860,35 +872,41 @@ private fun AuthenticatedStudioShell(
     }
 
     val openNewBookingEditor: () -> Unit = {
-        clearEditorPrefills()
-        freshReceiptSerial = viewModel.generateReceiptNumber()
-        editingBookingId = null
-        activeDetailBookingId = null
-        activeDetailOpenFinance = false
-        isCreatingBooking = true
+        if (memberRole.permissions.canCreateAndEditBookings) {
+            clearEditorPrefills()
+            freshReceiptSerial = viewModel.generateReceiptNumber()
+            editingBookingId = null
+            activeDetailBookingId = null
+            activeDetailOpenFinance = false
+            isCreatingBooking = true
+        }
     }
 
     val openNewBookingForDate: (Long) -> Unit = { dateMillis ->
-        clearEditorPrefills()
-        prefillDateMillis = dateMillis
-        freshReceiptSerial = viewModel.generateReceiptNumber()
-        editingBookingId = null
-        activeDetailBookingId = null
-        activeDetailOpenFinance = false
-        isCreatingBooking = true
+        if (memberRole.permissions.canCreateAndEditBookings) {
+            clearEditorPrefills()
+            prefillDateMillis = dateMillis
+            freshReceiptSerial = viewModel.generateReceiptNumber()
+            editingBookingId = null
+            activeDetailBookingId = null
+            activeDetailOpenFinance = false
+            isCreatingBooking = true
+        }
     }
 
     val openNewBookingForClient: (String, String) -> Unit = { name, phone ->
-        clearEditorPrefills()
-        prefillClientName = name
-        val split = com.example.data.StudioPhoneUtils.splitBookingPhones(phone)
-        prefillClientPhone = split.first
-        prefillClientPhone2 = split.second
-        freshReceiptSerial = viewModel.generateReceiptNumber()
-        editingBookingId = null
-        activeDetailBookingId = null
-        activeDetailOpenFinance = false
-        isCreatingBooking = true
+        if (memberRole.permissions.canCreateAndEditBookings) {
+            clearEditorPrefills()
+            prefillClientName = name
+            val split = com.example.data.StudioPhoneUtils.splitBookingPhones(phone)
+            prefillClientPhone = split.first
+            prefillClientPhone2 = split.second
+            freshReceiptSerial = viewModel.generateReceiptNumber()
+            editingBookingId = null
+            activeDetailBookingId = null
+            activeDetailOpenFinance = false
+            isCreatingBooking = true
+        }
     }
 
     val selectTab: (StudioTab) -> Unit = { target ->
@@ -932,6 +950,7 @@ private fun AuthenticatedStudioShell(
         onForceReloadSession()
     }
 
+    CompositionLocalProvider(LocalStudioPermissions provides memberRole.permissions) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Base Scaffold stays mounted with its NavigationBar/Rail intact even when an overlay opens,
         // preventing innerPadding relayout cascades across underlying tabs on open/back transitions.
@@ -1211,6 +1230,7 @@ private fun AuthenticatedStudioShell(
             onDismiss = { viewModel.dismissPendingUpdateAlert() }
         )
     }
+    }
 }
 
 @Composable
@@ -1306,7 +1326,8 @@ private fun BookingsTabHost(
             modifier = modifier
         )
         androidx.compose.animation.AnimatedVisibility(
-            visible = currentBookingsViewMode == BookingsViewMode.LIST,
+            visible = currentBookingsViewMode == BookingsViewMode.LIST &&
+                LocalStudioPermissions.current.canCreateAndEditBookings,
             enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.90f),
             exit = fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.90f),
             modifier = Modifier
@@ -1479,6 +1500,9 @@ private fun SettingsTabHost(
         onRevokeMemberAccess = { email ->
             viewModel.revokeStudioMemberAccess(email)
         },
+        onChangeMemberRole = { email, role ->
+            viewModel.changeStudioMemberRole(email, role)
+        },
         onLeaveSharedWorkspace = {
             viewModel.leaveSharedWorkspace {
                 onForceReloadSession()
@@ -1570,13 +1594,15 @@ private fun OverlaySubScreenHost(
     val isCheckingProximity by viewModel.isCheckingProximity.collectAsStateWithLifecycle()
     val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
     val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
+    val teamMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
 
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
     val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
 
+    val canEditBookings = LocalStudioPermissions.current.canCreateAndEditBookings
     when (mode) {
-        StudioOverlayMode.EDIT -> {
+        StudioOverlayMode.EDIT -> if (canEditBookings) {
             editingBooking?.let { bookingToEdit ->
                 BookingEditorScreen(
                     existingBooking = bookingToEdit,
@@ -1585,6 +1611,7 @@ private fun OverlaySubScreenHost(
                     packages = allPackages,
                     profile = studioProfile,
                     isSaving = isSaving,
+                    teamMembers = teamMembers,
                     onSave = { updated, _ ->
                         viewModel.updateBooking(updated) {
                             onFinishEdit(updated.id)
@@ -1596,7 +1623,7 @@ private fun OverlaySubScreenHost(
             }
         }
 
-        StudioOverlayMode.CREATE -> {
+        StudioOverlayMode.CREATE -> if (canEditBookings) {
             BookingEditorScreen(
                 existingBooking = null,
                 existingBookings = allBookings,
@@ -1608,6 +1635,7 @@ private fun OverlaySubScreenHost(
                 prefillClientPhone = prefillClientPhone,
                 prefillClientPhone2 = prefillClientPhone2,
                 prefillDateMillis = prefillDateMillis,
+                teamMembers = teamMembers,
                 onSave = { newBooking, autoFollowUp ->
                     viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
                         onFinishCreate(createdId)
@@ -1859,7 +1887,8 @@ private fun StudioBottomNavigationBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp
     ) {
-        StudioTab.entries.forEach { tab ->
+        val permissions = LocalStudioPermissions.current
+        StudioTab.entries.filter { it.isVisibleFor(permissions) }.forEach { tab ->
             val selected = activeTab == tab
             val tabLabel = tab.displayLabel(appLanguage)
             NavigationBarItem(
@@ -1909,7 +1938,8 @@ private fun StudioSideNavigationRail(
     val activeTab = currentTabProvider()
     val appLanguage = LocalAppLanguage.current
     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-        StudioTab.entries.forEach { tab ->
+        val permissions = LocalStudioPermissions.current
+        StudioTab.entries.filter { it.isVisibleFor(permissions) }.forEach { tab ->
             val selected = activeTab == tab
             val tabLabel = tab.displayLabel(appLanguage)
             NavigationRailItem(

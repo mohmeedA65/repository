@@ -115,7 +115,9 @@ class SessionReminderWorker(
                     if (liveBooking.location.isNotBlank()) liveLocation = liveBooking.location
                     val currency = cached.profile?.currency?.ifBlank { "ج.م" } ?: "ج.م"
                     val rem = liveBooking.remainingAmount()
-                    liveRemainingText = if (rem > 0.0) {
+                    liveRemainingText = if (liveBooking.totalAmount <= 0.0) {
+                        ""
+                    } else if (rem > 0.0) {
                         ReceiptGenerator.formatMoney(rem, currency)
                     } else {
                         AppLocalization.tr("مدفوع بالكامل", "Paid in full")

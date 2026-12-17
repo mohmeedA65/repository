@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.AssistChip
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -75,10 +77,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.ConnectedDevice
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioMember
+import com.example.data.StudioRole
 import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
 import com.example.location.DeviceVenuePresenceState
@@ -126,6 +130,7 @@ internal fun TeamAccessSubScreen(
     onApplyAccessCode: (String, () -> Unit) -> Unit,
     onGrantMemberAccess: (String, String, () -> Unit) -> Unit,
     onRevokeMemberAccess: (String) -> Unit,
+    onChangeMemberRole: (String, StudioRole) -> Unit = { _, _ -> },
     onLeaveSharedWorkspace: () -> Unit,
     onEnsureTeamLinkToken: () -> Unit = {},
     bookings: List<Booking> = emptyList(),
@@ -155,6 +160,7 @@ internal fun TeamAccessSubScreen(
     var memberEmailInput by rememberSaveable { mutableStateOf("") }
     var memberLabelInput by rememberSaveable { mutableStateOf("") }
     var pendingRevokeEmail by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingRoleMember by remember { mutableStateOf<StudioMember?>(null) }
     var showLeaveConfirm by rememberSaveable { mutableStateOf(false) }
     var showBroadcastDialog by rememberSaveable { mutableStateOf(false) }
     var showAdvancedBroadcastFields by rememberSaveable { mutableStateOf(false) }
@@ -1032,6 +1038,7 @@ internal fun TeamAccessSubScreen(
 
         if (isSharedWorkspace) {
             item {
+                val myRole = LocalStudioPermissions.current.role
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
@@ -1048,7 +1055,10 @@ internal fun TeamAccessSubScreen(
                         ) {
                             Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = emerald)
                             Text(
-                                text = tr("أنت تتابع استوديو مشترك بصلاحية كاملة", "Connected to a shared studio with full access"),
+                                text = tr(
+                                    "أنت في استوديو مشترك • دورك: ${myRole.label()}",
+                                    "Connected to a shared studio • Your role: ${myRole.label()}"
+                                ),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = emerald
@@ -1061,7 +1071,7 @@ internal fun TeamAccessSubScreen(
                                     if (!sharedOwnerEmail.isNullOrBlank()) {
                                         append("\nOwner account: $sharedOwnerEmail")
                                     }
-                                    append("\nYour current account (${userEmail ?: "Gmail"}) has full access to view, add, edit, and delete.")
+                                    append("\nYour account (${userEmail ?: "Gmail"}): ${myRole.description()}")
                                 }
                             } else {
                                 buildString {
@@ -1069,7 +1079,7 @@ internal fun TeamAccessSubScreen(
                                     if (!sharedOwnerEmail.isNullOrBlank()) {
                                         append("\nحساب المالك: $sharedOwnerEmail")
                                     }
-                                    append("\nحسابك الحالي (${userEmail ?: "Gmail"}) لديه صلاحية كاملة للمتابعة والإضافة والتعديل والحذف.")
+                                    append("\nحسابك (${userEmail ?: "Gmail"}): ${myRole.description()}")
                                 }
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -1116,8 +1126,8 @@ internal fun TeamAccessSubScreen(
                         }
                     Text(
                         text = tr(
-                            "يسجّل الهاتف الآخر بحساب Gmail الخاص به، ثم ينسخ ويلصق كود الصلاحية لمزامنة ومتابعة بيانات الاستوديو لحظياً بصلاحية كاملة.",
-                            "Sign in on the other phone with its own Gmail account, then paste the access code to sync and manage studio data with full access."
+                            "يسجّل الهاتف الآخر بحساب Gmail الخاص به، ثم ينسخ ويلصق كود الصلاحية. بيدخل كمصور، وتقدر تغيّر دوره من قائمة الفريق تحت.",
+                            "Sign in on the other phone with its own Gmail account, then paste the access code. They join as a photographer; change their role in the team list below."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1370,7 +1380,7 @@ internal fun TeamAccessSubScreen(
                         ) {
                             Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("منح صلاحية كاملة للحساب", "Grant Full Account Access"), fontWeight = FontWeight.Bold)
+                            Text(tr("إضافة للفريق (كمصور)", "Add to team (as photographer)"), fontWeight = FontWeight.Bold)
                         }
                         }
                     }
@@ -1414,11 +1424,24 @@ internal fun TeamAccessSubScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = tr("صلاحية كاملة (عرض وإضافة وتعديل وحذف) ✓", "Full access (view, add, edit, delete) ✓"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = emerald,
-                                    fontWeight = FontWeight.SemiBold
+                                val memberRole = StudioRole.fromStored(member.role)
+                                AssistChip(
+                                    onClick = { pendingRoleMember = member },
+                                    label = {
+                                        Text(
+                                            text = tr("الدور: ", "Role: ") + memberRole.label(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = tr("تغيير الدور", "Change role"),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("member_role_${member.memberEmail}")
                                 )
                             }
                             IconButton(
@@ -1436,6 +1459,53 @@ internal fun TeamAccessSubScreen(
                 }
             }
         }
+    }
+
+    pendingRoleMember?.let { member ->
+        val currentRole = StudioRole.fromStored(member.role)
+        AlertDialog(
+            onDismissRequest = { pendingRoleMember = null },
+            title = { Text(tr("دور ", "Role for ") + member.label.ifBlank { member.memberEmail }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioRole.assignable.forEach { option ->
+                        val selected = option == currentRole
+                        Surface(
+                            onClick = {
+                                pendingRoleMember = null
+                                if (!selected) onChangeMemberRole(member.memberEmail, option)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) emerald.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) emerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("role_option_${option.raw}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = option.label() + if (selected) " ✓" else "",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = option.description(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingRoleMember = null }) { Text(tr("إغلاق", "Close")) }
+            }
+        )
     }
 
     pendingRevokeEmail?.let { targetEmail ->

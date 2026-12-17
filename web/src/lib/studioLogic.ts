@@ -823,6 +823,17 @@ export function sanitizeLocationSessionsForFirestore(
   return out;
 }
 
+function cleanAssignedEmails(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    const email = String(raw ?? '').trim().toLowerCase();
+    if (/^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(email) && email.length <= 160) seen.add(email);
+    if (seen.size >= 10) break;
+  }
+  return Array.from(seen);
+}
+
 export function buildCreateBookingPayload(
   booking: Partial<Booking>,
   ownerUid: string,
@@ -875,6 +886,8 @@ export function buildCreateBookingPayload(
   if (booking.locationSessions && Object.keys(booking.locationSessions).length > 0) {
     payload.locationSessions = sanitizeLocationSessionsForFirestore(booking.locationSessions);
   }
+  const assigned = cleanAssignedEmails(booking.assignedEmails);
+  if (assigned.length > 0) payload.assignedEmails = assigned;
   return payload;
 }
 
@@ -949,6 +962,9 @@ export function buildUpdateBookingPayload(
     // locationSessions intentionally omitted: owned by the check-in/out transaction.
     updatedAt: timestampToken,
   };
+  if (Array.isArray(booking.assignedEmails)) {
+    payload.assignedEmails = cleanAssignedEmails(booking.assignedEmails);
+  }
   if (
     typeof booking.venueLat === 'number' &&
     typeof booking.venueLng === 'number' &&

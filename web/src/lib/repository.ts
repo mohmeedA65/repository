@@ -4,11 +4,13 @@ import {
   doc,
   getDoc,
   onSnapshot,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type DocumentData,
   type Unsubscribe,
@@ -16,12 +18,14 @@ import {
   type WithFieldValue,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { roleFromStored } from './roles';
 import type {
   Booking,
   BookingStatus,
   ConnectedDevice,
   FollowUpTask,
   LocationSession,
+  MemberRole,
   PaymentMethod,
   SharedWorkspaceAccess,
   StudioExpense,
@@ -174,6 +178,9 @@ function mapBooking(id: string, d: Record<string, unknown>): Booking {
     venueLng: typeof d.venueLng === 'number' ? d.venueLng : null,
     venueRadiusMeters: Number(d.venueRadiusMeters ?? 250) || 250,
     locationSessions: mapLocationSessions(d.locationSessions),
+    assignedEmails: Array.isArray(d.assignedEmails)
+      ? d.assignedEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean)
+      : [],
     createdAtMillis: toMillis(d.createdAt),
     updatedAtMillis: toMillis(d.updatedAt),
   };
@@ -209,7 +216,7 @@ export function observeSharedWorkspaceAccess(
         ownerEmail: String(d.ownerEmail ?? ''),
         memberEmail: String(d.memberEmail ?? cleanEmail),
         studioName: String(d.studioName ?? DEFAULT_STUDIO_NAME),
-        role: 'FULL_ACCESS',
+        role: roleFromStored(d.role),
         active: Boolean(d.active),
         accepted: d.accepted === undefined ? null : Boolean(d.accepted),
       });
@@ -249,10 +256,14 @@ export async function leaveSharedWorkspace(memberEmail: string, ownerUid: string
 export function observeBookings(
   ownerUid: string,
   onData: (list: Booking[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  /** For photographers: the rules only let them list bookings they are assigned to. */
+  onlyAssignedToEmail?: string
 ): Unsubscribe {
+  const col = collection(db, 'users', ownerUid, 'bookings');
+  const assigned = (onlyAssignedToEmail ?? '').trim().toLowerCase();
   return onSnapshot(
-    collection(db, 'users', ownerUid, 'bookings'),
+    assigned ? query(col, where('assignedEmails', 'array-contains', assigned)) : col,
     (snap) => {
       const list = snap.docs
         .map((docSnap) => mapBooking(docSnap.id, docSnap.data()))
@@ -267,7 +278,13 @@ export async function createBooking(ownerUid: string, draft: Partial<Booking>): 
   const colRef = collection(db, 'users', ownerUid, 'bookings');
   const newRef = doc(colRef);
   const payload = buildCreateBookingPayload(draft, ownerUid, serverTimestamp());
-  await setDoc(newRef, payload);
+  try {
+    await setDoc(newRef, payload);
+  } catch (err) {
+    if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in payload)) throw err;
+    const { assignedEmails: _dropped, ...legacy } = payload;
+    await setDoc(newRef, legacy);
+  }
   return newRef.id;
 }
 
@@ -278,7 +295,14 @@ export async function updateBooking(
 ): Promise<void> {
   const ref = doc(db, 'users', ownerUid, 'bookings', updated.id);
   const updates = buildUpdateBookingPayload(existingStatus, updated, serverTimestamp());
-  await updateDoc(ref, updates as UpdateData<DocumentData>);
+  try {
+    await updateDoc(ref, updates as UpdateData<DocumentData>);
+  } catch (err) {
+    // Rules published before team roles reject the new assignedEmails field: save the rest.
+    if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in updates)) throw err;
+    const { assignedEmails: _dropped, ...legacy } = updates;
+    await updateDoc(ref, legacy as UpdateData<DocumentData>);
+  }
 }
 
 export async function deleteBooking(ownerUid: string, bookingId: string): Promise<void> {
@@ -331,6 +355,8 @@ export async function toggleVenueCheckInOut(params: {
   bookingId: string;
   deviceId: string;
   memberName: string;
+  /** Photographers may only write their check-in; the booking status stays as it is. */
+  canChangeStatus?: boolean;
 }): Promise<boolean> {
   const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
   const memberKey = sanitizeMemberKey(params.deviceId);
@@ -375,7 +401,7 @@ export async function toggleVenueCheckInOut(params: {
       locationSessions: sanitizeLocationSessionsForFirestore(sessions),
       updatedAt: serverTimestamp(),
     };
-    if (checkedInNow && (cur.status === 'PENDING' || cur.status === 'CONFIRMED')) {
+    if (params.canChangeStatus !== false && checkedInNow && (cur.status === 'PENDING' || cur.status === 'CONFIRMED')) {
       updates.status = 'IN_PROGRESS';
     }
     tx.update(ref, updates as UpdateData<DocumentData>);
@@ -665,9 +691,11 @@ export async function saveStudioProfile(ownerUid: string, profile: StudioProfile
 
 export function observeStudioMembers(
   ownerUid: string,
-  onData: (members: StudioMember[]) => void
+  onData: (members: StudioMember[]) => void,
+  /** Managers read the team list to assign photographers to bookings. */
+  readableByMember = false
 ): Unsubscribe {
-  if (auth.currentUser?.uid !== ownerUid) {
+  if (auth.currentUser?.uid !== ownerUid && !readableByMember) {
     onData([]);
     return () => undefined;
   }
@@ -683,7 +711,7 @@ export function observeStudioMembers(
             ownerEmail: String(d.ownerEmail ?? ''),
             memberEmail: String(d.memberEmail ?? docSnap.id),
             label: String(d.label ?? ''),
-            role: 'FULL_ACCESS' as const,
+            role: roleFromStored(d.role),
             active: Boolean(d.active),
             createdAtMillis: toMillis(d.createdAt),
             updatedAtMillis: toMillis(d.updatedAt),
@@ -700,7 +728,7 @@ export async function grantStudioMemberAccess(
   memberEmailRaw: string,
   label: string,
   studioName: string
-): Promise<void> {
+): Promise<MemberRole> {
   const user = auth.currentUser;
   if (!user) throw new Error('يجب تسجيل الدخول أولاً');
   const cleanEmail = memberEmailRaw.trim().toLowerCase();
@@ -725,26 +753,58 @@ export async function grantStudioMemberAccess(
     existingAccess?.exists() && existingAccess.data()?.ownerUid === ownerUid
       ? existingAccess.data()?.createdAt
       : null;
+  // A new person starts as a photographer; re-adding someone keeps the role they had.
+  const role: MemberRole = existingMember?.exists() ? roleFromStored(existingMember.data()?.role) : 'PHOTOGRAPHER';
 
+  const writeGrant = async (grantRole: MemberRole) => {
+    const batch = writeBatch(db);
+    batch.set(memberRef, {
+      ownerUid,
+      ownerEmail: ownerEmail.slice(0, 160),
+      memberEmail: cleanEmail,
+      label: label.trim().slice(0, 80),
+      role: grantRole,
+      active: true,
+      createdAt: existingMemberCreatedAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(accessRef, {
+      ownerUid,
+      ownerEmail: ownerEmail.slice(0, 160),
+      memberEmail: cleanEmail,
+      studioName: (studioName.trim() || DEFAULT_STUDIO_NAME).slice(0, 100),
+      role: grantRole,
+      active: true,
+      createdAt: existingAccessCreatedAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  };
+  try {
+    await writeGrant(role);
+    return role;
+  } catch (err) {
+    // Rules published before team roles only accept FULL_ACCESS.
+    if (role === 'FULL_ACCESS' || (err as { code?: string })?.code !== 'permission-denied') throw err;
+    await writeGrant('FULL_ACCESS');
+    return 'FULL_ACCESS';
+  }
+}
+
+/** Owner only: change what a team member can see and do, on both of their access docs. */
+export async function updateStudioMemberRole(memberEmailRaw: string, role: MemberRole): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('يجب تسجيل الدخول أولاً');
+  const cleanEmail = memberEmailRaw.trim().toLowerCase();
+  const ownerEmail = (user.email ?? '').trim().toLowerCase();
   const batch = writeBatch(db);
-  batch.set(memberRef, {
-    ownerUid,
-    ownerEmail: ownerEmail.slice(0, 160),
-    memberEmail: cleanEmail,
-    label: label.trim().slice(0, 80),
-    role: 'FULL_ACCESS',
-    active: true,
-    createdAt: existingMemberCreatedAt ?? serverTimestamp(),
+  batch.update(doc(db, 'users', user.uid, 'members', cleanEmail), {
+    role,
     updatedAt: serverTimestamp(),
   });
-  batch.set(accessRef, {
-    ownerUid,
+  batch.update(doc(db, 'studio_access', cleanEmail), {
+    role,
     ownerEmail: ownerEmail.slice(0, 160),
-    memberEmail: cleanEmail,
-    studioName: (studioName.trim() || DEFAULT_STUDIO_NAME).slice(0, 100),
-    role: 'FULL_ACCESS',
-    active: true,
-    createdAt: existingAccessCreatedAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
   await batch.commit();

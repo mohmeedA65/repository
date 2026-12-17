@@ -1,5 +1,6 @@
 import { MessageCircle, Phone, Plus, Search, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { usePermissions } from '../lib/roles';
 import {
   aggregateClients,
   calculateFinancials,
@@ -31,6 +32,7 @@ export function BookingsTab({
   onOpenBooking,
   onCreateBooking,
 }: BookingsTabProps) {
+  const perms = usePermissions();
   const [viewMode, setViewMode] = useState<'BOOKINGS' | 'CLIENTS'>('BOOKINGS');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterChip>('ALL');
@@ -127,6 +129,7 @@ export function BookingsTab({
           >
             {lang === 'en' ? `Bookings (${bookings.length})` : `الحجوزات (${bookings.length})`}
           </button>
+          {perms.canSeeClientsDirectory && (
           <button
             type="button"
             className={`btn btn-sm ${viewMode === 'CLIENTS' ? 'btn-primary' : ''}`}
@@ -136,11 +139,14 @@ export function BookingsTab({
             <Users size={14} />
             <span>{lang === 'en' ? `Clients (${clients.length})` : `العملاء (${clients.length})`}</span>
           </button>
+          )}
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={onCreateBooking}>
-          <Plus size={16} />
-          <span>{lang === 'en' ? 'New' : 'جديد'}</span>
-        </button>
+        {perms.canCreateAndEditBookings && (
+          <button type="button" className="btn btn-primary btn-sm" onClick={onCreateBooking}>
+            <Plus size={16} />
+            <span>{lang === 'en' ? 'New' : 'جديد'}</span>
+          </button>
+        )}
       </div>
 
       <div style={{ position: 'relative' }}>
@@ -176,7 +182,7 @@ export function BookingsTab({
       {viewMode === 'BOOKINGS' && (
         <>
           <div className="chips-scroll">
-            {filterChips.map((chip) => (
+            {filterChips.filter((chip) => chip.id !== 'BALANCE_DUE' || perms.canSeeBookingMoney).map((chip) => (
               <button
                 key={chip.id}
                 type="button"
@@ -245,6 +251,7 @@ export function BookingsTab({
                     {b.location ? ` • ${b.location}` : ''}
                   </div>
 
+                  {perms.canSeeBookingMoney && (<>
                   <div className="progress-track">
                     <div className="progress-fill" style={{ width: `${pct}%` }} />
                   </div>
@@ -266,6 +273,7 @@ export function BookingsTab({
                       </strong>
                     </span>
                   </div>
+                  </>)}
                 </div>
               );
             })
@@ -273,7 +281,7 @@ export function BookingsTab({
         </>
       )}
 
-      {viewMode === 'CLIENTS' && (
+      {viewMode === 'CLIENTS' && perms.canSeeClientsDirectory && (
         <>
           {clients.length === 0 ? (
             <div className="card" style={{ textAlign: 'center', padding: 24 }}>

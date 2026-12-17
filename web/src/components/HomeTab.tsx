@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { usePermissions } from '../lib/roles';
 import {
   calculateFinancials,
   computeLiveElapsedMillis,
@@ -65,6 +66,7 @@ export function HomeTab({
   onOpenBooking,
   onToggleCheckIn,
 }: HomeTabProps) {
+  const perms = usePermissions();
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const currency = profile.currency || 'ج.م';
   const myKey = sanitizeMemberKey(localDeviceId);
@@ -131,10 +133,12 @@ export function HomeTab({
           <CalendarClock size={18} style={{ color: 'var(--accent)' }} />
           <span>{lang === 'en' ? 'Next Upcoming Session' : 'السيشن القادم'}</span>
         </h2>
-        <button type="button" className="btn btn-primary btn-sm" onClick={onCreateBooking}>
-          <Plus size={16} />
-          <span>{lang === 'en' ? 'New Booking' : 'حجز جديد'}</span>
-        </button>
+        {perms.canCreateAndEditBookings && (
+          <button type="button" className="btn btn-primary btn-sm" onClick={onCreateBooking}>
+            <Plus size={16} />
+            <span>{lang === 'en' ? 'New Booking' : 'حجز جديد'}</span>
+          </button>
+        )}
       </div>
 
       {nextSession ? (
@@ -216,12 +220,16 @@ export function HomeTab({
                     marginTop: 2,
                   }}
                 >
-                  <div style={{ fontSize: 12.5 }}>
-                    <span style={{ opacity: 0.78 }}>{lang === 'en' ? 'Remaining: ' : 'المتبقي: '}</span>
-                    <strong className="mono" style={{ color: fin.remaining > 0 ? '#FCD34D' : '#6EE7B7', fontSize: 14 }}>
-                      {formatMoney(fin.remaining, currency, lang)}
-                    </strong>
-                  </div>
+                  {perms.canSeeBookingMoney ? (
+                    <div style={{ fontSize: 12.5 }}>
+                      <span style={{ opacity: 0.78 }}>{lang === 'en' ? 'Remaining: ' : 'المتبقي: '}</span>
+                      <strong className="mono" style={{ color: fin.remaining > 0 ? '#FCD34D' : '#6EE7B7', fontSize: 14 }}>
+                        {formatMoney(fin.remaining, currency, lang)}
+                      </strong>
+                    </div>
+                  ) : (
+                    <span />
+                  )}
 
                   <div className="row-wrap" onClick={(e) => e.stopPropagation()}>
                     {phone && (
@@ -282,10 +290,12 @@ export function HomeTab({
           <div className="muted-text" style={{ marginTop: 4, marginBottom: 12 }}>
             {lang === 'en' ? 'Tap New Booking to issue a receipt' : 'أضف حجزاً جديداً وسيظهر تلقائياً على الأندرويد والآيفون'}
           </div>
-          <button type="button" className="btn btn-primary" onClick={onCreateBooking}>
-            <Plus size={17} />
-            <span>{lang === 'en' ? 'Add First Booking' : 'إضافة حجز جديد'}</span>
-          </button>
+          {perms.canCreateAndEditBookings && (
+            <button type="button" className="btn btn-primary" onClick={onCreateBooking}>
+              <Plus size={17} />
+              <span>{lang === 'en' ? 'Add First Booking' : 'إضافة حجز جديد'}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -369,6 +379,7 @@ export function HomeTab({
               {monthStats.monthCount}
             </div>
           </div>
+          {perms.canSeeBookingMoney && (<>
           <div className="card">
             <div className="muted-text">{lang === 'en' ? 'Month Revenue' : 'إيرادات الشهر'}</div>
             <div className="mono" style={{ fontSize: 17, fontWeight: 800, marginTop: 6, color: 'var(--accent)' }}>
@@ -398,6 +409,7 @@ export function HomeTab({
               {formatMoney(monthStats.totalRemainingAll, currency, lang)}
             </div>
           </div>
+          </>)}
         </div>
       </div>
     </div>

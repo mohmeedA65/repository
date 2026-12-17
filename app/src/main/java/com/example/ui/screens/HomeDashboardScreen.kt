@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
@@ -122,6 +123,7 @@ fun HomeDashboardScreen(
     onOpenTeamDevices: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val permissions = LocalStudioPermissions.current
     val appLanguage = LocalAppLanguage.current
     val haptic = LocalHapticFeedback.current
     val currency = profile.currency.ifBlank { "ج.م" }
@@ -387,7 +389,7 @@ fun HomeDashboardScreen(
                         onClick = onOpenCalendarTab,
                         modifier = Modifier.weight(1f)
                     )
-                    CompactKpiTile(
+                    if (permissions.canSeeBookingMoney) CompactKpiTile(
                         title = tr("المتبقي", "Balance Due"),
                         value = BookingCalendarLogic.formatCompactAmount(kpis.totalRemaining),
                         subtitle = if (kpis.totalRemaining <= 0.0) tr("خالص ✓", "Settled ✓") else displayCurrency,
@@ -396,7 +398,7 @@ fun HomeDashboardScreen(
                         onClick = onOpenBalanceDueBookings,
                         modifier = Modifier.weight(1f)
                     )
-                    CompactKpiTile(
+                    if (permissions.canUseFollowUps) CompactKpiTile(
                         title = tr("المتابعة", "Follow-Ups"),
                         value = "${kpis.pendingFollowUps}",
                         subtitle = if (kpis.overdueFollowUps > 0) {
@@ -412,8 +414,8 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Quick Actions: New Booking + Expense + 1-Tap Studio Shortcuts
-            item(key = "home_quick_actions", contentType = "quick_actions") {
+            // Quick Actions: New Booking + Expense + 1-Tap Studio Shortcuts (not for photographers)
+            if (permissions.canCreateAndEditBookings) item(key = "home_quick_actions", contentType = "quick_actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -443,7 +445,7 @@ fun HomeDashboardScreen(
                                 maxLines = 1
                             )
                         }
-                        OutlinedButton(
+                        if (permissions.canSeeProfitAndExpenses) OutlinedButton(
                             onClick = onQuickAddExpense,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
@@ -509,7 +511,7 @@ fun HomeDashboardScreen(
                             }
                         }
 
-                        Surface(
+                        if (permissions.canSeeProfitAndExpenses) Surface(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 42.dp)
@@ -840,7 +842,7 @@ private fun NextSessionSpotlightCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    if (LocalStudioPermissions.current.canSeeBookingMoney) Column {
                         Text(
                             text = tr("المتبقي عند التصوير", "Balance Due on Shoot Day"),
                             style = MaterialTheme.typography.labelSmall,
@@ -960,7 +962,7 @@ private fun CompactUpcomingSessionRow(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
+                    if (LocalStudioPermissions.current.canSeeBookingMoney) Text(
                         text = remainingText,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,

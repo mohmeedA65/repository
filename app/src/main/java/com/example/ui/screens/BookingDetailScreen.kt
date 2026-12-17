@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.ConnectedDevice
@@ -186,8 +187,9 @@ fun BookingDetailScreen(
     val haptic = LocalHapticFeedback.current
     val appLanguage = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
+    val permissions = LocalStudioPermissions.current
     val status = booking.statusEnum()
-    val isEditable = status.isEditable
+    val isEditable = status.isEditable && permissions.canCreateAndEditBookings
     val remainingAmount = booking.remainingAmount()
     val canCollectPayment = status != BookingStatus.CANCELLED && remainingAmount > 0.0
     val currency = profile.currency.ifBlank { "ج.م" }
@@ -296,11 +298,13 @@ fun BookingDetailScreen(
                             Icon(Icons.Filled.Edit, contentDescription = tr("تعديل الحجز", "Edit Booking"))
                         }
                     }
-                    IconButton(
-                        onClick = { showDeleteConfirm = true },
-                        modifier = Modifier.testTag("detail_delete_button")
-                    ) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الحجز", "Delete Booking"), tint = crimson)
+                    if (permissions.canDeleteBookings) {
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.testTag("detail_delete_button")
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف الحجز", "Delete Booking"), tint = crimson)
+                        }
                     }
                 }
             }
@@ -351,7 +355,7 @@ fun BookingDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (status != BookingStatus.CANCELLED) {
+                        if (status != BookingStatus.CANCELLED && permissions.canSeeBookingMoney) {
                             Text(
                                 text = if (remainingAmount > 0.0) {
                                     tr("متبقي ${ReceiptGenerator.formatMoney(remainingAmount, currency)}", "Due ${ReceiptGenerator.formatMoney(remainingAmount, currency)}")
@@ -401,17 +405,20 @@ fun BookingDetailScreen(
                     )
                 )
             }
-            StudioSegmentedControl(
-                options = detailTabOptions,
-                selectedValue = activeDetailTab,
-                onSelect = { activeDetailTab = it },
-                minItemHeight = 40.dp
-            )
+            // Photographers get one page: client, venue and check-in, without receipt or money tabs
+            if (permissions.canSeeBookingMoney) {
+                StudioSegmentedControl(
+                    options = detailTabOptions,
+                    selectedValue = activeDetailTab,
+                    onSelect = { activeDetailTab = it },
+                    minItemHeight = 40.dp
+                )
+            }
         }
 
         // Fast, Lazy-Composed Tab Content (only composes visible cards on frame 1)
         AnimatedContent(
-            targetState = activeDetailTab,
+            targetState = if (permissions.canSeeBookingMoney) activeDetailTab else BookingDetailTab.RECEIPT,
             transitionSpec = { fadeIn(tween(90)) togetherWith fadeOut(tween(70)) },
             label = "booking_detail_tab_content",
             modifier = Modifier.weight(1f).fillMaxWidth()
@@ -424,7 +431,7 @@ fun BookingDetailScreen(
                 when (currentTab) {
                     BookingDetailTab.RECEIPT -> {
                         // Official ReceiptPaper Card with Async HD Share PNG, WhatsApp & Save to Gallery
-                        item(key = "detail_receipt_card", contentType = "receipt_card") {
+                        if (permissions.canSeeBookingMoney) item(key = "detail_receipt_card", contentType = "receipt_card") {
                             EditorialReceiptCard(
                                 booking = booking,
                                 profile = profile,
@@ -474,7 +481,7 @@ fun BookingDetailScreen(
                         }
 
                         // Google Sheets Sync Status Strip (paired cleanly right below the receipt)
-                        if (profile.googleSheetsUrl.isNotBlank() || booking.syncedToSheet) {
+                        if (permissions.canSeeBookingMoney && (profile.googleSheetsUrl.isNotBlank() || booking.syncedToSheet)) {
                             item(key = "detail_sheets_sync", contentType = "status_banner") {
                                 val synced = booking.syncedToSheet && !booking.pendingSync
                                 StudioInlineStatusBanner(
@@ -517,7 +524,8 @@ fun BookingDetailScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    OutlinedButton(
+                                    // Message templates quote prices and balances
+                                    if (permissions.canSeeBookingMoney) OutlinedButton(
                                         onClick = { showWhatsAppTemplates = true },
                                         shape = RoundedCornerShape(14.dp),
                                         border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
@@ -623,7 +631,7 @@ fun BookingDetailScreen(
                             }
                         }
 
-                        if (onDuplicateBooking != null) {
+                        if (onDuplicateBooking != null && permissions.canCreateAndEditBookings) {
                             item(key = "detail_duplicate_booking", contentType = "action_button") {
                                 OutlinedButton(
                                     onClick = { onDuplicateBooking(booking) },

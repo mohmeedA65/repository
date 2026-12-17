@@ -130,7 +130,8 @@ object NextSessionWidgetLogic {
             hasExplicitTime = next.hasExplicitTime,
             location = next.location.trim(),
             clientPhone = next.primaryPhone(),
-            remainingAmount = next.remainingAmount(),
+            // NaN marks a booking without a price (or one hidden from a photographer)
+            remainingAmount = if (next.totalAmount <= 0.0) Double.NaN else next.remainingAmount(),
             currency = cleanCurrency,
             todaySessionsCount = todayCount,
             upcomingSessionsCount = upcoming.size,
@@ -192,7 +193,7 @@ object NextSessionWidgetLogic {
     }
 
     fun formatRemainingLabel(snapshot: NextSessionWidgetSnapshot): String {
-        if (!snapshot.hasActiveBooking) return ""
+        if (!snapshot.hasActiveBooking || snapshot.remainingAmount.isNaN()) return ""
         return if (snapshot.remainingAmount <= 0.0) {
             AppLocalization.tr("مدفوع بالكامل ✓", "Paid in Full ✓")
         } else {

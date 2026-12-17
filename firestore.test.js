@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const assert = require("node:assert/strict");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -635,6 +636,7 @@ test("Team Link Code self-join and multi-device GPS locationSessions work across
         venueLat: 30.029,
         venueLng: 31.2599,
         venueRadiusMeters: 400,
+        assignedEmails: [bobEmail],
       })
     )
   );
@@ -646,7 +648,7 @@ test("Team Link Code self-join and multi-device GPS locationSessions work across
       ownerEmail: "alice@gmail.com",
       memberEmail: bobEmail,
       label: "مصوّر ب",
-      role: "FULL_ACCESS",
+      role: "PHOTOGRAPHER",
       active: true,
       linkToken: "wrong_token_00000000000000000000",
       createdAt: now,
@@ -661,7 +663,7 @@ test("Team Link Code self-join and multi-device GPS locationSessions work across
       ownerEmail: "alice@gmail.com",
       memberEmail: bobEmail,
       label: "مصوّر ب",
-      role: "FULL_ACCESS",
+      role: "PHOTOGRAPHER",
       active: true,
       linkToken: linkToken,
       createdAt: now,
@@ -674,7 +676,7 @@ test("Team Link Code self-join and multi-device GPS locationSessions work across
       ownerEmail: "alice@gmail.com",
       memberEmail: bobEmail,
       studioName: "استوديو فاروق",
-      role: "FULL_ACCESS",
+      role: "PHOTOGRAPHER",
       active: true,
       accepted: true,
       linkToken: linkToken,
@@ -860,4 +862,240 @@ test("Members cannot delete the studio profile or recreate it with a team link t
       updatedAt: new Date(Date.now() - 500),
     })
   );
+});
+
+async function seedRoleTeam(roles) {
+  // roles: { email: role }. Seeds Alice's studio with members, a profile and two bookings.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = new Date(Date.now() - 5000);
+    for (const [email, role] of Object.entries(roles)) {
+      await db.doc(`users/${ALICE_UID}/members/${email}`).set({
+        ownerUid: ALICE_UID,
+        ownerEmail: "alice@gmail.com",
+        memberEmail: email,
+        label: email.split("@")[0],
+        role,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    await db.doc(`users/${ALICE_UID}/settings/studio`).set(
+      validProfilePayload(ALICE_UID, { teamLinkToken: "0123456789abcdef0123456789abcdef" })
+    );
+    await db.doc(`users/${ALICE_UID}/bookings/b_assigned`).set(
+      validBookingPayload(ALICE_UID, { assignedEmails: ["carol@gmail.com"] })
+    );
+    await db.doc(`users/${ALICE_UID}/bookings/b_other`).set(
+      validBookingPayload(ALICE_UID, { receiptNumber: "FS-26002", assignedEmails: ["dave@gmail.com"] })
+    );
+    await db.doc(`users/${ALICE_UID}/bookings/b_legacy`).set(
+      validBookingPayload(ALICE_UID, { receiptNumber: "FS-26003" })
+    );
+    await db.doc(`users/${ALICE_UID}/expenses/e1`).set(validExpensePayload(ALICE_UID));
+    await db.doc(`users/${ALICE_UID}/packages/p1`).set(validPackagePayload(ALICE_UID));
+  });
+}
+
+function memberDb(uid, email) {
+  return testEnv.authenticatedContext(uid, { email, email_verified: true }).firestore();
+}
+
+test("Photographers only see bookings assigned to them, never money collections, and can only record check-ins", async () => {
+  const carol = "carol@gmail.com";
+  await seedRoleTeam({ [carol]: "PHOTOGRAPHER" });
+  const db = memberDb("uid_carol", carol);
+  const bookings = db.collection(`users/${ALICE_UID}/bookings`);
+
+  // Only the assigned-to-me query is allowed
+  const mine = await assertSucceeds(bookings.where("assignedEmails", "array-contains", carol).get());
+  assert.deepEqual(mine.docs.map((d) => d.id), ["b_assigned"]);
+  await assertFails(bookings.get());
+  await assertSucceeds(bookings.doc("b_assigned").get());
+  await assertFails(bookings.doc("b_other").get());
+  await assertFails(bookings.doc("b_legacy").get());
+
+  // Check-in on an assigned booking works; anything else does not
+  await assertSucceeds(
+    bookings.doc("b_assigned").update({
+      "locationSessions.dev_carol": {
+        deviceId: "dev_carol",
+        memberName: "كارول",
+        checkInMillis: Date.now() - 60000,
+        checkOutMillis: 0,
+        totalMinutes: 0,
+        isOnSite: true,
+        segmentStartMillis: Date.now() - 60000,
+        lastUpdatedMillis: Date.now() - 1000,
+      },
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bookings.doc("b_assigned").update({ totalAmount: 1, updatedAt: new Date(Date.now() - 400) }));
+  await assertFails(bookings.doc("b_assigned").update({ assignedEmails: [carol, "x@gmail.com"], updatedAt: new Date(Date.now() - 400) }));
+  await assertFails(
+    bookings.doc("b_other").update({
+      "locationSessions.dev_carol": { deviceId: "dev_carol", isOnSite: true },
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(bookings.doc("b_new").set(validBookingPayload(ALICE_UID, { assignedEmails: [carol] })));
+  await assertFails(bookings.doc("b_assigned").delete());
+
+  // No expenses, packages, follow-ups, studio settings (Sheets secret, link token) or sync outbox
+  await assertFails(db.collection(`users/${ALICE_UID}/expenses`).get());
+  await assertFails(db.collection(`users/${ALICE_UID}/packages`).get());
+  await assertFails(db.collection(`users/${ALICE_UID}/followups`).get());
+  await assertFails(db.doc(`users/${ALICE_UID}/settings/studio`).get());
+  await assertFails(db.collection(`users/${ALICE_UID}/sheet_outbox`).get());
+
+  // Cannot list the team
+  await assertFails(db.collection(`users/${ALICE_UID}/members`).get());
+
+  // Still part of the team for presence and app updates
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/devices`).get());
+  await assertSucceeds(db.doc(`users/${ALICE_UID}/members/${carol}`).get());
+});
+
+test("Managers run bookings and follow-ups but cannot touch expenses, settings, package prices or delete bookings", async () => {
+  const mona = "mona@gmail.com";
+  await seedRoleTeam({ [mona]: "MANAGER" });
+  const db = memberDb("uid_mona", mona);
+  const bookings = db.collection(`users/${ALICE_UID}/bookings`);
+
+  await assertSucceeds(bookings.get());
+  await assertSucceeds(bookings.doc("b_new").set(validBookingPayload(ALICE_UID, { receiptNumber: "FS-26009" })));
+  await assertSucceeds(
+    bookings.doc("b_legacy").update({
+      depositAmount: 6000,
+      assignedEmails: ["carol@gmail.com"],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bookings.doc("b_legacy").delete());
+
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/followups`).get());
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/packages`).get());
+  await assertFails(db.doc(`users/${ALICE_UID}/packages/p2`).set(validPackagePayload(ALICE_UID)));
+  await assertFails(db.collection(`users/${ALICE_UID}/expenses`).get());
+  await assertFails(db.doc(`users/${ALICE_UID}/expenses/e2`).set(validExpensePayload(ALICE_UID)));
+  await assertSucceeds(db.doc(`users/${ALICE_UID}/settings/studio`).get());
+  await assertFails(
+    db.doc(`users/${ALICE_UID}/settings/studio`).update({ studioName: "تغيير", updatedAt: new Date(Date.now() - 300) })
+  );
+
+  // Can read the team list to assign photographers, but not change it
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/members`).get());
+  await assertFails(
+    db.doc(`users/${ALICE_UID}/members/${mona}`).update({ role: "FULL_ACCESS", updatedAt: new Date(Date.now() - 200) })
+  );
+});
+
+test("Full-access members keep everything they had before roles existed", async () => {
+  const sam = "sam@gmail.com";
+  await seedRoleTeam({ [sam]: "FULL_ACCESS" });
+  const db = memberDb("uid_sam", sam);
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/bookings`).get());
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/expenses`).get());
+  await assertSucceeds(db.doc(`users/${ALICE_UID}/packages/p2`).set(validPackagePayload(ALICE_UID)));
+  await assertSucceeds(db.doc(`users/${ALICE_UID}/bookings/b_other`).delete());
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/members`).get());
+  await assertFails(
+    db.doc(`users/${ALICE_UID}/members/${sam}`).update({ label: "x", updatedAt: new Date(Date.now() - 200) })
+  );
+});
+
+test("Team link joins come in as photographer and nobody but the owner can change a role", async () => {
+  const eve = "eve@gmail.com";
+  const token = "0123456789abcdef0123456789abcdef";
+  await seedRoleTeam({});
+  const eveDb = memberDb("uid_eve", eve);
+  const aliceDb = memberDb(ALICE_UID, "alice@gmail.com");
+  const now = new Date(Date.now() - 2000);
+  const memberDoc = (role) => ({
+    ownerUid: ALICE_UID,
+    ownerEmail: "alice@gmail.com",
+    memberEmail: eve,
+    label: "eve",
+    role,
+    active: true,
+    linkToken: token,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const accessDoc = (role) => ({
+    ownerUid: ALICE_UID,
+    ownerEmail: "alice@gmail.com",
+    memberEmail: eve,
+    studioName: "استوديو فاروق",
+    role,
+    active: true,
+    accepted: true,
+    linkToken: token,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await assertFails(eveDb.doc(`users/${ALICE_UID}/members/${eve}`).set(memberDoc("FULL_ACCESS")));
+  await assertFails(eveDb.doc(`users/${ALICE_UID}/members/${eve}`).set(memberDoc("MANAGER")));
+  await assertSucceeds(eveDb.doc(`users/${ALICE_UID}/members/${eve}`).set(memberDoc("PHOTOGRAPHER")));
+  await assertFails(eveDb.doc(`studio_access/${eve}`).set(accessDoc("FULL_ACCESS")));
+  await assertSucceeds(eveDb.doc(`studio_access/${eve}`).set(accessDoc("PHOTOGRAPHER")));
+
+  // Re-using the link cannot upgrade the role
+  await assertFails(eveDb.doc(`users/${ALICE_UID}/members/${eve}`).set(memberDoc("FULL_ACCESS")));
+  await assertFails(eveDb.doc(`studio_access/${eve}`).set(accessDoc("MANAGER")));
+
+  // The owner can promote, with an unknown role rejected
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/members/${eve}`).update({ role: "MANAGER", updatedAt: new Date(Date.now() - 500) })
+  );
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/members/${eve}`).update({ role: "ADMIN", updatedAt: new Date(Date.now() - 400) })
+  );
+  await assertSucceeds(eveDb.collection(`users/${ALICE_UID}/bookings`).get());
+});
+
+test("Members can still edit a booking that carries every optional field (rules expression budget)", async () => {
+  const sam = "sam@gmail.com";
+  const mona = "mona@gmail.com";
+  await seedRoleTeam({ [sam]: "FULL_ACCESS", [mona]: "MANAGER" });
+  const sessions = {};
+  for (let i = 0; i < 6; i++) {
+    sessions[`dev_${i}`] = {
+      deviceId: `dev_${i}`,
+      memberName: `مصور ${i}`,
+      checkInMillis: Date.now() - 600000,
+      checkOutMillis: Date.now() - 1000,
+      totalMinutes: 10,
+      isOnSite: false,
+      segmentStartMillis: 0,
+      lastUpdatedMillis: Date.now() - 1000,
+    };
+  }
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`users/${ALICE_UID}/bookings/b_full`).set(
+      validBookingPayload(ALICE_UID, {
+        receiptNumber: "FS-26100",
+        venueLat: 30.05,
+        venueLng: 31.23,
+        venueRadiusMeters: 300,
+        locationSessions: sessions,
+        paymentHistory: "2026-12-01|4000|CASH;2026-12-10|2000|INSTAPAY",
+        galleryLink: "https://example.com/gallery",
+        assignedEmails: ["carol@gmail.com", "dave@gmail.com"],
+      })
+    );
+  });
+  for (const [uid, email] of [["uid_sam", sam], ["uid_mona", mona]]) {
+    await assertSucceeds(
+      memberDb(uid, email).doc(`users/${ALICE_UID}/bookings/b_full`).update({
+        notes: `edited by ${email}`,
+        depositAmount: 7000,
+        assignedEmails: ["carol@gmail.com"],
+        updatedAt: new Date(Date.now() - 500),
+      })
+    );
+  }
 });

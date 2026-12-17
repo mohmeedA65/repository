@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.ConnectedDevice
@@ -871,6 +872,8 @@ fun VenueLocationTrackingCard(
 
     var showPinDialog by rememberSaveable(booking.id) { mutableStateOf(false) }
     var showEditSessionDialog by rememberSaveable(booking.id) { mutableStateOf(false) }
+    // Only people who edit bookings may move the venue pin; photographers only check in and out
+    val canPinVenue = LocalStudioPermissions.current.canCreateAndEditBookings
 
     val statusColor = when {
         hasAnyActive -> emerald
@@ -1101,7 +1104,7 @@ fun VenueLocationTrackingCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
+                    if (canPinVenue) IconButton(
                         onClick = { showPinDialog = true },
                         modifier = Modifier
                             .size(30.dp)
@@ -1234,7 +1237,7 @@ fun VenueLocationTrackingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        if (canPinVenue) TextButton(
                             onClick = { showPinDialog = true },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.testTag("venue_set_pin_button")

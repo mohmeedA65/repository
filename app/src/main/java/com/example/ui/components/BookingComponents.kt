@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingStatus
 import com.example.data.DeliveryStage
@@ -395,7 +396,7 @@ fun BookingListCard(
                 }
             }
 
-            if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED) {
+            if (booking.totalAmount > 0.0 && status != BookingStatus.CANCELLED && LocalStudioPermissions.current.canSeeBookingMoney) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 LinearProgressIndicator(
                     progress = { booking.paymentProgress() },

@@ -29,7 +29,9 @@ import {
   resolveTeamPresenceStatuses,
 } from '../lib/studioLogic';
 import { STUDIO_THEME_PALETTES } from '../lib/theme';
+import { ASSIGNABLE_ROLES, roleDescription, roleLabel, usePermissions } from '../lib/roles';
 import type {
+  MemberRole,
   AppLanguage,
   AppThemeMode,
   AppThemeStyle,
@@ -71,6 +73,7 @@ interface ManagementTabProps {
   onDeletePackage: (id: string) => Promise<void>;
   onGrantMember: (email: string, label: string) => Promise<void>;
   onRevokeMember: (email: string) => Promise<void>;
+  onChangeMemberRole?: (email: string, role: MemberRole) => Promise<void>;
   onLeaveSharedWorkspace: () => Promise<void>;
   onSaveProfile: (profile: StudioProfile) => Promise<void>;
   onChangeThemeStyle: (style: AppThemeStyle) => void;
@@ -107,6 +110,7 @@ export function ManagementTab({
   onDeletePackage,
   onGrantMember,
   onRevokeMember,
+  onChangeMemberRole,
   onLeaveSharedWorkspace,
   onSaveProfile,
   onChangeThemeStyle,
@@ -115,6 +119,7 @@ export function ManagementTab({
   onSignOut,
   onToast,
 }: ManagementTabProps) {
+  const perms = usePermissions();
   const [openSheet, setOpenSheet] = useState<MgmtSheet>(null);
   const [pinging, setPinging] = useState(false);
   const currency = profile.currency || 'ج.م';
@@ -287,6 +292,7 @@ export function ManagementTab({
 
       {/* Grouped iOS Management Menu */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {perms.canSeeProfitAndExpenses && (
         <button
           type="button"
           className="card card-press row-between"
@@ -307,7 +313,9 @@ export function ManagementTab({
           </div>
           <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
         </button>
+        )}
 
+        {perms.canEditStudioSettings && (
         <button
           type="button"
           className="card card-press row-between"
@@ -327,6 +335,7 @@ export function ManagementTab({
           </div>
           <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
         </button>
+        )}
 
         <button
           type="button"
@@ -389,7 +398,7 @@ export function ManagementTab({
       </div>
 
       {/* Finance Sheet */}
-      {openSheet === 'FINANCE' && (
+      {openSheet === 'FINANCE' && perms.canSeeProfitAndExpenses && (
         <div className="sheet-backdrop" onClick={() => setOpenSheet(null)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-header">
@@ -501,7 +510,7 @@ export function ManagementTab({
       )}
 
       {/* Packages Sheet */}
-      {openSheet === 'PACKAGES' && (
+      {openSheet === 'PACKAGES' && perms.canEditStudioSettings && (
         <div className="sheet-backdrop" onClick={() => setOpenSheet(null)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-header">
@@ -664,19 +673,49 @@ export function ManagementTab({
                         }
                       }}
                     >
-                      {lang === 'en' ? 'Grant Full Live Access' : 'تفعيل الصلاحية الفورية'}
+                      {lang === 'en' ? 'Add to team (as photographer)' : 'إضافة للفريق (كمصور)'}
                     </button>
                   </div>
 
                   {studioMembers.map((m) => (
-                    <div key={m.memberEmail} className="card row-between">
-                      <div>
-                        <div style={{ fontWeight: 700 }}>{m.label || m.memberEmail}</div>
-                        <div className="muted-text mono" style={{ fontSize: 12 }}>{m.memberEmail}</div>
+                    <div key={m.memberEmail} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div className="row-between">
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{m.label || m.memberEmail}</div>
+                          <div className="muted-text mono" style={{ fontSize: 12 }}>{m.memberEmail}</div>
+                        </div>
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => void onRevokeMember(m.memberEmail)}>
+                          <Trash2 size={14} />
+                        </button>
                       </div>
-                      <button type="button" className="btn btn-sm btn-danger" onClick={() => void onRevokeMember(m.memberEmail)}>
-                        <Trash2 size={14} />
-                      </button>
+                      {onChangeMemberRole && (
+                        <>
+                          <div className="row-wrap" role="radiogroup" aria-label={lang === 'en' ? 'Role' : 'الدور'}>
+                            {ASSIGNABLE_ROLES.map((r) => (
+                              <button
+                                key={r}
+                                type="button"
+                                role="radio"
+                                aria-checked={m.role === r}
+                                className={`chip ${m.role === r ? 'active' : ''}`}
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (m.role === r) return;
+                                  setBusy(true);
+                                  try {
+                                    await onChangeMemberRole(m.memberEmail, r);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {roleLabel(r, lang)}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="muted-text" style={{ fontSize: 12 }}>{roleDescription(m.role, lang)}</div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </>
@@ -751,6 +790,7 @@ export function ManagementTab({
                 </div>
               </div>
 
+              {perms.canEditStudioSettings && (
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 14 }}>{lang === 'en' ? 'Studio Info & Receipt Terms' : 'بيانات الاستوديو والإيصال'}</strong>
                 <input
@@ -802,6 +842,7 @@ export function ManagementTab({
                   {lang === 'en' ? 'Save Studio Settings' : 'حفظ إعدادات الاستوديو'}
                 </button>
               </div>
+              )}
 
               <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <Share size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />

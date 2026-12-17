@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { usePermissions } from '../lib/roles';
 import { shareOrDownloadReceiptPng } from '../lib/receiptCanvas';
 import {
   calculateFinancials,
@@ -60,6 +61,7 @@ export function BookingDetailModal({
   onToggleCheckIn,
   onToast,
 }: BookingDetailModalProps) {
+  const perms = usePermissions();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showPaymentBox, setShowPaymentBox] = useState(false);
@@ -139,7 +141,7 @@ export function BookingDetailModal({
             <div style={{ fontWeight: 800, fontSize: 17 }}>{booking.clientName}</div>
           </div>
           <div className="row-wrap">
-            {booking.status !== 'COMPLETED' && booking.status !== 'CANCELLED' && (
+            {perms.canCreateAndEditBookings && booking.status !== 'COMPLETED' && booking.status !== 'CANCELLED' && (
               <button type="button" className="btn btn-sm btn-soft" onClick={() => onEdit(booking)}>
                 <Edit3 size={15} />
                 <span>{lang === 'en' ? 'Edit' : 'تعديل'}</span>
@@ -292,7 +294,8 @@ export function BookingDetailModal({
             )}
           </div>
 
-          {/* Financials + Collect Payment */}
+          {/* Financials + Collect Payment (hidden from photographers) */}
+          {perms.canSeeBookingMoney && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
             <div className="row-between">
               <span className="section-title" style={{ fontSize: 14 }}>
@@ -398,8 +401,10 @@ export function BookingDetailModal({
               </div>
             )}
           </div>
+          )}
 
           {/* Share PNG Receipt */}
+          {perms.canSeeBookingMoney && (
           <button
             type="button"
             className="btn btn-primary"
@@ -417,8 +422,10 @@ export function BookingDetailModal({
                   : 'مشاركة / حفظ الإيصال كصورة'}
             </span>
           </button>
+          )}
 
           {/* Status Transitions */}
+          {perms.canCreateAndEditBookings && (
           <div className="row-wrap">
             {booking.status === 'PENDING' && (
               <button
@@ -491,9 +498,10 @@ export function BookingDetailModal({
               </button>
             )}
           </div>
+          )}
 
           {/* Delete */}
-          {!confirmDelete ? (
+          {!perms.canDeleteBookings ? null : !confirmDelete ? (
             <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirmDelete(true)}>
               <Trash2 size={14} />
               <span>{lang === 'en' ? 'Delete Booking' : 'حذف الحجز'}</span>
