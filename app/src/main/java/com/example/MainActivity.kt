@@ -152,6 +152,7 @@ import com.example.ui.theme.StudioThemePrefs
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -325,6 +326,9 @@ fun AppContent(
             if (nextUser?.uid != currentUser?.uid) {
                 sessionEpoch += 1
             }
+            // Tag crash reports with the Firebase uid (an opaque id, never the email) so a
+            // crash can be matched to the account that hit it.
+            runCatching { FirebaseCrashlytics.getInstance().setUserId(nextUser?.uid.orEmpty()) }
             currentUser = nextUser
         }
         Firebase.auth.addAuthStateListener(listener)
