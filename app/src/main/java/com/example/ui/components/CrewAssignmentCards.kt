@@ -46,7 +46,7 @@ private fun timeLabel(millis: Long): String =
     if (millis <= 0L) "" else "${ReceiptGenerator.formatSessionShortDate(millis)} ${ReceiptGenerator.formatSessionTime(millis)}"
 
 @Composable
-private fun StatusPill(status: CrewAssignmentStatus, accent: Color) {
+internal fun StatusPill(status: CrewAssignmentStatus, accent: Color) {
     val color = statusColor(status, accent)
     Surface(
         shape = RoundedCornerShape(50),

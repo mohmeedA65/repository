@@ -51,6 +51,10 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -113,7 +117,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.StudioOwnership
+import com.example.auth.StudioOwnershipProbe
 import com.example.auth.signOutGoogle
+import com.example.data.StudioAccessLinkCodec
 import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioRepository
@@ -148,6 +155,10 @@ import com.example.ui.screens.BookingsClientsScreen
 import com.example.ui.screens.BookingsViewMode
 import com.example.ui.screens.FollowUpQueueScreen
 import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.NotLinkedNotice
+import com.example.ui.screens.PhotographerAccountScreen
+import com.example.ui.screens.PhotographerHomeScreen
+import com.example.ui.screens.photographerBanners
 import com.example.ui.screens.SettingsSection
 import com.example.ui.screens.StudioManagementScreen
 import com.example.ui.theme.AppThemeMode
@@ -168,6 +179,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -182,11 +194,23 @@ private enum class StudioTab(
     FOLLOW_UPS("المتابعة", "Follow-Up", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt),
     SETTINGS("الإدارة", "Studio", Icons.Filled.Settings, Icons.Outlined.Settings);
 
-    fun displayLabel(language: AppLanguage): String =
-        if (language.isEnglish) englishLabel else label
+    fun displayLabel(language: AppLanguage, role: StudioRole = StudioRole.OWNER): String {
+        if (role == StudioRole.PHOTOGRAPHER) {
+            when (this) {
+                HOME -> return if (language.isEnglish) "My orders" else "أوردراتي"
+                SETTINGS -> return if (language.isEnglish) "Account" else "حسابي"
+                else -> Unit
+            }
+        }
+        return if (language.isEnglish) englishLabel else label
+    }
 
-    fun isVisibleFor(permissions: StudioPermissions): Boolean =
-        this != FOLLOW_UPS || permissions.canUseFollowUps
+    /** A photographer's app has two tabs only: their orders and their account. */
+    fun isVisibleFor(permissions: StudioPermissions): Boolean = when (this) {
+        FOLLOW_UPS -> permissions.canUseFollowUps
+        BOOKINGS -> !permissions.seesOnlyAssignedBookings
+        else -> true
+    }
 }
 
 private enum class StudioOverlayMode { NONE, EDIT, CREATE, DETAIL }
@@ -366,11 +390,26 @@ fun AppContent(
         }
         var sharedAccessRetryEpoch by remember(uid) { mutableIntStateOf(0) }
         var sharedAccessResumeCount by remember(uid) { mutableIntStateOf(0) }
+        // Until the first answer arrives, a new photographer could flash the wrong screen.
+        var sharedAccessLoaded by remember(uid, sessionEpoch) { mutableStateOf(cachedSharedAccess != null) }
+        var accessWaitElapsed by remember(uid, sessionEpoch) { mutableStateOf(false) }
+        LaunchedEffect(uid, sessionEpoch) {
+            kotlinx.coroutines.delay(8_000L)
+            accessWaitElapsed = true
+        }
         val sharedAccessFlow = remember(uid, userEmail, sessionEpoch, sharedAccessRetryEpoch) {
             val databaseId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
-            StudioRepository(db).observeSharedWorkspaceAccess(userEmail)
+            StudioRepository(db).observeSharedWorkspaceAccess(userEmail).onEach { sharedAccessLoaded = true }
         }
+        // Only the studio's own account gets the admin app; anyone else who signs in is a photographer.
+        val ownershipFlow = remember(uid, sessionEpoch) {
+            val db = FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+            StudioOwnershipProbe.observe(appContext, db, uid)
+        }
+        val ownership by ownershipFlow.collectAsStateWithLifecycle(
+            initialValue = remember(uid) { StudioOwnershipProbe.initial(appContext, uid) }
+        )
         val accessFromCloud: SharedWorkspaceAccess? by sharedAccessFlow.collectAsStateWithLifecycle(
             initialValue = cachedSharedAccess
         )
@@ -445,6 +484,15 @@ fun AppContent(
         // The owner sets the role; a change rebuilds the shell so listeners match what the rules allow.
         val memberRole = if (isSharedWorkspace) StudioRole.fromStored(activeSharedAccess?.role) else StudioRole.OWNER
 
+        val signOutFromAnyScreen: () -> Unit = {
+            StudioLocalSnapshotCache.clearAll(appContext)
+            signOutGoogle(
+                credentialManager = androidx.credentials.CredentialManager.create(appContext),
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            )
+            sessionEpoch += 1
+        }
+
         if (suspendedAccess != null) {
             SuspendedMemberScreen(
                 studioName = suspendedAccess.studioName,
@@ -458,6 +506,22 @@ fun AppContent(
                     sessionEpoch += 1
                 }
             )
+        } else if (activeSharedAccess == null && ownership != StudioOwnership.OWNER) {
+            if (ownership == StudioOwnership.CHECKING || (!sharedAccessLoaded && !accessWaitElapsed)) {
+                StudioLoadingScreen()
+            } else {
+                NotLinkedPhotographerScreen(
+                    signedInUid = uid,
+                    userEmail = userEmail.orEmpty(),
+                    onJoined = {
+                        inviteAcceptanceVersion += 1
+                        sharedAccessRetryEpoch += 1
+                    },
+                    onSignOut = signOutFromAnyScreen,
+                    appLanguage = appLanguage,
+                    onLanguageChange = onLanguageChange
+                )
+            }
         } else key(uid, workspaceOwnerId, sessionEpoch, memberRole) {
             AuthenticatedStudioShell(
                 signedInUserId = uid,
@@ -967,7 +1031,8 @@ private fun AuthenticatedStudioShell(
         }
     }
 
-    val selectTab: (StudioTab) -> Unit = { target ->
+    val selectTab: (StudioTab) -> Unit = { requested ->
+        val target = requested.takeIf { it.isVisibleFor(memberRole.permissions) } ?: StudioTab.HOME
         if (target != currentTabState.value) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
@@ -1054,7 +1119,22 @@ private fun AuthenticatedStudioShell(
                                 .fillMaxSize(),
                             contentAlignment = Alignment.TopCenter
                         ) {
-                            HomeTabHost(
+                            if (memberRole == StudioRole.PHOTOGRAPHER) {
+                                PhotographerHomeHost(
+                                    viewModel = viewModel,
+                                    studioName = sharedStudioName?.takeIf { it.isNotBlank() } ?: studioProfile.studioName,
+                                    hasNotificationPermission = hasNotifPermission,
+                                    onRequestNotificationPermission = requestNotifications,
+                                    hasLocationPermission = hasForegroundLocationPermission &&
+                                        (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || hasBackgroundLocationPermission),
+                                    onRequestLocationPermissions = requestLocationPermissions,
+                                    onOpenOrder = { bookingId ->
+                                        activeDetailOpenFinance = false
+                                        activeDetailBookingId = bookingId
+                                    },
+                                    modifier = constrainedModifier
+                                )
+                            } else HomeTabHost(
                                 viewModel = viewModel,
                                 hasNotificationPermission = hasNotifPermission,
                                 onRetry = onForceReloadSession,
@@ -1142,7 +1222,31 @@ private fun AuthenticatedStudioShell(
                                 .fillMaxSize(),
                             contentAlignment = Alignment.TopCenter
                         ) {
-                            SettingsTabHost(
+                            if (memberRole == StudioRole.PHOTOGRAPHER) {
+                                val myAssignments by viewModel.myAssignments.collectAsStateWithLifecycle()
+                                PhotographerAccountScreen(
+                                    displayName = photographerDisplayName(myAssignments.values.firstOrNull()?.memberName, userEmail),
+                                    email = userEmail.orEmpty(),
+                                    studioName = sharedStudioName?.takeIf { it.isNotBlank() } ?: studioProfile.studioName,
+                                    versionName = BuildConfig.VERSION_NAME,
+                                    appLanguage = appLanguage,
+                                    onLanguageChange = onLanguageChange,
+                                    themeMode = themeMode,
+                                    onThemeModeChange = onThemeModeChange,
+                                    hasLocationPermission = hasForegroundLocationPermission &&
+                                        (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || hasBackgroundLocationPermission),
+                                    isDeviceLocationEnabled = isDeviceLocationEnabled,
+                                    onRequestLocationPermissions = requestLocationPermissions,
+                                    onOpenLocationSettings = { LocationTrackingPrefs.openDeviceLocationSettings(context) },
+                                    hasNotificationPermission = hasNotifPermission,
+                                    onRequestNotificationPermission = requestNotifications,
+                                    appUpdateState = appUpdateState,
+                                    onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                                    onInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
+                                    onSignOut = performSignOut,
+                                    modifier = constrainedModifier
+                                )
+                            } else SettingsTabHost(
                                 viewModel = viewModel,
                                 userEmail = userEmail,
                                 isTabActiveProvider = { !isSubScreenOpen && currentTabState.value == StudioTab.SETTINGS },
@@ -1288,6 +1392,180 @@ private fun AuthenticatedStudioShell(
             onDismiss = { viewModel.dismissPendingUpdateAlert() }
         )
     }
+    }
+}
+
+/** The name a photographer is greeted by: what the admin called them, else their Google name. */
+private fun photographerDisplayName(memberName: String?, email: String?): String =
+    memberName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+        ?: AppLocalization.tr("مصور", "Photographer")
+
+@Composable
+private fun PhotographerHomeHost(
+    viewModel: StudioViewModel,
+    studioName: String,
+    hasNotificationPermission: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    hasLocationPermission: Boolean,
+    onRequestLocationPermissions: () -> Unit,
+    onOpenOrder: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val myAssignments by viewModel.myAssignments.collectAsStateWithLifecycle()
+    val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
+    val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val displayName = remember(myAssignments) {
+        photographerDisplayName(myAssignments.values.firstOrNull()?.memberName, Firebase.auth.currentUser?.email)
+    }
+    PhotographerHomeScreen(
+        displayName = displayName,
+        studioName = studioName,
+        assignments = myAssignments.values,
+        currency = studioProfile.currency.ifBlank { "ج.م" },
+        nowMillis = clockMillis,
+        onOpenOrder = onOpenOrder,
+        onMark = { bookingId, status -> viewModel.markMyAssignment(bookingId, status) },
+        banners = {
+            photographerBanners(
+                appUpdateState = appUpdateState,
+                onUpdate = { viewModel.downloadAndInstallAppUpdate() },
+                needsLocation = !hasLocationPermission,
+                onEnableLocation = onRequestLocationPermissions,
+                needsNotifications = !hasNotificationPermission,
+                onEnableNotifications = onRequestNotificationPermission
+            )
+        },
+        modifier = modifier
+    )
+}
+
+/**
+ * Someone who signed in but is not on the team: the photographer app with no orders yet, and how
+ * to get added. Never the admin's studio screens.
+ */
+@Composable
+private fun NotLinkedPhotographerScreen(
+    signedInUid: String,
+    userEmail: String,
+    onJoined: () -> Unit,
+    onSignOut: () -> Unit,
+    appLanguage: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isJoining by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val displayName = remember(userEmail) { photographerDisplayName(null, userEmail) }
+    val nowMillis = remember { System.currentTimeMillis() }
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            PhotographerHomeScreen(
+                displayName = displayName,
+                studioName = context.getString(R.string.app_name),
+                assignments = emptyList(),
+                currency = "ج.م",
+                nowMillis = nowMillis,
+                onOpenOrder = {},
+                onMark = { _, _ -> },
+                notLinked = NotLinkedNotice(
+                    email = userEmail,
+                    onShareEmail = {
+                        val text = AppLocalization.tr(
+                            "أنا $displayName، ضيفني على فريق الاستوديو في التطبيق بالإيميل ده:\n$userEmail",
+                            "This is $displayName. Please add me to the studio team in the app with this email:\n$userEmail"
+                        )
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                        runCatching { context.startActivity(android.content.Intent.createChooser(send, null)) }
+                    },
+                    onCopyEmail = {
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("email", userEmail))
+                        android.widget.Toast.makeText(context, AppLocalization.tr("اتنسخ الإيميل ✓", "Email copied ✓"), android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onJoinWithCode = { rawCode ->
+                        val payload = StudioAccessLinkCodec.decode(rawCode)
+                        if (payload == null || payload.ownerUid.isBlank() || payload.teamLinkToken.length < 16 || payload.ownerUid == signedInUid) {
+                            android.widget.Toast.makeText(
+                                context,
+                                AppLocalization.tr("الكود ده مش صحيح. انسخ كود الدعوة كله من الرسالة.", "That code is not valid. Copy the whole invite code."),
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            isJoining = true
+                            scope.launch {
+                                val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+                                val result = StudioRepository(db).joinWorkspaceViaTeamLinkToken(
+                                    ownerUid = payload.ownerUid,
+                                    ownerEmail = payload.ownerEmail,
+                                    studioName = payload.studioName,
+                                    teamLinkToken = payload.teamLinkToken,
+                                    memberLabel = displayName
+                                )
+                                isJoining = false
+                                result.onSuccess { access ->
+                                    val appCtx = context.applicationContext
+                                    StudioLocalSnapshotCache.saveSharedWorkspace(appCtx, signedInUid, access)
+                                    StudioLocalSnapshotCache.markSharedWorkspaceAccepted(appCtx, signedInUid, access.ownerUid, true)
+                                    WidgetBackgroundRefreshScheduler.saveWorkspaceOwnerId(appCtx, access.ownerUid)
+                                    onJoined()
+                                }.onFailure { err ->
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        err.localizedMessage ?: AppLocalization.tr("تعذر الانضمام للفريق", "Could not join the team"),
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
+                    isJoining = isJoining
+                ),
+                headerAction = {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("not_linked_menu")) {
+                            Icon(Icons.Filled.Settings, contentDescription = AppLocalization.tr("الحساب", "Account"), tint = Color.White)
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (appLanguage.isEnglish) "العربية" else "English") },
+                                onClick = {
+                                    menuOpen = false
+                                    onLanguageChange(if (appLanguage.isEnglish) AppLanguage.ARABIC else AppLanguage.ENGLISH)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(AppLocalization.tr("تسجيل الخروج", "Sign out")) },
+                                onClick = {
+                                    menuOpen = false
+                                    onSignOut()
+                                },
+                                modifier = Modifier.testTag("not_linked_sign_out")
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.widthIn(max = 720.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioLoadingScreen() {
+    Box(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator()
     }
 }
 
@@ -1961,7 +2239,7 @@ private fun StudioBottomNavigationBar(
         val permissions = LocalStudioPermissions.current
         StudioTab.entries.filter { it.isVisibleFor(permissions) }.forEach { tab ->
             val selected = activeTab == tab
-            val tabLabel = tab.displayLabel(appLanguage)
+            val tabLabel = tab.displayLabel(appLanguage, permissions.role)
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
@@ -2012,7 +2290,7 @@ private fun StudioSideNavigationRail(
         val permissions = LocalStudioPermissions.current
         StudioTab.entries.filter { it.isVisibleFor(permissions) }.forEach { tab ->
             val selected = activeTab == tab
-            val tabLabel = tab.displayLabel(appLanguage)
+            val tabLabel = tab.displayLabel(appLanguage, permissions.role)
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
