@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -366,7 +367,8 @@ export function observeSharedWorkspaceAccess(
       }
       const d = snap.data();
       const signedInUid = auth.currentUser?.uid ?? '';
-      if (!d.active || !d.ownerUid || d.ownerUid === signedInUid) {
+      // A suspended member (active = false) is passed on too, so the app can say so.
+      if (!d.ownerUid || d.ownerUid === signedInUid) {
         onData(null);
         return;
       }
@@ -1115,4 +1117,60 @@ export function observeWorkspaceSyncState(
     },
     () => onData(null)
   );
+}
+
+export type StudioOwnership = 'CHECKING' | 'OWNER' | 'NOT_OWNER';
+const OWNER_KEY_PREFIX = 'farouk_studio_owner_';
+
+export function isKnownStudioOwner(uid: string): boolean {
+  try {
+    return Boolean(uid) && localStorage.getItem(OWNER_KEY_PREFIX + uid) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The studio's admin is the account whose own studio holds bookings. Anyone else who signs in
+ * gets the photographer app. This only picks the screen: the rules guard the data.
+ */
+export function observeStudioOwnership(uid: string, onData: (o: StudioOwnership) => void): Unsubscribe {
+  if (!uid) {
+    onData('NOT_OWNER');
+    return () => undefined;
+  }
+  if (isKnownStudioOwner(uid)) {
+    onData('OWNER');
+    return () => undefined;
+  }
+  let decided = false;
+  const timer = setTimeout(() => {
+    if (!decided) onData('NOT_OWNER');
+  }, 10_000);
+  const unsub = onSnapshot(
+    query(collection(db, 'users', uid, 'bookings'), limit(1)),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (!snap.empty) {
+        decided = true;
+        try {
+          localStorage.setItem(OWNER_KEY_PREFIX + uid, '1');
+        } catch {
+          /* private mode */
+        }
+        onData('OWNER');
+      } else if (!snap.metadata.fromCache) {
+        decided = true;
+        onData('NOT_OWNER');
+      }
+    },
+    () => {
+      decided = true;
+      onData('NOT_OWNER');
+    }
+  );
+  return () => {
+    clearTimeout(timer);
+    unsub();
+  };
 }

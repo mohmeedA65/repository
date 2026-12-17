@@ -9,6 +9,8 @@ interface BottomTabBarProps {
   onSelectTab: (tab: StudioTabId) => void;
   openFollowUpsCount: number;
   lang: AppLanguage;
+  /** A photographer's app has two tabs only: their orders and their account. */
+  photographer?: boolean;
 }
 
 export function BottomTabBar({
@@ -16,6 +18,7 @@ export function BottomTabBar({
   onSelectTab,
   openFollowUpsCount,
   lang,
+  photographer = false,
 }: BottomTabBarProps) {
   const perms = usePermissions();
   const tabs: Array<{ id: StudioTabId; ar: string; en: string; Icon: typeof Home; badge?: number }> = [
@@ -31,7 +34,12 @@ export function BottomTabBar({
     { id: 'MANAGEMENT', ar: 'الإدارة', en: 'Studio', Icon: Settings },
   ];
 
-  const visibleTabs = tabs.filter((t) => t.id !== 'FOLLOW_UPS' || perms.canUseFollowUps);
+  const visibleTabs = photographer
+    ? [
+        { id: 'HOME' as StudioTabId, ar: 'أوردراتي', en: 'My orders', Icon: Home },
+        { id: 'MANAGEMENT' as StudioTabId, ar: 'حسابي', en: 'Account', Icon: Settings },
+      ]
+    : tabs.filter((t) => t.id !== 'FOLLOW_UPS' || perms.canUseFollowUps);
 
   return (
     <nav className="bottom-nav" aria-label="Main navigation">

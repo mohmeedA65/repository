@@ -23,6 +23,9 @@ import {
   observeFollowUps,
   observePackages,
   observeSharedWorkspaceAccess,
+  observeStudioOwnership,
+  isKnownStudioOwner,
+  type StudioOwnership,
   observeStudioMembers,
   observeStudioProfile,
   observeWorkspaceSyncState,
@@ -58,7 +61,9 @@ export function useStudioStore(lang: 'ar' | 'en') {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [sharedAccess, setSharedAccess] = useState<SharedWorkspaceAccess | null>(null);
+  const [rawSharedAccess, setSharedAccess] = useState<SharedWorkspaceAccess | null>(null);
+  const [sharedAccessLoaded, setSharedAccessLoaded] = useState(false);
+  const [ownership, setOwnership] = useState<StudioOwnership>('CHECKING');
   const [bookings, setBookings] = useState<Booking[]>([]);
   /** Admin side: every member's copy. Member side: only their own. */
   const [crewAssignments, setCrewAssignments] = useState<CrewAssignment[]>([]);
@@ -198,8 +203,23 @@ export function useStudioStore(lang: 'ar' | 'en') {
       setSharedAccess(null);
       return;
     }
-    return observeSharedWorkspaceAccess(user.email, (acc) => setSharedAccess(acc));
+    setSharedAccessLoaded(false);
+    return observeSharedWorkspaceAccess(user.email, (acc) => {
+      setSharedAccess(acc);
+      setSharedAccessLoaded(true);
+    });
   }, [user?.uid, user?.email]);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+    setOwnership(isKnownStudioOwner(user.uid) ? 'OWNER' : 'CHECKING');
+    return observeStudioOwnership(user.uid, setOwnership);
+  }, [user?.uid]);
+
+  // The admin can suspend a member: they then see a "suspended" screen, not the studio.
+  const suspendedAccess =
+    rawSharedAccess && !rawSharedAccess.active && rawSharedAccess.accepted !== false ? rawSharedAccess : null;
+  const sharedAccess = rawSharedAccess?.active ? rawSharedAccess : null;
 
   const isInviteAccepted = Boolean(sharedAccess && sharedAccess.accepted === true);
   const pendingWorkspaceInvite = sharedAccess && sharedAccess.accepted !== true ? sharedAccess : null;
@@ -380,6 +400,9 @@ export function useStudioStore(lang: 'ar' | 'en') {
     signInWithGoogle,
     signOutUser,
     sharedAccess,
+    suspendedAccess,
+    sharedAccessLoaded,
+    ownership,
     pendingWorkspaceInvite,
     acceptInvite,
     declineOrLeaveShared,

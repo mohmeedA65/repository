@@ -8,6 +8,7 @@ import { BottomTabBar, type StudioTabId } from './components/BottomTabBar';
 import { FollowUpsTab } from './components/FollowUpsTab';
 import { HomeTab } from './components/HomeTab';
 import { ManagementTab } from './components/ManagementTab';
+import { PhotographerAccount, PhotographerHome } from './components/PhotographerApp';
 import { useStudioStore } from './hooks/useStudioStore';
 import {
   createBooking,
@@ -98,6 +99,41 @@ export function App() {
     );
   }
 
+  if (store.suspendedAccess) {
+    return (
+      <div className="app-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100dvh', padding: 24 }}>
+        <div className="card" data-testid="suspended-screen" style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <strong style={{ fontSize: 18 }}>{lang === 'en' ? 'Your account is suspended' : 'حسابك موقوف مؤقتًا'}</strong>
+          <div className="muted-text">
+            {lang === 'en'
+              ? `${store.suspendedAccess.studioName} paused your access. Contact ${store.suspendedAccess.ownerEmail || 'the studio owner'}.`
+              : `${store.suspendedAccess.studioName} وقّف حسابك. كلّم ${store.suspendedAccess.ownerEmail || 'صاحب الاستوديو'}.`}
+          </div>
+          <button type="button" className="btn btn-outline" onClick={() => void store.signOutUser()}>
+            {lang === 'en' ? 'Sign out' : 'تسجيل الخروج'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Only the studio's own account gets the admin app; anyone else who signs in is a photographer.
+  const notLinked = !store.isSharedWorkspace && store.ownership !== 'OWNER';
+  if (notLinked && (store.ownership === 'CHECKING' || !store.sharedAccessLoaded)) {
+    return (
+      <div className="app-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100dvh' }}>
+        <div className="muted-text">{lang === 'en' ? 'Loading...' : 'جاري التحميل...'}</div>
+      </div>
+    );
+  }
+  const photographerApp = notLinked || store.permissions.seesOnlyAssignedBookings;
+  const photographerName =
+    (!notLinked && store.crewAssignments[0]?.memberName) ||
+    store.user.displayName ||
+    (store.user.email ?? '').split('@')[0] ||
+    (lang === 'en' ? 'Photographer' : 'مصور');
+  const photographerStudio = notLinked ? (lang === 'en' ? 'Farouk Studio' : 'استوديو فاروق') : store.effectiveStudioName;
+
   return (
     <PermissionsContext.Provider value={store.permissions}>
     <div className="app-shell">
@@ -180,7 +216,42 @@ export function App() {
         </div>
       )}
 
-      {activeTab === 'HOME' && (
+      {activeTab === 'HOME' && photographerApp && (
+        <PhotographerHome
+          displayName={photographerName}
+          studioName={photographerStudio}
+          assignments={notLinked ? [] : store.crewAssignments}
+          currency={store.profile.currency || 'ج.م'}
+          nowMillis={store.nowMillis}
+          lang={lang}
+          notLinked={notLinked ? { email: store.user.email ?? '' } : null}
+          onOpenOrder={(id) => setSelectedBookingId(id)}
+          onMark={async (a, status) => {
+            await updateMyCrewAssignmentStatus(store.workspaceOwnerId, a.id, status);
+            store.showToast(
+              status === 'DONE'
+                ? lang === 'en' ? 'Marked as done ✓' : 'تم: خلصت التصوير ✓'
+                : lang === 'en' ? 'Marked as received ✓' : 'تم: استلمت الأوردر ✓'
+            );
+          }}
+          onToast={store.showToast}
+        />
+      )}
+
+      {activeTab === 'MANAGEMENT' && photographerApp && (
+        <PhotographerAccount
+          displayName={photographerName}
+          email={store.user.email ?? ''}
+          studioName={photographerStudio}
+          lang={lang}
+          themeMode={themeMode}
+          onToggleLang={toggleLanguage}
+          onChangeThemeMode={setThemeMode}
+          onSignOut={() => void store.signOutUser()}
+        />
+      )}
+
+      {activeTab === 'HOME' && !photographerApp && (
         <HomeTab
           bookings={store.bookings}
           profile={store.profile}
@@ -214,7 +285,7 @@ export function App() {
         />
       )}
 
-      {activeTab === 'BOOKINGS' && (
+      {activeTab === 'BOOKINGS' && !photographerApp && (
         <BookingsTab
           bookings={store.bookings}
           profile={store.profile}
@@ -225,7 +296,7 @@ export function App() {
         />
       )}
 
-      {activeTab === 'FOLLOW_UPS' && store.permissions.canUseFollowUps && (
+      {activeTab === 'FOLLOW_UPS' && !photographerApp && store.permissions.canUseFollowUps && (
         <FollowUpsTab
           tasks={store.followUps}
           nowMillis={store.nowMillis}
@@ -245,7 +316,7 @@ export function App() {
         />
       )}
 
-      {activeTab === 'MANAGEMENT' && (
+      {activeTab === 'MANAGEMENT' && !photographerApp && (
         <ManagementTab
           userEmail={store.user.email ?? ''}
           isSharedWorkspace={store.isSharedWorkspace}
@@ -356,9 +427,10 @@ export function App() {
         onSelectTab={setActiveTab}
         openFollowUpsCount={openFollowUpsCount}
         lang={lang}
+        photographer={photographerApp}
       />
 
-      {selectedBooking && (
+      {selectedBooking && !notLinked && (
         <BookingDetailModal
           booking={selectedBooking}
           profile={store.profile}
