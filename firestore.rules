@@ -593,7 +593,11 @@ service cloud.firestore {
                           hasValidTeamLinkToken(userId, incoming().linkToken))
                        );
 
-      allow delete: if (isOwner(userId) || signedInEmail() == memberEmail) && isValidMemberEmail(memberEmail);
+      // A member may leave, but a suspended member may not delete the record and rejoin with the
+      // team link: the suspension only goes away when the owner turns it off.
+      allow delete: if isValidMemberEmail(memberEmail) &&
+                       (isOwner(userId) ||
+                        (signedInEmail() == memberEmail && (resource == null || existing().active == true)));
     }
 
     match /users/{userId}/devices/{deviceId} {
@@ -695,7 +699,8 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
                        isValidMemberEmail(memberEmail) &&
                        resource != null &&
-                       (existing().ownerUid == request.auth.uid || signedInEmail() == memberEmail);
+                       (existing().ownerUid == request.auth.uid ||
+                        (signedInEmail() == memberEmail && existing().active == true));
     }
   }
 }

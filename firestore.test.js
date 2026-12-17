@@ -1085,9 +1085,53 @@ test("A suspended member loses access at once and cannot switch themselves back 
       updatedAt: now,
     })
   );
+  // Nor by deleting her records and rejoining with the team link
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`studio_access/${carol}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: carol,
+      studioName: "استوديو",
+      role: "PHOTOGRAPHER",
+      active: false,
+      accepted: true,
+      createdAt: new Date(Date.now() - 5000),
+      updatedAt: new Date(Date.now() - 100),
+    });
+  });
+  await assertFails(db.doc(`users/${ALICE_UID}/members/${carol}`).delete());
+  await assertFails(db.doc(`studio_access/${carol}`).delete());
+  await assertFails(
+    db.doc(`studio_access/${carol}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: carol,
+      studioName: "استوديو",
+      role: "PHOTOGRAPHER",
+      active: true,
+      accepted: true,
+      linkToken: "0123456789abcdef0123456789abcdef",
+      createdAt: new Date(Date.now() - 5000),
+      updatedAt: now,
+    })
+  );
   // The admin turns her back on
   await assertSucceeds(
     ownerDb.doc(`users/${ALICE_UID}/members/${carol}`).update({ active: true, updatedAt: new Date(Date.now() - 10) })
+  );
+  // An active member can still leave the studio
+  await assertSucceeds(db.doc(`users/${ALICE_UID}/members/${carol}`).delete());
+  await assertSucceeds(
+    ownerDb.doc(`users/${ALICE_UID}/members/${carol}`).set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      memberEmail: carol,
+      label: "carol",
+      role: "PHOTOGRAPHER",
+      active: true,
+      createdAt: new Date(Date.now() - 5000),
+      updatedAt: new Date(Date.now() - 10),
+    })
   );
   await assertSucceeds(db.collection(`users/${ALICE_UID}/assignments`).where("memberEmail", "==", carol).get());
 });
