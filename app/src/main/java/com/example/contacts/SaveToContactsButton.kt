@@ -68,6 +68,9 @@ fun SaveToContactsButton(
     var busy by remember { mutableStateOf(false) }
     var duplicates by remember { mutableStateOf<List<ExistingClientContact>>(emptyList()) }
     var pendingDraft by remember { mutableStateOf<ClientContactDraft?>(null) }
+    // The Google account this save goes to (null = this phone only)
+    var pendingAccount by remember { mutableStateOf<String?>(null) }
+    var accountChoices by remember { mutableStateOf<List<String>>(emptyList()) }
     var showSettingsHint by remember { mutableStateOf(false) }
 
     fun buildDraft(): ClientContactDraft? {
@@ -83,23 +86,36 @@ fun SaveToContactsButton(
         return draft
     }
 
-    fun write(draft: ClientContactDraft, updateTarget: ExistingClientContact?) {
+    fun write(draft: ClientContactDraft, updateTarget: ExistingClientContact?, googleAccount: String?) {
         scope.launch {
             busy = true
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (updateTarget != null) ClientContactStore.update(context, updateTarget, draft)
-                    else ClientContactStore.insert(context, draft)
+                    if (updateTarget != null) ClientContactStore.update(context, updateTarget, draft, googleAccount)
+                    else ClientContactStore.insert(context, draft, googleAccount)
                 }
             }
             busy = false
             onResult(
                 result.fold(
                     onSuccess = {
-                        if (updateTarget != null) {
-                            AppLocalization.tr("تم تحديث جهة الاتصال «${draft.displayName}» ✓", "Contact updated: ${draft.displayName} ✓")
-                        } else {
-                            AppLocalization.tr("تم الحفظ في جهات الاتصال باسم «${draft.displayName}» ✓", "Saved to contacts as ${draft.displayName} ✓")
+                        when {
+                            googleAccount != null && updateTarget != null -> AppLocalization.tr(
+                                "تم تحديث «${draft.displayName}» وحفظه في حساب Google ‏($googleAccount) ✓",
+                                "Updated ${draft.displayName} and saved it to Google ($googleAccount) ✓"
+                            )
+                            googleAccount != null -> AppLocalization.tr(
+                                "تم الحفظ في حساب Google ‏($googleAccount) باسم «${draft.displayName}» ✓",
+                                "Saved to Google ($googleAccount) as ${draft.displayName} ✓"
+                            )
+                            updateTarget != null -> AppLocalization.tr(
+                                "تم تحديث جهة الاتصال «${draft.displayName}» على الموبايل ✓ (مفيش حساب Google على الموبايل ده)",
+                                "Contact updated on this phone: ${draft.displayName} ✓ (no Google account on this phone)"
+                            )
+                            else -> AppLocalization.tr(
+                                "تم الحفظ على الموبايل باسم «${draft.displayName}» ✓ (مفيش حساب Google على الموبايل ده)",
+                                "Saved on this phone as ${draft.displayName} ✓ (no Google account on this phone)"
+                            )
                         }
                     },
                     onFailure = { AppLocalization.tr("تعذر الحفظ في جهات الاتصال", "Could not save to contacts") }
@@ -108,8 +124,8 @@ fun SaveToContactsButton(
         }
     }
 
-    fun saveWithPermission() {
-        val draft = buildDraft() ?: return
+    /** Checks for a contact with the same number, then saves into [googleAccount]. */
+    fun continueSave(draft: ClientContactDraft, googleAccount: String?) {
         scope.launch {
             busy = true
             val existing = withContext(Dispatchers.IO) {
@@ -117,10 +133,30 @@ fun SaveToContactsButton(
             }
             busy = false
             if (existing.isEmpty()) {
-                write(draft, null)
+                write(draft, null, googleAccount)
             } else {
                 pendingDraft = draft
+                pendingAccount = googleAccount
                 duplicates = existing
+            }
+        }
+    }
+
+    fun saveWithPermission() {
+        val draft = buildDraft() ?: return
+        scope.launch {
+            busy = true
+            val choice = withContext(Dispatchers.IO) {
+                runCatching { ClientContactStore.chooseAccount(context) }.getOrDefault(ContactAccountChoice.DeviceOnly)
+            }
+            busy = false
+            when (choice) {
+                is ContactAccountChoice.Google -> continueSave(draft, choice.accountName)
+                ContactAccountChoice.DeviceOnly -> continueSave(draft, null)
+                is ContactAccountChoice.AskUser -> {
+                    pendingDraft = draft
+                    accountChoices = choice.accountNames
+                }
             }
         }
     }
@@ -173,7 +209,7 @@ fun SaveToContactsButton(
                     onClick = {
                         pendingDraft = null
                         duplicates = emptyList()
-                        write(draft, existing)
+                        write(draft, existing, pendingAccount)
                     },
                     modifier = Modifier.testTag("contacts_update_existing")
                 ) { Text(AppLocalization.tr("تحديث بياناته", "Update it")) }
@@ -183,10 +219,46 @@ fun SaveToContactsButton(
                     onClick = {
                         pendingDraft = null
                         duplicates = emptyList()
-                        write(draft, null)
+                        write(draft, null, pendingAccount)
                     },
                     modifier = Modifier.testTag("contacts_create_new")
                 ) { Text(AppLocalization.tr("جهة اتصال جديدة", "New contact")) }
+            }
+        )
+    }
+
+    if (draft != null && accountChoices.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDraft = null; accountChoices = emptyList() },
+            title = { Text(AppLocalization.tr("تحفظ العملاء في أنهي حساب Google؟", "Save clients to which Google account?")) },
+            text = {
+                Column {
+                    Text(
+                        AppLocalization.tr(
+                            "جهات الاتصال هتتحفظ في الحساب ده علشان ما تضيعش لو الموبايل اتغيّر. التطبيق هيفتكر اختيارك.",
+                            "Contacts are kept in this account so they survive a new phone. The app remembers your choice."
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    accountChoices.forEach { account ->
+                        TextButton(
+                            onClick = {
+                                accountChoices = emptyList()
+                                pendingDraft = null
+                                ClientContactStore.rememberGoogleAccount(context, account)
+                                continueSave(draft, account)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("contacts_account_$account")
+                        ) { Text(account) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingDraft = null; accountChoices = emptyList() }) {
+                    Text(AppLocalization.tr("إلغاء", "Cancel"))
+                }
             }
         )
     }

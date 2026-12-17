@@ -1,8 +1,10 @@
 package com.example.contacts
 
+import android.accounts.AccountManager
 import android.content.ContentProviderOperation
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.ContactsContract
 import com.example.data.StudioDigits
 import java.text.SimpleDateFormat
@@ -21,8 +23,36 @@ data class ClientContactDraft(
 data class ExistingClientContact(
     val contactId: Long,
     val rawContactId: Long,
-    val displayName: String
+    val displayName: String,
+    /** This contact's copies kept in Google accounts: account name to raw contact id. */
+    val googleRawContactIds: Map<String, Long> = emptyMap()
 )
+
+/** Where a client's contact is saved: a Google account (backed up), or the phone only. */
+sealed class ContactAccountChoice {
+    data class Google(val accountName: String) : ContactAccountChoice()
+    /** More than one Google account on the phone and none picked yet. */
+    data class AskUser(val accountNames: List<String>) : ContactAccountChoice()
+    data object DeviceOnly : ContactAccountChoice()
+}
+
+object ContactAccountPicker {
+    const val GOOGLE_ACCOUNT_TYPE = "com.google"
+
+    /**
+     * Saves into Google so contacts survive a lost or reset phone: the account picked before in
+     * the app, else the phone's default contacts account if it is Google, else the only Google
+     * account. With several and no default, the user picks. With none, the phone only.
+     */
+    fun pick(googleAccounts: List<String>, systemDefaultGoogle: String?, remembered: String?): ContactAccountChoice {
+        val accounts = googleAccounts.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        if (accounts.isEmpty()) return ContactAccountChoice.DeviceOnly
+        accounts.firstOrNull { it.equals(remembered?.trim(), ignoreCase = true) }?.let { return ContactAccountChoice.Google(it) }
+        accounts.firstOrNull { it.equals(systemDefaultGoogle?.trim(), ignoreCase = true) }?.let { return ContactAccountChoice.Google(it) }
+        if (accounts.size == 1) return ContactAccountChoice.Google(accounts.first())
+        return ContactAccountChoice.AskUser(accounts)
+    }
+}
 
 object ClientContactNaming {
 
@@ -70,6 +100,58 @@ object ClientContactNaming {
 
 /** Reads and writes the phone's contacts. Needs READ_CONTACTS and WRITE_CONTACTS. */
 object ClientContactStore {
+    private const val PREFS = "client_contacts"
+    private const val KEY_GOOGLE_ACCOUNT = "google_account"
+
+    fun rememberedGoogleAccount(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GOOGLE_ACCOUNT, null)
+
+    fun rememberGoogleAccount(context: Context, accountName: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_GOOGLE_ACCOUNT, accountName).apply()
+    }
+
+    /** Google accounts that keep contacts on this phone. */
+    fun googleAccountNames(context: Context): List<String> {
+        val names = LinkedHashSet<String>()
+        runCatching {
+            AccountManager.get(context).getAccountsByType(ContactAccountPicker.GOOGLE_ACCOUNT_TYPE).forEach { names += it.name }
+        }
+        // Accounts the app is not shown by AccountManager still appear in the contacts tables.
+        for (uri in listOf(ContactsContract.Groups.CONTENT_URI, ContactsContract.Settings.CONTENT_URI)) {
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(ContactsContract.RawContacts.ACCOUNT_NAME),
+                    "${ContactsContract.RawContacts.ACCOUNT_TYPE}=?",
+                    arrayOf(ContactAccountPicker.GOOGLE_ACCOUNT_TYPE),
+                    null
+                )?.use { c -> while (c.moveToNext()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { names += it } }
+            }
+        }
+        return names.distinctBy { it.lowercase() }
+    }
+
+    /** The phone's own default account for new contacts, when it is a Google account. */
+    @Suppress("DEPRECATION")
+    fun systemDefaultGoogleAccount(context: Context): String? = runCatching {
+        val resolver = context.contentResolver
+        when {
+            Build.VERSION.SDK_INT >= 36 -> {
+                val default = ContactsContract.RawContacts.DefaultAccount.getDefaultAccountForNewContacts(resolver)
+                default.account?.takeIf {
+                    default.state == ContactsContract.RawContacts.DefaultAccount.DefaultAccountAndState.DEFAULT_ACCOUNT_STATE_CLOUD &&
+                        it.type == ContactAccountPicker.GOOGLE_ACCOUNT_TYPE
+                }?.name
+            }
+            Build.VERSION.SDK_INT >= 33 ->
+                ContactsContract.Settings.getDefaultAccount(resolver)
+                    ?.takeIf { it.type == ContactAccountPicker.GOOGLE_ACCOUNT_TYPE }?.name
+            else -> null
+        }
+    }.getOrNull()
+
+    fun chooseAccount(context: Context): ContactAccountChoice =
+        ContactAccountPicker.pick(googleAccountNames(context), systemDefaultGoogleAccount(context), rememberedGoogleAccount(context))
 
     fun findByPhones(context: Context, phones: List<String>): List<ExistingClientContact> {
         val resolver = context.contentResolver
@@ -86,38 +168,60 @@ object ClientContactStore {
                 while (cursor.moveToNext()) {
                     val contactId = cursor.getLong(0)
                     if (contactId in found) continue
-                    val rawId = firstRawContactId(context, contactId) ?: continue
-                    found[contactId] = ExistingClientContact(contactId, rawId, cursor.getString(1).orEmpty())
+                    val raws = rawContacts(context, contactId)
+                    val rawId = raws.firstOrNull()?.first ?: continue
+                    val google = raws.filter { it.second != null }.associate { it.second!! to it.first }
+                    found[contactId] = ExistingClientContact(contactId, rawId, cursor.getString(1).orEmpty(), google)
                 }
             }
         }
         return found.values.toList()
     }
 
-    private fun firstRawContactId(context: Context, contactId: Long): Long? =
+    /** A contact's raw contacts: id, and the Google account name when it is kept in one. */
+    private fun rawContacts(context: Context, contactId: Long): List<Pair<Long, String?>> =
         context.contentResolver.query(
             ContactsContract.RawContacts.CONTENT_URI,
-            arrayOf(ContactsContract.RawContacts._ID),
+            arrayOf(
+                ContactsContract.RawContacts._ID,
+                ContactsContract.RawContacts.ACCOUNT_TYPE,
+                ContactsContract.RawContacts.ACCOUNT_NAME
+            ),
             "${ContactsContract.RawContacts.CONTACT_ID}=? AND ${ContactsContract.RawContacts.DELETED}=0",
             arrayOf(contactId.toString()),
             null
-        )?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        )?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val isGoogle = c.getString(1) == ContactAccountPicker.GOOGLE_ACCOUNT_TYPE
+                    add(c.getLong(0) to c.getString(2)?.takeIf { isGoogle && it.isNotBlank() })
+                }
+            }
+        }.orEmpty()
 
-    /** Creates a new phone contact and returns its raw contact id. */
-    fun insert(context: Context, draft: ClientContactDraft): Long {
+    /** Creates a new contact (in [googleAccount] when given, else on the phone) and returns its raw contact id. */
+    fun insert(context: Context, draft: ClientContactDraft, googleAccount: String? = null): Long {
         val ops = ArrayList<ContentProviderOperation>()
+        addNewRawContactOps(ops, draft, googleAccount)
+        val results = context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+        return results.firstOrNull()?.uri?.lastPathSegment?.toLongOrNull() ?: -1L
+    }
+
+    /** Appends the ops that create one raw contact with the draft's data, starting at ops.size. */
+    private fun addNewRawContactOps(ops: ArrayList<ContentProviderOperation>, draft: ClientContactDraft, googleAccount: String?) {
+        val rawIndex = ops.size
         ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
-            .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
-            .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+            .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, googleAccount?.let { ContactAccountPicker.GOOGLE_ACCOUNT_TYPE })
+            .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, googleAccount)
             .build()
         ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
             .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
             .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, draft.displayName)
             .build()
         draft.phones.forEachIndexed { index, phone ->
             ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, phone)
                 .withValue(
@@ -129,19 +233,25 @@ object ClientContactStore {
         }
         if (draft.note.isNotBlank()) {
             ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.Note.NOTE, draft.note)
                 .build()
         }
-        val results = context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-        return results.firstOrNull()?.uri?.lastPathSegment?.toLongOrNull() ?: -1L
     }
 
-    /** Renames an existing contact, adds any missing number and replaces its note. */
-    fun update(context: Context, existing: ExistingClientContact, draft: ClientContactDraft) {
+    /**
+     * Renames an existing contact, adds any missing number and replaces its note. When the contact
+     * is only on the phone and [googleAccount] is given, also adds a Google copy joined to it, so
+     * the contact is backed up without showing twice.
+     */
+    fun update(context: Context, existing: ExistingClientContact, draft: ClientContactDraft, googleAccount: String? = null) {
         val resolver = context.contentResolver
-        val rawId = existing.rawContactId.toString()
+        val googleRawId = googleAccount?.let { name ->
+            existing.googleRawContactIds.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        }
+        val targetRawId = googleRawId ?: existing.rawContactId
+        val rawId = targetRawId.toString()
         val ops = ArrayList<ContentProviderOperation>()
 
         val nameSelection = "${ContactsContract.Data.RAW_CONTACT_ID}=? AND ${ContactsContract.Data.MIMETYPE}=?"
@@ -165,7 +275,7 @@ object ClientContactStore {
                 .build()
         } else {
             ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValue(ContactsContract.Data.RAW_CONTACT_ID, existing.rawContactId)
+                .withValue(ContactsContract.Data.RAW_CONTACT_ID, targetRawId)
                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, draft.displayName)
                 .build()
@@ -183,7 +293,7 @@ object ClientContactStore {
         }
         draft.phones.filter { it.filter(Char::isDigit).takeLast(10) !in savedDigits }.forEach { phone ->
             ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValue(ContactsContract.Data.RAW_CONTACT_ID, existing.rawContactId)
+                .withValue(ContactsContract.Data.RAW_CONTACT_ID, targetRawId)
                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, phone)
                 .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
@@ -195,9 +305,18 @@ object ClientContactStore {
                 .withSelection(nameSelection, arrayOf(rawId, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE))
                 .build()
             ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValue(ContactsContract.Data.RAW_CONTACT_ID, existing.rawContactId)
+                .withValue(ContactsContract.Data.RAW_CONTACT_ID, targetRawId)
                 .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.Note.NOTE, draft.note)
+                .build()
+        }
+        if (googleAccount != null && googleRawId == null) {
+            val newRawIndex = ops.size
+            addNewRawContactOps(ops, draft, googleAccount)
+            ops += ContentProviderOperation.newUpdate(ContactsContract.AggregationExceptions.CONTENT_URI)
+                .withValue(ContactsContract.AggregationExceptions.TYPE, ContactsContract.AggregationExceptions.TYPE_KEEP_TOGETHER)
+                .withValue(ContactsContract.AggregationExceptions.RAW_CONTACT_ID1, existing.rawContactId)
+                .withValueBackReference(ContactsContract.AggregationExceptions.RAW_CONTACT_ID2, newRawIndex)
                 .build()
         }
         resolver.applyBatch(ContactsContract.AUTHORITY, ops)
