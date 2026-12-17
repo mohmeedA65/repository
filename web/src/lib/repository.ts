@@ -490,7 +490,7 @@ export async function savePackage(ownerUid: string, pkg: Partial<StudioPackage>)
     category: (pkg.category?.trim() || '').slice(0, 60),
     price: Math.min(100_000_000, Math.max(0, Number(pkg.price) || 0)),
     defaultPrintCost: Math.min(100_000_000, Math.max(0, Number(pkg.defaultPrintCost) || 0)),
-    deliveryDays: Math.min(365, Math.max(0, Math.trunc(pkg.deliveryDays ?? 14))),
+    deliveryDays: Math.min(365, Math.max(0, Math.trunc(Number(pkg.deliveryDays ?? 14) || 0))),
     durationHours: Math.min(720, Math.max(0, Number(pkg.durationHours ?? 2) || 0)),
     deliverables: (pkg.deliverables?.trim() || '').slice(0, 500),
     updatedAt: serverTimestamp(),
@@ -643,7 +643,9 @@ export async function saveStudioProfile(ownerUid: string, profile: StudioProfile
     receiptTheme: profile.receiptTheme === 'EDITORIAL' ? 'EDITORIAL' : 'CLASSIC',
     currency: (profile.currency.trim() || 'ج.م').slice(0, 15),
     receiptTerms: profile.receiptTerms.trim().slice(0, 1000),
-    defaultReminderMinutes: Math.min(43_200, Math.max(0, Math.trunc(profile.defaultReminderMinutes || 1440))),
+    defaultReminderMinutes: Number.isFinite(profile.defaultReminderMinutes)
+      ? Math.min(43_200, Math.max(0, Math.trunc(profile.defaultReminderMinutes)))
+      : 1440,
     updatedAt: serverTimestamp(),
   };
 

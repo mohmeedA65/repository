@@ -900,7 +900,8 @@ export function buildUpdateBookingPayload(
       paymentMethod: normalizePaymentMethod(booking.paymentMethod),
       paymentHistory: (booking.paymentHistory?.trim() || '').slice(0, 4000),
       photographerPaid: Boolean(booking.photographerPaid),
-      locationSessions: sanitizeLocationSessionsForFirestore(booking.locationSessions),
+      // locationSessions are written only by the check-in/out transaction, so a stale
+      // copy held by an open editor can never wipe another device's live venue session.
       followUpNote: (booking.followUpNote?.trim() || '').slice(0, 500),
       followUpDone: Boolean(booking.followUpDone),
       pendingSync: false,
@@ -945,7 +946,7 @@ export function buildUpdateBookingPayload(
     pendingSync: false,
     syncedToSheet: false,
     photographerPaid: Boolean(booking.photographerPaid),
-    locationSessions: sanitizeLocationSessionsForFirestore(booking.locationSessions),
+    // locationSessions intentionally omitted: owned by the check-in/out transaction.
     updatedAt: timestampToken,
   };
   if (

@@ -82,6 +82,27 @@ export function useStudioStore(lang: 'ar' | 'en') {
     setMemberNameState(getLocalMemberName(localDeviceName));
   }, [localDeviceName]);
 
+  // Surface failed actions: UI handlers use try/finally without catch, so a rejected
+  // Firestore write (permission denied, offline transaction, validation) would
+  // otherwise fail silently with no feedback to the user.
+  useEffect(() => {
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      const err = event.reason as { code?: string; message?: string } | undefined;
+      const code = String(err?.code ?? '');
+      let message: string;
+      if (code.endsWith('permission-denied')) {
+        message = lang === 'en' ? 'You do not have permission for this action.' : 'ليس لديك صلاحية لتنفيذ هذا الإجراء.';
+      } else if (code.endsWith('unavailable') || code.endsWith('failed-precondition')) {
+        message = lang === 'en' ? 'Connection problem. Please try again.' : 'مشكلة في الاتصال، يرجى المحاولة مجدداً.';
+      } else {
+        message = err?.message || (lang === 'en' ? 'Something went wrong. Please try again.' : 'حدث خطأ، يرجى المحاولة مجدداً.');
+      }
+      showToast(message, 'error');
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => window.removeEventListener('unhandledrejection', onUnhandled);
+  }, [lang, showToast]);
+
   // Network online/offline + 1s live timer tick while foreground visible
   useEffect(() => {
     const onOnline = () => setIsOnline(true);

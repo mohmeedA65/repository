@@ -193,7 +193,10 @@ export function BookingEditorModal({
               ? 'PENDING'
               : status,
           notes: notes.trim(),
-          reminderMinutesBefore: profile.defaultReminderMinutes || 1440,
+          // Keep the booking's own reminder when editing; new bookings take the studio default (0 = no reminder is valid).
+          reminderMinutesBefore: initialBooking
+            ? initialBooking.reminderMinutesBefore
+            : profile.defaultReminderMinutes ?? 1440,
         },
         initialBooking
       );
