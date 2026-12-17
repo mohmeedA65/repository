@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The APK installed on the team's phones is the CI debug build, so LeakCanary ships with it.
+  Keep it inert there: no second "Leaks" launcher icon, and no automatic leak watching, which
+  otherwise freezes the app for several seconds to dump the heap in the middle of a shoot.
+  Flip these to true on a developer build when you want to hunt memory leaks.
+-->
+<resources>
+    <bool name="leak_canary_add_launcher_icon">false</bool>
+    <bool name="leak_canary_watcher_auto_install">false</bool>
+</resources>
