@@ -9,7 +9,7 @@ interface BottomTabBarProps {
   onSelectTab: (tab: StudioTabId) => void;
   openFollowUpsCount: number;
   lang: AppLanguage;
-  /** A photographer's app has two tabs only: their orders and their account. */
+  /** A photographer's app has three tabs: their orders, their calendar and their account. */
   photographer?: boolean;
 }
 
@@ -37,12 +37,13 @@ export function BottomTabBar({
   const visibleTabs = photographer
     ? [
         { id: 'HOME' as StudioTabId, ar: 'أوردراتي', en: 'My orders', Icon: Home },
+        { id: 'BOOKINGS' as StudioTabId, ar: 'التقويم', en: 'Calendar', Icon: CalendarDays },
         { id: 'MANAGEMENT' as StudioTabId, ar: 'حسابي', en: 'Account', Icon: Settings },
       ]
     : tabs.filter((t) => t.id !== 'FOLLOW_UPS' || perms.canUseFollowUps);
 
   return (
-    <nav className="bottom-nav" aria-label="Main navigation">
+    <nav className="bottom-nav" aria-label="Main navigation" style={{ gridTemplateColumns: `repeat(${visibleTabs.length}, 1fr)` }}>
       {visibleTabs.map(({ id, ar, en, Icon, badge }) => {
         const isActive = activeTab === id;
         return (

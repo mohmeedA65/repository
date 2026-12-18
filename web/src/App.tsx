@@ -8,7 +8,7 @@ import { BottomTabBar, type StudioTabId } from './components/BottomTabBar';
 import { FollowUpsTab } from './components/FollowUpsTab';
 import { HomeTab } from './components/HomeTab';
 import { ManagementTab } from './components/ManagementTab';
-import { PhotographerAccount, PhotographerHome } from './components/PhotographerApp';
+import { PhotographerAccount, PhotographerCalendar, PhotographerHome } from './components/PhotographerApp';
 import { useStudioStore } from './hooks/useStudioStore';
 import {
   createBooking,
@@ -235,6 +235,15 @@ export function App() {
             );
           }}
           onToast={store.showToast}
+        />
+      )}
+
+      {activeTab === 'BOOKINGS' && photographerApp && (
+        <PhotographerCalendar
+          assignments={notLinked ? [] : store.crewAssignments}
+          nowMillis={store.nowMillis}
+          lang={lang}
+          onOpenOrder={(id) => setSelectedBookingId(id)}
         />
       )}
 

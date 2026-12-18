@@ -77,7 +77,6 @@ export function PhotographerHome({
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showAllPast, setShowAllPast] = useState(false);
-  const [view, setView] = useState<'LIST' | 'CALENDAR'>('LIST');
   const money = (n: number) => formatMoney(n, currency, lang);
 
   const mark = async (a: CrewAssignment, status: CrewAssignmentStatus) => {
@@ -225,45 +224,13 @@ export function PhotographerHome({
         )}
       </div>
 
-      {!notLinked && (
-        <div style={{ display: 'flex', gap: 6, background: 'var(--surface-2)', padding: 4, borderRadius: 13 }}>
-          {(['LIST', 'CALENDAR'] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              data-testid={`photographer-view-${v.toLowerCase()}`}
-              className={`btn btn-sm ${view === v ? 'btn-primary' : ''}`}
-              style={{ flex: 1, background: view === v ? undefined : 'transparent' }}
-              onClick={() => setView(v)}
-            >
-              {v === 'LIST' ? t(lang, 'أوردراتي', 'My orders') : t(lang, 'التقويم', 'Calendar')}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {view === 'CALENDAR' && !notLinked && (
-        <MonthCalendar
-          items={assignments.map((a) => ({
-            id: a.bookingId,
-            dateMillis: a.sessionDateMillis,
-            title: a.clientName || t(lang, 'عميل', 'Client'),
-            subtitle: [a.occasionType, a.location].filter(Boolean).join(' • '),
-            cancelled: a.bookingStatus === 'CANCELLED',
-          }))}
-          nowMillis={nowMillis}
-          lang={lang}
-          onOpen={onOpenOrder}
-        />
-      )}
-
-      {view === 'LIST' && next && (
+      {next && (
         <>
           <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>{t(lang, 'الأوردر الجاي', 'Next order')}</h3>
           {orderCard(next, true)}
         </>
       )}
-      {view === 'LIST' && later.length > 0 && (
+      {later.length > 0 && (
         <>
           <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>
             {t(lang, `الأوردرات القادمة (${later.length})`, `Coming up (${later.length})`)}
@@ -271,7 +238,7 @@ export function PhotographerHome({
           {later.map((a) => orderCard(a, false))}
         </>
       )}
-      {view === 'LIST' && !next && !notLinked && (
+      {!next && !notLinked && (
         <div className="card" style={{ textAlign: 'center' }}>
           <strong>{t(lang, 'مفيش أوردرات جاية دلوقتي', 'No upcoming orders right now')}</strong>
           <div className="muted-text" style={{ marginTop: 4 }}>
@@ -279,7 +246,7 @@ export function PhotographerHome({
           </div>
         </div>
       )}
-      {view === 'LIST' && summary.past.length > 0 && (
+      {summary.past.length > 0 && (
         <>
           <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>
             {t(lang, `أوردرات سابقة (${summary.past.length})`, `Past orders (${summary.past.length})`)}
@@ -426,6 +393,36 @@ export function PhotographerAccount({
       <button type="button" className="btn btn-outline" data-testid="photographer-sign-out" onClick={onSignOut}>
         <LogOut size={16} /> {t(lang, 'تسجيل الخروج', 'Sign out')}
       </button>
+    </div>
+  );
+}
+
+/** The photographer's calendar tab: which days have one of their orders. */
+export function PhotographerCalendar({
+  assignments,
+  nowMillis,
+  lang,
+  onOpenOrder,
+}: {
+  assignments: CrewAssignment[];
+  nowMillis: number;
+  lang: Lang;
+  onOpenOrder: (bookingId: string) => void;
+}) {
+  return (
+    <div className="screen-body" data-testid="photographer-calendar">
+      <MonthCalendar
+        items={assignments.map((a) => ({
+          id: a.bookingId,
+          dateMillis: a.sessionDateMillis,
+          title: a.clientName || t(lang, 'عميل', 'Client'),
+          subtitle: [a.occasionType, a.location].filter(Boolean).join(' • '),
+          cancelled: a.bookingStatus === 'CANCELLED',
+        }))}
+        nowMillis={nowMillis}
+        lang={lang}
+        onOpen={onOpenOrder}
+      />
     </div>
   );
 }
