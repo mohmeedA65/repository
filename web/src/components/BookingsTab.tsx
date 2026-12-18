@@ -1,4 +1,5 @@
-import { MessageCircle, Phone, Plus, Search, Users } from 'lucide-react';
+import { CalendarDays, MessageCircle, Phone, Plus, Search, Users } from 'lucide-react';
+import { MonthCalendar } from './MonthCalendar';
 import { useMemo, useState } from 'react';
 import { usePermissions } from '../lib/roles';
 import {
@@ -33,7 +34,7 @@ export function BookingsTab({
   onCreateBooking,
 }: BookingsTabProps) {
   const perms = usePermissions();
-  const [viewMode, setViewMode] = useState<'BOOKINGS' | 'CLIENTS'>('BOOKINGS');
+  const [viewMode, setViewMode] = useState<'BOOKINGS' | 'CALENDAR' | 'CLIENTS'>('BOOKINGS');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterChip>('ALL');
   const currency = profile.currency || 'ج.م';
@@ -129,6 +130,16 @@ export function BookingsTab({
           >
             {lang === 'en' ? `Bookings (${bookings.length})` : `الحجوزات (${bookings.length})`}
           </button>
+          <button
+            type="button"
+            data-testid="bookings-calendar-toggle"
+            className={`btn btn-sm ${viewMode === 'CALENDAR' ? 'btn-primary' : ''}`}
+            style={{ background: viewMode === 'CALENDAR' ? undefined : 'transparent' }}
+            onClick={() => setViewMode('CALENDAR')}
+          >
+            <CalendarDays size={14} />
+            <span>{lang === 'en' ? 'Calendar' : 'التقويم'}</span>
+          </button>
           {perms.canSeeClientsDirectory && (
           <button
             type="button"
@@ -149,6 +160,25 @@ export function BookingsTab({
         )}
       </div>
 
+      {viewMode === 'CALENDAR' && (
+        <MonthCalendar
+          items={bookings.map((b) => ({
+            id: b.id,
+            dateMillis: b.sessionDateMillis,
+            title: b.clientName || (lang === 'en' ? 'Client' : 'عميل'),
+            subtitle: [b.occasionType, b.packageName, b.location].filter(Boolean).join(' • '),
+            cancelled: b.status === 'CANCELLED',
+          }))}
+          nowMillis={nowMillis}
+          lang={lang}
+          onOpen={(id) => {
+            const b = bookings.find((x) => x.id === id);
+            if (b) onOpenBooking(b);
+          }}
+        />
+      )}
+
+      {viewMode !== 'CALENDAR' && (
       <div style={{ position: 'relative' }}>
         <Search
           size={17}
@@ -178,6 +208,7 @@ export function BookingsTab({
           style={{ paddingInlineStart: 38 }}
         />
       </div>
+      )}
 
       {viewMode === 'BOOKINGS' && (
         <>

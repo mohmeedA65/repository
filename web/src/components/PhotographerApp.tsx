@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { crewStatusLabel } from '../lib/crew';
 import { daysUntil, summarizePhotographerOrders } from '../lib/photographerOrders';
 import { formatMoney } from '../lib/studioLogic';
+import { MonthCalendar } from './MonthCalendar';
 import type { AppThemeMode, CrewAssignment, CrewAssignmentStatus } from '../types/studio';
 
 type Lang = 'ar' | 'en';
@@ -76,6 +77,7 @@ export function PhotographerHome({
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showAllPast, setShowAllPast] = useState(false);
+  const [view, setView] = useState<'LIST' | 'CALENDAR'>('LIST');
   const money = (n: number) => formatMoney(n, currency, lang);
 
   const mark = async (a: CrewAssignment, status: CrewAssignmentStatus) => {
@@ -223,13 +225,45 @@ export function PhotographerHome({
         )}
       </div>
 
-      {next && (
+      {!notLinked && (
+        <div style={{ display: 'flex', gap: 6, background: 'var(--surface-2)', padding: 4, borderRadius: 13 }}>
+          {(['LIST', 'CALENDAR'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              data-testid={`photographer-view-${v.toLowerCase()}`}
+              className={`btn btn-sm ${view === v ? 'btn-primary' : ''}`}
+              style={{ flex: 1, background: view === v ? undefined : 'transparent' }}
+              onClick={() => setView(v)}
+            >
+              {v === 'LIST' ? t(lang, 'أوردراتي', 'My orders') : t(lang, 'التقويم', 'Calendar')}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {view === 'CALENDAR' && !notLinked && (
+        <MonthCalendar
+          items={assignments.map((a) => ({
+            id: a.bookingId,
+            dateMillis: a.sessionDateMillis,
+            title: a.clientName || t(lang, 'عميل', 'Client'),
+            subtitle: [a.occasionType, a.location].filter(Boolean).join(' • '),
+            cancelled: a.bookingStatus === 'CANCELLED',
+          }))}
+          nowMillis={nowMillis}
+          lang={lang}
+          onOpen={onOpenOrder}
+        />
+      )}
+
+      {view === 'LIST' && next && (
         <>
           <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>{t(lang, 'الأوردر الجاي', 'Next order')}</h3>
           {orderCard(next, true)}
         </>
       )}
-      {later.length > 0 && (
+      {view === 'LIST' && later.length > 0 && (
         <>
           <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>
             {t(lang, `الأوردرات القادمة (${later.length})`, `Coming up (${later.length})`)}
@@ -237,7 +271,7 @@ export function PhotographerHome({
           {later.map((a) => orderCard(a, false))}
         </>
       )}
-      {!next && !notLinked && (
+      {view === 'LIST' && !next && !notLinked && (
         <div className="card" style={{ textAlign: 'center' }}>
           <strong>{t(lang, 'مفيش أوردرات جاية دلوقتي', 'No upcoming orders right now')}</strong>
           <div className="muted-text" style={{ marginTop: 4 }}>
@@ -245,7 +279,7 @@ export function PhotographerHome({
           </div>
         </div>
       )}
-      {summary.past.length > 0 && (
+      {view === 'LIST' && summary.past.length > 0 && (
         <>
           <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>
             {t(lang, `أوردرات سابقة (${summary.past.length})`, `Past orders (${summary.past.length})`)}
