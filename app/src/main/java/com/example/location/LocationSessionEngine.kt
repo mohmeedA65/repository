@@ -250,6 +250,18 @@ object LocationSessionEngine {
      * - Late-night shoots that started within the last 12 hours (midnight carryover)
      * - Any non-cancelled booking that currently has an active on-site session (so EXIT still fires after midnight)
      */
+    /**
+     * Whether this phone's user should be auto checked in to [booking]. An order that is assigned
+     * to specific people only counts arrivals for them, so two orders at the same venue don't
+     * both start timing when one photographer arrives. Unassigned orders count anyone, as before.
+     */
+    fun isAutoCheckInFor(booking: Booking, signedInEmail: String?): Boolean {
+        val assigned = booking.assignedEmails.map { it.trim().lowercase() }.filter { it.isNotBlank() }
+        if (assigned.isEmpty()) return true
+        val me = signedInEmail?.trim()?.lowercase().orEmpty()
+        return me.isNotBlank() && me in assigned
+    }
+
     fun isEligibleForTodayGeofence(
         booking: Booking,
         nowMillis: Long = System.currentTimeMillis()

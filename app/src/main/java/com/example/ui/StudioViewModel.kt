@@ -2761,7 +2761,11 @@ class StudioViewModel(
         if (!force && (nowMillis - lastAutoProximityCheckAtMillis) < AUTO_PROXIMITY_COOLDOWN_MS) {
             return
         }
-        val eligibleToday = bookings.filter { LocationSessionEngine.isEligibleForTodayGeofence(it, nowMillis) }
+        val myEmail = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email
+        val eligibleToday = bookings.filter {
+            LocationSessionEngine.isEligibleForTodayGeofence(it, nowMillis) &&
+                LocationSessionEngine.isAutoCheckInFor(it, myEmail)
+        }
         if (eligibleToday.isEmpty()) return
 
         lastAutoProximityCheckAtMillis = nowMillis

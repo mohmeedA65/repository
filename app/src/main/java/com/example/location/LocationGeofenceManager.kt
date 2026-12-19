@@ -144,6 +144,7 @@ object LocationGeofenceManager {
 
         val eligible = bookings
             .filter { LocationSessionEngine.isEligibleForTodayGeofence(it, nowMillis) }
+            .filter { LocationSessionEngine.isAutoCheckInFor(it, com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email) }
             .sortedBy { it.sessionDateMillis }
             .take(MAX_ARMED_GEOFENCES)
 

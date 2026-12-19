@@ -3435,6 +3435,18 @@ class StudioCoreUnitTest {
     }
 
     @Test
+    fun `arrival only counts for the order the photographer is on`() {
+        val forSara = Booking(id = "citadel_1", assignedEmails = listOf("Sara@gmail.com"))
+        val forAli = Booking(id = "citadel_2", assignedEmails = listOf("ali@gmail.com"))
+        val open = Booking(id = "citadel_3")
+        assertTrue(LocationSessionEngine.isAutoCheckInFor(forSara, "sara@gmail.com"))
+        assertFalse(LocationSessionEngine.isAutoCheckInFor(forAli, "sara@gmail.com"))
+        assertFalse(LocationSessionEngine.isAutoCheckInFor(forAli, null))
+        assertTrue(LocationSessionEngine.isAutoCheckInFor(open, "sara@gmail.com"))
+        assertTrue(LocationSessionEngine.isAutoCheckInFor(open, null))
+    }
+
+    @Test
     fun `waiting list shows only the order's crew, once per person`() {
         val owner = ConnectedDevice(deviceId = "dev_owner", userEmail = "owner@gmail.com", lastSeenAtMillis = 500L)
         val saraOld = ConnectedDevice(deviceId = "web_old", userEmail = "Sara@gmail.com", lastSeenAtMillis = 100L)
