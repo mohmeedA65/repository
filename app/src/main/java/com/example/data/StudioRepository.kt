@@ -1351,6 +1351,9 @@ class StudioRepository(
         }
     }
 
+    /** The member changed the collected amount after the admin saw it. */
+    class CashAmountChangedException(val currentAmount: Double) : Exception("Collected amount changed")
+
     /**
      * Admin: took the cash a member collected for one order. In one transaction it re-reads the
      * member's copy, takes the amount from there (not from the screen), adds it to the order as a
@@ -1360,6 +1363,7 @@ class StudioRepository(
     suspend fun receiveCrewCashAtomic(
         bookingId: String,
         assignmentId: String,
+        expectedAmount: Double,
         note: (memberLabel: String) -> String,
         markPendingSync: Boolean
     ): Result<Double> {
@@ -1381,8 +1385,11 @@ class StudioRepository(
                         ?: throw IllegalStateException("assignment missing")
                     val live = tx.get(bookingRef).toObject(Booking::class.java)
                         ?: throw IllegalStateException("booking missing")
+                    check(assignment.bookingId == bookingId) { "order mismatch" }
                     val amount = assignment.cashToHandOver()
                     if (amount <= 0.0) return@runTransaction 0.0
+                    // The member changed the amount after the admin saw it: ask the admin again.
+                    if (kotlin.math.abs(amount - expectedAmount) >= 0.005) throw CashAmountChangedException(amount)
                     val mutation = PaymentHistoryCodec.applyPaymentDelta(
                         currentDeposit = live.depositAmount,
                         totalAmount = live.totalAmount,

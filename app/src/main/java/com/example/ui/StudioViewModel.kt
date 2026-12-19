@@ -3678,6 +3678,7 @@ class StudioViewModel(
                     repository.receiveCrewCashAtomic(
                         bookingId = booking.id,
                         assignmentId = assignment.id,
+                        expectedAmount = assignment.cashToHandOver(),
                         note = { who -> AppLocalization.tr("حصّلها $who من العميل", "Collected by $who") },
                         markPendingSync = studioProfile.value.googleSheetsUrl.isNotBlank()
                     )
@@ -3687,6 +3688,10 @@ class StudioViewModel(
                         else AppLocalization.tr("الفلوس دي اتسجلت قبل كده", "This was already recorded")
                     )
                 }.onFailure { e ->
+                    if (generateSequence(e) { it.cause }.any { it is StudioRepository.CashAmountChangedException }) {
+                        emitMessage(AppLocalization.tr("المصور لسه مغيّر المبلغ. راجعه ودوس تاني.", "The photographer just changed the amount. Check it and tap again."))
+                        return@onFailure
+                    }
                     emitMessage(
                         (e as? IllegalStateException)?.message?.takeIf { it.contains("إنترنت") || it.contains("internet") }
                             ?: AppLocalization.tr("تعذر تسجيل استلام الفلوس", "Could not record the cash")

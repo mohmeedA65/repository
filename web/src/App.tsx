@@ -28,6 +28,7 @@ import {
   toggleVenueCheckInOut,
   setCrewAssignmentFeePaid,
   receiveCrewCash,
+  CashAmountChangedError,
   recordMyClientCollection,
   setStudioMemberActive,
   updateMyCrewAssignmentStatus,
@@ -523,6 +524,7 @@ export function App() {
                 ownerUid: store.workspaceOwnerId,
                 assignmentId: a.id,
                 bookingId: a.bookingId,
+                expectedAmount: a.collectedAmount,
                 note: (who) => (lang === 'en' ? `Collected by ${who}` : `حصّلها ${who} من العميل`),
               });
               store.showToast(
@@ -530,8 +532,15 @@ export function App() {
                   ? lang === 'en' ? 'Cash received and added to the order ✓' : 'اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓'
                   : lang === 'en' ? 'This was already recorded' : 'الفلوس دي اتسجلت قبل كده'
               );
-            } catch {
-              store.showToast(lang === 'en' ? 'Could not record the cash' : 'تعذر تسجيل استلام الفلوس', 'error');
+            } catch (err) {
+              store.showToast(
+                err instanceof CashAmountChangedError
+                  ? lang === 'en'
+                    ? 'The photographer just changed the amount. Check it and tap again.'
+                    : 'المصور لسه مغيّر المبلغ. راجعه ودوس تاني.'
+                  : lang === 'en' ? 'Could not record the cash' : 'تعذر تسجيل استلام الفلوس',
+                'error'
+              );
             }
           }}
           onSetCrewFeePaid={async (id, paid) => {

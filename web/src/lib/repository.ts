@@ -333,6 +333,13 @@ export async function recordMyClientCollection(ownerUid: string, id: string, amo
   });
 }
 
+/** The member changed the amount after the admin saw it; show the new amount and ask again. */
+export class CashAmountChangedError extends Error {
+  constructor(readonly currentAmount: number) {
+    super('Collected amount changed');
+  }
+}
+
 /**
  * Admin: took the cash a member collected for one order. One transaction re-reads the member's
  * copy, takes the amount from there, adds it to the order as a cash payment and marks the copy
@@ -343,6 +350,8 @@ export async function receiveCrewCash(params: {
   ownerUid: string;
   assignmentId: string;
   bookingId: string;
+  /** The amount the admin saw on screen; the write is refused if the copy now says otherwise. */
+  expectedAmount: number;
   note: (memberLabel: string) => string;
 }): Promise<number> {
   const bookingRef = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
@@ -352,8 +361,10 @@ export async function receiveCrewCash(params: {
     const bSnap = await tx.get(bookingRef);
     if (!aSnap.exists() || !bSnap.exists()) throw new Error('Order not found');
     const a = mapAssignment(aSnap.id, aSnap.data());
+    if (a.bookingId !== params.bookingId) throw new Error('Order mismatch');
     const amount = a.cashHandedOver ? 0 : Math.max(0, a.collectedAmount);
     if (amount <= 0) return 0;
+    if (Math.abs(amount - params.expectedAmount) >= 0.005) throw new CashAmountChangedError(amount);
     const cur = mapBooking(bSnap.id, bSnap.data());
     const mutation = applyPaymentDelta({
       currentDeposit: cur.depositAmount,
