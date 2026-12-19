@@ -12,7 +12,7 @@ function order(id: string, date: number, o: Partial<CrewAssignment> = {}): CrewA
     hasExplicitTime: true, location: '', venueLat: null, venueLng: null, venueRadiusMeters: 250, crewNote: '',
     reminderMinutesBefore: 1440, bookingStatus: 'CONFIRMED', fee: 1000, feePaid: false, status: 'ASSIGNED',
     acceptedAtMillis: 0, doneAtMillis: 0, locationSessions: {}, clientDue: 0, collectedAmount: 0, collectedAtMillis: 0,
-    cashHandedOver: false, createdAtMillis: 0, updatedAtMillis: 0, ...o,
+    cashHandedOver: false, orderTotal: 0, orderPaid: 0, clientNotes: '', createdAtMillis: 0, updatedAtMillis: 0, ...o,
   };
 }
 

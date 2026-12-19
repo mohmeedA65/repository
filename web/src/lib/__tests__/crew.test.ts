@@ -83,7 +83,7 @@ describe('crew assignments', () => {
     });
     expect(ops).toHaveLength(2);
     const created = ops.filter((o) => o.kind === 'create') as Array<{ kind: 'create'; id: string; fields: Record<string, unknown> }>;
-    const byEmail = Object.fromEntries(created.map((o) => [o.fields.memberEmail, o.fields]));
+    const byEmail: Record<string, Record<string, unknown>> = Object.fromEntries(created.map((o) => [o.fields.memberEmail, o.fields]));
     expect(byEmail[ahmed].fee).toBe(1500);
     expect(byEmail[sara].fee).toBe(800);
     expect(byEmail[ahmed].memberName).toBe('أحمد');
