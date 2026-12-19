@@ -506,6 +506,25 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `only one of the two reminder triggers posts, even when they fire together`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val sessionMillis = 1_796_500_000_000L
+    val wins = java.util.concurrent.atomic.AtomicInteger()
+    val start = java.util.concurrent.CountDownLatch(1)
+    val threads = List(8) {
+      Thread {
+        start.await()
+        if (SessionReminderScheduler.tryClaimReminderFire(context, "bk_race_1", sessionMillis)) wins.incrementAndGet()
+      }.also { it.start() }
+    }
+    start.countDown()
+    threads.forEach { it.join() }
+    assertEquals(1, wins.get())
+    // A rescheduled shoot can be reminded again
+    assertTrue(SessionReminderScheduler.tryClaimReminderFire(context, "bk_race_1", sessionMillis + 3_600_000L))
+  }
+
+  @Test
   fun `session reminder scheduler deduplicates fired sessions and tracks language in fingerprint`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val sessionMillis = 1_796_400_000_000L

@@ -125,11 +125,12 @@ class SessionReminderWorker(
                 }
             }
 
-            // Deduplicate & respect user's "تمام، عارف" acknowledgment for this session
-            if (liveSessionMillis > 0L &&
-                (SessionReminderScheduler.wasReminderAcknowledged(context, bookingId, liveSessionMillis) ||
-                    SessionReminderScheduler.wasReminderFiredForSession(context, bookingId, liveSessionMillis))
-            ) {
+            // Respect the user's "تمام، عارف" acknowledgment for this session
+            if (liveSessionMillis > 0L && SessionReminderScheduler.wasReminderAcknowledged(context, bookingId, liveSessionMillis)) {
+                return false
+            }
+            // Only one of the two triggers (WorkManager, alarm backup) may post this reminder.
+            if (!SessionReminderScheduler.tryClaimReminderFire(context, bookingId, liveSessionMillis)) {
                 return false
             }
 
@@ -180,6 +181,7 @@ class SessionReminderWorker(
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
 
             if (callStyleEnabled) {
                 val alarmIntent = Intent(context, ShootAlarmActivity::class.java).apply {
@@ -286,8 +288,9 @@ class SessionReminderWorker(
                 NotificationManagerCompat.from(context).notify(notifId, builder.build())
                 true
             }.getOrDefault(false)
-            if (posted && liveSessionMillis > 0L) {
-                SessionReminderScheduler.markReminderFired(context, bookingId, liveSessionMillis)
+            if (!posted && liveSessionMillis > 0L) {
+                // Let the other trigger try again.
+                SessionReminderScheduler.clearReminderFired(context, bookingId)
             }
             return posted
         }

@@ -70,7 +70,10 @@ class CrewAssignmentPlannerTest {
             reminderMinutesBefore = f["reminderMinutesBefore"] as Long,
             bookingStatus = f["bookingStatus"] as String,
             fee = f["fee"] as Double,
-            clientDue = f["clientDue"] as Double
+            clientDue = f["clientDue"] as Double,
+            orderTotal = f["orderTotal"] as Double,
+            orderPaid = f["orderPaid"] as Double,
+            clientNotes = f["clientNotes"] as String
         )
     }
 
@@ -87,7 +90,7 @@ class CrewAssignmentPlannerTest {
         val paidMore = b.copy(depositAmount = 14_000.0)
         val update = CrewAssignmentPlanner.plan(owner, listOf(paidMore), listOf(existing), emptyMap())
             .filterIsInstance<CrewAssignmentOp.Update>().single { it.assignmentId == existing.id }
-        assertEquals(mapOf<String, Any?>("clientDue" to 6_000.0), update.changedFields)
+        assertEquals(mapOf<String, Any?>("clientDue" to 6_000.0, "orderPaid" to 14_000.0), update.changedFields)
 
         // A cancelled order has nothing to collect.
         val cancelled = CrewAssignmentPlanner.plan(owner, listOf(b.copy(status = BookingStatus.CANCELLED.name)), emptyList(), emptyMap())
@@ -96,7 +99,7 @@ class CrewAssignmentPlannerTest {
     }
 
     @Test
-    fun newOrder_createsOneCopyPerMember_withOnlyTheirFee_andNoClientPrice() {
+    fun newOrder_createsOneCopyPerMember_withTheirFeeAndTheOrdersMoney_butNoOtherFees() {
         val b = booking(crew = listOf(ahmed, sara), fees = mapOf(ahmed to 1500.0, sara to 800.0))
         val ops = CrewAssignmentPlanner.plan(owner, listOf(b), emptyList(), mapOf(ahmed to "أحمد", sara to "سارة"))
         assertEquals(2, ops.size)
@@ -105,8 +108,9 @@ class CrewAssignmentPlannerTest {
         assertEquals(800.0, byEmail[sara]!!.fields["fee"])
         assertEquals("أحمد", byEmail[ahmed]!!.fields["memberName"])
         for (op in byEmail.values) {
-            assertFalse(op.fields.containsKey("totalAmount"))
-            assertFalse(op.fields.containsKey("depositAmount"))
+            assertEquals(20_000.0, op.fields["orderTotal"])
+            assertEquals(5_000.0, op.fields["orderPaid"])
+            assertFalse(op.fields.containsKey("crewFees"))
             assertFalse(op.fields.containsKey("paymentHistory"))
             assertFalse(op.fields.containsKey("status"))
             assertFalse(op.fields.containsKey("feePaid"))

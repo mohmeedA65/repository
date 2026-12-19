@@ -11,7 +11,7 @@ import com.google.firebase.firestore.ServerTimestamp
 /** Where a team member is with one order they were sent. */
 enum class CrewAssignmentStatus(val arabicLabel: String, val englishLabel: String) {
     ASSIGNED("جديد، لسه ما استلمش", "New, not received yet"),
-    ACCEPTED("استلم الأوردر", "Received"),
+    ACCEPTED("اتبعتله الأوردر", "Sent to them"),
     DONE("خلّص التصوير", "Done");
 
     fun label(): String = AppLocalization.tr(arabicLabel, englishLabel)
@@ -25,9 +25,9 @@ enum class CrewAssignmentStatus(val arabicLabel: String, val englishLabel: Strin
 /**
  * One team member's copy of one order, at `users/{owner}/assignments/{id}`.
  *
- * The admin's app writes it from the booking (see [CrewAssignmentPlanner]). It holds only what the
- * member needs for the shoot and their own fee, never the client's price or payments, which is why
- * the Firestore rules can let a photographer read it while the booking itself stays admin-only.
+ * The admin's app writes it from the booking (see [CrewAssignmentPlanner]): the client's details, the
+ * order's price, what was paid and the notes, plus the member's own fee. The booking itself (other
+ * members' fees, payment history, studio costs) stays admin-only.
  */
 @Keep
 @Immutable
@@ -61,6 +61,11 @@ data class CrewAssignment(
     val locationSessions: Map<String, LocationSession> = emptyMap(),
     /** What the client still owes on the order, for the member who collects it (the first on the order). */
     val clientDue: Double = 0.0,
+    /** The order's price and what the client paid so far, so the photographer knows the money. */
+    val orderTotal: Double = 0.0,
+    val orderPaid: Double = 0.0,
+    /** The order's notes, as the admin wrote them. */
+    val clientNotes: String = "",
     /** What the member says they took from the client, and when. */
     val collectedAmount: Double = 0.0,
     val collectedAtMillis: Long = 0L,
@@ -72,7 +77,12 @@ data class CrewAssignment(
     /** Cash this member is holding for the studio: collected but not handed over yet. */
     fun cashToHandOver(): Double = if (cashHandedOver) 0.0 else collectedAmount.coerceAtLeast(0.0)
 
-    fun statusEnum(): CrewAssignmentStatus = CrewAssignmentStatus.fromRaw(status)
+    /** Orders sent before "sent = received" still say ASSIGNED; they count as received. */
+    fun statusEnum(): CrewAssignmentStatus =
+        CrewAssignmentStatus.fromRaw(status).let { if (it == CrewAssignmentStatus.ASSIGNED) CrewAssignmentStatus.ACCEPTED else it }
+
+    /** What the client still owes on the whole order. */
+    fun orderRemaining(): Double = (orderTotal - orderPaid).coerceAtLeast(0.0)
     fun isCancelled(): Boolean = BookingStatus.fromRaw(bookingStatus) == BookingStatus.CANCELLED
 
     /**
@@ -191,7 +201,10 @@ object CrewAssignmentPlanner {
             "reminderMinutesBefore" to booking.reminderMinutesBefore.coerceIn(0L, 43_200L),
             "bookingStatus" to BookingStatus.fromRaw(booking.status).name,
             "fee" to feeFor(booking, email, crewCount),
-            "clientDue" to due
+            "clientDue" to due,
+            "orderTotal" to booking.totalAmount.coerceIn(0.0, 100_000_000.0),
+            "orderPaid" to booking.depositAmount.coerceIn(0.0, 100_000_000.0),
+            "clientNotes" to booking.notes.trim().take(2000)
         )
     }
 
@@ -217,6 +230,9 @@ object CrewAssignmentPlanner {
         "bookingStatus" -> a.bookingStatus
         "fee" -> a.fee
         "clientDue" -> a.clientDue
+        "orderTotal" -> a.orderTotal
+        "orderPaid" -> a.orderPaid
+        "clientNotes" -> a.clientNotes
         else -> null
     }
 

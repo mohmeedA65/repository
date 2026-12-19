@@ -154,6 +154,22 @@ export function PhotographerHome({
             {a.feePaid ? t(lang, '(اتقبض ✓)', '(paid ✓)') : t(lang, '(لسه ما اتقبضش)', '(not paid yet)')}
           </span>
         </div>
+        {a.orderTotal > 0 && (
+          <div data-testid={`order-money-${a.bookingId}`}>
+            <div>
+              {t(lang, 'حساب الأوردر: ', 'Order: ')}
+              <strong className="mono">{money(a.orderTotal)}</strong>
+              {t(lang, ' • اتدفع ', ' • paid ')}
+              <span className="mono">{money(a.orderPaid)}</span>
+            </div>
+            <strong>
+              {a.orderTotal - a.orderPaid > 0
+                ? t(lang, `الباقي على العميل: ${money(a.orderTotal - a.orderPaid)}`, `Client still owes: ${money(a.orderTotal - a.orderPaid)}`)
+                : t(lang, 'العميل دفع كله ✓', 'Paid in full ✓')}
+            </strong>
+          </div>
+        )}
+        {a.clientNotes && <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{t(lang, 'ملاحظات: ', 'Notes: ')}{a.clientNotes}</div>}
         <ClientCollection a={a} lang={lang} money={money} onSave={(amount) => collect(a, amount)} />
         {a.crewNote && <div style={{ whiteSpace: 'pre-wrap' }}>{t(lang, 'المطلوب منك: ', 'What to do: ')}{a.crewNote}</div>}
         <div style={{ display: 'flex', gap: 8 }} onClick={(e) => e.stopPropagation()}>

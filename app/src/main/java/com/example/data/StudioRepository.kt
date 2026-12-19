@@ -1261,7 +1261,9 @@ class StudioRepository(
                             batch.set(
                                 ref,
                                 op.fields + mapOf(
-                                    "status" to CrewAssignmentStatus.ASSIGNED.name,
+                                    // Sending the order to the photographer is receiving it.
+                                    "status" to CrewAssignmentStatus.ACCEPTED.name,
+                                    "acceptedAtMillis" to System.currentTimeMillis(),
                                     "feePaid" to false,
                                     "createdAt" to FieldValue.serverTimestamp(),
                                     "updatedAt" to FieldValue.serverTimestamp()

@@ -82,6 +82,24 @@ object SessionReminderScheduler {
             .apply()
     }
 
+    private val fireClaimLock = Any()
+
+    /**
+     * Claims the one reminder for this order's session. WorkManager and the AlarmManager backup
+     * fire at the same moment for the same reminder; checking "already fired?" and marking it
+     * afterwards let both through, so the order showed twice with the tone played twice. The
+     * claim checks and marks under one lock, written synchronously, so only the first one posts.
+     */
+    fun tryClaimReminderFire(context: Context, bookingId: String, sessionDateMillis: Long): Boolean {
+        if (bookingId.isBlank() || sessionDateMillis <= 0L) return true
+        synchronized(fireClaimLock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getLong("$KEY_FIRED_SESSION_PREFIX$bookingId", 0L) == sessionDateMillis) return false
+            prefs.edit().putLong("$KEY_FIRED_SESSION_PREFIX$bookingId", sessionDateMillis).commit()
+            return true
+        }
+    }
+
     fun wasReminderFiredForSession(context: Context, bookingId: String, sessionDateMillis: Long): Boolean {
         if (bookingId.isBlank() || sessionDateMillis <= 0L) return false
         val firedAt = context.applicationContext

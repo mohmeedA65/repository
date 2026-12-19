@@ -172,7 +172,7 @@ service cloud.firestore {
           'hasExplicitTime', 'location', 'venueLat', 'venueLng', 'venueRadiusMeters', 'crewNote',
           'reminderMinutesBefore', 'bookingStatus', 'fee', 'feePaid', 'status', 'acceptedAtMillis',
           'doneAtMillis', 'locationSessions', 'clientDue', 'collectedAmount', 'collectedAtMillis',
-          'cashHandedOver', 'createdAt', 'updatedAt'
+          'cashHandedOver', 'orderTotal', 'orderPaid', 'clientNotes', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid == userId &&
         isValidId(data.bookingId) &&
@@ -203,6 +203,9 @@ service cloud.firestore {
         (!('collectedAmount' in data) || (isValidNumber(data.collectedAmount) && data.collectedAmount >= 0 && data.collectedAmount <= 100000000)) &&
         (!('collectedAtMillis' in data) || (data.collectedAtMillis is int && data.collectedAtMillis >= 0)) &&
         (!('cashHandedOver' in data) || data.cashHandedOver is bool) &&
+        (!('orderTotal' in data) || (isValidNumber(data.orderTotal) && data.orderTotal >= 0 && data.orderTotal <= 100000000)) &&
+        (!('orderPaid' in data) || (isValidNumber(data.orderPaid) && data.orderPaid >= 0 && data.orderPaid <= 100000000)) &&
+        (!('clientNotes' in data) || (data.clientNotes is string && data.clientNotes.size() <= 2000)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }

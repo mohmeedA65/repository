@@ -72,6 +72,9 @@ export function adminFields(
     bookingStatus: booking.status,
     fee: feeFor(booking, email, crewCount),
     clientDue: due,
+    orderTotal: Math.min(100_000_000, Math.max(0, booking.totalAmount || 0)),
+    orderPaid: Math.min(100_000_000, Math.max(0, booking.depositAmount || 0)),
+    clientNotes: (booking.notes ?? '').trim().slice(0, 2000),
   };
 }
 

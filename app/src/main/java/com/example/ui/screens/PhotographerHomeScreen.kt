@@ -62,6 +62,7 @@ import com.example.data.CrewAssignmentStatus
 import com.example.data.PhotographerOrders
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.components.ClientCollectionSection
+import com.example.ui.components.OrderMoneyAndNotes
 import com.example.ui.components.StatusPill
 import com.example.ui.i18n.AppLocalization.tr
 import com.example.ui.theme.LocalStudioTheme
@@ -362,6 +363,7 @@ private fun PhotographerOrderCard(
                     }
                 }
             }
+            OrderMoneyAndNotes(order, currency)
             ClientCollectionSection(order, currency, accent, onRecordCollection)
             when (status) {
                 CrewAssignmentStatus.ASSIGNED -> Button(

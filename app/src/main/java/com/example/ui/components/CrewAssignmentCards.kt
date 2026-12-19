@@ -122,6 +122,7 @@ fun MyAssignmentCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            OrderMoneyAndNotes(assignment, currency)
             if (onRecordCollection != null) {
                 ClientCollectionSection(assignment, currency, accent, onRecordCollection)
             }
@@ -448,5 +449,34 @@ fun ClientCollectionSection(
             },
             dismissButton = { TextButton(onClick = { showDialog = false }) { Text(tr("إلغاء", "Cancel")) } }
         )
+    }
+}
+
+/** The order's price, what the client paid and what is left, and the order's notes. */
+@Composable
+fun OrderMoneyAndNotes(order: CrewAssignment, currency: String, modifier: Modifier = Modifier) {
+    if (order.orderTotal <= 0.0 && order.clientNotes.isBlank()) return
+    Column(modifier = modifier.fillMaxWidth().testTag("order_money_${order.bookingId}"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (order.orderTotal > 0.0) {
+            Text(
+                tr(
+                    "حساب الأوردر: ${ReceiptGenerator.formatMoney(order.orderTotal, currency)} • اتدفع ${ReceiptGenerator.formatMoney(order.orderPaid, currency)}",
+                    "Order: ${ReceiptGenerator.formatMoney(order.orderTotal, currency)} • paid ${ReceiptGenerator.formatMoney(order.orderPaid, currency)}"
+                ),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                if (order.orderRemaining() > 0.0) {
+                    tr("الباقي على العميل: ${ReceiptGenerator.formatMoney(order.orderRemaining(), currency)}", "Client still owes: ${ReceiptGenerator.formatMoney(order.orderRemaining(), currency)}")
+                } else {
+                    tr("العميل دفع كله ✓", "Paid in full ✓")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        if (order.clientNotes.isNotBlank()) {
+            Text(tr("ملاحظات: ${order.clientNotes}", "Notes: ${order.clientNotes}"), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

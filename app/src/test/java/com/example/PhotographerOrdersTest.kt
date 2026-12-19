@@ -66,7 +66,8 @@ class PhotographerOrdersTest {
         )
         assertEquals(2200.0, summary.owed, 0.001)
         assertEquals(650.0, summary.paid, 0.001)
-        assertEquals(1, summary.newCount)
+        // Sending an order is receiving it, so nothing waits to be confirmed.
+        assertEquals(0, summary.newCount)
     }
 
     @Test

@@ -112,7 +112,8 @@ export type CrewAssignmentStatus = 'ASSIGNED' | 'ACCEPTED' | 'DONE';
 
 /**
  * One team member's copy of one order (users/{owner}/assignments/{id}). Written by the admin's app
- * from the booking; never holds the client's price, only the member's own fee.
+ * from the booking: the client's details, the order's price, what was paid and the notes, plus the
+ * member's own fee. The booking itself (other members' fees, payment history, costs) stays admin-only.
  */
 export interface CrewAssignment {
   id: string;
@@ -139,6 +140,11 @@ export interface CrewAssignment {
   feePaid: boolean;
   /** What the client still owes, for the member who collects it (the first on the order). */
   clientDue: number;
+  /** The order's price and what the client paid so far. */
+  orderTotal: number;
+  orderPaid: number;
+  /** The order's notes, as the admin wrote them. */
+  clientNotes: string;
   /** What the member says they took from the client, and when. */
   collectedAmount: number;
   collectedAtMillis: number;

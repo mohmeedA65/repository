@@ -205,7 +205,8 @@ function mapCrewFees(raw: unknown): Record<string, number> {
 
 function normalizeCrewStatus(raw: unknown): CrewAssignmentStatus {
   const s = String(raw ?? '').toUpperCase();
-  return s === 'ACCEPTED' || s === 'DONE' ? s : 'ASSIGNED';
+  // Sending the order is receiving it: orders sent before that change still say ASSIGNED.
+  return s === 'DONE' ? 'DONE' : 'ACCEPTED';
 }
 
 function mapAssignment(id: string, d: Record<string, unknown>): CrewAssignment {
@@ -233,6 +234,9 @@ function mapAssignment(id: string, d: Record<string, unknown>): CrewAssignment {
     fee: Number(d.fee ?? 0) || 0,
     feePaid: Boolean(d.feePaid),
     clientDue: Number(d.clientDue ?? 0) || 0,
+    orderTotal: Number(d.orderTotal ?? 0) || 0,
+    orderPaid: Number(d.orderPaid ?? 0) || 0,
+    clientNotes: String(d.clientNotes ?? ''),
     collectedAmount: Number(d.collectedAmount ?? 0) || 0,
     collectedAtMillis: Number(d.collectedAtMillis ?? 0) || 0,
     cashHandedOver: Boolean(d.cashHandedOver),
@@ -278,7 +282,9 @@ export async function applyCrewAssignmentOps(ownerUid: string, ops: CrewAssignme
       if (op.kind === 'create') {
         batch.set(ref, {
           ...op.fields,
-          status: 'ASSIGNED',
+          // Sending the order to the photographer is receiving it.
+          status: 'ACCEPTED',
+          acceptedAtMillis: Date.now(),
           feePaid: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),

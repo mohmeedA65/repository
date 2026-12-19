@@ -77,7 +77,7 @@ describe('crew assignments', () => {
     expect(assignmentId('b1', 'a.b@x.com')).not.toBe(assignmentId('b1', 'a_b@x.com'));
   });
 
-  it('creates one copy per member with only their fee, never the client price or booking notes', () => {
+  it("creates one copy per member with their own fee and the order's money and notes, never other fees or payment history", () => {
     const ops = planCrewAssignments(owner, [booking({ assignedEmails: [ahmed, sara], crewFees: { [ahmed]: 1500, [sara]: 800 } })], [], {
       [ahmed]: 'أحمد',
     });
@@ -88,9 +88,11 @@ describe('crew assignments', () => {
     expect(byEmail[sara].fee).toBe(800);
     expect(byEmail[ahmed].memberName).toBe('أحمد');
     for (const f of Object.values(byEmail)) {
-      expect(f).not.toHaveProperty('totalAmount');
-      expect(f).not.toHaveProperty('depositAmount');
-      expect(f).not.toHaveProperty('notes');
+      expect(f.orderTotal).toBe(20000);
+      expect(f.orderPaid).toBe(5000);
+      expect(f.clientNotes).toBe('سعر خاص للعميل');
+      expect(f).not.toHaveProperty('crewFees');
+      expect(f).not.toHaveProperty('paymentHistory');
       expect(f).not.toHaveProperty('status');
     }
   });
@@ -103,7 +105,7 @@ describe('crew assignments', () => {
     expect(byEmail[sara].fields.clientDue).toBe(0);
     const copy = asCopy(byEmail[ahmed].fields, byEmail[ahmed].id);
     const paidMore = planCrewAssignments(owner, [{ ...b, depositAmount: 14000 }], [copy], {});
-    expect(paidMore.find((op) => op.id === copy.id)).toEqual({ kind: 'update', id: copy.id, changed: { clientDue: 6000 } });
+    expect(paidMore.find((op) => op.id === copy.id)).toEqual({ kind: 'update', id: copy.id, changed: { clientDue: 6000, orderPaid: 14000 } });
   });
 
   it('writes nothing when unchanged, only the changed fields otherwise, and deletes safely', () => {
