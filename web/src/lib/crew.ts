@@ -127,8 +127,20 @@ export function planCrewAssignments(
   for (const a of existing) {
     if (wanted.has(a.id)) continue;
     // Taken off the order while still holding the client's money: keep the copy until the admin
-    // receives it, or the record of that cash would be lost.
-    if (bookingIds.has(a.bookingId) && !a.cashHandedOver && a.collectedAmount > 0) continue;
+    // receives it, or the record of that cash would be lost. It no longer carries the client's
+    // contact details or the venue, and reads as cancelled so the member's phone stops tracking it.
+    if (bookingIds.has(a.bookingId) && !a.cashHandedOver && a.collectedAmount > 0) {
+      const stripped: Record<string, unknown> = {
+        bookingStatus: 'CANCELLED', clientPhone: '', clientPhone2: '', location: '',
+        venueLat: null, venueLng: null, crewNote: '', clientNotes: '',
+      };
+      const changed: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(stripped)) {
+        if (!same((a as unknown as Record<string, unknown>)[key], value)) changed[key] = value;
+      }
+      if (Object.keys(changed).length > 0) ops.push({ kind: 'update', id: a.id, changed });
+      continue;
+    }
     ops.push(bookingIds.has(a.bookingId) ? { kind: 'delete', id: a.id } : { kind: 'deleteIfBookingGone', id: a.id, bookingId: a.bookingId });
   }
   return ops;

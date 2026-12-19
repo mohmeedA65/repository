@@ -480,9 +480,10 @@ service cloud.firestore {
                             'status', 'acceptedAtMillis', 'doneAtMillis', 'locationSessions',
                             'collectedAmount', 'collectedAtMillis', 'updatedAt'
                           ]) &&
-                          // Once the admin has taken the cash, the amount is settled.
-                          (existing().get('cashHandedOver', false) == false ||
-                           incoming().get('collectedAmount', 0) == existing().get('collectedAmount', 0)))
+                          // Only the member who collects from the client records an amount, and once
+                          // the admin has taken the cash, the amount is settled.
+                          (incoming().get('collectedAmount', 0) == existing().get('collectedAmount', 0) ||
+                           (existing().get('clientDue', 0) > 0 && existing().get('cashHandedOver', false) == false)))
                        );
 
       allow delete: if canManageBookings(userId) && isValidId(assignmentId);

@@ -284,8 +284,19 @@ object CrewAssignmentPlanner {
         for (assignment in existing) {
             if (assignment.id in wantedIds) continue
             // Taken off the order while still holding the client's money: keep the copy until the
-            // admin receives it, or the record of that cash would be lost.
-            if (assignment.bookingId in bookingIds && assignment.cashToHandOver() > 0.0) continue
+            // admin receives it, or the record of that cash would be lost. It no longer carries the
+            // client's contact details or the venue, and reads as cancelled so the member's phone
+            // stops reminding and tracking it.
+            if (assignment.bookingId in bookingIds && assignment.cashToHandOver() > 0.0) {
+                val stripped = mapOf<String, Any?>(
+                    "bookingStatus" to BookingStatus.CANCELLED.name,
+                    "clientPhone" to "", "clientPhone2" to "", "location" to "",
+                    "venueLat" to null, "venueLng" to null, "crewNote" to "", "clientNotes" to ""
+                )
+                val changed = stripped.filter { (key, value) -> !sameValue(currentValue(assignment, key), value) }
+                if (changed.isNotEmpty()) ops += CrewAssignmentOp.Update(assignment.id, changed)
+                continue
+            }
             ops += if (assignment.bookingId in bookingIds) {
                 CrewAssignmentOp.Delete(assignment.id)
             } else {

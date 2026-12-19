@@ -173,7 +173,11 @@ class CrewAssignmentPlannerTest {
         val holding = copy.copy(collectedAmount = 6_000.0)
         val unassigned = booking().copy(assignedEmails = listOf(sara))
         val ops = CrewAssignmentPlanner.plan(owner, listOf(unassigned), listOf(holding), emptyMap())
-        assertTrue(ops.none { it.assignmentId == holding.id })
+        assertTrue(ops.none { it is CrewAssignmentOp.Delete && it.assignmentId == holding.id })
+        val strip = ops.filterIsInstance<CrewAssignmentOp.Update>().single { it.assignmentId == holding.id }
+        assertEquals(BookingStatus.CANCELLED.name, strip.changedFields["bookingStatus"])
+        assertEquals("", strip.changedFields["clientPhone"])
+        assertEquals("", strip.changedFields["location"])
         val handedOver = holding.copy(cashHandedOver = true)
         val ops2 = CrewAssignmentPlanner.plan(owner, listOf(unassigned), listOf(handedOver), emptyMap())
         assertTrue(ops2.any { it is CrewAssignmentOp.Delete && it.assignmentId == holding.id })
