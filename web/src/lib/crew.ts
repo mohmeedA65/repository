@@ -22,7 +22,7 @@ export function assignmentId(bookingId: string, memberEmail: string): string {
 
 export function crewStatusLabel(status: CrewAssignmentStatus, lang: 'ar' | 'en'): string {
   if (status === 'DONE') return lang === 'en' ? 'Done' : 'خلّص التصوير';
-  if (status === 'ACCEPTED') return lang === 'en' ? 'Received' : 'استلم الأوردر';
+  if (status === 'ACCEPTED') return lang === 'en' ? 'Sent to them' : 'اتبعتله الأوردر';
   return lang === 'en' ? 'New, not received yet' : 'جديد، لسه ما استلمش';
 }
 
