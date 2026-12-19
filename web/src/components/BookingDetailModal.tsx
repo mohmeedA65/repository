@@ -232,6 +232,7 @@ export function BookingDetailModal({
               currency={currency}
               lang={lang}
               onSetFeePaid={(id, paid) => void onSetCrewFeePaid?.(id, paid)}
+              busy={busy}
               onReceiveCash={
                 onReceiveCrewCash
                   ? async (a) => {

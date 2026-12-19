@@ -27,7 +27,7 @@ import {
   toggleFollowUpDone,
   toggleVenueCheckInOut,
   setCrewAssignmentFeePaid,
-  setCrewCashHandedOver,
+  receiveCrewCash,
   recordMyClientCollection,
   setStudioMemberActive,
   updateMyCrewAssignmentStatus,
@@ -518,25 +518,20 @@ export function App() {
               : []
           }
           onReceiveCrewCash={async (a) => {
-            const amount = a.cashHandedOver ? 0 : a.collectedAmount;
-            if (amount <= 0) return;
             try {
-              await recordBookingPayment({
+              const amount = await receiveCrewCash({
                 ownerUid: store.workspaceOwnerId,
+                assignmentId: a.id,
                 bookingId: a.bookingId,
-                addedAmount: amount,
-                paymentMethod: 'CASH',
-                note: lang === 'en' ? `Collected by ${a.memberName || a.memberEmail}` : `حصّلها ${a.memberName || a.memberEmail} من العميل`,
+                note: (who) => (lang === 'en' ? `Collected by ${who}` : `حصّلها ${who} من العميل`),
               });
+              store.showToast(
+                amount > 0
+                  ? lang === 'en' ? 'Cash received and added to the order ✓' : 'اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓'
+                  : lang === 'en' ? 'This was already recorded' : 'الفلوس دي اتسجلت قبل كده'
+              );
             } catch {
-              store.showToast(lang === 'en' ? 'Could not record the payment' : 'تعذر تسجيل الدفعة', 'error');
-              return;
-            }
-            try {
-              await setCrewCashHandedOver(store.workspaceOwnerId, a.id, true);
-              store.showToast(lang === 'en' ? 'Cash received and added to the order ✓' : 'اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓');
-            } catch {
-              store.showToast(lang === 'en' ? "Payment saved, but the member's copy did not update" : 'الدفعة اتسجلت، بس تعذر تحديث حالة المصور', 'error');
+              store.showToast(lang === 'en' ? 'Could not record the cash' : 'تعذر تسجيل استلام الفلوس', 'error');
             }
           }}
           onSetCrewFeePaid={async (id, paid) => {

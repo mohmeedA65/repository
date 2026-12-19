@@ -94,7 +94,9 @@ export function CrewStatusCard({
   lang,
   onSetFeePaid,
   onReceiveCash,
+  busy = false,
 }: {
+  busy?: boolean;
   assignments: CrewAssignment[];
   currency: string;
   lang: Lang;
@@ -142,6 +144,7 @@ export function CrewStatusCard({
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
+                    disabled={busy}
                     data-testid={`crew-receive-cash-${a.memberEmail}`}
                     onClick={() => onReceiveCash(a)}
                   >

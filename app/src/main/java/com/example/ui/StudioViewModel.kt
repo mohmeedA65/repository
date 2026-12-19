@@ -3669,30 +3669,36 @@ class StudioViewModel(
      * client's balance drops) and the member's copy is marked handed over.
      */
     fun receiveCrewCash(booking: Booking, assignment: CrewAssignment) {
-        val amount = assignment.cashToHandOver()
-        if (amount <= 0.0) return
+        if (assignment.cashToHandOver() <= 0.0) return
+        // One request per copy at a time: a second tap while it runs does nothing.
+        if (!cashReceiptsInFlight.add(assignment.id)) return
         viewModelScope.launch {
-            val paid = withSavingState {
-                repository.recordPaymentAtomic(
-                    booking = booking,
-                    addedAmount = amount,
-                    paymentMethod = PaymentMethod.CASH,
-                    note = AppLocalization.tr(
-                        "حصّلها ${assignment.memberName.ifBlank { assignment.memberEmail }} من العميل",
-                        "Collected by ${assignment.memberName.ifBlank { assignment.memberEmail }}"
-                    ),
-                    markPendingSync = studioProfile.value.googleSheetsUrl.isNotBlank()
-                )
+            try {
+                withSavingState {
+                    repository.receiveCrewCashAtomic(
+                        bookingId = booking.id,
+                        assignmentId = assignment.id,
+                        note = { who -> AppLocalization.tr("حصّلها $who من العميل", "Collected by $who") },
+                        markPendingSync = studioProfile.value.googleSheetsUrl.isNotBlank()
+                    )
+                }.onSuccess { amount ->
+                    emitMessage(
+                        if (amount > 0.0) AppLocalization.tr("اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓", "Cash received and added to the order ✓")
+                        else AppLocalization.tr("الفلوس دي اتسجلت قبل كده", "This was already recorded")
+                    )
+                }.onFailure { e ->
+                    emitMessage(
+                        (e as? IllegalStateException)?.message?.takeIf { it.contains("إنترنت") || it.contains("internet") }
+                            ?: AppLocalization.tr("تعذر تسجيل استلام الفلوس", "Could not record the cash")
+                    )
+                }
+            } finally {
+                cashReceiptsInFlight.remove(assignment.id)
             }
-            paid.onFailure {
-                emitMessage(AppLocalization.tr("تعذر تسجيل الدفعة", "Could not record the payment"))
-                return@launch
-            }
-            repository.setCrewCashHandedOver(assignment.id, true)
-                .onSuccess { emitMessage(AppLocalization.tr("اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓", "Cash received and added to the order ✓")) }
-                .onFailure { emitMessage(AppLocalization.tr("الدفعة اتسجلت، بس تعذر تحديث حالة المصور", "Payment saved, but the member's copy did not update")) }
         }
     }
+
+    private val cashReceiptsInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** Admin: a member's fee for one order paid or not. */
     fun setCrewFeePaid(assignmentId: String, paid: Boolean) {

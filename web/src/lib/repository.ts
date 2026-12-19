@@ -333,9 +333,54 @@ export async function recordMyClientCollection(ownerUid: string, id: string, amo
   });
 }
 
-/** Admin: the member handed over the cash they collected. */
-export async function setCrewCashHandedOver(ownerUid: string, id: string, handedOver: boolean): Promise<void> {
-  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), { cashHandedOver: handedOver, updatedAt: serverTimestamp() });
+/**
+ * Admin: took the cash a member collected for one order. One transaction re-reads the member's
+ * copy, takes the amount from there, adds it to the order as a cash payment and marks the copy
+ * handed over, so a double tap or an edit in between can't record it twice or record the wrong
+ * amount. Returns the amount recorded (0 when it was already recorded).
+ */
+export async function receiveCrewCash(params: {
+  ownerUid: string;
+  assignmentId: string;
+  bookingId: string;
+  note: (memberLabel: string) => string;
+}): Promise<number> {
+  const bookingRef = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
+  const assignmentRef = doc(db, 'users', params.ownerUid, 'assignments', params.assignmentId);
+  return runTransaction(db, async (tx) => {
+    const aSnap = await tx.get(assignmentRef);
+    const bSnap = await tx.get(bookingRef);
+    if (!aSnap.exists() || !bSnap.exists()) throw new Error('Order not found');
+    const a = mapAssignment(aSnap.id, aSnap.data());
+    const amount = a.cashHandedOver ? 0 : Math.max(0, a.collectedAmount);
+    if (amount <= 0) return 0;
+    const cur = mapBooking(bSnap.id, bSnap.data());
+    const mutation = applyPaymentDelta({
+      currentDeposit: cur.depositAmount,
+      totalAmount: cur.totalAmount,
+      currentStatus: cur.status,
+      currentPaymentMethod: cur.paymentMethod,
+      currentHistory: cur.paymentHistory,
+      createdAtMillis: cur.createdAtMillis,
+      sessionDateMillis: cur.sessionDateMillis,
+      addedAmount: amount,
+      paymentMethod: 'CASH',
+      note: params.note(a.memberName || a.memberEmail),
+      nowMillis: Date.now(),
+    });
+    const updates: Record<string, unknown> = {
+      depositAmount: mutation.newDepositAmount,
+      paymentMethod: mutation.effectiveMethod,
+      paymentHistory: mutation.updatedHistory,
+      updatedAt: serverTimestamp(),
+    };
+    if (isBookingEditableStatus(cur.status) && mutation.newStatus !== cur.status) {
+      updates.status = mutation.newStatus;
+    }
+    tx.update(bookingRef, updates as UpdateData<DocumentData>);
+    tx.update(assignmentRef, { cashHandedOver: true, updatedAt: serverTimestamp() });
+    return amount;
+  });
 }
 
 /** Admin: a member's fee for one order paid or not. */

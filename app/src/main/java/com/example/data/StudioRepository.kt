@@ -1351,15 +1351,65 @@ class StudioRepository(
         }
     }
 
-    /** Admin: the member handed over the cash they collected (or that mark is undone). */
-    suspend fun setCrewCashHandedOver(assignmentId: String, handedOver: Boolean): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docPath = "users/$uid/assignments/$assignmentId"
+    /**
+     * Admin: took the cash a member collected for one order. In one transaction it re-reads the
+     * member's copy, takes the amount from there (not from the screen), adds it to the order as a
+     * cash payment and marks the copy handed over, so a double tap or an edit in between can't
+     * record it twice or record the wrong amount. Returns the amount recorded.
+     */
+    suspend fun receiveCrewCashAtomic(
+        bookingId: String,
+        assignmentId: String,
+        note: (memberLabel: String) -> String,
+        markPendingSync: Boolean
+    ): Result<Double> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/assignments/$assignmentId"
         return try {
-            db.document(docPath)
-                .update(mapOf("cashHandedOver" to handedOver, "updatedAt" to FieldValue.serverTimestamp()))
-                .awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
-            Result.success(Unit)
+            val uid = requireUserId()
+            require(bookingId.isNotBlank() && assignmentId.isNotBlank())
+            if (!isNetworkAvailable()) {
+                return Result.failure(
+                    IllegalStateException(AppLocalization.tr("محتاج إنترنت علشان تسجّل استلام الفلوس", "You need internet to record this"))
+                )
+            }
+            val bookingRef = db.collection("users").document(uid).collection("bookings").document(bookingId)
+            val assignmentRef = db.collection("users").document(uid).collection("assignments").document(assignmentId)
+            docPath = assignmentRef.path
+            val recorded = withTimeout(15_000L) {
+                db.runTransaction { tx ->
+                    val assignment = tx.get(assignmentRef).toObject(CrewAssignment::class.java)
+                        ?: throw IllegalStateException("assignment missing")
+                    val live = tx.get(bookingRef).toObject(Booking::class.java)
+                        ?: throw IllegalStateException("booking missing")
+                    val amount = assignment.cashToHandOver()
+                    if (amount <= 0.0) return@runTransaction 0.0
+                    val mutation = PaymentHistoryCodec.applyPaymentDelta(
+                        currentDeposit = live.depositAmount,
+                        totalAmount = live.totalAmount,
+                        currentStatus = live.statusEnum(),
+                        currentPaymentMethod = live.paymentMethod,
+                        currentHistory = live.paymentHistory,
+                        createdAtMillis = live.createdAt?.toDate()?.time ?: 0L,
+                        sessionDateMillis = live.sessionDateMillis,
+                        addedAmount = amount,
+                        paymentMethod = PaymentMethod.CASH,
+                        note = note(assignment.memberName.ifBlank { assignment.memberEmail })
+                    )
+                    val payload = mutableMapOf<String, Any>(
+                        "depositAmount" to mutation.newDepositAmount,
+                        "paymentHistory" to mutation.updatedHistory,
+                        "paymentMethod" to PaymentMethod.CASH.name,
+                        "pendingSync" to markPendingSync,
+                        "syncedToSheet" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (live.statusEnum() != BookingStatus.COMPLETED) payload["status"] = mutation.newStatus.name
+                    tx.update(bookingRef, payload)
+                    tx.update(assignmentRef, mapOf("cashHandedOver" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                    amount
+                }.await()
+            }
+            Result.success(recorded)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
