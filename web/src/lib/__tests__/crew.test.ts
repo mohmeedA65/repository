@@ -62,6 +62,9 @@ function asCopy(fields: Record<string, unknown>, id: string): CrewAssignment {
     acceptedAtMillis: 0,
     doneAtMillis: 0,
     locationSessions: {},
+    collectedAmount: 0,
+    collectedAtMillis: 0,
+    cashHandedOver: false,
     createdAtMillis: 0,
     updatedAtMillis: 0,
   };
@@ -90,6 +93,17 @@ describe('crew assignments', () => {
       expect(f).not.toHaveProperty('notes');
       expect(f).not.toHaveProperty('status');
     }
+  });
+
+  it('gives what the client still owes to the first person on the order only', () => {
+    const b = booking({ assignedEmails: [ahmed, sara], crewFees: { [ahmed]: 1500, [sara]: 800 } });
+    const creates = planCrewAssignments(owner, [b], [], {}) as Array<{ kind: 'create'; id: string; fields: Record<string, unknown> }>;
+    const byEmail = Object.fromEntries(creates.map((c) => [c.fields.memberEmail, c]));
+    expect(byEmail[ahmed].fields.clientDue).toBe(15000);
+    expect(byEmail[sara].fields.clientDue).toBe(0);
+    const copy = asCopy(byEmail[ahmed].fields, byEmail[ahmed].id);
+    const paidMore = planCrewAssignments(owner, [{ ...b, depositAmount: 14000 }], [copy], {});
+    expect(paidMore.find((op) => op.id === copy.id)).toEqual({ kind: 'update', id: copy.id, changed: { clientDue: 6000 } });
   });
 
   it('writes nothing when unchanged, only the changed fields otherwise, and deletes safely', () => {

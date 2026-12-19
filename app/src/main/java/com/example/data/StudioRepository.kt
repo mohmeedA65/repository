@@ -1329,6 +1329,45 @@ class StudioRepository(
         }
     }
 
+    /** A team member records what they took from the client for their order (0 clears it). */
+    suspend fun recordMyClientCollection(assignmentId: String, amount: Double): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val docPath = "users/$uid/assignments/$assignmentId"
+        val clean = amount.coerceIn(0.0, 100_000_000.0)
+        return try {
+            db.document(docPath).update(
+                mapOf(
+                    "collectedAmount" to clean,
+                    "collectedAtMillis" to if (clean > 0.0) System.currentTimeMillis() else 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /** Admin: the member handed over the cash they collected (or that mark is undone). */
+    suspend fun setCrewCashHandedOver(assignmentId: String, handedOver: Boolean): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val docPath = "users/$uid/assignments/$assignmentId"
+        return try {
+            db.document(docPath)
+                .update(mapOf("cashHandedOver" to handedOver, "updatedAt" to FieldValue.serverTimestamp()))
+                .awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     /** Admin: marks a member's fee for one order as paid (or not). */
     suspend fun setCrewAssignmentFeePaid(assignmentId: String, paid: Boolean): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }

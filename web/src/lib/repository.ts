@@ -232,6 +232,10 @@ function mapAssignment(id: string, d: Record<string, unknown>): CrewAssignment {
     bookingStatus: normalizeBookingStatus(String(d.bookingStatus ?? 'CONFIRMED')),
     fee: Number(d.fee ?? 0) || 0,
     feePaid: Boolean(d.feePaid),
+    clientDue: Number(d.clientDue ?? 0) || 0,
+    collectedAmount: Number(d.collectedAmount ?? 0) || 0,
+    collectedAtMillis: Number(d.collectedAtMillis ?? 0) || 0,
+    cashHandedOver: Boolean(d.cashHandedOver),
     status: normalizeCrewStatus(d.status),
     acceptedAtMillis: Number(d.acceptedAtMillis ?? 0) || 0,
     doneAtMillis: Number(d.doneAtMillis ?? 0) || 0,
@@ -317,6 +321,21 @@ export async function updateMyCrewAssignmentStatus(
   if (status === 'ACCEPTED') updates.acceptedAtMillis = Date.now();
   if (status === 'DONE') updates.doneAtMillis = Date.now();
   await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), updates as UpdateData<DocumentData>);
+}
+
+/** A team member records what they took from the client for their order (0 clears it). */
+export async function recordMyClientCollection(ownerUid: string, id: string, amount: number): Promise<void> {
+  const clean = Math.min(100_000_000, Math.max(0, Number(amount) || 0));
+  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), {
+    collectedAmount: clean,
+    collectedAtMillis: clean > 0 ? Date.now() : 0,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/** Admin: the member handed over the cash they collected. */
+export async function setCrewCashHandedOver(ownerUid: string, id: string, handedOver: boolean): Promise<void> {
+  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), { cashHandedOver: handedOver, updatedAt: serverTimestamp() });
 }
 
 /** Admin: a member's fee for one order paid or not. */

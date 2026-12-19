@@ -16,7 +16,15 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,7 +82,8 @@ fun MyAssignmentCard(
     currency: String,
     accent: Color,
     onMark: (CrewAssignmentStatus) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRecordCollection: ((Double) -> Unit)? = null
 ) {
     val status = assignment.statusEnum()
     Surface(
@@ -112,6 +121,9 @@ fun MyAssignmentCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (onRecordCollection != null) {
+                ClientCollectionSection(assignment, currency, accent, onRecordCollection)
             }
             if (assignment.crewNote.isNotBlank()) {
                 Text(tr("المطلوب منك:", "What to do:"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -161,7 +173,8 @@ fun CrewStatusCard(
     accent: Color,
     onSetFeePaid: (assignmentId: String, paid: Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    onEditTeam: (() -> Unit)? = null
+    onEditTeam: (() -> Unit)? = null,
+    onReceiveCash: ((CrewAssignment) -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -202,6 +215,41 @@ fun CrewStatusCard(
                     }
                     if (assignment.doneAtMillis > 0L) {
                         Text(tr("خلّص: ${timeLabel(assignment.doneAtMillis)}", "Done: ${timeLabel(assignment.doneAtMillis)}"), style = MaterialTheme.typography.labelMedium)
+                    }
+                    when {
+                        assignment.collectedAmount > 0.0 && assignment.cashHandedOver -> Text(
+                            tr(
+                                "حصّل من العميل ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} وسلّمهالك ✓",
+                                "Collected ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} and handed it over ✓"
+                            ),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        assignment.collectedAmount > 0.0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                tr(
+                                    "معاه ليك ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} من العميل",
+                                    "Holding ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} from the client"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (onReceiveCash != null) {
+                                Button(
+                                    onClick = { onReceiveCash(assignment) },
+                                    modifier = Modifier.testTag("crew_receive_cash_${assignment.memberEmail}")
+                                ) { Text(tr("استلمتها منه", "Received")) }
+                            }
+                        }
+                        assignment.clientDue > 0.0 -> Text(
+                            tr(
+                                "هيحصّل من العميل ${ReceiptGenerator.formatMoney(assignment.clientDue, currency)}",
+                                "Will collect ${ReceiptGenerator.formatMoney(assignment.clientDue, currency)} from the client"
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -298,5 +346,107 @@ fun UnassignedCrewCard(
                 Text(tr("تخصيص", "Assign"))
             }
         }
+    }
+}
+
+/**
+ * Team member: what to collect from the client for this order, and the button that records
+ * what they took. The admin then marks it received when the cash is handed over.
+ */
+@Composable
+fun ClientCollectionSection(
+    assignment: CrewAssignment,
+    currency: String,
+    accent: Color,
+    onRecord: (Double) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (assignment.isCancelled() || (assignment.clientDue <= 0.0 && assignment.collectedAmount <= 0.0)) return
+    var showDialog by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = 0.10f),
+        modifier = modifier.fillMaxWidth().testTag("client_collection_${assignment.bookingId}")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                assignment.cashHandedOver -> Text(
+                    tr(
+                        "استلمت ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} من العميل وسلّمتها للأدمن ✓",
+                        "Collected ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} and handed it over ✓"
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                assignment.collectedAmount > 0.0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr(
+                                "استلمت ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)} من العميل",
+                                "You collected ${ReceiptGenerator.formatMoney(assignment.collectedAmount, currency)}"
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            tr("سلّمها للأدمن", "Hand it to the admin"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { showDialog = true }, modifier = Modifier.testTag("collection_edit")) {
+                        Text(tr("تعديل", "Edit"))
+                    }
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Payments, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("مطلوب تحصيله من العميل:", "Collect from the client:"), style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            ReceiptGenerator.formatMoney(assignment.clientDue, currency),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("collection_record")
+                    ) { Text(tr("استلمت الفلوس من العميل", "I collected the money"), fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+    if (showDialog) {
+        val start = if (assignment.collectedAmount > 0.0) assignment.collectedAmount else assignment.clientDue
+        var text by remember { mutableStateOf(if (start % 1.0 == 0.0) start.toLong().toString() else start.toString()) }
+        val amount = text.replace(",", "").trim().toDoubleOrNull()
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(tr("استلمت كام من العميل؟", "How much did you collect?")) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter { c -> c.isDigit() || c == '.' }.take(12) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    suffix = { Text(currency) },
+                    modifier = Modifier.testTag("collection_amount")
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = amount != null && amount >= 0.0,
+                    onClick = {
+                        onRecord(amount ?: 0.0)
+                        showDialog = false
+                    },
+                    modifier = Modifier.testTag("collection_save")
+                ) { Text(tr("حفظ", "Save")) }
+            },
+            dismissButton = { TextButton(onClick = { showDialog = false }) { Text(tr("إلغاء", "Cancel")) } }
+        )
     }
 }

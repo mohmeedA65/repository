@@ -69,8 +69,30 @@ class CrewAssignmentPlannerTest {
             crewNote = f["crewNote"] as String,
             reminderMinutesBefore = f["reminderMinutesBefore"] as Long,
             bookingStatus = f["bookingStatus"] as String,
-            fee = f["fee"] as Double
+            fee = f["fee"] as Double,
+            clientDue = f["clientDue"] as Double
         )
+    }
+
+    @Test
+    fun clientBalance_goesToTheFirstPersonOnTheOrder_only() {
+        val b = booking(crew = listOf(ahmed, sara), fees = mapOf(ahmed to 1500.0, sara to 800.0))
+        val byEmail = CrewAssignmentPlanner.plan(owner, listOf(b), emptyList(), emptyMap())
+            .filterIsInstance<CrewAssignmentOp.Create>().associateBy { it.fields["memberEmail"] }
+        assertEquals(15_000.0, byEmail[ahmed]!!.fields["clientDue"])
+        assertEquals(0.0, byEmail[sara]!!.fields["clientDue"])
+
+        // When the client pays more, the photographer's copy follows.
+        val existing = created(b, ahmed)
+        val paidMore = b.copy(depositAmount = 14_000.0)
+        val update = CrewAssignmentPlanner.plan(owner, listOf(paidMore), listOf(existing), emptyMap())
+            .filterIsInstance<CrewAssignmentOp.Update>().single { it.assignmentId == existing.id }
+        assertEquals(mapOf<String, Any?>("clientDue" to 6_000.0), update.changedFields)
+
+        // A cancelled order has nothing to collect.
+        val cancelled = CrewAssignmentPlanner.plan(owner, listOf(b.copy(status = BookingStatus.CANCELLED.name)), emptyList(), emptyMap())
+            .filterIsInstance<CrewAssignmentOp.Create>().first { it.fields["memberEmail"] == ahmed }
+        assertEquals(0.0, cancelled.fields["clientDue"])
     }
 
     @Test
@@ -115,7 +137,7 @@ class CrewAssignmentPlannerTest {
         val existing = created(b, ahmed)
         val ops = CrewAssignmentPlanner.plan(owner, listOf(booking(status = BookingStatus.CANCELLED)), listOf(existing), emptyMap())
         val update = ops.single() as CrewAssignmentOp.Update
-        assertEquals(mapOf("bookingStatus" to "CANCELLED"), update.changedFields)
+        assertEquals(mapOf<String, Any?>("bookingStatus" to "CANCELLED", "clientDue" to 0.0), update.changedFields)
     }
 
     @Test

@@ -3649,6 +3649,51 @@ class StudioViewModel(
         }
     }
 
+    /** Team member: "استلمت الفلوس من العميل" on their own copy. */
+    fun recordMyClientCollection(bookingId: String, amount: Double) {
+        val assignment = myAssignments.value[bookingId] ?: return
+        viewModelScope.launch {
+            repository.recordMyClientCollection(assignment.id, amount)
+                .onSuccess {
+                    emitMessage(
+                        if (amount > 0.0) AppLocalization.tr("اتسجل إنك استلمت الفلوس من العميل ✓ سلّمها للأدمن", "Recorded ✓ hand it to the admin")
+                        else AppLocalization.tr("اتلغى تسجيل التحصيل", "Collection cleared")
+                    )
+                }
+                .onFailure { emitMessage(AppLocalization.tr("تعذر الحفظ، جرّب تاني", "Could not save, try again")) }
+        }
+    }
+
+    /**
+     * Admin: took the cash a member collected. It is added to the order as a payment (so the
+     * client's balance drops) and the member's copy is marked handed over.
+     */
+    fun receiveCrewCash(booking: Booking, assignment: CrewAssignment) {
+        val amount = assignment.cashToHandOver()
+        if (amount <= 0.0) return
+        viewModelScope.launch {
+            val paid = withSavingState {
+                repository.recordPaymentAtomic(
+                    booking = booking,
+                    addedAmount = amount,
+                    paymentMethod = PaymentMethod.CASH,
+                    note = AppLocalization.tr(
+                        "حصّلها ${assignment.memberName.ifBlank { assignment.memberEmail }} من العميل",
+                        "Collected by ${assignment.memberName.ifBlank { assignment.memberEmail }}"
+                    ),
+                    markPendingSync = studioProfile.value.googleSheetsUrl.isNotBlank()
+                )
+            }
+            paid.onFailure {
+                emitMessage(AppLocalization.tr("تعذر تسجيل الدفعة", "Could not record the payment"))
+                return@launch
+            }
+            repository.setCrewCashHandedOver(assignment.id, true)
+                .onSuccess { emitMessage(AppLocalization.tr("اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓", "Cash received and added to the order ✓")) }
+                .onFailure { emitMessage(AppLocalization.tr("الدفعة اتسجلت، بس تعذر تحديث حالة المصور", "Payment saved, but the member's copy did not update")) }
+        }
+    }
+
     /** Admin: a member's fee for one order paid or not. */
     fun setCrewFeePaid(assignmentId: String, paid: Boolean) {
         viewModelScope.launch {

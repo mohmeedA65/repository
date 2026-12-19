@@ -11,11 +11,24 @@ function order(id: string, date: number, o: Partial<CrewAssignment> = {}): CrewA
     clientName: id, clientPhone: '', clientPhone2: '', occasionType: '', packageName: '', sessionDateMillis: date,
     hasExplicitTime: true, location: '', venueLat: null, venueLng: null, venueRadiusMeters: 250, crewNote: '',
     reminderMinutesBefore: 1440, bookingStatus: 'CONFIRMED', fee: 1000, feePaid: false, status: 'ASSIGNED',
-    acceptedAtMillis: 0, doneAtMillis: 0, locationSessions: {}, createdAtMillis: 0, updatedAtMillis: 0, ...o,
+    acceptedAtMillis: 0, doneAtMillis: 0, locationSessions: {}, clientDue: 0, collectedAmount: 0, collectedAtMillis: 0,
+    cashHandedOver: false, createdAtMillis: 0, updatedAtMillis: 0, ...o,
   };
 }
 
 describe('photographer orders', () => {
+  it('cash held is what they collected and did not hand over yet', () => {
+    const s = summarizePhotographerOrders(
+      [
+        order('a', at(10), { collectedAmount: 6000 }),
+        order('b', at(11), { collectedAmount: 3000, cashHandedOver: true }),
+        order('c', at(12), { clientDue: 4000 }),
+      ],
+      now
+    );
+    expect(s.cashHeld).toBe(6000);
+  });
+
   it('owed counts unpaid live orders only', () => {
     const s = summarizePhotographerOrders(
       [

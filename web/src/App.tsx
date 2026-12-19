@@ -27,6 +27,8 @@ import {
   toggleFollowUpDone,
   toggleVenueCheckInOut,
   setCrewAssignmentFeePaid,
+  setCrewCashHandedOver,
+  recordMyClientCollection,
   setStudioMemberActive,
   updateMyCrewAssignmentStatus,
   updateBooking,
@@ -233,6 +235,9 @@ export function App() {
                 ? lang === 'en' ? 'Marked as done ✓' : 'تم: خلصت التصوير ✓'
                 : lang === 'en' ? 'Marked as received ✓' : 'تم: استلمت الأوردر ✓'
             );
+          }}
+          onRecordCollection={async (a, amount) => {
+            await recordMyClientCollection(store.workspaceOwnerId, a.id, amount);
           }}
           onToast={store.showToast}
         />
@@ -512,6 +517,28 @@ export function App() {
               ? store.crewAssignments.filter((a) => a.bookingId === selectedBooking.id)
               : []
           }
+          onReceiveCrewCash={async (a) => {
+            const amount = a.cashHandedOver ? 0 : a.collectedAmount;
+            if (amount <= 0) return;
+            try {
+              await recordBookingPayment({
+                ownerUid: store.workspaceOwnerId,
+                bookingId: a.bookingId,
+                addedAmount: amount,
+                paymentMethod: 'CASH',
+                note: lang === 'en' ? `Collected by ${a.memberName || a.memberEmail}` : `حصّلها ${a.memberName || a.memberEmail} من العميل`,
+              });
+            } catch {
+              store.showToast(lang === 'en' ? 'Could not record the payment' : 'تعذر تسجيل الدفعة', 'error');
+              return;
+            }
+            try {
+              await setCrewCashHandedOver(store.workspaceOwnerId, a.id, true);
+              store.showToast(lang === 'en' ? 'Cash received and added to the order ✓' : 'اتسجل إنك استلمت الفلوس واتخصمت من المتبقي ✓');
+            } catch {
+              store.showToast(lang === 'en' ? "Payment saved, but the member's copy did not update" : 'الدفعة اتسجلت، بس تعذر تحديث حالة المصور', 'error');
+            }
+          }}
           onSetCrewFeePaid={async (id, paid) => {
             await setCrewAssignmentFeePaid(store.workspaceOwnerId, id, paid);
             store.showToast(

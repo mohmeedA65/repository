@@ -137,6 +137,13 @@ export interface CrewAssignment {
   bookingStatus: BookingStatus;
   fee: number;
   feePaid: boolean;
+  /** What the client still owes, for the member who collects it (the first on the order). */
+  clientDue: number;
+  /** What the member says they took from the client, and when. */
+  collectedAmount: number;
+  collectedAtMillis: number;
+  /** The admin has received that cash from the member. */
+  cashHandedOver: boolean;
   status: CrewAssignmentStatus;
   acceptedAtMillis: number;
   doneAtMillis: number;

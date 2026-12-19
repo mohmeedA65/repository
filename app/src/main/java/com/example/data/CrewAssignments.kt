@@ -59,9 +59,19 @@ data class CrewAssignment(
     val acceptedAtMillis: Long = 0L,
     val doneAtMillis: Long = 0L,
     val locationSessions: Map<String, LocationSession> = emptyMap(),
+    /** What the client still owes on the order, for the member who collects it (the first on the order). */
+    val clientDue: Double = 0.0,
+    /** What the member says they took from the client, and when. */
+    val collectedAmount: Double = 0.0,
+    val collectedAtMillis: Long = 0L,
+    /** The admin has received that cash from the member. */
+    val cashHandedOver: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    /** Cash this member is holding for the studio: collected but not handed over yet. */
+    fun cashToHandOver(): Double = if (cashHandedOver) 0.0 else collectedAmount.coerceAtLeast(0.0)
+
     fun statusEnum(): CrewAssignmentStatus = CrewAssignmentStatus.fromRaw(status)
     fun isCancelled(): Boolean = BookingStatus.fromRaw(bookingStatus) == BookingStatus.CANCELLED
 
@@ -150,8 +160,14 @@ object CrewAssignmentPlanner {
         booking: Booking,
         email: String,
         memberName: String,
-        crewCount: Int
+        crewCount: Int,
+        collectsFromClient: Boolean = crewCount == 1
     ): Map<String, Any?> {
+        val due = if (collectsFromClient && BookingStatus.fromRaw(booking.status) != BookingStatus.CANCELLED) {
+            booking.remainingAmount().coerceIn(0.0, 100_000_000.0)
+        } else {
+            0.0
+        }
         val (phone1, phone2) = StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
         val hasVenue = booking.hasResolvedVenueCoordinates()
         return linkedMapOf(
@@ -174,7 +190,8 @@ object CrewAssignmentPlanner {
             "crewNote" to booking.crewNote.trim().take(1000),
             "reminderMinutesBefore" to booking.reminderMinutesBefore.coerceIn(0L, 43_200L),
             "bookingStatus" to BookingStatus.fromRaw(booking.status).name,
-            "fee" to feeFor(booking, email, crewCount)
+            "fee" to feeFor(booking, email, crewCount),
+            "clientDue" to due
         )
     }
 
@@ -199,6 +216,7 @@ object CrewAssignmentPlanner {
         "reminderMinutesBefore" -> a.reminderMinutesBefore
         "bookingStatus" -> a.bookingStatus
         "fee" -> a.fee
+        "clientDue" -> a.clientDue
         else -> null
     }
 
@@ -233,7 +251,8 @@ object CrewAssignmentPlanner {
                 val id = assignmentId(booking.id, email)
                 wantedIds += id
                 val name = memberNames[email]?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
-                val fields = adminFields(ownerUid, booking, email, name, crew.size)
+                // The first person on the order collects what the client still owes.
+                val fields = adminFields(ownerUid, booking, email, name, crew.size, collectsFromClient = email == crew.first())
                 val current = existingById[id]
                 if (current == null) {
                     ops += CrewAssignmentOp.Create(id, fields)

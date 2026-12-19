@@ -14,7 +14,9 @@ data class PhotographerOrdersSummary(
     /** Not finished and not before today, soonest first. */
     val upcoming: List<CrewAssignment>,
     /** Finished, cancelled, or from an earlier day, newest first. */
-    val past: List<CrewAssignment>
+    val past: List<CrewAssignment>,
+    /** Cash they took from clients and have not handed to the admin yet. */
+    val cashHeld: Double = 0.0
 ) {
     val next: CrewAssignment? get() = upcoming.firstOrNull()
 }
@@ -41,7 +43,8 @@ object PhotographerOrders {
                 compareBy<CrewAssignment> { if (it.sessionDateMillis <= 0L) Long.MAX_VALUE else it.sessionDateMillis }
                     .thenBy { it.bookingId }
             ),
-            past = past.sortedWith(compareByDescending<CrewAssignment> { it.sessionDateMillis }.thenBy { it.bookingId })
+            past = past.sortedWith(compareByDescending<CrewAssignment> { it.sessionDateMillis }.thenBy { it.bookingId }),
+            cashHeld = live.sumOf { it.cashToHandOver() }
         )
     }
 

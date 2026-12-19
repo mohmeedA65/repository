@@ -39,6 +39,20 @@ class PhotographerOrdersTest {
     )
 
     @Test
+    fun `cash held is what they collected and did not hand over yet`() {
+        val summary = PhotographerOrders.summarize(
+            listOf(
+                order("a", at(2026, 12, 10)).copy(collectedAmount = 6000.0),
+                order("b", at(2026, 12, 11)).copy(collectedAmount = 3000.0, cashHandedOver = true),
+                order("c", at(2026, 12, 12)).copy(clientDue = 4000.0)
+            ),
+            now,
+            cairo
+        )
+        assertEquals(6000.0, summary.cashHeld, 0.0)
+    }
+
+    @Test
     fun `owed counts unpaid live orders only`() {
         val summary = PhotographerOrders.summarize(
             listOf(

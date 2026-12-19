@@ -1428,6 +1428,7 @@ private fun PhotographerHomeHost(
         nowMillis = clockMillis,
         onOpenOrder = onOpenOrder,
         onMark = { bookingId, status -> viewModel.markMyAssignment(bookingId, status) },
+        onRecordCollection = { bookingId, amount -> viewModel.recordMyClientCollection(bookingId, amount) },
         banners = {
             photographerBanners(
                 appUpdateState = appUpdateState,
@@ -2084,6 +2085,8 @@ private fun OverlaySubScreenHost(
                         onMarkMyAssignment = { status -> viewModel.markMyAssignment(detailBooking.id, status) },
                         crewAssignments = crewAssignmentsByBooking[detailBooking.id].orEmpty(),
                         onSetCrewFeePaid = { id, paid -> viewModel.setCrewFeePaid(id, paid) },
+                        onRecordMyCollection = { amount -> viewModel.recordMyClientCollection(detailBooking.id, amount) },
+                        onReceiveCrewCash = { assignment -> viewModel.receiveCrewCash(detailBooking, assignment) },
                         modifier = modifier
                     )
                 }

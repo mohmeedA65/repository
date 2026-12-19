@@ -7,7 +7,13 @@ export interface PhotographerOrdersSummary {
   newCount: number;
   upcoming: CrewAssignment[];
   past: CrewAssignment[];
+  /** Cash they took from clients and have not handed to the admin yet. */
+  cashHeld: number;
 }
+
+/** Cash this member is holding for the studio: collected but not handed over yet. */
+export const cashToHandOver = (a: CrewAssignment): number =>
+  a.cashHandedOver ? 0 : Math.max(0, a.collectedAmount || 0);
 
 const DAY = 86_400_000;
 
@@ -33,6 +39,7 @@ export function summarizePhotographerOrders(list: CrewAssignment[], nowMillis: n
     past: list
       .filter((a) => !isUpcoming(a))
       .sort((a, b) => b.sessionDateMillis - a.sessionDateMillis || a.bookingId.localeCompare(b.bookingId)),
+    cashHeld: live.reduce((sum, a) => sum + cashToHandOver(a), 0),
   };
 }
 

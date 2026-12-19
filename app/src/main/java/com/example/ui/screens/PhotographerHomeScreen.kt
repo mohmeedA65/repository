@@ -61,6 +61,7 @@ import com.example.data.CrewAssignment
 import com.example.data.CrewAssignmentStatus
 import com.example.data.PhotographerOrders
 import com.example.receipt.ReceiptGenerator
+import com.example.ui.components.ClientCollectionSection
 import com.example.ui.components.StatusPill
 import com.example.ui.i18n.AppLocalization.tr
 import com.example.ui.theme.LocalStudioTheme
@@ -91,6 +92,7 @@ fun PhotographerHomeScreen(
     onOpenOrder: (String) -> Unit,
     onMark: (String, CrewAssignmentStatus) -> Unit,
     modifier: Modifier = Modifier,
+    onRecordCollection: (String, Double) -> Unit = { _, _ -> },
     notLinked: NotLinkedNotice? = null,
     headerAction: @Composable () -> Unit = {},
     banners: LazyListScope.() -> Unit = {}
@@ -143,20 +145,20 @@ fun PhotographerHomeScreen(
             item(key = "ph_not_linked") { NotLinkedCard(notLinked, accent) }
         }
 
-        item(key = "ph_summary") { EarningsSummaryCard(summary.owed, summary.paid, summary.upcoming.size, summary.newCount, currency, accent) }
+        item(key = "ph_summary") { EarningsSummaryCard(summary.owed, summary.paid, summary.upcoming.size, summary.newCount, currency, accent, summary.cashHeld) }
 
         val next = summary.next
         if (next != null) {
             item(key = "ph_next_title") { SectionTitle(tr("الأوردر الجاي", "Next order")) }
             item(key = "ph_next_${next.id}") {
-                PhotographerOrderCard(next, currency, nowMillis, accent, highlighted = true, onOpen = { onOpenOrder(next.bookingId) }, onMark = { onMark(next.bookingId, it) })
+                PhotographerOrderCard(next, currency, nowMillis, accent, highlighted = true, onOpen = { onOpenOrder(next.bookingId) }, onMark = { onMark(next.bookingId, it) }, onRecordCollection = { onRecordCollection(next.bookingId, it) })
             }
         }
         val laterOrders = summary.upcoming.drop(1)
         if (laterOrders.isNotEmpty()) {
             item(key = "ph_upcoming_title") { SectionTitle(tr("الأوردرات القادمة (${laterOrders.size})", "Coming up (${laterOrders.size})")) }
             items(laterOrders, key = { "ph_up_${it.id}" }) { order ->
-                PhotographerOrderCard(order, currency, nowMillis, accent, highlighted = false, onOpen = { onOpenOrder(order.bookingId) }, onMark = { onMark(order.bookingId, it) })
+                PhotographerOrderCard(order, currency, nowMillis, accent, highlighted = false, onOpen = { onOpenOrder(order.bookingId) }, onMark = { onMark(order.bookingId, it) }, onRecordCollection = { onRecordCollection(order.bookingId, it) })
             }
         }
         if (summary.upcoming.isEmpty() && notLinked == null) {
@@ -183,7 +185,7 @@ fun PhotographerHomeScreen(
             item(key = "ph_past_title") { SectionTitle(tr("أوردرات سابقة (${summary.past.size})", "Past orders (${summary.past.size})")) }
             val shownPast = if (showAllPast) summary.past else summary.past.take(PAST_PREVIEW)
             items(shownPast, key = { "ph_past_${it.id}" }) { order ->
-                PastOrderRow(order, currency, accent, onOpen = { onOpenOrder(order.bookingId) })
+                PastOrderRow(order, currency, accent, onOpen = { onOpenOrder(order.bookingId) }, onRecordCollection = { onRecordCollection(order.bookingId, it) })
             }
             if (summary.past.size > PAST_PREVIEW) {
                 item(key = "ph_past_toggle") {
@@ -204,7 +206,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun EarningsSummaryCard(owed: Double, paid: Double, upcomingCount: Int, newCount: Int, currency: String, accent: Color) {
+private fun EarningsSummaryCard(owed: Double, paid: Double, upcomingCount: Int, newCount: Int, currency: String, accent: Color, cashHeld: Double = 0.0) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = accent.copy(alpha = 0.08f),
@@ -229,6 +231,17 @@ private fun EarningsSummaryCard(owed: Double, paid: Double, upcomingCount: Int, 
                     Text(tr("أوردرات جاية", "Coming up"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("$upcomingCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
+            }
+            if (cashHeld > 0.0) {
+                Text(
+                    tr(
+                        "معاك للأدمن ${ReceiptGenerator.formatMoney(cashHeld, currency)} من العملاء",
+                        "Holding ${ReceiptGenerator.formatMoney(cashHeld, currency)} from clients for the admin"
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("photographer_cash_held")
+                )
             }
             if (newCount > 0) {
                 Text(
@@ -272,7 +285,8 @@ private fun PhotographerOrderCard(
     accent: Color,
     highlighted: Boolean,
     onOpen: () -> Unit,
-    onMark: (CrewAssignmentStatus) -> Unit
+    onMark: (CrewAssignmentStatus) -> Unit,
+    onRecordCollection: (Double) -> Unit = {}
 ) {
     val uriHandler = LocalUriHandler.current
     val status = order.statusEnum()
@@ -348,6 +362,7 @@ private fun PhotographerOrderCard(
                     }
                 }
             }
+            ClientCollectionSection(order, currency, accent, onRecordCollection)
             when (status) {
                 CrewAssignmentStatus.ASSIGNED -> Button(
                     onClick = { onMark(CrewAssignmentStatus.ACCEPTED) },
@@ -376,13 +391,14 @@ private fun PhotographerOrderCard(
 }
 
 @Composable
-private fun PastOrderRow(order: CrewAssignment, currency: String, accent: Color, onOpen: () -> Unit) {
+private fun PastOrderRow(order: CrewAssignment, currency: String, accent: Color, onOpen: () -> Unit, onRecordCollection: (Double) -> Unit = {}) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen)
     ) {
+      Column {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(order.clientName.ifBlank { tr("عميل", "Client") }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -402,6 +418,17 @@ private fun PastOrderRow(order: CrewAssignment, currency: String, accent: Color,
                 )
             }
         }
+        // After the shoot is when the client pays, so the collect button lives here too.
+        if (!order.cashHandedOver && (order.clientDue > 0.0 || order.collectedAmount > 0.0)) {
+            ClientCollectionSection(
+                order,
+                currency,
+                accent,
+                onRecordCollection,
+                modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+            )
+        }
+      }
     }
 }
 

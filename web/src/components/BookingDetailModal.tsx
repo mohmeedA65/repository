@@ -54,6 +54,7 @@ interface BookingDetailModalProps {
   /** Admin: every member's copy of this order. */
   crewAssignments?: CrewAssignment[];
   onSetCrewFeePaid?: (assignmentId: string, paid: boolean) => Promise<void>;
+  onReceiveCrewCash?: (assignment: CrewAssignment) => Promise<void>;
 }
 
 export function BookingDetailModal({
@@ -73,6 +74,7 @@ export function BookingDetailModal({
   onMarkMyAssignment,
   crewAssignments = [],
   onSetCrewFeePaid,
+  onReceiveCrewCash,
 }: BookingDetailModalProps) {
   const perms = usePermissions();
   const [busy, setBusy] = useState(false);
@@ -230,6 +232,18 @@ export function BookingDetailModal({
               currency={currency}
               lang={lang}
               onSetFeePaid={(id, paid) => void onSetCrewFeePaid?.(id, paid)}
+              onReceiveCash={
+                onReceiveCrewCash
+                  ? async (a) => {
+                      setBusy(true);
+                      try {
+                        await onReceiveCrewCash(a);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }
+                  : undefined
+              }
             />
           )}
 

@@ -93,11 +93,13 @@ export function CrewStatusCard({
   currency,
   lang,
   onSetFeePaid,
+  onReceiveCash,
 }: {
   assignments: CrewAssignment[];
   currency: string;
   lang: Lang;
   onSetFeePaid: (assignmentId: string, paid: boolean) => void;
+  onReceiveCash?: (assignment: CrewAssignment) => void;
 }) {
   return (
     <div className="card" data-testid="crew-status-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -120,6 +122,39 @@ export function CrewStatusCard({
               <span className="muted-text" style={{ fontSize: 12 }}>
                 {lang === 'en' ? 'Done: ' : 'خلّص: '}
                 {timeText(a.doneAtMillis, lang)}
+              </span>
+            )}
+            {a.collectedAmount > 0 && a.cashHandedOver && (
+              <span style={{ fontSize: 13 }}>
+                {lang === 'en'
+                  ? `Collected ${formatMoney(a.collectedAmount, currency, lang)} and handed it over ✓`
+                  : `حصّل من العميل ${formatMoney(a.collectedAmount, currency, lang)} وسلّمهالك ✓`}
+              </span>
+            )}
+            {a.collectedAmount > 0 && !a.cashHandedOver && (
+              <div className="row-between" style={{ gap: 8 }}>
+                <strong style={{ color: 'var(--accent)', fontSize: 13.5 }}>
+                  {lang === 'en'
+                    ? `Holding ${formatMoney(a.collectedAmount, currency, lang)} from the client`
+                    : `معاه ليك ${formatMoney(a.collectedAmount, currency, lang)} من العميل`}
+                </strong>
+                {onReceiveCash && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    data-testid={`crew-receive-cash-${a.memberEmail}`}
+                    onClick={() => onReceiveCash(a)}
+                  >
+                    {lang === 'en' ? 'Received' : 'استلمتها منه'}
+                  </button>
+                )}
+              </div>
+            )}
+            {a.collectedAmount <= 0 && a.clientDue > 0 && (
+              <span className="muted-text" style={{ fontSize: 12 }}>
+                {lang === 'en'
+                  ? `Will collect ${formatMoney(a.clientDue, currency, lang)} from the client`
+                  : `هيحصّل من العميل ${formatMoney(a.clientDue, currency, lang)}`}
               </span>
             )}
             <div className="row-between">

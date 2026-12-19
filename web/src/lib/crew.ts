@@ -38,8 +38,13 @@ export function adminFields(
   booking: Booking,
   email: string,
   memberName: string,
-  crewCount: number
+  crewCount: number,
+  collectsFromClient: boolean = crewCount === 1
 ): Record<string, unknown> {
+  const due =
+    collectsFromClient && booking.status !== 'CANCELLED'
+      ? Math.min(100_000_000, Math.max(0, (booking.totalAmount || 0) - (booking.depositAmount || 0)))
+      : 0;
   const [phone1, phone2] = splitBookingPhones(booking.clientPhone ?? '', booking.clientPhone2 ?? '');
   const hasVenue =
     typeof booking.venueLat === 'number' &&
@@ -66,6 +71,7 @@ export function adminFields(
     reminderMinutesBefore: Math.min(43_200, Math.max(0, Math.trunc(booking.reminderMinutesBefore ?? 1440))),
     bookingStatus: booking.status,
     fee: feeFor(booking, email, crewCount),
+    clientDue: due,
   };
 }
 
@@ -101,7 +107,8 @@ export function planCrewAssignments(
       const id = assignmentId(booking.id, email);
       wanted.add(id);
       const name = memberNames[email]?.trim() || email.split('@')[0];
-      const fields = adminFields(ownerUid, booking, email, name, crew.length);
+      // The first person on the order collects what the client still owes.
+      const fields = adminFields(ownerUid, booking, email, name, crew.length, email === crew[0]);
       const current = byId.get(id);
       if (!current) {
         ops.push({ kind: 'create', id, fields });

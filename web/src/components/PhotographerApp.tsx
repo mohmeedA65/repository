@@ -57,6 +57,7 @@ export function PhotographerHome({
   notLinked,
   onOpenOrder,
   onMark,
+  onRecordCollection,
   onToast,
 }: {
   displayName: string;
@@ -68,6 +69,7 @@ export function PhotographerHome({
   notLinked?: NotLinkedInfo | null;
   onOpenOrder: (bookingId: string) => void;
   onMark: (assignment: CrewAssignment, status: CrewAssignmentStatus) => Promise<void>;
+  onRecordCollection: (assignment: CrewAssignment, amount: number) => Promise<void>;
   onToast: (message: string, tone?: 'info' | 'error') => void;
 }) {
   const summary = useMemo(
@@ -87,6 +89,19 @@ export function PhotographerHome({
       onToast((err as { message?: string })?.message || t(lang, 'تعذر الحفظ', 'Could not save'), 'error');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const collect = async (a: CrewAssignment, amount: number) => {
+    try {
+      await onRecordCollection(a, amount);
+      onToast(
+        amount > 0
+          ? t(lang, 'اتسجل إنك استلمت الفلوس من العميل ✓ سلّمها للأدمن', 'Recorded ✓ hand it to the admin')
+          : t(lang, 'اتلغى تسجيل التحصيل', 'Collection cleared')
+      );
+    } catch (err: unknown) {
+      onToast((err as { message?: string })?.message || t(lang, 'تعذر الحفظ', 'Could not save'), 'error');
     }
   };
 
@@ -139,6 +154,7 @@ export function PhotographerHome({
             {a.feePaid ? t(lang, '(اتقبض ✓)', '(paid ✓)') : t(lang, '(لسه ما اتقبضش)', '(not paid yet)')}
           </span>
         </div>
+        <ClientCollection a={a} lang={lang} money={money} onSave={(amount) => collect(a, amount)} />
         {a.crewNote && <div style={{ whiteSpace: 'pre-wrap' }}>{t(lang, 'المطلوب منك: ', 'What to do: ')}{a.crewNote}</div>}
         <div style={{ display: 'flex', gap: 8 }} onClick={(e) => e.stopPropagation()}>
           {maps && (
@@ -217,6 +233,11 @@ export function PhotographerHome({
             <strong className="mono">{summary.upcoming.length}</strong>
           </div>
         </div>
+        {summary.cashHeld > 0 && (
+          <strong data-testid="photographer-cash-held">
+            {t(lang, `معاك للأدمن ${money(summary.cashHeld)} من العملاء`, `Holding ${money(summary.cashHeld)} from clients for the admin`)}
+          </strong>
+        )}
         {summary.newCount > 0 && (
           <strong style={{ color: 'var(--accent)' }}>
             {t(lang, `عندك ${summary.newCount} أوردر جديد محتاج تأكد إنك استلمته`, `${summary.newCount} new order(s) to confirm`)}
@@ -252,7 +273,8 @@ export function PhotographerHome({
             {t(lang, `أوردرات سابقة (${summary.past.length})`, `Past orders (${summary.past.length})`)}
           </h3>
           {past.map((a) => (
-            <div key={a.id} className="card card-press row-between" style={{ cursor: 'pointer' }} onClick={() => onOpenOrder(a.bookingId)}>
+            <div key={a.id} className="card card-press" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 8 }} onClick={() => onOpenOrder(a.bookingId)}>
+            <div className="row-between">
               <div style={{ minWidth: 0 }}>
                 <strong>{a.clientName || t(lang, 'عميل', 'Client')}</strong>
                 <div className="muted-text" style={{ fontSize: 12, color: a.bookingStatus === 'CANCELLED' ? 'var(--crimson)' : undefined }}>
@@ -265,6 +287,10 @@ export function PhotographerHome({
                   {a.feePaid ? t(lang, 'اتقبض ✓', 'Paid ✓') : t(lang, 'لسه ليك', 'Owed')}
                 </div>
               </div>
+            </div>
+            {!a.cashHandedOver && (
+              <ClientCollection a={a} lang={lang} money={money} onSave={(amount) => collect(a, amount)} />
+            )}
             </div>
           ))}
           {summary.past.length > 5 && (
@@ -423,6 +449,100 @@ export function PhotographerCalendar({
         lang={lang}
         onOpen={onOpenOrder}
       />
+    </div>
+  );
+}
+
+/**
+ * What to collect from the client for this order, and the button that records what the member
+ * took. The admin then marks it received when the cash is handed over.
+ */
+function ClientCollection({
+  a,
+  lang,
+  money,
+  onSave,
+}: {
+  a: CrewAssignment;
+  lang: Lang;
+  money: (n: number) => string;
+  onSave: (amount: number) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  if (a.bookingStatus === 'CANCELLED' || (a.clientDue <= 0 && a.collectedAmount <= 0)) return null;
+  const open = () => {
+    setText(String(a.collectedAmount > 0 ? a.collectedAmount : a.clientDue));
+    setEditing(true);
+  };
+  const amount = Number(text.replace(/,/g, '').trim());
+  const valid = text.trim() !== '' && Number.isFinite(amount) && amount >= 0;
+  return (
+    <div
+      data-testid={`client-collection-${a.bookingId}`}
+      onClick={(e) => e.stopPropagation()}
+      style={{ background: 'var(--surface-2)', borderRadius: 12, padding: 10, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--text)' }}
+    >
+      {editing ? (
+        <>
+          <strong>{t(lang, 'استلمت كام من العميل؟', 'How much did you collect?')}</strong>
+          <input
+            className="field-input mono"
+            inputMode="decimal"
+            data-testid="collection-amount"
+            value={text}
+            onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, '').slice(0, 12))}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ flex: 1 }}
+              disabled={!valid || saving}
+              data-testid="collection-save"
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  await onSave(amount);
+                  setEditing(false);
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {t(lang, 'حفظ', 'Save')}
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => setEditing(false)}>
+              {t(lang, 'إلغاء', 'Cancel')}
+            </button>
+          </div>
+        </>
+      ) : a.cashHandedOver ? (
+        <strong>
+          {t(lang, `استلمت ${money(a.collectedAmount)} من العميل وسلّمتها للأدمن ✓`, `Collected ${money(a.collectedAmount)} and handed it over ✓`)}
+        </strong>
+      ) : a.collectedAmount > 0 ? (
+        <div className="row-between" style={{ gap: 8 }}>
+          <div>
+            <strong>{t(lang, `استلمت ${money(a.collectedAmount)} من العميل`, `You collected ${money(a.collectedAmount)}`)}</strong>
+            <div className="muted-text" style={{ fontSize: 12 }}>{t(lang, 'سلّمها للأدمن', 'Hand it to the admin')}</div>
+          </div>
+          <button type="button" className="btn btn-outline btn-sm" data-testid="collection-edit" onClick={open}>
+            {t(lang, 'تعديل', 'Edit')}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div>
+            {t(lang, 'مطلوب تحصيله من العميل: ', 'Collect from the client: ')}
+            <strong className="mono">{money(a.clientDue)}</strong>
+          </div>
+          <button type="button" className="btn btn-outline" data-testid="collection-record" onClick={open}>
+            {t(lang, 'استلمت الفلوس من العميل', 'I collected the money')}
+          </button>
+        </>
+      )}
     </div>
   );
 }

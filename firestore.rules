@@ -171,7 +171,8 @@ service cloud.firestore {
           'clientPhone', 'clientPhone2', 'occasionType', 'packageName', 'sessionDateMillis',
           'hasExplicitTime', 'location', 'venueLat', 'venueLng', 'venueRadiusMeters', 'crewNote',
           'reminderMinutesBefore', 'bookingStatus', 'fee', 'feePaid', 'status', 'acceptedAtMillis',
-          'doneAtMillis', 'locationSessions', 'createdAt', 'updatedAt'
+          'doneAtMillis', 'locationSessions', 'clientDue', 'collectedAmount', 'collectedAtMillis',
+          'cashHandedOver', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid == userId &&
         isValidId(data.bookingId) &&
@@ -198,6 +199,10 @@ service cloud.firestore {
         (!('acceptedAtMillis' in data) || (data.acceptedAtMillis is int && data.acceptedAtMillis >= 0)) &&
         (!('doneAtMillis' in data) || (data.doneAtMillis is int && data.doneAtMillis >= 0)) &&
         (!('locationSessions' in data) || (data.locationSessions is map && data.locationSessions.size() <= 5)) &&
+        (!('clientDue' in data) || (isValidNumber(data.clientDue) && data.clientDue >= 0 && data.clientDue <= 100000000)) &&
+        (!('collectedAmount' in data) || (isValidNumber(data.collectedAmount) && data.collectedAmount >= 0 && data.collectedAmount <= 100000000)) &&
+        (!('collectedAtMillis' in data) || (data.collectedAtMillis is int && data.collectedAtMillis >= 0)) &&
+        (!('cashHandedOver' in data) || data.cashHandedOver is bool) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -462,14 +467,19 @@ service cloud.firestore {
                        incoming().memberEmail == existing().memberEmail &&
                        incoming().createdAt == existing().createdAt && (
                          canManageBookings(userId) ||
-                         // The member only marks progress (received / done) and their own check-in;
-                         // the fee, the client and the shoot details stay as the admin set them.
+                         // The member only marks progress (received / done), their own check-in and
+                         // what they collected from the client; the fee, what the client owes, the
+                         // hand-over and the shoot details stay as the admin set them.
                          (isPhotographerMember(userId) &&
                           existing().memberEmail == signedInEmail() &&
                           existing().bookingStatus != 'CANCELLED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'status', 'acceptedAtMillis', 'doneAtMillis', 'locationSessions', 'updatedAt'
-                          ]))
+                            'status', 'acceptedAtMillis', 'doneAtMillis', 'locationSessions',
+                            'collectedAmount', 'collectedAtMillis', 'updatedAt'
+                          ]) &&
+                          // Once the admin has taken the cash, the amount is settled.
+                          (existing().get('cashHandedOver', false) == false ||
+                           incoming().get('collectedAmount', 0) == existing().get('collectedAmount', 0)))
                        );
 
       allow delete: if canManageBookings(userId) && isValidId(assignmentId);

@@ -190,6 +190,8 @@ fun BookingDetailScreen(
     onMarkMyAssignment: (CrewAssignmentStatus) -> Unit = {},
     crewAssignments: List<CrewAssignment> = emptyList(),
     onSetCrewFeePaid: (String, Boolean) -> Unit = { _, _ -> },
+    onRecordMyCollection: ((Double) -> Unit)? = null,
+    onReceiveCrewCash: ((CrewAssignment) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -457,7 +459,8 @@ fun BookingDetailScreen(
                                 assignment = myAssignment,
                                 currency = currency,
                                 accent = studioTheme.accent,
-                                onMark = onMarkMyAssignment
+                                onMark = onMarkMyAssignment,
+                                onRecordCollection = onRecordMyCollection
                             )
                         }
                         if (permissions.canCreateAndEditBookings && crewAssignments.isNotEmpty()) {
@@ -467,7 +470,8 @@ fun BookingDetailScreen(
                                     currency = currency,
                                     accent = studioTheme.accent,
                                     onSetFeePaid = onSetCrewFeePaid,
-                                    onEditTeam = { onEditBooking(booking) }
+                                    onEditTeam = { onEditBooking(booking) },
+                                    onReceiveCash = onReceiveCrewCash
                                 )
                             }
                         }
