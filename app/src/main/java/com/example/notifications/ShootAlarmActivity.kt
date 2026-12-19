@@ -98,6 +98,8 @@ class ShootAlarmActivity : ComponentActivity() {
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private var notificationId: Int = 0
+    /** The alert for the current intent already rang; coming back to the screen must not ring again. */
+    private var alertedForCurrentIntent = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -124,10 +126,16 @@ class ShootAlarmActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val sameAlert = intent.getStringExtra(SessionReminderScheduler.EXTRA_BOOKING_ID) ==
+            this.intent?.getStringExtra(SessionReminderScheduler.EXTRA_BOOKING_ID)
         setIntent(intent)
-        stopAlertSoundAndVibration()
         renderFromIntent(intent)
-        startAlertSoundAndVibration()
+        // The same order's alert arriving again (tapping the notification) must not ring again.
+        if (!sameAlert) {
+            stopAlertSoundAndVibration()
+            alertedForCurrentIntent = false
+            alertOnce()
+        }
     }
 
     private fun renderFromIntent(intent: Intent?) {
@@ -255,7 +263,19 @@ class ShootAlarmActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        startAlertSoundAndVibration()
+        alertOnce()
+    }
+
+    /**
+     * The real reminder already rings through its notification, so this screen adds no second tone:
+     * it only vibrates. Only the settings test, which posts no notification, rings here. Either way
+     * it alerts once per alert, not each time the screen comes back.
+     */
+    private fun alertOnce() {
+        if (alertedForCurrentIntent) return
+        alertedForCurrentIntent = true
+        val isTest = intent?.getBooleanExtra(SessionReminderScheduler.EXTRA_IS_TEST_ALERT, false) == true
+        startAlertSoundAndVibration(playRingtone = isTest)
     }
 
     override fun onStop() {
@@ -276,9 +296,9 @@ class ShootAlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun startAlertSoundAndVibration() {
+    private fun startAlertSoundAndVibration(playRingtone: Boolean) {
         stopAlertSoundAndVibration()
-        runCatching {
+        if (playRingtone) runCatching {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)

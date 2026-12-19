@@ -610,29 +610,8 @@ object SessionReminderScheduler {
             putExtra(EXTRA_URGENCY_HEADLINE, sampleHeadline)
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            val fullScreenPi = PendingIntent.getActivity(
-                appCtx,
-                9902,
-                alarmIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notif = NotificationCompat.Builder(appCtx, URGENT_CALL_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_studio_reminder)
-                .setContentTitle("📞 $sampleHeadline — $sampleClient")
-                .setContentText("$samplePackage • $sampleTime • $sampleLocation")
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setAutoCancel(true)
-                .setFullScreenIntent(fullScreenPi, true)
-                .setContentIntent(fullScreenPi)
-                .build()
-            runCatching { NotificationManagerCompat.from(appCtx).notify(9902, notif) }
-        }
+        // The test shows only the call screen, which rings by itself. Posting a notification too
+        // showed the alert twice with two tones on top of each other.
 
         return runCatching {
             context.startActivity(alarmIntent)
