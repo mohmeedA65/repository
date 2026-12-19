@@ -168,6 +168,18 @@ class CrewAssignmentPlannerTest {
     }
 
     @Test
+    fun removedMember_holdingClientCash_keepsTheirCopyUntilTheAdminReceivesIt() {
+        val copy = created(booking(), ahmed)
+        val holding = copy.copy(collectedAmount = 6_000.0)
+        val unassigned = booking().copy(assignedEmails = listOf(sara))
+        val ops = CrewAssignmentPlanner.plan(owner, listOf(unassigned), listOf(holding), emptyMap())
+        assertTrue(ops.none { it.assignmentId == holding.id })
+        val handedOver = holding.copy(cashHandedOver = true)
+        val ops2 = CrewAssignmentPlanner.plan(owner, listOf(unassigned), listOf(handedOver), emptyMap())
+        assertTrue(ops2.any { it is CrewAssignmentOp.Delete && it.assignmentId == holding.id })
+    }
+
+    @Test
     fun assignmentId_isStableAndMatchesTheWebApp() {
         // Same value is asserted in web/src/lib/__tests__/crew.test.ts
         assertEquals("b1__ahmed_gmail_com_0440ca27", CrewAssignmentPlanner.assignmentId("b1", "Ahmed@Gmail.com"))
@@ -175,11 +187,11 @@ class CrewAssignmentPlannerTest {
     }
 
     @Test
-    fun memberBooking_carriesNoMoney_exceptTheirOwnFeeOnTheCopy() {
+    fun memberBooking_carriesTheOrdersMoney_soRemindersShowTheBalance() {
         val copy = created(booking(), ahmed).copy(status = CrewAssignmentStatus.DONE.name)
         val asBooking = copy.toMemberBooking()
-        assertEquals(0.0, asBooking.totalAmount, 0.0)
-        assertEquals(0.0, asBooking.depositAmount, 0.0)
+        assertEquals(20_000.0, asBooking.totalAmount, 0.0)
+        assertEquals(5_000.0, asBooking.depositAmount, 0.0)
         assertEquals(BookingStatus.COMPLETED.name, asBooking.status)
         assertEquals(listOf(ahmed), asBooking.assignedEmails)
         assertEquals("الزفة والكوشة", asBooking.notes)

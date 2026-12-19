@@ -119,11 +119,12 @@ describe('crew assignments', () => {
     expect(planCrewAssignments(owner, [], [copy], {})).toEqual([{ kind: 'deleteIfBookingGone', id: copy.id, bookingId: 'b1' }]);
   });
 
-  it('turns a copy into a price-free booking and sums a member’s earnings', () => {
+  it("turns a copy into a booking with the order's money and sums a member’s earnings", () => {
     const [create] = planCrewAssignments(owner, [booking()], [], {}) as Array<{ kind: 'create'; id: string; fields: Record<string, unknown> }>;
     const copy = { ...asCopy(create.fields, create.id), status: 'DONE' as const, feePaid: true };
     const asBooking = assignmentToMemberBooking(copy);
-    expect(asBooking.totalAmount).toBe(0);
+    expect(asBooking.totalAmount).toBe(20000);
+    expect(asBooking.depositAmount).toBe(5000);
     expect(asBooking.status).toBe('COMPLETED');
     expect(asBooking.notes).toBe('الزفة والكوشة');
     const pending = { ...copy, id: 'x', fee: 700, feePaid: false, status: 'ASSIGNED' as const };

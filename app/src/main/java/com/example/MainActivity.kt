@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -485,8 +486,9 @@ fun AppContent(
         val memberRole = if (isSharedWorkspace) StudioRole.fromStored(activeSharedAccess?.role) else StudioRole.OWNER
 
         val signOutFromAnyScreen: () -> Unit = {
-            StudioLocalSnapshotCache.clearAll(appContext)
+            clearStudioStateOnDevice(appContext)
             signOutGoogle(
+                context = appContext,
                 credentialManager = androidx.credentials.CredentialManager.create(appContext),
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             )
@@ -494,17 +496,12 @@ fun AppContent(
         }
 
         if (suspendedAccess != null) {
+            // A suspended member must stop getting this studio's reminders, venue alerts and widget.
+            LaunchedEffect(uid, suspendedAccess.ownerEmail) { clearStudioStateOnDevice(appContext) }
             SuspendedMemberScreen(
                 studioName = suspendedAccess.studioName,
                 ownerEmail = suspendedAccess.ownerEmail,
-                onSignOut = {
-                    StudioLocalSnapshotCache.clearAll(appContext)
-                    signOutGoogle(
-                        credentialManager = androidx.credentials.CredentialManager.create(appContext),
-                        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-                    )
-                    sessionEpoch += 1
-                }
+                onSignOut = signOutFromAnyScreen
             )
         } else if (activeSharedAccess == null && ownership != StudioOwnership.OWNER) {
             if (ownership == StudioOwnership.CHECKING || (!sharedAccessLoaded && !accessWaitElapsed)) {
@@ -1057,16 +1054,9 @@ private fun AuthenticatedStudioShell(
 
     val performSignOut: () -> Unit = {
         val appCtx = context.applicationContext ?: context
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { LocationGeofenceManager.disarmAllGeofences(appCtx) }
-            runCatching { LocationTrackingPrefs.clearOnSignOut(appCtx) }
-            runCatching { SessionReminderScheduler.cancelAllScheduledReminders(appCtx) }
-            runCatching { GoogleSheetsSyncScheduler.cancelPeriodicSync(appCtx) }
-            runCatching { AppUpdateCheckScheduler.cancel(appCtx) }
-            runCatching { NextSessionWidgetUpdater.clearOnSignOut(appCtx) }
-            runCatching { StudioLocalSnapshotCache.clearAll(appCtx) }
-        }
+        clearStudioStateOnDevice(appCtx)
         signOutGoogle(
+            context = appCtx,
             credentialManager = credentialManager,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         )
@@ -2335,3 +2325,20 @@ private fun Modifier.tabVisibility(isVisible: () -> Boolean): Modifier =
             placeable.placeRelative(0, 0, zIndex = 1f)
         }
     }
+
+/**
+ * Removes everything this phone keeps for the studio: venue alerts, reminders, background sync,
+ * the widget and the cached orders. Used on every sign-out and when a member is suspended, so a
+ * phone that left the studio stops getting its orders.
+ */
+private fun clearStudioStateOnDevice(appCtx: Context) {
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        runCatching { LocationGeofenceManager.disarmAllGeofences(appCtx) }
+        runCatching { LocationTrackingPrefs.clearOnSignOut(appCtx) }
+        runCatching { SessionReminderScheduler.cancelAllScheduledReminders(appCtx) }
+        runCatching { GoogleSheetsSyncScheduler.cancelPeriodicSync(appCtx) }
+        runCatching { AppUpdateCheckScheduler.cancel(appCtx) }
+        runCatching { NextSessionWidgetUpdater.clearOnSignOut(appCtx) }
+        runCatching { StudioLocalSnapshotCache.clearAll(appCtx) }
+    }
+}

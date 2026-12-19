@@ -110,6 +110,9 @@ data class CrewAssignment(
             }
         },
         reminderMinutesBefore = reminderMinutesBefore,
+        // So the photographer's reminder and widget show what the client still owes.
+        totalAmount = orderTotal,
+        depositAmount = orderPaid,
         notes = crewNote,
         crewNote = crewNote,
         venueLat = venueLat,
@@ -280,6 +283,9 @@ object CrewAssignmentPlanner {
         }
         for (assignment in existing) {
             if (assignment.id in wantedIds) continue
+            // Taken off the order while still holding the client's money: keep the copy until the
+            // admin receives it, or the record of that cash would be lost.
+            if (assignment.bookingId in bookingIds && assignment.cashToHandOver() > 0.0) continue
             ops += if (assignment.bookingId in bookingIds) {
                 CrewAssignmentOp.Delete(assignment.id)
             } else {

@@ -126,6 +126,9 @@ export function planCrewAssignments(
   }
   for (const a of existing) {
     if (wanted.has(a.id)) continue;
+    // Taken off the order while still holding the client's money: keep the copy until the admin
+    // receives it, or the record of that cash would be lost.
+    if (bookingIds.has(a.bookingId) && !a.cashHandedOver && a.collectedAmount > 0) continue;
     ops.push(bookingIds.has(a.bookingId) ? { kind: 'delete', id: a.id } : { kind: 'deleteIfBookingGone', id: a.id, bookingId: a.bookingId });
   }
   return ops;
@@ -153,8 +156,8 @@ export function assignmentToMemberBooking(a: CrewAssignment): Booking {
     hasExplicitTime: a.hasExplicitTime,
     deliveryDate: '',
     location: a.location,
-    totalAmount: 0,
-    depositAmount: 0,
+    totalAmount: a.orderTotal || 0,
+    depositAmount: a.orderPaid || 0,
     extrasSummary: '',
     extrasTotal: 0,
     photographerName: a.memberName,

@@ -67,6 +67,23 @@ private fun friendlyAuthErrorMessage(e: Exception): String {
     }
 }
 
+private const val AUTH_PREFS = "farouk_auth_prefs"
+private const val KEY_SIGNED_OUT_ON_PURPOSE = "signed_out_on_purpose"
+
+/**
+ * After the user signs out, the sign-in screen must not sign them straight back in: the silent
+ * auto sign-in ran before the credential state was cleared and picked the same account again.
+ * Stays set until the user signs in with the button.
+ */
+fun markSignedOutOnPurpose(context: Context, signedOut: Boolean) {
+    context.applicationContext.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+        .edit().putBoolean(KEY_SIGNED_OUT_ON_PURPOSE, signedOut).apply()
+}
+
+private fun wasSignedOutOnPurpose(context: Context): Boolean =
+    context.applicationContext.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_SIGNED_OUT_ON_PURPOSE, false)
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -76,6 +93,10 @@ fun attemptAutoSignIn(
 ) {
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
+        return
+    }
+    if (wasSignedOutOnPurpose(context)) {
+        onUnauthenticated()
         return
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
@@ -153,6 +174,7 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
+                markSignedOutOnPurpose(context, false)
                 onAuthSuccess()
             } else {
                 onAuthError(AppLocalization.tr("نوع بيانات الاعتماد غير مدعوم.", "Unsupported credential type."))
@@ -170,10 +192,12 @@ fun onGoogleSignInClicked(
 }
 
 fun signOutGoogle(
+    context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
+    markSignedOutOnPurpose(context, true)
     // Detach Firebase Auth synchronously first so live Firestore listeners stop immediately
     Firebase.auth.signOut()
     scope.launch {
