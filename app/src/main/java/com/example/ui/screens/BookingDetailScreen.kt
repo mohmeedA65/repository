@@ -90,6 +90,7 @@ import com.example.contacts.SaveToContactsButton
 import com.example.data.CrewAssignment
 import com.example.data.CrewAssignmentStatus
 import com.example.ui.components.CrewStatusCard
+import com.example.ui.components.UnassignedCrewCard
 import com.example.ui.components.MyAssignmentCard
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
@@ -465,8 +466,16 @@ fun BookingDetailScreen(
                                     assignments = crewAssignments,
                                     currency = currency,
                                     accent = studioTheme.accent,
-                                    onSetFeePaid = onSetCrewFeePaid
+                                    onSetFeePaid = onSetCrewFeePaid,
+                                    onEditTeam = { onEditBooking(booking) }
                                 )
+                            }
+                        }
+                        if (permissions.canCreateAndEditBookings && crewAssignments.isEmpty() &&
+                            booking.assignedEmails.isEmpty() && booking.statusEnum() != BookingStatus.CANCELLED
+                        ) {
+                            item(key = "detail_crew_unassigned", contentType = "crew_card") {
+                                UnassignedCrewCard(accent = studioTheme.accent, onAssign = { onEditBooking(booking) })
                             }
                         }
                         // Official ReceiptPaper Card with Async HD Share PNG, WhatsApp & Save to Gallery

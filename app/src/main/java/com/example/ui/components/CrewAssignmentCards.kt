@@ -24,6 +24,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,7 +160,8 @@ fun CrewStatusCard(
     currency: String,
     accent: Color,
     onSetFeePaid: (assignmentId: String, paid: Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditTeam: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -171,7 +173,17 @@ fun CrewStatusCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Groups, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(tr("فريق الأوردر", "Order team"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    tr("فريق الأوردر", "Order team"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onEditTeam != null) {
+                    TextButton(onClick = onEditTeam, modifier = Modifier.testTag("crew_edit_team")) {
+                        Text(tr("تعديل الفريق", "Edit team"))
+                    }
+                }
             }
             assignments.sortedBy { it.memberName }.forEachIndexed { index, assignment ->
                 if (index > 0) HorizontalDivider()
@@ -253,6 +265,38 @@ fun MyEarningsCard(
                 color = if (newCount > 0) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (newCount > 0) FontWeight.Bold else FontWeight.Normal
             )
+        }
+    }
+}
+
+/** Admin: an order nobody is on yet, with a shortcut to assign the team. */
+@Composable
+fun UnassignedCrewCard(
+    accent: Color,
+    onAssign: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth().testTag("crew_unassigned_card")
+    ) {
+        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Groups, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(tr("محدش متخصص للأوردر ده", "No one is on this order yet"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    tr("خصّص المصورين وأجر كل واحد، وهيوصلهم على طول.", "Pick the crew and each one's fee; they get it right away."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = onAssign, modifier = Modifier.testTag("crew_assign_button")) {
+                Text(tr("تخصيص", "Assign"))
+            }
         }
     }
 }

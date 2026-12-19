@@ -547,9 +547,27 @@ object TeamPresenceResolver {
             }
             .mapTo(HashSet()) { (rawKey, _) -> LocationSessionEngine.sanitizeMemberKey(rawKey) }
 
+        val assigned = booking.assignedEmails
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        // People who already arrived on another device are not waiting either.
+        val arrivedEmails = connectedDevices
+            .filter { LocationSessionEngine.sanitizeMemberKey(it.deviceId) in arrivedKeys }
+            .mapNotNull { it.userEmail.trim().lowercase().takeIf(String::isNotBlank) }
+            .toSet()
+
         return connectedDevices
             .filter { it.deviceId.isNotBlank() && LocationSessionEngine.sanitizeMemberKey(it.deviceId) !in arrivedKeys }
+            .filter { device ->
+                val email = device.userEmail.trim().lowercase()
+                // Once the order is assigned, only the people on it are expected at the venue.
+                (assigned.isEmpty() || email in assigned) && email !in arrivedEmails
+            }
             .sortedByDescending { maxOf(it.lastSeenAtMillis, it.lastSyncedAtMillis) }
+            // One row per person: the same account on two phones (or a reinstalled
+            // iPhone web app) shows once, with its most recent device.
+            .distinctBy { device -> device.userEmail.trim().lowercase().ifBlank { device.deviceId } }
     }
 
     fun formatRelativeSeenLabel(

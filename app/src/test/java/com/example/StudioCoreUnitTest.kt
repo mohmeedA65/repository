@@ -3435,6 +3435,34 @@ class StudioCoreUnitTest {
     }
 
     @Test
+    fun `waiting list shows only the order's crew, once per person`() {
+        val owner = ConnectedDevice(deviceId = "dev_owner", userEmail = "owner@gmail.com", lastSeenAtMillis = 500L)
+        val saraOld = ConnectedDevice(deviceId = "web_old", userEmail = "Sara@gmail.com", lastSeenAtMillis = 100L)
+        val saraNew = ConnectedDevice(deviceId = "web_new", userEmail = "sara@gmail.com", lastSeenAtMillis = 400L)
+        val ali = ConnectedDevice(deviceId = "dev_ali", userEmail = "ali@gmail.com", lastSeenAtMillis = 300L)
+        val omarPhone = ConnectedDevice(deviceId = "dev_omar_phone", userEmail = "omar@gmail.com", lastSeenAtMillis = 200L)
+        val omarTablet = ConnectedDevice(deviceId = "dev_omar_tab", userEmail = "omar@gmail.com", lastSeenAtMillis = 250L)
+        val devices = listOf(owner, saraOld, saraNew, ali, omarPhone, omarTablet)
+
+        val assigned = Booking(
+            id = "b1",
+            assignedEmails = listOf("sara@gmail.com", "omar@gmail.com"),
+            locationSessions = mapOf("dev_omar_phone" to LocationSession(deviceId = "dev_omar_phone", checkInMillis = 10L, isOnSite = true))
+        )
+        // Owner and Ali are not on this order; Omar already arrived on his phone; Sara shows once.
+        assertEquals(
+            listOf("web_new"),
+            TeamPresenceResolver.notYetArrivedDevicesForBooking(assigned, devices).map { it.deviceId }
+        )
+
+        // An order nobody was assigned to still lists everyone, once each.
+        assertEquals(
+            listOf("dev_owner", "web_new", "dev_ali", "dev_omar_tab"),
+            TeamPresenceResolver.notYetArrivedDevicesForBooking(Booking(id = "b2"), devices).map { it.deviceId }
+        )
+    }
+
+    @Test
     fun `TeamPresenceResolver surfaces deviceModelName and userEmail for remote devices and local fallback`() {
         val remoteDevice = ConnectedDevice(
             deviceId = "dev_remote_1",
