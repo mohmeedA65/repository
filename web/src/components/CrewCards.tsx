@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { CrewAssignment, CrewAssignmentStatus } from '../types/studio';
 import { crewStatusLabel, memberEarnings } from '../lib/crew';
 import { formatMoney } from '../lib/studioLogic';
@@ -94,9 +95,12 @@ export function CrewStatusCard({
   lang,
   onSetFeePaid,
   onReceiveCash,
+  onSetFee,
   busy = false,
 }: {
   busy?: boolean;
+  /** Admin: set this member's fee for this order. */
+  onSetFee?: (assignment: CrewAssignment, fee: number) => Promise<void>;
   assignments: CrewAssignment[];
   currency: string;
   lang: Lang;
@@ -111,12 +115,12 @@ export function CrewStatusCard({
         .map((a) => (
           <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
             <div className="row-between">
-              <strong>{a.memberName || a.memberEmail}</strong>
-              <span className={pillClass(a.status)}>{crewStatusLabel(a.status, lang)}</span>
+              <strong style={{ fontSize: 15.5 }}>{a.memberName || a.memberEmail}</strong>
+              {a.status === 'DONE' && <span className={pillClass(a.status)}>{crewStatusLabel(a.status, lang)}</span>}
             </div>
             {a.acceptedAtMillis > 0 && (
               <span className="muted-text" style={{ fontSize: 12 }}>
-                {lang === 'en' ? 'Received: ' : 'استلم: '}
+                {lang === 'en' ? 'Sent: ' : 'اتبعتله: '}
                 {timeText(a.acceptedAtMillis, lang)}
               </span>
             )}
@@ -160,16 +164,7 @@ export function CrewStatusCard({
                   : `هيحصّل من العميل ${formatMoney(a.clientDue, currency, lang)}`}
               </span>
             )}
-            <div className="row-between">
-              <span className="mono">
-                {lang === 'en' ? 'Fee: ' : 'أجره: '}
-                {formatMoney(a.fee, currency, lang)}
-              </span>
-              <label className="row-wrap" style={{ gap: 6, fontSize: 13 }}>
-                <input type="checkbox" checked={a.feePaid} onChange={(e) => onSetFeePaid(a.id, e.target.checked)} />
-                {lang === 'en' ? 'Paid' : 'اتدفع'}
-              </label>
-            </div>
+            <FeeRow a={a} currency={currency} lang={lang} busy={busy} onSetFee={onSetFee} onSetFeePaid={onSetFeePaid} />
           </div>
         ))}
     </div>
@@ -203,6 +198,95 @@ export function MyEarningsCard({ assignments, currency, lang }: { assignments: C
             ? 'No new orders waiting'
             : 'مفيش أوردرات جديدة مستنياك'}
       </span>
+    </div>
+  );
+}
+
+/** The member's fee for this order, which the admin sets right here, and whether it was paid. */
+function FeeRow({
+  a,
+  currency,
+  lang,
+  busy,
+  onSetFee,
+  onSetFeePaid,
+}: {
+  a: CrewAssignment;
+  currency: string;
+  lang: Lang;
+  busy: boolean;
+  onSetFee?: (assignment: CrewAssignment, fee: number) => Promise<void>;
+  onSetFeePaid: (assignmentId: string, paid: boolean) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const toLatin = (v: string) => v.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^\d.]/g, '');
+  const value = Number(toLatin(text));
+  const valid = text.trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 100_000_000;
+
+  if (editing && onSetFee) {
+    return (
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input
+          className="field-input mono"
+          inputMode="decimal"
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={lang === 'en' ? 'Fee' : 'الأجر'}
+          data-testid={`crew-fee-input-${a.memberEmail}`}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={!valid || saving || busy}
+          data-testid={`crew-fee-save-${a.memberEmail}`}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              await onSetFee(a, value);
+              setEditing(false);
+            } catch {
+              // The caller already told the admin it failed; keep the box open to retry.
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          {lang === 'en' ? 'Save' : 'حفظ'}
+        </button>
+        <button type="button" className="btn btn-outline btn-sm" onClick={() => setEditing(false)}>
+          {lang === 'en' ? 'Cancel' : 'إلغاء'}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="row-between" style={{ gap: 8 }}>
+      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+        <span className="muted-text" style={{ fontSize: 13 }}>{lang === 'en' ? 'Fee' : 'أجره'}</span>
+        <strong className="mono" style={{ fontSize: 16 }}>{formatMoney(a.fee, currency, lang)}</strong>
+        {onSetFee && (
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            style={{ padding: '2px 10px', minHeight: 0 }}
+            data-testid={`crew-fee-edit-${a.memberEmail}`}
+            onClick={() => {
+              setText(a.fee > 0 ? String(a.fee) : '');
+              setEditing(true);
+            }}
+          >
+            {a.fee > 0 ? (lang === 'en' ? 'Change' : 'تعديل') : lang === 'en' ? 'Set fee' : 'حدد الأجر'}
+          </button>
+        )}
+      </span>
+      <label className="row-wrap" style={{ gap: 6, fontSize: 13 }}>
+        <input type="checkbox" checked={a.feePaid} onChange={(e) => onSetFeePaid(a.id, e.target.checked)} />
+        {lang === 'en' ? 'Paid' : 'اتدفع'}
+      </label>
     </div>
   );
 }

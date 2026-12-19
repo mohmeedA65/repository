@@ -36,7 +36,8 @@ import {
   updateStudioMemberRole,
 } from './lib/repository';
 import { PermissionsContext } from './lib/roles';
-import { assignmentId } from './lib/crew';
+import { assignmentId, assignmentToMemberBooking } from './lib/crew';
+import { shareOrDownloadReceiptPng } from './lib/receiptCanvas';
 import { applyDocumentTheme, loadSavedPreferences, savePreferences } from './lib/theme';
 import type { AppLanguage, AppThemeMode, AppThemeStyle, Booking, BookingStatus } from './types/studio';
 
@@ -239,6 +240,20 @@ export function App() {
           }}
           onRecordCollection={async (a, amount) => {
             await recordMyClientCollection(store.workspaceOwnerId, a.id, amount);
+          }}
+          onShareReceipt={async (a) => {
+            try {
+              const outcome = await shareOrDownloadReceiptPng(
+                assignmentToMemberBooking(a),
+                { ...store.profile, studioName: photographerStudio },
+                lang
+              );
+              if (outcome === 'downloaded') store.showToast(lang === 'en' ? 'Receipt saved ✓' : 'اتحفظت صورة الإيصال ✓');
+            } catch (err) {
+              if ((err as { name?: string })?.name !== 'AbortError') {
+                store.showToast(lang === 'en' ? 'Could not make the receipt' : 'تعذر تجهيز الإيصال', 'error');
+              }
+            }
           }}
           onToast={store.showToast}
         />
@@ -541,6 +556,21 @@ export function App() {
                   : lang === 'en' ? 'Could not record the cash' : 'تعذر تسجيل استلام الفلوس',
                 'error'
               );
+            }
+          }}
+          onSetCrewFee={async (a, fee) => {
+            const b = store.bookings.find((x) => x.id === a.bookingId);
+            if (!b) return;
+            try {
+              const crewFees = Object.fromEntries(
+                Object.entries(b.crewFees ?? {}).filter(([k]) => k.toLowerCase() !== a.memberEmail.toLowerCase())
+              );
+              crewFees[a.memberEmail] = fee;
+              await updateBooking(store.workspaceOwnerId, b.status, { ...b, crewFees });
+              store.showToast(lang === 'en' ? 'Fee saved ✓' : 'اتحفظ الأجر ✓');
+            } catch {
+              store.showToast(lang === 'en' ? 'Could not save the fee' : 'تعذر حفظ الأجر', 'error');
+              throw new Error('fee');
             }
           }}
           onSetCrewFeePaid={async (id, paid) => {

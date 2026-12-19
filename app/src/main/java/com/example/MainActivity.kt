@@ -2077,6 +2077,7 @@ private fun OverlaySubScreenHost(
                         onSetCrewFeePaid = { id, paid -> viewModel.setCrewFeePaid(id, paid) },
                         onRecordMyCollection = { amount -> viewModel.recordMyClientCollection(detailBooking.id, amount) },
                         onReceiveCrewCash = { assignment -> viewModel.receiveCrewCash(detailBooking, assignment) },
+                        onSetCrewFee = { assignment, fee -> viewModel.setCrewFee(detailBooking, assignment.memberEmail, fee) },
                         modifier = modifier
                     )
                 }

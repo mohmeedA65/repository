@@ -3706,6 +3706,14 @@ class StudioViewModel(
     private val cashReceiptsInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** Admin: a member's fee for one order paid or not. */
+    /** Admin: this member's fee for this order, set from the order's team card. */
+    fun setCrewFee(booking: Booking, memberEmail: String, fee: Double) {
+        val latest = (bookingsState.value as? UiState.Success)?.data?.firstOrNull { it.id == booking.id } ?: booking
+        val fees = latest.crewFees.filterKeys { !it.equals(memberEmail, ignoreCase = true) } +
+            (memberEmail.trim().lowercase() to fee.coerceIn(0.0, 100_000_000.0))
+        updateBooking(latest.copy(crewFees = fees))
+    }
+
     fun setCrewFeePaid(assignmentId: String, paid: Boolean) {
         viewModelScope.launch {
             repository.setCrewAssignmentFeePaid(assignmentId, paid)

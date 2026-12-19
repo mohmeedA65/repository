@@ -55,6 +55,7 @@ interface BookingDetailModalProps {
   crewAssignments?: CrewAssignment[];
   onSetCrewFeePaid?: (assignmentId: string, paid: boolean) => Promise<void>;
   onReceiveCrewCash?: (assignment: CrewAssignment) => Promise<void>;
+  onSetCrewFee?: (assignment: CrewAssignment, fee: number) => Promise<void>;
 }
 
 export function BookingDetailModal({
@@ -75,6 +76,7 @@ export function BookingDetailModal({
   crewAssignments = [],
   onSetCrewFeePaid,
   onReceiveCrewCash,
+  onSetCrewFee,
 }: BookingDetailModalProps) {
   const perms = usePermissions();
   const [busy, setBusy] = useState(false);
@@ -232,6 +234,7 @@ export function BookingDetailModal({
               currency={currency}
               lang={lang}
               onSetFeePaid={(id, paid) => void onSetCrewFeePaid?.(id, paid)}
+              onSetFee={onSetCrewFee}
               busy={busy}
               onReceiveCash={
                 onReceiveCrewCash
@@ -468,8 +471,28 @@ export function BookingDetailModal({
           </div>
           )}
 
+          {/* Order money for the member it was sent to (read-only) */}
+          {!perms.canSeeBookingMoney && myAssignment && myAssignment.orderTotal > 0 && (
+            <div className="order-money" data-testid="member-order-money">
+              <div className="order-money-tile">
+                <span>{lang === 'en' ? 'Order total' : 'حساب الأوردر'}</span>
+                <strong className="mono">{formatMoney(myAssignment.orderTotal, currency, lang)}</strong>
+              </div>
+              <div className="order-money-tile">
+                <span>{lang === 'en' ? 'Paid' : 'اتدفع'}</span>
+                <strong className="mono">{formatMoney(myAssignment.orderPaid, currency, lang)}</strong>
+              </div>
+              <div className={`order-money-tile ${fin.remaining > 0 ? 'order-money-due' : 'order-money-clear'}`}>
+                <span>{lang === 'en' ? 'Still owed' : 'الباقي'}</span>
+                <strong className="mono">
+                  {fin.remaining > 0 ? formatMoney(fin.remaining, currency, lang) : lang === 'en' ? 'Paid ✓' : 'خالص ✓'}
+                </strong>
+              </div>
+            </div>
+          )}
+
           {/* Share PNG Receipt */}
-          {perms.canSeeBookingMoney && (
+          {(perms.canSeeBookingMoney || myAssignment) && (
           <button
             type="button"
             className="btn btn-primary"

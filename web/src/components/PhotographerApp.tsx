@@ -1,4 +1,4 @@
-import { CalendarDays, Copy, LogOut, MapPin, Phone, Share2 } from 'lucide-react';
+import { CalendarDays, Copy, LogOut, MapPin, Phone, Receipt, Share2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { crewStatusLabel } from '../lib/crew';
 import { daysUntil, summarizePhotographerOrders } from '../lib/photographerOrders';
@@ -58,6 +58,7 @@ export function PhotographerHome({
   onOpenOrder,
   onMark,
   onRecordCollection,
+  onShareReceipt,
   onToast,
 }: {
   displayName: string;
@@ -70,6 +71,7 @@ export function PhotographerHome({
   onOpenOrder: (bookingId: string) => void;
   onMark: (assignment: CrewAssignment, status: CrewAssignmentStatus) => Promise<void>;
   onRecordCollection: (assignment: CrewAssignment, amount: number) => Promise<void>;
+  onShareReceipt?: (assignment: CrewAssignment) => Promise<void>;
   onToast: (message: string, tone?: 'info' | 'error') => void;
 }) {
   const summary = useMemo(
@@ -107,98 +109,138 @@ export function PhotographerHome({
 
   const orderCard = (a: CrewAssignment, highlighted: boolean) => {
     const maps = mapsUrl(a);
-    const phone = (a.clientPhone || a.clientPhone2).replace(/[^\d+]/g, '');
+    const phones = [a.clientPhone, a.clientPhone2].map((p) => p.trim()).filter(Boolean);
     const rel = dayLabel(a.sessionDateMillis, nowMillis, lang);
-    const kind = [a.occasionType, a.packageName].filter(Boolean).join(' • ');
+    const kind = [a.occasionType, a.packageName].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(' • ');
+    const remaining = Math.max(0, a.orderTotal - a.orderPaid);
+    const d = a.sessionDateMillis ? new Date(a.sessionDateMillis) : null;
+    const locale = lang === 'en' ? 'en-GB' : 'ar-EG';
     return (
       <div
         key={a.id}
-        className="card card-press"
+        className={`card card-press order-card${highlighted ? ' order-card-next' : ''}`}
         data-testid={`photographer-order-${a.bookingId}`}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 9,
-          cursor: 'pointer',
-          borderColor: highlighted ? 'var(--accent)' : undefined,
-          borderWidth: highlighted ? 1.5 : undefined,
-          background: highlighted ? 'var(--accent-soft)' : undefined,
-          color: highlighted ? 'var(--on-accent-soft)' : undefined,
-        }}
         onClick={() => onOpenOrder(a.bookingId)}
       >
-        <div className="row-between" style={{ alignItems: 'flex-start', gap: 8 }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 800, fontSize: 16 }}>{a.clientName || t(lang, 'عميل', 'Client')}</div>
-            {kind && <div className="muted-text" style={{ fontSize: 12.5 }}>{kind}</div>}
+        <div className="order-card-head">
+          <div className="order-date-badge">
+            {d ? (
+              <>
+                <span className="order-date-day">{new Intl.DateTimeFormat(locale, { day: 'numeric' }).format(d)}</span>
+                <span className="order-date-month">{new Intl.DateTimeFormat(locale, { month: 'short' }).format(d)}</span>
+              </>
+            ) : (
+              <span className="order-date-month">{t(lang, 'بدون ميعاد', 'No date')}</span>
+            )}
           </div>
-          <span className={pillClass(a.status)}>{crewStatusLabel(a.status, lang)}</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-          <CalendarDays size={16} color="var(--accent)" />
-          <span>
-            {rel && `${rel} • `}
-            {dateText(a.sessionDateMillis, lang, a.hasExplicitTime)}
-          </span>
-        </div>
-        {a.location && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <MapPin size={16} color="var(--accent)" />
-            <span>{a.location}</span>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="order-client">{a.clientName || t(lang, 'عميل', 'Client')}</div>
+            {kind && <div className="muted-text" style={{ fontSize: 13 }}>{kind}</div>}
+            {a.receiptNumber && <div className="mono muted-text" style={{ fontSize: 11.5 }}>#{a.receiptNumber}</div>}
           </div>
-        )}
-        <div>
-          {t(lang, 'أجرك: ', 'Your fee: ')}
-          <strong className="mono" data-testid="photographer-order-fee">{money(a.fee)}</strong>{' '}
-          <span className="muted-text" style={{ fontSize: 12 }}>
-            {a.feePaid ? t(lang, '(اتقبض ✓)', '(paid ✓)') : t(lang, '(لسه ما اتقبضش)', '(not paid yet)')}
-          </span>
+          {rel ? (
+            <span className="pill pill-accent">{rel}</span>
+          ) : a.status === 'DONE' ? (
+            <span className={pillClass(a.status)}>{crewStatusLabel(a.status, lang)}</span>
+          ) : null}
         </div>
-        {a.orderTotal > 0 && (
-          <div data-testid={`order-money-${a.bookingId}`}>
-            <div>
-              {t(lang, 'حساب الأوردر: ', 'Order: ')}
-              <strong className="mono">{money(a.orderTotal)}</strong>
-              {t(lang, ' • اتدفع ', ' • paid ')}
-              <span className="mono">{money(a.orderPaid)}</span>
+
+        <div className="order-info">
+          <div className="order-info-row">
+            <CalendarDays size={16} />
+            <span>{dateText(a.sessionDateMillis, lang, a.hasExplicitTime)}</span>
+          </div>
+          {a.location && (
+            <div className="order-info-row">
+              <MapPin size={16} />
+              <span>{a.location}</span>
             </div>
-            <strong>
-              {a.orderTotal - a.orderPaid > 0
-                ? t(lang, `الباقي على العميل: ${money(a.orderTotal - a.orderPaid)}`, `Client still owes: ${money(a.orderTotal - a.orderPaid)}`)
-                : t(lang, 'العميل دفع كله ✓', 'Paid in full ✓')}
-            </strong>
+          )}
+          {phones.map((p) => (
+            <div className="order-info-row" key={p}>
+              <Phone size={16} />
+              <a className="mono" href={`tel:${p.replace(/[^\d+]/g, '')}`} onClick={(e) => e.stopPropagation()} style={{ color: 'inherit' }}>
+                {p}
+              </a>
+            </div>
+          ))}
+        </div>
+
+        {a.orderTotal > 0 && (
+          <div className="order-money" data-testid={`order-money-${a.bookingId}`}>
+            <div className="order-money-tile">
+              <span>{t(lang, 'حساب الأوردر', 'Order total')}</span>
+              <strong className="mono">{money(a.orderTotal)}</strong>
+            </div>
+            <div className="order-money-tile">
+              <span>{t(lang, 'اتدفع', 'Paid')}</span>
+              <strong className="mono">{money(a.orderPaid)}</strong>
+            </div>
+            <div className={`order-money-tile ${remaining > 0 ? 'order-money-due' : 'order-money-clear'}`}>
+              <span>{t(lang, 'الباقي', 'Still owed')}</span>
+              <strong className="mono">{remaining > 0 ? money(remaining) : t(lang, 'خالص ✓', 'Paid ✓')}</strong>
+            </div>
           </div>
         )}
-        {a.clientNotes && <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{t(lang, 'ملاحظات: ', 'Notes: ')}{a.clientNotes}</div>}
+
+        <div className="order-fee-row">
+          <span>{t(lang, 'أجرك', 'Your fee')}</span>
+          <strong className="mono" data-testid="photographer-order-fee">{money(a.fee)}</strong>
+          <span className={a.feePaid ? 'order-fee-paid' : 'order-fee-owed'}>
+            {a.feePaid ? t(lang, 'اتقبض ✓', 'paid ✓') : t(lang, 'لسه ما اتقبضش', 'not paid yet')}
+          </span>
+        </div>
+
+        {(a.crewNote || a.clientNotes) && (
+          <div className="order-notes">
+            {a.crewNote && (
+              <div>
+                <strong>{t(lang, 'المطلوب منك: ', 'What to do: ')}</strong>
+                {a.crewNote}
+              </div>
+            )}
+            {a.clientNotes && (
+              <div>
+                <strong>{t(lang, 'ملاحظات: ', 'Notes: ')}</strong>
+                {a.clientNotes}
+              </div>
+            )}
+          </div>
+        )}
+
         <ClientCollection a={a} lang={lang} money={money} onSave={(amount) => collect(a, amount)} />
-        {a.crewNote && <div style={{ whiteSpace: 'pre-wrap' }}>{t(lang, 'المطلوب منك: ', 'What to do: ')}{a.crewNote}</div>}
-        <div style={{ display: 'flex', gap: 8 }} onClick={(e) => e.stopPropagation()}>
-          {maps && (
-            <a className="btn btn-outline btn-sm" style={{ flex: 1 }} href={maps} target="_blank" rel="noreferrer">
-              <MapPin size={15} /> {t(lang, 'الخريطة', 'Map')}
-            </a>
-          )}
-          {phone && (
-            <a className="btn btn-outline btn-sm" style={{ flex: 1 }} href={`tel:${phone}`}>
+
+        <div className="order-actions" onClick={(e) => e.stopPropagation()}>
+          {phones[0] && (
+            <a className="btn btn-outline btn-sm" href={`tel:${phones[0].replace(/[^\d+]/g, '')}`}>
               <Phone size={15} /> {t(lang, 'اتصال', 'Call')}
             </a>
           )}
+          {maps && (
+            <a className="btn btn-outline btn-sm" href={maps} target="_blank" rel="noreferrer">
+              <MapPin size={15} /> {t(lang, 'الخريطة', 'Map')}
+            </a>
+          )}
+          {onShareReceipt && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={busyId === `receipt-${a.id}`}
+              data-testid={`photographer-receipt-${a.bookingId}`}
+              onClick={async () => {
+                setBusyId(`receipt-${a.id}`);
+                try {
+                  await onShareReceipt(a);
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+            >
+              <Receipt size={15} /> {t(lang, 'الإيصال', 'Receipt')}
+            </button>
+          )}
         </div>
-        {a.status === 'ASSIGNED' && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busyId === a.id}
-            data-testid="photographer-mark-accepted"
-            onClick={(e) => {
-              e.stopPropagation();
-              void mark(a, 'ACCEPTED');
-            }}
-          >
-            {t(lang, 'استلمت الأوردر', 'I received this order')}
-          </button>
-        )}
-        {a.status === 'ACCEPTED' && (
+        {a.status !== 'DONE' && (
           <button
             type="button"
             className="btn btn-primary"
@@ -212,9 +254,6 @@ export function PhotographerHome({
             {t(lang, 'خلصت التصوير', 'I finished the shoot')}
           </button>
         )}
-        <div className="muted-text" style={{ fontSize: 11.5 }}>
-          {t(lang, 'اضغط على الأوردر للتفاصيل وتسجيل الوصول', 'Tap for details and venue check-in')}
-        </div>
       </div>
     );
   };
@@ -252,11 +291,6 @@ export function PhotographerHome({
         {summary.cashHeld > 0 && (
           <strong data-testid="photographer-cash-held">
             {t(lang, `معاك للأدمن ${money(summary.cashHeld)} من العملاء`, `Holding ${money(summary.cashHeld)} from clients for the admin`)}
-          </strong>
-        )}
-        {summary.newCount > 0 && (
-          <strong style={{ color: 'var(--accent)' }}>
-            {t(lang, `عندك ${summary.newCount} أوردر جديد محتاج تأكد إنك استلمته`, `${summary.newCount} new order(s) to confirm`)}
           </strong>
         )}
       </div>

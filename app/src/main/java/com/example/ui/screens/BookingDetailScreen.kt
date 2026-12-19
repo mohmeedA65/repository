@@ -192,6 +192,7 @@ fun BookingDetailScreen(
     onSetCrewFeePaid: (String, Boolean) -> Unit = { _, _ -> },
     onRecordMyCollection: ((Double) -> Unit)? = null,
     onReceiveCrewCash: ((CrewAssignment) -> Unit)? = null,
+    onSetCrewFee: ((CrewAssignment, Double) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -471,7 +472,8 @@ fun BookingDetailScreen(
                                     accent = studioTheme.accent,
                                     onSetFeePaid = onSetCrewFeePaid,
                                     onEditTeam = { onEditBooking(booking) },
-                                    onReceiveCash = onReceiveCrewCash
+                                    onReceiveCash = onReceiveCrewCash,
+                                    onSetFee = onSetCrewFee
                                 )
                             }
                         }
@@ -483,7 +485,8 @@ fun BookingDetailScreen(
                             }
                         }
                         // Official ReceiptPaper Card with Async HD Share PNG, WhatsApp & Save to Gallery
-                        if (permissions.canSeeBookingMoney) item(key = "detail_receipt_card", contentType = "receipt_card") {
+                        // The photographer gets the order's receipt too (their copy carries the order's money).
+                        if (permissions.canSeeBookingMoney || myAssignment != null) item(key = "detail_receipt_card", contentType = "receipt_card") {
                             EditorialReceiptCard(
                                 booking = booking,
                                 profile = profile,

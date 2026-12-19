@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.CrewAssignment
 import com.example.data.CrewAssignmentStatus
+import com.example.data.StudioDigits
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization.tr
 
@@ -175,8 +176,47 @@ fun CrewStatusCard(
     onSetFeePaid: (assignmentId: String, paid: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onEditTeam: (() -> Unit)? = null,
-    onReceiveCash: ((CrewAssignment) -> Unit)? = null
+    onReceiveCash: ((CrewAssignment) -> Unit)? = null,
+    onSetFee: ((CrewAssignment, Double) -> Unit)? = null
 ) {
+    var editingFeeFor by remember { mutableStateOf<CrewAssignment?>(null) }
+    editingFeeFor?.let { target ->
+        var text by remember(target.id) {
+            mutableStateOf(
+                when {
+                    target.fee <= 0.0 -> ""
+                    target.fee % 1.0 == 0.0 -> target.fee.toLong().toString()
+                    else -> target.fee.toString()
+                }
+            )
+        }
+        val parsed = StudioDigits.parseNumberOrZero(text)
+        AlertDialog(
+            onDismissRequest = { editingFeeFor = null },
+            title = { Text(tr("أجر ${target.memberName.ifBlank { target.memberEmail }}", "${target.memberName.ifBlank { target.memberEmail }}'s fee")) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    label = { Text(tr("الأجر للأوردر ده", "Fee for this order")) },
+                    modifier = Modifier.testTag("crew_fee_input_${target.memberEmail}")
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = text.isNotBlank() && parsed in 0.0..100_000_000.0,
+                    onClick = {
+                        onSetFee?.invoke(target, parsed)
+                        editingFeeFor = null
+                    },
+                    modifier = Modifier.testTag("crew_fee_save_${target.memberEmail}")
+                ) { Text(tr("حفظ", "Save")) }
+            },
+            dismissButton = { TextButton(onClick = { editingFeeFor = null }) { Text(tr("إلغاء", "Cancel")) } }
+        )
+    }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -209,10 +249,10 @@ fun CrewStatusCard(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
-                        StatusPill(assignment.statusEnum(), accent)
+                        if (assignment.statusEnum() == CrewAssignmentStatus.DONE) StatusPill(assignment.statusEnum(), accent)
                     }
                     if (assignment.acceptedAtMillis > 0L) {
-                        Text(tr("استلم: ${timeLabel(assignment.acceptedAtMillis)}", "Received: ${timeLabel(assignment.acceptedAtMillis)}"), style = MaterialTheme.typography.labelMedium)
+                        Text(tr("اتبعتله: ${timeLabel(assignment.acceptedAtMillis)}", "Sent: ${timeLabel(assignment.acceptedAtMillis)}"), style = MaterialTheme.typography.labelMedium)
                     }
                     if (assignment.doneAtMillis > 0L) {
                         Text(tr("خلّص: ${timeLabel(assignment.doneAtMillis)}", "Done: ${timeLabel(assignment.doneAtMillis)}"), style = MaterialTheme.typography.labelMedium)
@@ -256,8 +296,15 @@ fun CrewStatusCard(
                         Text(
                             tr("أجره: ${ReceiptGenerator.formatMoney(assignment.fee, currency)}", "Fee: ${ReceiptGenerator.formatMoney(assignment.fee, currency)}"),
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
+                            fontWeight = FontWeight.Bold
                         )
+                        if (onSetFee != null) {
+                            TextButton(
+                                onClick = { editingFeeFor = assignment },
+                                modifier = Modifier.testTag("crew_fee_edit_${assignment.memberEmail}")
+                            ) { Text(if (assignment.fee > 0.0) tr("تعديل", "Change") else tr("حدد الأجر", "Set fee")) }
+                        }
+                        Spacer(Modifier.weight(1f))
                         Text(tr("اتدفع", "Paid"), style = MaterialTheme.typography.labelMedium)
                         Spacer(Modifier.width(6.dp))
                         Switch(
