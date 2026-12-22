@@ -53,7 +53,12 @@ import com.example.location.LocationSessionEngine
 import com.example.location.LocationSessionSyncScheduler
 import com.example.location.LocationTrackingPrefs
 import com.example.location.PendingLocationSessionUpdate
+import com.example.location.PresenceFix
+import com.example.location.PresenceVerdict
 import com.example.location.ProximityAction
+import com.example.location.ShootPresenceRecorder
+import com.example.location.ShootPresenceService
+import com.example.receipt.ReceiptGenerator
 import com.example.location.TeamPresenceResolver
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
@@ -96,11 +101,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -311,13 +318,13 @@ class StudioViewModel(
      * A team member's orders: their own copies (fee, client, date, place), never the bookings,
      * which the Firestore rules keep admin-only because they hold the client's price.
      */
-    private val memberAssignmentsFlow: Flow<List<CrewAssignment>> =
+    private val memberAssignmentsFlow: Flow<Result<List<CrewAssignment>>> =
         if (permissions.seesOnlyAssignedBookings && assignedToEmail != null) {
             repository.observeCrewAssignments(currentUserId, onlyForEmail = assignedToEmail)
-                .catch { emit(emptyList()) }
+                .asResults()
                 .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
         } else {
-            flowOf(emptyList())
+            flowOf(Result.success(emptyList()))
         }
 
     @Volatile
@@ -326,27 +333,33 @@ class StudioViewModel(
 
     /** This member's copy of each order they were sent, by booking id. Empty for the admin side. */
     val myAssignments: StateFlow<Map<String, CrewAssignment>> = memberAssignmentsFlow
+        .mapNotNull { it.getOrNull() }
         .map { list -> list.associateBy { it.bookingId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /** Admin side: every member's copy, grouped by booking, to see who received and who finished. */
-    private val allAssignmentsFlow: Flow<List<CrewAssignment>> =
+    private val allAssignmentsFlow: Flow<Result<List<CrewAssignment>>> =
         if (permissions.canCreateAndEditBookings) {
             repository.observeCrewAssignments(currentUserId)
-                .catch { emit(emptyList()) }
+                .asResults()
                 .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
         } else {
-            flowOf(emptyList())
+            flowOf(Result.success(emptyList()))
         }
 
     val crewAssignmentsByBooking: StateFlow<Map<String, List<CrewAssignment>>> = allAssignmentsFlow
+        .mapNotNull { it.getOrNull() }
         .map { list -> list.groupBy { it.bookingId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    /** A failed read stays a failure: read as an empty list, it would look like "no orders" and overwrite the saved ones. */
+    private fun <T> Flow<T>.asResults(): Flow<Result<T>> =
+        map { Result.success(it) }.catch { emit(Result.failure(it)) }
 
     val bookingsState: StateFlow<UiState<List<Booking>>> = combine(
         when {
             !permissions.seesOnlyAssignedBookings -> repository.observeBookings(currentUserId)
-            assignedToEmail != null -> memberAssignmentsFlow.map { list -> list.map { it.toMemberBooking() } }
+            assignedToEmail != null -> memberAssignmentsFlow.map { result -> result.getOrThrow().map { it.toMemberBooking() } }
             else -> flowOf(emptyList())
         },
         _localLocationOverlay
@@ -1285,6 +1298,14 @@ class StudioViewModel(
             // Uses conflate() + collect (NOT collectLatest) so saving one booking's coordinates
             // never cancels in-flight geocoding or Play Services geofence registration for other bookings.
             LocationTrackingPrefs.saveActiveWorkspaceOwnerId(appContext, currentUserId)
+            viewModelScope.launch {
+                // A check-in recorded in the background while a screen is open shows up at once.
+                ShootPresenceRecorder.changes.drop(1).collect {
+                    _localLocationOverlay.value = withContext(Dispatchers.IO) {
+                        LocationTrackingPrefs.loadLocalOverlay(appContext, currentUserId)
+                    }
+                }
+            }
             viewModelScope.launch {
                 _latestRemoteBookings.collect { remoteList ->
                     if (remoteList == null) return@collect
@@ -2774,74 +2795,54 @@ class StudioViewModel(
         lastAutoProximityCheckAtMillis = nowMillis
         val fix = withContext(Dispatchers.IO) {
             EgyptVenueResolver.fetchCurrentDeviceLocationFix(ctx)
-        } ?: return
+        }
+        if (fix == null || !fix.isFresh()) {
+            keepWatchingOpenShoot(ctx)
+            return
+        }
 
-        val memberKey = locationMemberKey
-        val memberName = _deviceMemberName.value
+        val position = PresenceFix(fix.lat, fix.lng, fix.accuracyMeters, fix.atMillis)
+        val openByBooking = withContext(Dispatchers.IO) { ShootPresenceRecorder.openTargets(ctx, nowMillis) }.associateBy { it.bookingId }
         for (booking in eligibleToday) {
-            val existing = booking.locationSessions[memberKey]
-            val eval = LocationSessionEngine.evaluateProximityAction(
+            val open = openByBooking[booking.id]
+            if (open != null) {
+                // One position is enough here: if the phone was seen away earlier, that time is the one kept.
+                if (withContext(Dispatchers.IO) { ShootPresenceRecorder.applyFix(ctx, open, position, confirmFixes = 1) } != PresenceVerdict.LEFT) continue
+                val session = LocationTrackingPrefs.findLocalSession(ctx, currentUserId, booking.id, locationMemberKey) ?: continue
+                val formatted = LocationSessionEngine.formatDurationLocalized(session.totalMinutes, AppLocalization.isEnglish())
+                val leftAt = ReceiptGenerator.formatSessionTime(session.checkOutMillis)
+                emitMessage(
+                    AppLocalization.tr(
+                        "✅ غادرت ${booking.location.ifBlank { "اللوكيشن" }} الساعة $leftAt — مدة التواجد: $formatted",
+                        "✅ Left ${booking.location.ifBlank { "venue" }} at $leftAt — total time on-site: $formatted"
+                    )
+                )
+                continue
+            }
+            val action = LocationSessionEngine.evaluateProximityAction(
                 booking = booking,
                 deviceLat = fix.lat,
                 deviceLng = fix.lng,
                 accuracyMeters = fix.accuracyMeters,
-                isCurrentlyOnSite = existing?.isOnSite == true
-            ) ?: continue
-
-            when (eval.action) {
-                ProximityAction.ENTER -> {
-                    val updated = LocationSessionEngine.applyEnter(
-                        existing = existing,
-                        deviceId = memberKey,
-                        memberName = memberName,
-                        nowMillis = nowMillis
+                isCurrentlyOnSite = false
+            )?.action
+            if (action == ProximityAction.ENTER &&
+                withContext(Dispatchers.IO) { ShootPresenceRecorder.recordArrival(ctx, currentUserId, booking.id, fix.atMillis) }
+            ) {
+                emitMessage(
+                    AppLocalization.tr(
+                        "📍 وصلت إلى ${booking.location.ifBlank { "اللوكيشن" }} — بدأ حساب الوقت تلقائياً ✓",
+                        "📍 Arrived at ${booking.location.ifBlank { "venue" }} — timer started automatically ✓"
                     )
-                    LocationGeofenceManager.postArrivalNotification(
-                        context = ctx,
-                        bookingId = booking.id,
-                        locationName = booking.location,
-                        clientName = booking.clientName
-                    )
-                    persistAndSyncLocationSession(
-                        booking = booking,
-                        memberKey = memberKey,
-                        session = updated,
-                        successMessage = AppLocalization.tr(
-                            "📍 وصلت إلى ${booking.location.ifBlank { "اللوكيشن" }} — بدأ حساب الوقت تلقائياً ✓",
-                            "📍 Arrived at ${booking.location.ifBlank { "venue" }} — timer started automatically ✓"
-                        )
-                    )
-                }
-                ProximityAction.EXIT -> {
-                    val updated = LocationSessionEngine.applyExit(
-                        existing = existing,
-                        deviceId = memberKey,
-                        memberName = memberName,
-                        nowMillis = nowMillis
-                    )
-                    LocationGeofenceManager.postDepartureNotification(
-                        context = ctx,
-                        bookingId = booking.id,
-                        locationName = booking.location,
-                        totalMinutes = updated.totalMinutes
-                    )
-                    val formatted = LocationSessionEngine.formatDurationLocalized(
-                        totalMinutes = updated.totalMinutes,
-                        isEnglish = AppLocalization.isEnglish()
-                    )
-                    persistAndSyncLocationSession(
-                        booking = booking,
-                        memberKey = memberKey,
-                        session = updated,
-                        successMessage = AppLocalization.tr(
-                            "✅ غادرت ${booking.location.ifBlank { "اللوكيشن" }} — مدة التواجد: $formatted",
-                            "✅ Left ${booking.location.ifBlank { "venue" }} — total time on-site: $formatted"
-                        )
-                    )
-                }
-                ProximityAction.NONE -> Unit
+                )
             }
         }
+        keepWatchingOpenShoot(ctx)
+    }
+
+    /** Starts the on-site service when this phone has an open check-in, so leaving is recorded with the app closed. */
+    private suspend fun keepWatchingOpenShoot(ctx: Context) = withContext(Dispatchers.IO) {
+        ShootPresenceService.start(ctx, appVisible = _isAppInForeground.value)
     }
 
     fun checkCurrentProximityForBooking(booking: Booking) {
@@ -2882,7 +2883,7 @@ class StudioViewModel(
                 val fix = withContext(Dispatchers.IO) {
                     EgyptVenueResolver.fetchCurrentDeviceLocationFix(ctx)
                 }
-                if (fix == null) {
+                if (fix == null || !fix.isFresh()) {
                     emitMessageWithAction(
                         message = AppLocalization.tr(
                             "تعذر التقاط إشارة GPS الآن — تأكد من تشغيل الموقع أو تحرك قرب نافذة.",
@@ -3094,7 +3095,9 @@ class StudioViewModel(
         if (overlay.pins.isEmpty() && overlay.sessions.isEmpty()) return
         val remoteById = remoteBookings.associateBy { it.id }
 
-        for ((bookingId, pin) in overlay.pins) {
+        // A photographer's pins stay on their phone: the rules refuse them, and that must not hold back the check-ins below.
+        val uploadablePins = if (permissions.canCreateAndEditBookings) overlay.pins else emptyMap()
+        for ((bookingId, pin) in uploadablePins) {
             val remote = remoteById[bookingId] ?: continue
             if (remote.hasResolvedVenueCoordinates()) continue
             val res = repository.updateBookingVenueCoordinates(
@@ -3155,6 +3158,7 @@ class StudioViewModel(
             } else {
                 withContext(Dispatchers.IO) {
                     LocationGeofenceManager.disarmAllGeofences(ctx)
+                    ShootPresenceRecorder.notifyChanged()
                     _geofenceRuntime.value = LocationTrackingPrefs.loadRuntimeSnapshot(ctx)
                 }
                 emitMessage(
@@ -3519,6 +3523,15 @@ class StudioViewModel(
                         session = session
                     )
                 )
+                if (session.isOnSite) {
+                    // Until a position confirms it, a check-in made by hand is not ended automatically.
+                    val watch = ShootPresenceRecorder.loadWatch(ctx, booking.id, session)
+                    if (watch.lastInsideAtMillis == 0L) {
+                        ShootPresenceRecorder.saveWatch(ctx, booking.id, watch.copy(seenInside = false))
+                    }
+                }
+                ShootPresenceRecorder.notifyChanged()
+                keepWatchingOpenShoot(ctx)
             }
             val res = repository.updateBookingLocationSession(
                 bookingId = booking.id,
@@ -3607,7 +3620,7 @@ class StudioViewModel(
         viewModelScope.launch {
             combine(
                 _latestRemoteBookings.filterNotNull(),
-                allAssignmentsFlow,
+                allAssignmentsFlow.mapNotNull { it.getOrNull() },
                 studioMembers
             ) { bookings, assignments, members -> Triple(bookings, assignments, members) }
                 .debounce(1_200L)

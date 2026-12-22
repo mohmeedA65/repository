@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
+import android.location.Location
 import android.os.Build
+import android.os.SystemClock
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
+import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -34,8 +37,22 @@ data class ResolvedVenueLocation(
 data class DeviceLocationFix(
     val lat: Double,
     val lng: Double,
-    val accuracyMeters: Float = 0f
-)
+    val accuracyMeters: Float = 0f,
+    /** When the phone was at this place. The last known position can be hours old. */
+    val atMillis: Long = System.currentTimeMillis()
+) {
+    fun isFresh(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        nowMillis - atMillis <= MAX_FRESH_AGE_MILLIS
+
+    private companion object {
+        const val MAX_FRESH_AGE_MILLIS = 2L * 60L * 1000L
+    }
+}
+
+/** When this position was taken, by the phone's clock (the satellites' own time can differ from it). */
+internal fun Location.takenAtMillis(): Long =
+    System.currentTimeMillis() -
+        ((SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L).coerceAtLeast(0L)
 
 object EgyptVenueResolver {
     const val LARGE_LANDMARK_RADIUS_METERS = 400
@@ -634,7 +651,12 @@ object EgyptVenueResolver {
             try {
                 val current = withTimeoutOrNull(8_000L) {
                     runCatching {
-                        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token).await()
+                        // Not a position from the drive here, which would miss an arrival.
+                        val request = CurrentLocationRequest.Builder()
+                            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+                            .setMaxUpdateAgeMillis(5_000L)
+                            .build()
+                        client.getCurrentLocation(request, cts.token).await()
                     }.getOrNull()
                 }
                 val resolvedLocation = current ?: runCatching { client.lastLocation.await() }.getOrNull()
@@ -647,7 +669,12 @@ object EgyptVenueResolver {
                 } else {
                     0f
                 }
-                DeviceLocationFix(lat = lat, lng = lng, accuracyMeters = accuracy)
+                DeviceLocationFix(
+                    lat = lat,
+                    lng = lng,
+                    accuracyMeters = accuracy,
+                    atMillis = resolvedLocation.takenAtMillis()
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {

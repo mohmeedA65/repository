@@ -288,9 +288,27 @@ object LocationSessionEngine {
         isCurrentlyOnSite: Boolean
     ): ProximityCheckResult? {
         if (!booking.hasResolvedVenueCoordinates()) return null
-        val venueLat = booking.venueLat ?: return null
-        val venueLng = booking.venueLng ?: return null
-        val safeRadius = booking.venueRadiusMeters.coerceIn(100, 2000)
+        return evaluateProximity(
+            venueLat = booking.venueLat ?: return null,
+            venueLng = booking.venueLng ?: return null,
+            venueRadiusMeters = booking.venueRadiusMeters,
+            deviceLat = deviceLat,
+            deviceLng = deviceLng,
+            accuracyMeters = accuracyMeters,
+            isCurrentlyOnSite = isCurrentlyOnSite
+        )
+    }
+
+    fun evaluateProximity(
+        venueLat: Double,
+        venueLng: Double,
+        venueRadiusMeters: Int,
+        deviceLat: Double,
+        deviceLng: Double,
+        accuracyMeters: Float,
+        isCurrentlyOnSite: Boolean
+    ): ProximityCheckResult {
+        val safeRadius = venueRadiusMeters.coerceIn(100, 2000)
         val distance = EgyptVenueResolver.distanceMetersBetween(deviceLat, deviceLng, venueLat, venueLng)
         if (accuracyMeters > MAX_TRUSTED_PROXIMITY_ACCURACY_METERS) {
             return ProximityCheckResult(ProximityAction.NONE, distance, safeRadius)

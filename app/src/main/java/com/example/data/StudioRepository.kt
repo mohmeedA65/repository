@@ -1283,11 +1283,7 @@ class StudioRepository(
         val query = if (email != null) collection.whereEqualTo("memberEmail", email) else collection
         val registration = query.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    // Rules not published yet, or the member was suspended: show nothing.
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
+                // Never an empty list: the phone would save that as "no orders" and lose them.
                 if (auth.currentUser != null) handleFirestoreError(error, OperationType.LIST, path)
                 close(error)
                 return@addSnapshotListener

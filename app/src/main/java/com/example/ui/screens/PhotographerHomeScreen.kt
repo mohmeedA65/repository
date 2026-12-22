@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Share
@@ -564,14 +565,16 @@ private fun NotLinkedCard(notice: NotLinkedNotice, accent: Color) {
     }
 }
 
-/** The few prompts a photographer needs: a new app version, location for venue check-in, and reminders. */
+/** The few prompts a photographer needs: a new app version, location for venue check-in, reminders, and working in the background. */
 fun LazyListScope.photographerBanners(
     appUpdateState: AppUpdateUiState,
     onUpdate: () -> Unit,
     needsLocation: Boolean,
     onEnableLocation: () -> Unit,
     needsNotifications: Boolean,
-    onEnableNotifications: () -> Unit
+    onEnableNotifications: () -> Unit,
+    needsBackground: Boolean,
+    onAllowBackground: () -> Unit
 ) {
     val update = appUpdateState.availableUpdate
     if (update != null) {
@@ -595,7 +598,10 @@ fun LazyListScope.photographerBanners(
                 icon = Icons.Outlined.LocationOn,
                 tint = Color(0xFFE0A800),
                 title = tr("فعّل الموقع", "Turn on location"),
-                body = tr("علشان وصولك لمكان التصوير يتسجل لوحده والأدمن يشوفه.", "So your arrival at the venue is recorded for the admin automatically."),
+                body = tr(
+                    "علشان وصولك وخروجك من مكان التصوير يتسجلوا لوحدهم. اختار «السماح طوال الوقت».",
+                    "So arriving at and leaving the venue are recorded for you. Choose \"Allow all the time\"."
+                ),
                 action = tr("تفعيل", "Enable"),
                 onAction = onEnableLocation
             )
@@ -610,6 +616,18 @@ fun LazyListScope.photographerBanners(
                 body = tr("علشان يوصلك تذكير قبل معاد التصوير.", "So you get a reminder before each shoot."),
                 action = tr("تفعيل", "Enable"),
                 onAction = onEnableNotifications
+            )
+        }
+    }
+    if (needsBackground) {
+        item(key = "ph_background_banner") {
+            PhotographerBanner(
+                icon = Icons.Outlined.BatteryFull,
+                tint = Color(0xFFE0A800),
+                title = tr("خلّي التطبيق يشتغل وهو مقفول", "Let the app work while closed"),
+                body = tr("علشان الأوردرات الجديدة توصلك ووقت الخروج يتسجل من غير ما تفتحه.", "So new orders reach you and your leaving time is recorded without opening it."),
+                action = tr("سماح", "Allow"),
+                onAction = onAllowBackground
             )
         }
     }

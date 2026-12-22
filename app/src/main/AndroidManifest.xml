@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Stays alive during a shoot so the leaving time is recorded with the app closed -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- «حفظ في جهات الاتصال»: save a client as "name - shoot date" -->
@@ -33,6 +36,7 @@
     </queries>
 
     <application
+        android:name=".StudioApplication"
         android:allowBackup="true"
         android:usesCleartextTraffic="${usesCleartextTraffic}"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -90,6 +94,17 @@
         <receiver
             android:name=".notifications.SessionReminderReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".location.ShootPresenceService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- WorkManager's own service, for the few seconds a background run needs the position -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="location"
+            tools:node="merge" />
 
         <receiver
             android:name=".location.LocationGeofenceReceiver"

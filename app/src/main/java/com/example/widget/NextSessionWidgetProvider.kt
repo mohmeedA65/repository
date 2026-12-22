@@ -563,8 +563,4 @@ class NextSessionWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        WidgetBackgroundRefreshScheduler.cancelAll(context)
-    }
 }

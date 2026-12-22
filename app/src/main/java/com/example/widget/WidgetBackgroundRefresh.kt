@@ -26,12 +26,19 @@ import com.example.R
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
+import com.example.data.CrewAssignment
+import com.example.data.CrewAssignmentPlanner
+import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
+import com.example.data.StudioRole
 import com.example.location.LocationGeofenceManager
 import com.example.location.LocationSessionSyncScheduler
 import com.example.location.LocationTrackingPrefs
+import com.example.location.ShootPresenceRecorder
+import com.example.location.ShootPresenceService
+import com.example.notifications.CrewOrderNews
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
@@ -70,6 +77,9 @@ object WidgetBackgroundRefreshScheduler {
     const val DEFAULT_PERIODIC_INTERVAL_MINUTES = 15L
     const val MIN_BACKGROUND_SHEETS_INTERVAL_MILLIS = 15L * 60L * 1000L
 
+    /** Without a widget nobody is looking at the orders every 15 minutes, so read them hourly. */
+    private const val CLOUD_INTERVAL_WITHOUT_WIDGET_MILLIS = 55L * 60L * 1000L
+
     const val KEY_WORKSPACE_OWNER_ID = "workspace_owner_id"
     const val KEY_FORCE_SHEETS_SYNC = "force_sheets_sync"
 
@@ -77,6 +87,7 @@ object WidgetBackgroundRefreshScheduler {
     private const val KEY_SAVED_OWNER_ID = "saved_workspace_owner_id"
     private const val KEY_LAST_REFRESH_MILLIS = "last_refresh_millis"
     private const val KEY_LAST_REFRESH_SUMMARY = "last_refresh_summary"
+    private const val KEY_LAST_CLOUD_REFRESH_MILLIS = "last_cloud_refresh_millis"
     private const val ALARM_REQUEST_CODE = 774201
 
     fun buildPeriodicRefreshRequest(
@@ -157,6 +168,23 @@ object WidgetBackgroundRefreshScheduler {
             .edit()
             .putLong(KEY_LAST_REFRESH_MILLIS, nowMillis)
             .putString(KEY_LAST_REFRESH_SUMMARY, summary.take(240))
+            .apply()
+    }
+
+    /**
+     * A photographer has only a few orders to read and is told about new ones, so theirs are read
+     * on every run. The admin's whole list is read that often only for the widget.
+     */
+    fun isCloudRefreshDue(context: Context, isPhotographer: Boolean, hasWidget: Boolean, nowMillis: Long): Boolean {
+        if (isPhotographer || hasWidget) return true
+        val last = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong(KEY_LAST_CLOUD_REFRESH_MILLIS, 0L)
+        return nowMillis - last !in 0L until CLOUD_INTERVAL_WITHOUT_WIDGET_MILLIS
+    }
+
+    fun recordCloudRefresh(context: Context, nowMillis: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_CLOUD_REFRESH_MILLIS, nowMillis)
             .apply()
     }
 
@@ -328,14 +356,10 @@ class StudioBackgroundWidgetWorker(
             return Result.success()
         }
 
-        // Stop burning Firestore read quota 24/7 when no home-screen widget is installed
-        if (!forceSheetsSync && !NextSessionWidgetUpdater.hasInstalledWidgets(applicationContext)) {
-            WidgetBackgroundRefreshScheduler.cancelAll(applicationContext)
-            return Result.success()
-        }
-
         // Always prefer active shared workspace over stale WorkManager inputData
-        val workspaceOwnerId = StudioLocalSnapshotCache.loadSharedWorkspace(applicationContext, signedInUid)
+        val sharedAccess = StudioLocalSnapshotCache.loadSharedWorkspace(applicationContext, signedInUid)
+        val isPhotographer = sharedAccess != null && StudioRole.fromStored(sharedAccess.role) == StudioRole.PHOTOGRAPHER
+        val workspaceOwnerId = sharedAccess
             ?.ownerUid
             ?.takeIf { it.isNotBlank() }
             ?: inputData.getString(WidgetBackgroundRefreshScheduler.KEY_WORKSPACE_OWNER_ID)
@@ -353,7 +377,34 @@ class StudioBackgroundWidgetWorker(
         var syncedFromCloud = false
         var autoCompletedCount = 0
 
-        if (GoogleSheetsSyncClient.isNetworkAvailable(applicationContext)) {
+        val isCloudDue = forceSheetsSync || WidgetBackgroundRefreshScheduler.isCloudRefreshDue(
+            context = applicationContext,
+            isPhotographer = isPhotographer,
+            hasWidget = NextSessionWidgetUpdater.hasInstalledWidgets(applicationContext),
+            nowMillis = nowMillis
+        )
+        if (isCloudDue && isPhotographer && GoogleSheetsSyncClient.isNetworkAvailable(applicationContext)) {
+            try {
+                val active = loadMyActiveOrders(workspaceOwnerId)
+                val current = active + loadMyClosedOrders(workspaceOwnerId, noLongerActive(finalBookings, active))
+                CrewOrderNews.notify(applicationContext, CrewOrderNews.changes(cached?.bookings, current, nowMillis))
+                val currentIds = current.mapTo(HashSet()) { it.id }
+                finalBookings = (current + finalBookings.filter { it.id !in currentIds && !it.statusEnum().isEditable })
+                    .sortedBy { it.sessionDateMillis }
+                StudioLocalSnapshotCache.saveBookingsAndProfile(
+                    context = applicationContext,
+                    workspaceOwnerId = workspaceOwnerId,
+                    bookings = finalBookings,
+                    profile = effectiveProfile
+                )
+                syncedFromCloud = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (forgetStudioIfRemoved(e, signedInUid, workspaceOwnerId)) return Result.success()
+                Log.w(TAG, "Background orders refresh fell back to local cache", e)
+            }
+        } else if (isCloudDue && GoogleSheetsSyncClient.isNetworkAvailable(applicationContext)) {
             try {
                 val databaseId = applicationContext.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
@@ -483,21 +534,12 @@ class StudioBackgroundWidgetWorker(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    // Revoked shared-workspace member: immediately wipe stale confidential cache & widget
-                    StudioLocalSnapshotCache.clearWorkspaceSnapshot(applicationContext, workspaceOwnerId)
-                    if (workspaceOwnerId != signedInUid) {
-                        StudioLocalSnapshotCache.saveSharedWorkspace(applicationContext, signedInUid, null)
-                    }
-                    NextSessionWidgetUpdater.clearOnSignOut(applicationContext)
-                    return Result.success()
-                }
-                Log.w(TAG, "Background widget Firestore error fell back to local cache", e)
             } catch (e: Exception) {
+                if (forgetStudioIfRemoved(e, signedInUid, workspaceOwnerId)) return Result.success()
                 Log.w(TAG, "Background widget cloud sync fell back to local cache", e)
             }
         }
+        if (syncedFromCloud) WidgetBackgroundRefreshScheduler.recordCloudRefresh(applicationContext, nowMillis)
 
         val currency = effectiveProfile.currency.ifBlank { "ج.م" }
         runCatching {
@@ -515,6 +557,22 @@ class StudioBackgroundWidgetWorker(
         }
         if (LocationTrackingPrefs.loadPendingLocationUpdates(applicationContext).isNotEmpty()) {
             runCatching { LocationSessionSyncScheduler.enqueueDrain(applicationContext) }
+        }
+        try {
+            ShootPresenceRecorder.checkInBackground(applicationContext) {
+                try {
+                    setForeground(ShootPresenceService.positionCheckForegroundInfo(applicationContext))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Allowed only with the battery limits off; without that, use the position Android gives.
+                    Log.i(TAG, "Position check stays in the background", e)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Background shoot check failed", e)
         }
         NextSessionWidgetUpdater.updateFromBookings(
             context = applicationContext,
@@ -544,6 +602,71 @@ class StudioBackgroundWidgetWorker(
         return Result.success()
     }
 
+    /** The photographer's own copies of their orders: the rules keep the bookings themselves admin-only. */
+    private suspend fun loadMyActiveOrders(workspaceOwnerId: String): List<Booking> {
+        val email = StudioAccessLinkCodec.normalizeEmail(Firebase.auth.currentUser?.email.orEmpty())
+        return firestore().collection("users").document(workspaceOwnerId).collection("assignments")
+            .whereEqualTo("memberEmail", email)
+            .whereIn(
+                "bookingStatus",
+                listOf(BookingStatus.PENDING.name, BookingStatus.CONFIRMED.name, BookingStatus.IN_PROGRESS.name)
+            )
+            .get(Source.SERVER).await()
+            .toObjects(CrewAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .map { it.toMemberBooking() }
+    }
+
+    private fun noLongerActive(known: List<Booking>, active: List<Booking>): List<Booking> {
+        val activeIds = active.mapTo(HashSet()) { it.id }
+        return known.filter { it.id !in activeIds && it.statusEnum().isEditable }
+    }
+
+    /** Of the orders that left the active list, those still theirs: the admin finished them, not cancelled or took them away. */
+    private suspend fun loadMyClosedOrders(workspaceOwnerId: String, candidates: List<Booking>): List<Booking> {
+        val email = StudioAccessLinkCodec.normalizeEmail(Firebase.auth.currentUser?.email.orEmpty())
+        val copies = firestore().collection("users").document(workspaceOwnerId).collection("assignments")
+        return candidates.mapNotNull { order ->
+            val copy = try {
+                copies.document(CrewAssignmentPlanner.assignmentId(order.id, email)).get(Source.SERVER).await()
+            } catch (e: FirebaseFirestoreException) {
+                // The rules refuse a copy that no longer exists.
+                if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                null
+            }
+            copy?.toObject(CrewAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.toMemberBooking()
+                ?.takeIf { it.statusEnum() != BookingStatus.CANCELLED }
+        }
+    }
+
+    private fun firestore(): FirebaseFirestore =
+        FirebaseFirestore.getInstance(applicationContext.getString(R.string.firestore_database_id))
+
+    /**
+     * A refused read clears the studio's data from this phone only when the membership itself is
+     * gone. A read this role was never allowed, or an expired sign-in, is refused the same way.
+     */
+    private suspend fun forgetStudioIfRemoved(error: Exception, signedInUid: String, workspaceOwnerId: String): Boolean {
+        val refused = (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+        if (!refused || workspaceOwnerId == signedInUid) return false
+        val email = StudioAccessLinkCodec.normalizeEmail(Firebase.auth.currentUser?.email.orEmpty())
+        if (email.isBlank()) return false
+        val access = try {
+            firestore().collection("studio_access").document(email).get(Source.SERVER).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not tell whether this phone is still on the team", e)
+            return false
+        }
+        val isMember = access.exists() && access.getBoolean("active") == true && access.getString("ownerUid") == workspaceOwnerId
+        if (isMember) return false
+        StudioLocalSnapshotCache.clearWorkspaceSnapshot(applicationContext, workspaceOwnerId)
+        StudioLocalSnapshotCache.saveSharedWorkspace(applicationContext, signedInUid, null)
+        NextSessionWidgetUpdater.clearOnSignOut(applicationContext)
+        return true
+    }
+
     private companion object {
         const val TAG = "WidgetBgWorker"
     }
@@ -566,9 +689,14 @@ class WidgetBootAndTimeReceiver : BroadcastReceiver() {
                 runCatching { SessionReminderScheduler.rescheduleRemindersFromCache(appCtx) }
                 if (NextSessionWidgetUpdater.hasInstalledWidgets(appCtx)) {
                     NextSessionWidgetUpdater.pushUpdates(appCtx)
+                }
+                // A phone that was signed out has no studio saved and nothing to refresh.
+                if (WidgetBackgroundRefreshScheduler.loadSavedWorkspaceOwnerId(appCtx).isNotBlank()) {
                     WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(appCtx)
                     WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(appCtx, forceSheetsSync = false)
                 }
+                // Restarting the phone or updating the app in the middle of a shoot ends the on-site service.
+                runCatching { ShootPresenceService.start(appCtx, appVisible = false) }
                 if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
                     runCatching {
                         StudioDeviceIdentity.clearPendingDownloadedApk(appCtx)

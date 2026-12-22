@@ -132,6 +132,7 @@ import com.example.data.LocalStudioPermissions
 import com.example.data.UiState
 import com.example.location.LocationGeofenceManager
 import com.example.location.LocationTrackingPrefs
+import com.example.location.ShootPresenceRecorder
 import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
@@ -223,7 +224,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.example.auth.FirebaseEmulatorSetup.ensure(applicationContext)
         enableEdgeToEdge()
         AppLocalization.load(this)
         SessionReminderScheduler.ensureChannel(this)
@@ -858,21 +858,17 @@ private fun AuthenticatedStudioShell(
         }
     }
 
-    // Schedule lightweight background update checks (1 doc read/hr) and widget refresh only if widget installed
+    // The background run every 15 minutes: orders, reminders, venue areas and an open check-in
     LaunchedEffect(workspaceOwnerId) {
         withContext(Dispatchers.IO) {
             AppUpdateCheckScheduler.schedulePeriodicCheck(
                 context = context,
                 workspaceOwnerId = workspaceOwnerId
             )
-            if (NextSessionWidgetUpdater.hasInstalledWidgets(context)) {
-                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
-                    context = context,
-                    workspaceOwnerId = workspaceOwnerId
-                )
-            } else {
-                WidgetBackgroundRefreshScheduler.cancelAll(context)
-            }
+            WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
+                context = context,
+                workspaceOwnerId = workspaceOwnerId
+            )
         }
     }
 
@@ -890,12 +886,6 @@ private fun AuthenticatedStudioShell(
                 currency = currencySnapshot,
                 workspaceOwnerId = workspaceOwnerId
             )
-            if (NextSessionWidgetUpdater.hasInstalledWidgets(context)) {
-                WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(
-                    context = context,
-                    workspaceOwnerId = workspaceOwnerId
-                )
-            }
         }
     }
 
@@ -1408,6 +1398,11 @@ private fun PhotographerHomeHost(
     val displayName = remember(myAssignments) {
         photographerDisplayName(myAssignments.values.firstOrNull()?.memberName, Firebase.auth.currentUser?.email)
     }
+    val context = LocalContext.current
+    var isBackgroundAllowed by remember { mutableStateOf(WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isBackgroundAllowed = WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context)
+    }
     PhotographerHomeScreen(
         displayName = displayName,
         studioName = studioName,
@@ -1424,7 +1419,9 @@ private fun PhotographerHomeHost(
                 needsLocation = !hasLocationPermission,
                 onEnableLocation = onRequestLocationPermissions,
                 needsNotifications = !hasNotificationPermission,
-                onEnableNotifications = onRequestNotificationPermission
+                onEnableNotifications = onRequestNotificationPermission,
+                needsBackground = !isBackgroundAllowed,
+                onAllowBackground = { WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context) }
             )
         },
         modifier = modifier
@@ -2349,6 +2346,8 @@ private fun clearStudioStateOnDevice(appCtx: Context) {
     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
         runCatching { LocationGeofenceManager.disarmAllGeofences(appCtx) }
         runCatching { LocationTrackingPrefs.clearOnSignOut(appCtx) }
+        // After the check-ins are gone, so the on-site service finds none and stops.
+        runCatching { ShootPresenceRecorder.clearAll(appCtx) }
         runCatching { SessionReminderScheduler.cancelAllScheduledReminders(appCtx) }
         runCatching { GoogleSheetsSyncScheduler.cancelPeriodicSync(appCtx) }
         runCatching { AppUpdateCheckScheduler.cancel(appCtx) }

@@ -14,7 +14,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.LocationSession
-import com.example.data.StudioLocalSnapshotCache
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingEvent
 import com.google.firebase.Firebase
@@ -37,187 +36,79 @@ class LocationGeofenceReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext ?: context
         if (!LocationTrackingPrefs.isAutoTrackingEnabled(appCtx)) return
 
-        val geofencingEvent = GeofencingEvent.fromIntent(intent) ?: return
-        if (geofencingEvent.hasError()) {
-            Log.w(TAG, "GeofencingEvent error code=${geofencingEvent.errorCode}")
+        val event = GeofencingEvent.fromIntent(intent) ?: return
+        if (event.hasError()) {
+            // Google dropped the venue areas, usually because location was turned off. Forgetting
+            // that they were armed makes the next background check register them again.
+            Log.w(TAG, "GeofencingEvent error code=${event.errorCode}")
+            LocationTrackingPrefs.saveRuntimeStatus(
+                context = appCtx,
+                status = GeofenceArmStatus.ERROR,
+                errorCode = event.errorCode,
+                errorDetail = LocationGeofenceManager.formatGeofenceApiError(event.errorCode)
+            )
             return
         }
-        val transition = geofencingEvent.geofenceTransition
-        if (transition != Geofence.GEOFENCE_TRANSITION_ENTER &&
-            transition != Geofence.GEOFENCE_TRANSITION_EXIT
-        ) {
-            return
+        val isArrival = when (event.geofenceTransition) {
+            Geofence.GEOFENCE_TRANSITION_ENTER -> true
+            Geofence.GEOFENCE_TRANSITION_EXIT -> false
+            else -> return
         }
-        val triggering = geofencingEvent.triggeringGeofences.orEmpty()
-        if (triggering.isEmpty()) return
+        val bookingIds = event.triggeringGeofences.orEmpty()
+            .map { LocationGeofenceManager.extractBookingIdFromRequestId(it.requestId) }
+            .filter { it.isNotBlank() }
+        if (bookingIds.isEmpty()) return
 
+        // Events can arrive minutes late; the position that caused them says when it happened.
+        val now = System.currentTimeMillis()
+        val atMillis = event.triggeringLocation?.takenAtMillis()?.takeIf { now - it <= MAX_EVENT_AGE_MILLIS } ?: now
         val pendingResult = goAsync()
-        val nowMillis = System.currentTimeMillis()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                handleTransitions(
-                    context = appCtx,
-                    transition = transition,
-                    requestIds = triggering.mapNotNull { it.requestId },
-                    nowMillis = nowMillis
-                )
+                withTimeoutOrNull(RECEIVER_BUDGET_MILLIS) {
+                    if (isArrival) onArrival(appCtx, bookingIds, atMillis) else onDeparture(appCtx, bookingIds, atMillis)
+                }
             } finally {
                 pendingResult?.finish()
             }
         }
     }
 
-    private suspend fun handleTransitions(
-        context: Context,
-        transition: Int,
-        requestIds: List<String>,
-        nowMillis: Long
-    ) {
-        val memberKey = LocationTrackingPrefs.getMemberKey(context)
-        val memberName = LocationTrackingPrefs.getMemberDisplayName(context)
-        val fallbackOwnerId = LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(context)
-        val enqueuedUpdates = mutableListOf<PendingLocationSessionUpdate>()
-
-        for (requestId in requestIds) {
-            val bookingId = LocationGeofenceManager.extractBookingIdFromRequestId(requestId)
-            if (bookingId.isBlank()) continue
-
-            val meta = LocationTrackingPrefs.loadArmedGeofenceMeta(context, bookingId)
-            // CRITICAL: Always write into the linked shared studio workspace path (NOT only local UID)
-            val workspaceOwnerId = meta?.workspaceOwnerId?.takeIf { it.isNotBlank() }
-                ?: fallbackOwnerId
-            if (workspaceOwnerId.isBlank()) continue
-
-            val cachedBooking = StudioLocalSnapshotCache.load(context, workspaceOwnerId)
-                ?.bookings
-                ?.firstOrNull { it.id == bookingId }
-            val pendingSession = LocationTrackingPrefs.findPendingSession(
-                context = context,
-                workspaceOwnerId = workspaceOwnerId,
-                bookingId = bookingId,
-                memberKey = memberKey
-            )
-            val localStoredSession = LocationTrackingPrefs.findLocalSession(
-                context = context,
-                workspaceOwnerId = workspaceOwnerId,
-                bookingId = bookingId,
-                memberKey = memberKey
-            )
-            val cachedSession = cachedBooking?.locationSessions?.get(memberKey)
-            val existingSession = listOfNotNull(pendingSession, localStoredSession, cachedSession)
-                .maxByOrNull { it.lastUpdatedMillis }
-
-            val wasOnSite = existingSession?.isOnSite == true
-            val updatedSession = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
-                LocationSessionEngine.applyEnter(
-                    existing = existingSession,
-                    deviceId = memberKey,
-                    memberName = memberName,
-                    nowMillis = nowMillis
-                )
-            } else {
-                LocationSessionEngine.applyExit(
-                    existing = existingSession,
-                    deviceId = memberKey,
-                    memberName = memberName,
-                    nowMillis = nowMillis
-                )
-            }
-
-            // Ignore no-op transitions (duplicate ENTER while already on-site, or spurious EXIT while never checked in)
-            val isMeaningfulChange = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
-                !wasOnSite && updatedSession.isOnSite
-            } else {
-                wasOnSite && !updatedSession.isOnSite
-            }
-            if (!isMeaningfulChange) {
-                continue
-            }
-
-            // 1. Update durable local store, local snapshot & offline queue immediately
-            val pendingUpdate = PendingLocationSessionUpdate(
-                workspaceOwnerId = workspaceOwnerId,
-                bookingId = bookingId,
-                memberKey = memberKey,
-                session = updatedSession
-            )
-            LocationTrackingPrefs.saveLocalLocationSession(
-                context = context,
-                workspaceOwnerId = workspaceOwnerId,
-                bookingId = bookingId,
-                memberKey = memberKey,
-                session = updatedSession
-            )
-            StudioLocalSnapshotCache.updateCachedBookingLocationSession(
-                context = context,
-                workspaceOwnerId = workspaceOwnerId,
-                bookingId = bookingId,
-                memberKey = memberKey,
-                session = updatedSession
-            )
-            LocationTrackingPrefs.enqueuePendingLocationUpdate(
-                context = context,
-                update = pendingUpdate
-            )
-
-            // 2. Show immediate user notification on genuine arrival/departure
-            val locationLabel = meta?.location?.takeIf { it.isNotBlank() }
-                ?: cachedBooking?.location.orEmpty()
-            val clientLabel = meta?.clientName?.takeIf { it.isNotBlank() }
-                ?: cachedBooking?.clientName.orEmpty()
-            if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) {
-                LocationGeofenceManager.postArrivalNotification(
-                    context = context,
-                    bookingId = bookingId,
-                    locationName = locationLabel,
-                    clientName = clientLabel
-                )
-            } else {
-                LocationGeofenceManager.postDepartureNotification(
-                    context = context,
-                    bookingId = bookingId,
-                    locationName = locationLabel,
-                    totalMinutes = updatedSession.totalMinutes
-                )
-            }
-
-            enqueuedUpdates += pendingUpdate
+    private suspend fun onArrival(context: Context, bookingIds: List<String>, atMillis: Long) {
+        for (bookingId in bookingIds) {
+            ShootPresenceRecorder.recordArrival(context, ownerIdFor(context, bookingId), bookingId, atMillis)
         }
+        ShootPresenceService.start(context, appVisible = false)
+    }
 
-        // 3. Cap inline Firestore sync within the 10s BroadcastReceiver ANR window; defer any remainder to WorkManager
-        if (enqueuedUpdates.isNotEmpty()) {
-            val syncedKeys = mutableSetOf<String>()
-            withTimeoutOrNull(RECEIVER_INLINE_SYNC_BUDGET_MILLIS) {
-                for (update in enqueuedUpdates) {
-                    val synced = LocationSessionFirestoreSync.pushSessionUpdate(
-                        context = context,
-                        workspaceOwnerId = update.workspaceOwnerId,
-                        bookingId = update.bookingId,
-                        memberKey = update.memberKey,
-                        session = update.session,
-                        timeoutMillis = RECEIVER_PER_PUSH_TIMEOUT_MILLIS
-                    )
-                    if (synced) {
-                        LocationTrackingPrefs.removePendingLocationUpdate(
-                            context = context,
-                            workspaceOwnerId = update.workspaceOwnerId,
-                            bookingId = update.bookingId,
-                            memberKey = update.memberKey
-                        )
-                        syncedKeys += "${update.workspaceOwnerId}|${update.bookingId}|${update.memberKey}"
-                    }
-                }
-            }
-            if (syncedKeys.size < enqueuedUpdates.size) {
-                LocationSessionSyncScheduler.enqueueDrain(context)
-            }
+    /**
+     * The phone may only have drifted over the edge of the area, so when the on-site service can
+     * run it confirms the departure. The time kept is this event's.
+     */
+    private suspend fun onDeparture(context: Context, bookingIds: List<String>, atMillis: Long) {
+        val open = ShootPresenceRecorder.openTargets(context).associateBy { it.bookingId }
+        for (bookingId in bookingIds) {
+            val target = open[bookingId] ?: continue
+            val watch = ShootPresenceRecorder.loadWatch(context, bookingId, target.session)
+            ShootPresenceRecorder.saveWatch(context, bookingId, ShootPresenceLogic.noteLeftEvent(watch, atMillis))
+        }
+        // Makes a service that is already running look closely now, not at its next check.
+        ShootPresenceRecorder.notifyChanged()
+        if (ShootPresenceService.start(context, appVisible = false)) return
+        for (bookingId in bookingIds) {
+            ShootPresenceRecorder.recordDeparture(context, ownerIdFor(context, bookingId), bookingId, atMillis)
         }
     }
 
+    /** Always the studio the order belongs to, which for a team member is not their own account. */
+    private fun ownerIdFor(context: Context, bookingId: String): String =
+        LocationTrackingPrefs.loadArmedGeofenceMeta(context, bookingId)?.workspaceOwnerId?.takeIf { it.isNotBlank() }
+            ?: LocationTrackingPrefs.resolveActiveWorkspaceOwnerId(context)
+
     private companion object {
         const val TAG = "LocationGeofenceRcv"
-        const val RECEIVER_INLINE_SYNC_BUDGET_MILLIS = 4_000L
-        const val RECEIVER_PER_PUSH_TIMEOUT_MILLIS = 3_500L
+        const val RECEIVER_BUDGET_MILLIS = 8_000L
+        const val MAX_EVENT_AGE_MILLIS = 30L * 60L * 1000L
     }
 }
 

@@ -1027,7 +1027,7 @@ internal fun GoogleSheetsSubScreen(
     }
 }
 
-/** Lets the widget and the orders refresh while the app is closed. */
+/** Lets the app work while closed: orders, widget, reminders and the time at a shoot. */
 @Composable
 internal fun BackgroundWidgetSubScreen(
     onFeedback: (String) -> Unit = {},
@@ -1075,7 +1075,7 @@ internal fun BackgroundWidgetSubScreen(
                             ) {
                                 Icon(Icons.Outlined.Sync, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
                                 Text(
-                                    text = tr("التحديث التلقائي للأوردرات والويدجت", "Auto-Refresh Orders & Widget"),
+                                    text = tr("شغل التطبيق وهو مقفول", "Working while closed"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -1106,13 +1106,13 @@ internal fun BackgroundWidgetSubScreen(
                         Text(
                             text = if (bgStatus.ignoringBatteryOptimizations) {
                                 tr(
-                                    "التطبيق مسموح له بالعمل في الخلفية بدون قيود ✓. تتحدث الويدجت والأوردرات تلقائياً كل 15 دقيقة وعند انتهاء كل أوردر أو منتصف الليل دون فتح التطبيق.",
-                                    "Unrestricted background running is active ✓. The widget and orders update every 15 minutes, after each session ends, and at midnight."
+                                    "التطبيق شغال وهو مقفول ✓. بيحدّث الأوردرات والويدجت، ويبعت التذكيرات، ويسجل الوصول والخروج من مكان التصوير من غير ما تفتحه.",
+                                    "The app works while closed ✓. It updates orders and the widget, sends reminders, and records arriving at and leaving a shoot without opening it."
                                 )
                             } else {
                                 tr(
-                                    "يقوم الهاتف أحياناً بإيقاف تحديث الويدجت في الخلفية لتوفير البطارية. اضغط «اسمح بالخلفية» لتحديث الأوردرات والويدجت تلقائياً باستمرار.",
-                                    "Android battery saving can pause background widget updates. Tap \"Allow Background\" for continuous automatic updates."
+                                    "الموبايل ممكن يوقف التطبيق علشان يوفر البطارية، فالتذكيرات وتسجيل الخروج من مكان التصوير يتأخروا. اضغط «اسمح بالخلفية». ولو موبايلك شاومي أو أوبو أو ريلمي أو فيفو، شغّل كمان «التشغيل التلقائي» من إعدادات التطبيق.",
+                                    "The phone may stop the app to save battery, which delays reminders and recording when you leave a shoot. Tap \"Allow\". On Xiaomi, Oppo, Realme or Vivo phones, also turn on Autostart in the app's settings."
                                 )
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -1134,7 +1134,7 @@ internal fun BackgroundWidgetSubScreen(
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = tr("آخر تحديث تلقائي للويدجت: $lastBgText", "Last background widget refresh: $lastBgText"),
+                                        text = tr("آخر مرة اشتغل في الخلفية: $lastBgText", "Last background run: $lastBgText"),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = emerald
@@ -1211,7 +1211,7 @@ internal fun BackgroundWidgetSubScreen(
                                     .testTag("settings_refresh_widget_now_button")
                             ) {
                                 Text(
-                                    text = tr("تحديث الويدجت الآن", "Refresh Widget Now"),
+                                    text = tr("حدّث دلوقتي", "Refresh now"),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -1298,8 +1298,8 @@ internal fun ShootTimeTrackingSubScreen(
                                     )
                                     Text(
                                         text = tr(
-                                            "يبدأ ويوقف حساب مدة التواجد تلقائياً عند الوصول ومغادرة موقع التصوير ويزامنها مع الفريق.",
-                                            "Starts & stops duration automatically on venue arrival/departure and syncs live with your team."
+                                            "بيسجل الوصول والخروج من مكان التصوير لوحده حتى والتطبيق مقفول. طول ما انت هناك هتلاقي إشعار ثابت، وبيختفي لما تمشي.",
+                                            "Records arriving at and leaving the shoot by itself, even with the app closed. A notification stays while you are there and goes when you leave."
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -23,6 +23,7 @@ import com.example.R
 import com.example.data.Booking
 import com.example.data.StudioLocalSnapshotCache
 import com.example.notifications.SessionReminderScheduler
+import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.location.Geofence
@@ -204,7 +205,8 @@ object LocationGeofenceManager {
         }
 
         val request = GeofencingRequest.Builder()
-            .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
+            // EXIT too: registering again while already away must still end an open check-in.
+            .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER or GeofencingRequest.INITIAL_TRIGGER_EXIT)
             .addGeofences(geofences)
             .build()
 
@@ -340,7 +342,9 @@ object LocationGeofenceManager {
         context: Context,
         bookingId: String,
         locationName: String,
-        totalMinutes: Long
+        totalMinutes: Long,
+        leftAtMillis: Long,
+        needsReview: Boolean = false
     ) {
         val appCtx = context.applicationContext ?: context
         AppLocalization.load(appCtx)
@@ -349,11 +353,19 @@ object LocationGeofenceManager {
             totalMinutes = totalMinutes,
             isEnglish = AppLocalization.isEnglish()
         )
+        val leftAt = ReceiptGenerator.formatSessionTime(leftAtMillis)
         val title = AppLocalization.tr("مغادرة اللوكيشن", "Left Shoot Venue")
-        val body = AppLocalization.tr(
-            "✅ غادرت $safeLocation — مدة التواجد: $durationText",
-            "✅ Left $safeLocation — total time on-site: $durationText"
-        )
+        val body = if (needsReview) {
+            AppLocalization.tr(
+                "غادرت $safeLocation، واتسجل الخروج $leftAt. الموبايل كان موقف التطبيق، فراجع وقت الخروج من الأوردر.",
+                "Left $safeLocation, recorded at $leftAt. The phone had stopped the app, so check the leaving time in the order."
+            )
+        } else {
+            AppLocalization.tr(
+                "✅ غادرت $safeLocation الساعة $leftAt — مدة التواجد: $durationText",
+                "✅ Left $safeLocation at $leftAt — total time on-site: $durationText"
+            )
+        }
         postNotification(appCtx, bookingId, title, body)
     }
 
