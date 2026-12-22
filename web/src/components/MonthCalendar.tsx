@@ -7,6 +7,8 @@ type Lang = 'ar' | 'en';
 export interface CalendarItem {
   id: string;
   dateMillis: number;
+  /** False when only the day is known, so no hour is shown. */
+  hasTime: boolean;
   title: string;
   subtitle?: string;
   /** Cancelled items are shown struck through and do not mark the day as busy. */
@@ -30,7 +32,7 @@ export function MonthCalendar({
   const [selected, setSelected] = useState(dayKey(nowMillis));
   const byDay = useMemo(() => groupByDay(items, (i) => i.dateMillis), [items]);
   const grid = useMemo(() => monthGrid(cursor.year, cursor.month), [cursor]);
-  const locale = lang === 'en' ? 'en-GB' : 'ar-EG';
+  const locale = lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn';
   const monthTitle = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(new Date(cursor.year, cursor.month, 1));
   const weekdays = Array.from({ length: 7 }, (_, i) =>
     new Intl.DateTimeFormat(locale, { weekday: 'narrow' }).format(new Date(2026, 11, 19 + i)) // 19 Dec 2026 is a Saturday
@@ -55,16 +57,16 @@ export function MonthCalendar({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="month-calendar">
       <div className="card" style={{ padding: 12 }}>
         <div className="row-between" style={{ marginBottom: 8 }}>
-          <button type="button" className="btn btn-outline btn-sm" aria-label={lang === 'en' ? 'Previous month' : 'الشهر اللي فات'} onClick={() => shift(-1)}>
+          <button type="button" className="btn btn-soft btn-sm btn-icon" aria-label={lang === 'en' ? 'Previous month' : 'الشهر اللي فات'} onClick={() => shift(-1)}>
             <Prev size={16} />
           </button>
           <div style={{ textAlign: 'center' }}>
-            <strong>{monthTitle}</strong>
+            <strong style={{ fontSize: 17 }}>{monthTitle}</strong>
             <div className="muted-text" style={{ fontSize: 12 }}>
               {lang === 'en' ? `${monthCount} order(s) this month` : `${monthCount} أوردر في الشهر ده`}
             </div>
           </div>
-          <button type="button" className="btn btn-outline btn-sm" aria-label={lang === 'en' ? 'Next month' : 'الشهر الجاي'} onClick={() => shift(1)}>
+          <button type="button" className="btn btn-soft btn-sm btn-icon" aria-label={lang === 'en' ? 'Next month' : 'الشهر الجاي'} onClick={() => shift(1)}>
             <Next size={16} />
           </button>
         </div>
@@ -88,12 +90,12 @@ export function MonthCalendar({
                 style={{
                   position: 'relative',
                   aspectRatio: '1',
-                  borderRadius: 10,
+                  borderRadius: 13,
                   border: isToday ? '1.5px solid var(--accent)' : '1px solid transparent',
                   background: isSelected ? 'var(--accent)' : count > 0 ? 'var(--accent-soft)' : 'transparent',
                   color: isSelected ? 'var(--on-accent, #111)' : count > 0 ? 'var(--on-accent-soft)' : 'inherit',
                   fontWeight: count > 0 || isToday ? 800 : 500,
-                  fontSize: 14,
+                  fontSize: 15.5,
                   cursor: 'pointer',
                   padding: 0,
                 }}
@@ -103,10 +105,10 @@ export function MonthCalendar({
                   <span
                     style={{
                       position: 'absolute',
-                      bottom: 3,
-                      insetInlineStart: '50%',
-                      transform: 'translateX(-50%)',
-                      fontSize: 9.5,
+                      bottom: 5,
+                      insetInline: 0,
+                      textAlign: 'center',
+                      fontSize: 10,
                       fontWeight: 800,
                       lineHeight: 1,
                     }}
@@ -120,7 +122,7 @@ export function MonthCalendar({
         </div>
       </div>
 
-      <div style={{ fontWeight: 800 }}>
+      <div className="section-title">
         {new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${selected}T12:00:00`))}
       </div>
       {dayItems.length === 0 ? (
@@ -139,8 +141,8 @@ export function MonthCalendar({
               <strong style={{ textDecoration: item.cancelled ? 'line-through' : undefined }}>{item.title}</strong>
               {item.subtitle && <div className="muted-text" style={{ fontSize: 12.5 }}>{item.subtitle}</div>}
             </div>
-            <span className="mono" style={{ fontWeight: 700 }}>
-              {new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(new Date(item.dateMillis))}
+            <span className="mono" style={{ fontWeight: 700, flex: 'none' }}>
+              {item.hasTime ? new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(new Date(item.dateMillis)) : ''}
             </span>
           </div>
         ))

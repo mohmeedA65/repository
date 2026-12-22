@@ -1,14 +1,15 @@
-import { WifiOff, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { BookingDetailModal } from './components/BookingDetailModal';
 import { BookingEditorModal } from './components/BookingEditorModal';
-import { BookingsTab } from './components/BookingsTab';
+import { BookingsTab, type BookingFilter } from './components/BookingsTab';
 import { BottomTabBar, type StudioTabId } from './components/BottomTabBar';
 import { FollowUpsTab } from './components/FollowUpsTab';
 import { HomeTab } from './components/HomeTab';
 import { ManagementTab } from './components/ManagementTab';
 import { PhotographerAccount, PhotographerCalendar, PhotographerHome } from './components/PhotographerApp';
+import { ConfirmProvider } from './components/ui';
 import { useStudioStore } from './hooks/useStudioStore';
 import {
   createBooking,
@@ -33,6 +34,9 @@ import {
   setStudioMemberActive,
   updateMyCrewAssignmentStatus,
   updateBooking,
+  saveEditedBooking,
+  setCrewFee,
+  updateBookingDelivery,
   updateStudioMemberRole,
 } from './lib/repository';
 import { PermissionsContext } from './lib/roles';
@@ -47,6 +51,7 @@ export function App() {
   const [themeMode, setThemeMode] = useState<AppThemeMode>(initialPrefs.mode);
   const [lang, setLang] = useState<AppLanguage>(initialPrefs.lang);
   const [activeTab, setActiveTab] = useState<StudioTabId>('HOME');
+  const [bookingFilter, setBookingFilter] = useState<BookingFilter>('UPCOMING');
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [editingBooking, setEditingBooking] = useState<Booking | null | undefined>(undefined);
 
@@ -74,13 +79,19 @@ export function App() {
     [store.followUps]
   );
 
+  const selectTab = (tab: StudioTabId) => {
+    setBookingFilter('UPCOMING');
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  };
+
   const toggleLanguage = () => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'));
 
   if (!store.authReady) {
     return (
       <div className="app-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100dvh' }}>
         <div style={{ textAlign: 'center' }}>
-          <div className="wordmark" style={{ color: 'var(--accent)', fontSize: 19, fontWeight: 700 }}>
+          <div className="wordmark" style={{ color: 'var(--accent-ink)', fontSize: 19, fontWeight: 700 }}>
             FAROUK STUDIO
           </div>
           <div className="muted-text" style={{ marginTop: 6 }}>
@@ -140,18 +151,15 @@ export function App() {
 
   return (
     <PermissionsContext.Provider value={store.permissions}>
+    <ConfirmProvider lang={lang}>
     <div className="app-shell">
       {store.toast && (
-        <div
-          className="toast-banner"
-          style={{
-            borderColor: store.toast.tone === 'error' ? 'var(--crimson)' : 'var(--hero-accent)',
-          }}
-        >
+        <div className="toast-banner" role="status" data-tone={store.toast.tone}>
           <span>{store.toast.message}</span>
           <button
             type="button"
             onClick={store.dismissToast}
+            aria-label={lang === 'en' ? 'Dismiss' : 'إخفاء'}
             style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', padding: 2 }}
           >
             <X size={16} />
@@ -164,37 +172,13 @@ export function App() {
           <div className="brand-avatar">
             <img src="./icons/icon-192.png" alt="Farouk Studio" />
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 800, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {store.effectiveStudioName}
-            </div>
-            <div className="muted-text" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
-              <span className={`live-dot ${store.isOnline ? 'online' : 'offline'}`} />
-              <span>
-                {store.isOnline
-                  ? lang === 'en'
-                    ? 'Live Firebase Sync'
-                    : 'مزامنة مباشرة نشطة'
-                  : lang === 'en'
-                    ? 'Offline Cache Mode'
-                    : 'وضع عدم الاتصال'}
-              </span>
-            </div>
-          </div>
+          <div className="brand-name">{store.effectiveStudioName}</div>
         </div>
-
-        <div className="row-wrap">
-          {!store.isOnline && (
-            <span className="pill pill-amber">
-              <WifiOff size={13} />
-            </span>
-          )}
-          {store.dataLoading && (
-            <span className="pill pill-accent" style={{ fontSize: 11 }}>
-              {lang === 'en' ? 'Syncing...' : 'جاري التحديث...'}
-            </span>
-          )}
-        </div>
+        {!store.isOnline ? (
+          <span className="pill pill-amber">{lang === 'en' ? 'No internet' : 'مفيش إنترنت'}</span>
+        ) : store.dataLoading ? (
+          <span className="pill pill-muted">{lang === 'en' ? 'Loading' : 'بيحمّل'}</span>
+        ) : null}
       </header>
 
       {store.pendingWorkspaceInvite && (
@@ -290,7 +274,11 @@ export function App() {
           lang={lang}
           onCreateBooking={() => setEditingBooking(null)}
           onOpenBooking={(b) => setSelectedBookingId(b.id)}
-          myAssignments={store.crewAssignments}
+          members={store.studioMembers}
+          onOpenList={(filter) => {
+            selectTab('BOOKINGS');
+            setBookingFilter(filter);
+          }}
           onToggleCheckIn={async (b) => {
             const checkedIn = await toggleVenueCheckInOut({
               ownerUid: store.workspaceOwnerId,
@@ -321,8 +309,8 @@ export function App() {
           profile={store.profile}
           nowMillis={store.nowMillis}
           lang={lang}
+          initialFilter={bookingFilter}
           onOpenBooking={(b) => setSelectedBookingId(b.id)}
-          onCreateBooking={() => setEditingBooking(null)}
         />
       )}
 
@@ -400,7 +388,7 @@ export function App() {
                     : 'تمت إضافة العضو وصلاحيته الفورية ✓'
               );
             } catch (err: unknown) {
-              store.showToast((err as { message?: string })?.message || 'Error', 'error');
+              store.showToast((lang === 'en' ? 'Could not save. Check the internet and try again.' : 'ماتحفظش. اتأكد من الإنترنت وجرّب تاني.'), 'error');
             }
           }}
           onChangeMemberRole={
@@ -416,7 +404,7 @@ export function App() {
                         ? lang === 'en'
                           ? 'Roles need the new Firebase rules to be published first.'
                           : 'الأدوار محتاجة قواعد Firebase الجديدة تتنشر الأول.'
-                        : (err as { message?: string })?.message || 'Error',
+                        : (lang === 'en' ? 'Could not save. Check the internet and try again.' : 'ماتحفظش. اتأكد من الإنترنت وجرّب تاني.'),
                       'error'
                     );
                   }
@@ -454,10 +442,11 @@ export function App() {
 
       <BottomTabBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={selectTab}
         openFollowUpsCount={openFollowUpsCount}
         lang={lang}
         photographer={photographerApp}
+        onCreate={!photographerApp && store.permissions.canCreateAndEditBookings ? () => setEditingBooking(null) : undefined}
       />
 
       {selectedBooking && !notLinked && (
@@ -512,6 +501,10 @@ export function App() {
                   : 'تم تسجيل الانصراف من اللوكيشن ✓'
             );
           }}
+          onSaveDelivery={async (b, stage, galleryLink) => {
+            await updateBookingDelivery(store.workspaceOwnerId, b.id, stage, galleryLink);
+            store.showToast(lang === 'en' ? 'Delivery updated ✓' : 'اتحدّثت حالة التسليم ✓');
+          }}
           onToast={store.showToast}
           myAssignment={
             store.permissions.seesOnlyAssignedBookings
@@ -562,11 +555,7 @@ export function App() {
             const b = store.bookings.find((x) => x.id === a.bookingId);
             if (!b) return;
             try {
-              const crewFees = Object.fromEntries(
-                Object.entries(b.crewFees ?? {}).filter(([k]) => k.toLowerCase() !== a.memberEmail.toLowerCase())
-              );
-              crewFees[a.memberEmail] = fee;
-              await updateBooking(store.workspaceOwnerId, b.status, { ...b, crewFees });
+              await setCrewFee(store.workspaceOwnerId, b, a.memberEmail, fee);
               store.showToast(lang === 'en' ? 'Fee saved ✓' : 'اتحفظ الأجر ✓');
             } catch {
               store.showToast(lang === 'en' ? 'Could not save the fee' : 'تعذر حفظ الأجر', 'error');
@@ -595,10 +584,8 @@ export function App() {
           onClose={() => setEditingBooking(undefined)}
           onSave={async (draft, existing) => {
             if (existing) {
-              await updateBooking(store.workspaceOwnerId, existing.status, {
-                ...existing,
-                ...draft,
-              });
+              const live = store.bookings.find((x) => x.id === existing.id) ?? existing;
+              await saveEditedBooking(store.workspaceOwnerId, existing, live, { ...existing, ...draft });
               store.showToast(lang === 'en' ? 'Booking updated ✓' : 'تم تحديث الحجز بنجاح ✓');
             } else {
               await createBooking(store.workspaceOwnerId, draft);
@@ -610,6 +597,7 @@ export function App() {
         />
       )}
     </div>
+    </ConfirmProvider>
     </PermissionsContext.Provider>
   );
 }

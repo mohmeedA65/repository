@@ -1,16 +1,14 @@
-import { CalendarDays, Home, ListChecks, Settings } from 'lucide-react';
+import { CalendarDays, Home, ListChecks, Plus, Settings, UserRound } from 'lucide-react';
 import type { AppLanguage } from '../types/studio';
 import { usePermissions } from '../lib/roles';
 
 export type StudioTabId = 'HOME' | 'BOOKINGS' | 'FOLLOW_UPS' | 'MANAGEMENT';
 
-interface BottomTabBarProps {
-  activeTab: StudioTabId;
-  onSelectTab: (tab: StudioTabId) => void;
-  openFollowUpsCount: number;
-  lang: AppLanguage;
-  /** A photographer's app has three tabs: their orders, their calendar and their account. */
-  photographer?: boolean;
+interface TabItem {
+  id: StudioTabId;
+  label: string;
+  Icon: typeof Home;
+  badge?: number;
 }
 
 export function BottomTabBar({
@@ -19,46 +17,65 @@ export function BottomTabBar({
   openFollowUpsCount,
   lang,
   photographer = false,
-}: BottomTabBarProps) {
+  onCreate,
+}: {
+  activeTab: StudioTabId;
+  onSelectTab: (tab: StudioTabId) => void;
+  openFollowUpsCount: number;
+  lang: AppLanguage;
+  /** A photographer's app has three tabs: their orders, their calendar and their account. */
+  photographer?: boolean;
+  /** Shows the round "new booking" button in the middle. */
+  onCreate?: () => void;
+}) {
   const perms = usePermissions();
-  const tabs: Array<{ id: StudioTabId; ar: string; en: string; Icon: typeof Home; badge?: number }> = [
-    { id: 'HOME', ar: 'الرئيسية', en: 'Home', Icon: Home },
-    { id: 'BOOKINGS', ar: 'الحجوزات', en: 'Bookings', Icon: CalendarDays },
-    {
-      id: 'FOLLOW_UPS',
-      ar: 'المتابعة',
-      en: 'Follow-Up',
-      Icon: ListChecks,
-      badge: openFollowUpsCount > 0 ? openFollowUpsCount : undefined,
-    },
-    { id: 'MANAGEMENT', ar: 'الإدارة', en: 'Studio', Icon: Settings },
-  ];
-
-  const visibleTabs = photographer
+  const t = (ar: string, en: string) => (lang === 'en' ? en : ar);
+  const tabs: TabItem[] = photographer
     ? [
-        { id: 'HOME' as StudioTabId, ar: 'أوردراتي', en: 'My orders', Icon: Home },
-        { id: 'BOOKINGS' as StudioTabId, ar: 'التقويم', en: 'Calendar', Icon: CalendarDays },
-        { id: 'MANAGEMENT' as StudioTabId, ar: 'حسابي', en: 'Account', Icon: Settings },
+        { id: 'HOME', label: t('أوردراتي', 'My orders'), Icon: Home },
+        { id: 'BOOKINGS', label: t('التقويم', 'Calendar'), Icon: CalendarDays },
+        { id: 'MANAGEMENT', label: t('حسابي', 'Account'), Icon: UserRound },
       ]
-    : tabs.filter((t) => t.id !== 'FOLLOW_UPS' || perms.canUseFollowUps);
+    : [
+        { id: 'HOME', label: t('الرئيسية', 'Home'), Icon: Home },
+        { id: 'BOOKINGS', label: t('الحجوزات', 'Bookings'), Icon: CalendarDays },
+        ...(perms.canUseFollowUps
+          ? [{ id: 'FOLLOW_UPS' as const, label: t('المتابعة', 'Follow-up'), Icon: ListChecks, badge: openFollowUpsCount || undefined }]
+          : []),
+        { id: 'MANAGEMENT', label: t('الإدارة', 'Studio'), Icon: Settings },
+      ];
 
+  const tab = ({ id, label, Icon, badge }: TabItem) => (
+    <button
+      key={id}
+      type="button"
+      className={`nav-item ${activeTab === id ? 'active' : ''}`}
+      aria-current={activeTab === id ? 'page' : undefined}
+      data-testid={`tab-${id}`}
+      onClick={() => onSelectTab(id)}
+    >
+      <Icon size={22} strokeWidth={activeTab === id ? 2.4 : 1.9} />
+      <span>{label}</span>
+      {badge !== undefined && <span className="nav-badge">{badge > 99 ? '99+' : badge}</span>}
+    </button>
+  );
+
+  const middle = Math.floor(tabs.length / 2);
   return (
-    <nav className="bottom-nav" aria-label="Main navigation" style={{ gridTemplateColumns: `repeat(${visibleTabs.length}, 1fr)` }}>
-      {visibleTabs.map(({ id, ar, en, Icon, badge }) => {
-        const isActive = activeTab === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            className={`nav-item ${isActive ? 'active' : ''}`}
-            onClick={() => onSelectTab(id)}
-          >
-            <Icon size={21} strokeWidth={isActive ? 2.4 : 1.9} />
-            <span>{lang === 'en' ? en : ar}</span>
-            {badge !== undefined && <span className="nav-badge mono">{badge > 99 ? '99+' : badge}</span>}
+    <nav
+      className="bottom-nav"
+      aria-label={t('التنقل الرئيسي', 'Main navigation')}
+      style={{ gridTemplateColumns: `repeat(${tabs.length + (onCreate ? 1 : 0)}, minmax(0, 1fr))` }}
+    >
+      {tabs.slice(0, onCreate ? middle : undefined).map(tab)}
+      {onCreate && (
+        <>
+          <button type="button" className="nav-create" aria-label={t('حجز جديد', 'New booking')} data-testid="new-booking" onClick={onCreate}>
+            <Plus size={26} />
           </button>
-        );
-      })}
+          {tabs.slice(middle).map(tab)}
+        </>
+      )}
     </nav>
   );
 }

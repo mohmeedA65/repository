@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  FieldPath,
   getDoc,
   getDocFromServer,
   limit,
@@ -43,6 +44,7 @@ import {
   applyPaymentDelta,
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
+  buildEditedFieldsPayload,
   buildUpdateBookingPayload,
   DEFAULT_RECEIPT_TERMS,
   DEFAULT_STUDIO_ENGLISH_NAME,
@@ -54,8 +56,10 @@ import {
   isBookingEditableStatus,
   normalizeBookingStatus,
   normalizePaymentMethod,
+  reconcilePaymentHistory,
   sanitizeLocationSessionsForFirestore,
   sanitizeMemberKey,
+  type DeliveryStage,
 } from './studioLogic';
 
 const DEVICE_ID_STORAGE_KEY = 'farouk_studio_ios_device_id';
@@ -546,6 +550,59 @@ export async function updateBooking(
     const { assignedEmails: _dropped, crewFees: _fees, crewNote: _note, ...legacy } = updates;
     await updateDoc(ref, legacy as UpdateData<DocumentData>);
   }
+}
+
+/**
+ * Saves the editor: only the fields that changed. A typed-over paid amount also corrects the
+ * payment log, from the order as it is on the server now.
+ */
+export async function saveEditedBooking(ownerUid: string, before: Booking, live: Booking, after: Booking): Promise<void> {
+  const ref = doc(db, 'users', ownerUid, 'bookings', before.id);
+  const updates = buildEditedFieldsPayload(before, after, serverTimestamp());
+  if ('depositAmount' in updates) {
+    updates.paymentHistory = reconcilePaymentHistory({
+      history: live.paymentHistory,
+      newDeposit: Number(updates.depositAmount) || 0,
+      method: after.paymentMethod,
+      totalAmount: after.totalAmount,
+      nowMillis: Date.now(),
+    });
+  }
+  await updateDoc(ref, updates as UpdateData<DocumentData>);
+}
+
+/**
+ * Admin: one member's fee for one order. The rules lock a finished order's fees, but let it be
+ * reopened, so there the fee goes in between a reopen and a finish. Both writes are queued
+ * together, so they arrive in order and no screen shows the order open.
+ */
+export async function setCrewFee(ownerUid: string, booking: Booking, memberEmail: string, fee: number): Promise<void> {
+  if (booking.status === 'CANCELLED') throw new Error('Cancelled order');
+  const ref = doc(db, 'users', ownerUid, 'bookings', booking.id);
+  const email = memberEmail.trim().toLowerCase();
+  const amount = Math.min(100_000_000, Math.max(0, fee));
+  const feePath = new FieldPath('crewFees', email);
+  if (booking.status !== 'COMPLETED') {
+    await updateDoc(ref, feePath, amount, 'updatedAt', serverTimestamp());
+    return;
+  }
+  const reopen = updateDoc(ref, { status: 'IN_PROGRESS', updatedAt: serverTimestamp() });
+  const finish = updateDoc(ref, feePath, amount, 'status', 'COMPLETED', 'updatedAt', serverTimestamp());
+  await Promise.all([reopen, finish]);
+}
+
+/** Where the client's photos are, and the link to them. Allowed on finished orders too. */
+export async function updateBookingDelivery(
+  ownerUid: string,
+  bookingId: string,
+  stage: DeliveryStage,
+  galleryLink: string
+): Promise<void> {
+  await updateDoc(doc(db, 'users', ownerUid, 'bookings', bookingId), {
+    deliveryStage: stage,
+    galleryLink: galleryLink.trim().slice(0, 500),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function deleteBooking(ownerUid: string, bookingId: string): Promise<void> {

@@ -103,7 +103,7 @@ export async function generateReceiptPngBlob(
 
   const badgeText = `${lang === 'en' ? 'RECEIPT #' : 'إيصال رقم '} ${booking.receiptNumber || '—'}`;
   ctx.fillStyle = '#F6EDD9';
-  ctx.font = '700 24px "JetBrains Mono", monospace';
+  ctx.font = '700 24px "Tajawal", sans-serif';
   ctx.fillText(badgeText, width / 2, 232);
 
   let y = 345;
@@ -135,7 +135,7 @@ export async function generateReceiptPngBlob(
   };
 
   const sessionDateStr = booking.sessionDateMillis > 0
-    ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
+    ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn', {
         weekday: 'short',
         year: 'numeric',
         month: 'short',
@@ -190,7 +190,7 @@ export async function generateReceiptPngBlob(
     ctx.fillText(label, isRtl ? width - padX - 24 : padX + 24, y);
 
     ctx.fillStyle = valColor;
-    ctx.font = '700 28px "JetBrains Mono", "Tajawal", sans-serif';
+    ctx.font = '700 28px "Tajawal", sans-serif';
     ctx.textAlign = isRtl ? 'left' : 'right';
     ctx.fillText(val, isRtl ? padX + 24 : width - padX - 24, y);
     y += 54;

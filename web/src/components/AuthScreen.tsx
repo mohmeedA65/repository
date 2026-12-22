@@ -1,4 +1,4 @@
-import { Globe, LogIn, ShieldCheck, Smartphone } from 'lucide-react';
+import { Globe, LogIn } from 'lucide-react';
 import { useState } from 'react';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth, USE_FIREBASE_EMULATOR } from '../firebase';
@@ -13,115 +13,70 @@ interface AuthScreenProps {
   onSignIn: () => void;
 }
 
+/** Google refuses to sign in inside the browsers built into WhatsApp, Facebook and Instagram. */
+function isInAppBrowser(): boolean {
+  return /FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)/i.test(navigator.userAgent || '');
+}
+
 export function AuthScreen({ lang, onToggleLang, busy, error, onSignIn }: AuthScreenProps) {
+  const en = lang === 'en';
   return (
     <div
       className="app-shell"
       style={{
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
-        padding: 'calc(var(--safe-top) + 20px) 18px calc(var(--safe-bottom) + 24px)',
-        gap: 16,
+        padding: 'calc(var(--safe-top) + 14px) 16px calc(var(--safe-bottom) + 24px)',
+        gap: 14,
       }}
     >
-      <div className="row-between">
-        <span className="pill pill-accent">iOS &amp; Android Live Sync</span>
-        <button type="button" className="btn btn-sm btn-outline" onClick={onToggleLang}>
-          <Globe size={15} />
-          <span>{lang === 'en' ? 'العربية' : 'English'}</span>
-        </button>
-      </div>
+      <button type="button" className="btn btn-sm btn-soft" style={{ alignSelf: 'flex-end' }} onClick={onToggleLang}>
+        <Globe size={15} />
+        <span>{en ? 'العربية' : 'English'}</span>
+      </button>
 
-      <div className="hero-card" style={{ padding: '26px 20px' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 14 }}>
-          <div
-            style={{
-              width: 78,
-              height: 78,
-              borderRadius: 20,
-              overflow: 'hidden',
-              border: '2px solid var(--hero-accent)',
-              boxShadow: '0 10px 26px rgba(0,0,0,0.45)',
-            }}
-          >
-            <img src="./icons/icon-192.png" alt="Farouk Studio" style={{ width: '100%', height: '100%', display: 'block' }} />
-          </div>
+      <div className="hero-card" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 440 }}>
+        <div style={{ margin: 'auto 0' }}>
+          <img
+            src="./icons/icon-192.png"
+            alt=""
+            style={{ width: 84, height: 84, display: 'block', borderRadius: 24 }}
+          />
+          <h1 style={{ margin: '22px 0 8px', fontSize: 34, fontWeight: 800, lineHeight: 1.2 }}>
+            {en ? 'Farouk Studio' : 'استوديو فاروق'}
+          </h1>
+          <p style={{ margin: 0, fontSize: 16, opacity: 0.8, lineHeight: 1.7 }}>
+            {en
+              ? 'Your bookings, clients and team, the same on every phone.'
+              : 'حجوزاتك وعملاؤك وفريقك، على كل الموبايلات أول بأول.'}
+          </p>
+        </div>
 
-          <div>
-            <div className="wordmark" style={{ color: 'var(--hero-accent)', fontSize: 15, letterSpacing: 1 }}>
-              MOHAMED FAROUK STUDIO
+        <div className="stack">
+          {isInAppBrowser() && (
+            <div className="order-notes" style={{ color: 'var(--ink)' }}>
+              {en
+                ? 'Open this page in Safari or Chrome first. Google does not allow signing in from here.'
+                : 'افتح الصفحة دي في Safari أو Chrome الأول. جوجل مش بيسمح بالدخول من هنا.'}
             </div>
-            <h1 style={{ margin: '4px 0 6px', fontSize: 27, fontWeight: 800 }}>
-              {lang === 'en' ? 'Farouk Studio — iOS Edition' : 'استوديو فاروق — نسخة الآيفون'}
-            </h1>
-            <p style={{ margin: 0, fontSize: 13.5, opacity: 0.85, lineHeight: 1.65 }}>
-              {lang === 'en'
-                ? 'Manage bookings, receipts, follow-ups, and live photographer presence synced instantly with your Android devices.'
-                : 'إدارة الحجوزات، الإيصالات، المتابعة، وتواجد المصورين لحظياً مع مزامنة فورية ومشتركة مع هواتف الأندرويد.'}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={onSignIn}
-            style={{ width: '100%', minHeight: 50, fontSize: 15.5, borderRadius: 15 }}
-          >
-            <LogIn size={18} />
-            <span>
-              {busy
-                ? lang === 'en'
-                  ? 'Signing in...'
-                  : 'جاري تسجيل الدخول...'
-                : lang === 'en'
-                  ? 'Sign in with Google'
-                  : 'تسجيل الدخول بحساب Google'}
-            </span>
-          </button>
-
-          {USE_FIREBASE_EMULATOR && <EmulatorTestSignIn />}
-
+          )}
           {error && (
-            <div
-              className="pill pill-crimson"
-              style={{ width: '100%', justifyContent: 'center', whiteSpace: 'normal', padding: '10px 12px' }}
-            >
+            <div className="order-notes" role="alert" style={{ background: 'var(--crimson-soft)', color: 'var(--crimson)', fontWeight: 700 }}>
               {error}
             </div>
           )}
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              fontSize: 12,
-              opacity: 0.78,
-            }}
-          >
-            <ShieldCheck size={15} />
-            <span>
-              {lang === 'en'
-                ? 'Sign in with the same Gmail used on Android for instant sync'
-                : 'سجّل بنفس حساب Gmail أو الحساب المضاف في الفريق للمزامنة اللحظية'}
-            </span>
-          </div>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={onSignIn} style={{ minHeight: 54, fontSize: 16.5 }}>
+            <LogIn size={19} />
+            <span>{busy ? (en ? 'Signing in' : 'بيدخّلك') : en ? 'Sign in with Google' : 'ادخل بحساب Google'}</span>
+          </button>
+          <p style={{ margin: 0, fontSize: 13.5, opacity: 0.75, textAlign: 'center' }}>
+            {en ? 'Use the Gmail the studio added for you.' : 'استخدم حساب Gmail اللي اتضاف في الاستوديو.'}
+          </p>
+          {USE_FIREBASE_EMULATOR && <EmulatorTestSignIn />}
         </div>
       </div>
 
       <IosInstallBanner lang={lang} />
-
-      <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Smartphone size={20} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-        <div className="muted-text" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
-          {lang === 'en'
-            ? 'Works directly on iPhone & iPad with no Apple Developer certificate or 7-day expiry.'
-            : 'يعمل مباشرة على iPhone و iPad كتطبيق شاشة رئيسية كامل بدون شهادة مطور أو انتهاء صلاحية كل 7 أيام.'}
-        </div>
-      </div>
     </div>
   );
 }

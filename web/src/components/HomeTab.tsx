@@ -1,125 +1,132 @@
 import {
+  AlertCircle,
   CalendarClock,
-  Clock,
+  CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
+  HandCoins,
+  Images,
   MapPin,
   MessageCircle,
   Navigation,
   Phone,
   Play,
-  Plus,
+  Send,
   Square,
-  TrendingUp,
-  Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { dayKey } from '../lib/calendar';
+import { dayScheduleText } from '../lib/clientMessages';
+import { financeReport, periodOf } from '../lib/finance';
+import { daysUntil } from '../lib/photographerOrders';
 import { usePermissions } from '../lib/roles';
+import { shareText } from '../lib/share';
 import {
   calculateFinancials,
   computeLiveElapsedMillis,
   extractPhones,
+  findNextSession,
   formatElapsedDuration,
   formatMoney,
-  getBookingStatusLabel,
   isSameLocalDay,
+  pendingDeliveries,
   sanitizeMemberKey,
-  toWhatsAppDigits,
 } from '../lib/studioLogic';
-import type { AppLanguage, Booking, CrewAssignment, StudioProfile } from '../types/studio';
+import type { AppLanguage, Booking, StudioMember, StudioProfile } from '../types/studio';
+import type { BookingFilter } from './BookingsTab';
+import { ClientMessageSheet } from './ClientMessageSheet';
 import { IosInstallBanner } from './IosInstallBanner';
-import { MyEarningsCard } from './CrewCards';
+import { EmptyState } from './ui';
 
 interface HomeTabProps {
   bookings: Booking[];
   profile: StudioProfile;
+  members: StudioMember[];
   localDeviceId: string;
   nowMillis: number;
   lang: AppLanguage;
   onCreateBooking: () => void;
   onOpenBooking: (booking: Booking) => void;
+  onOpenList: (filter: BookingFilter) => void;
   onToggleCheckIn: (booking: Booking) => Promise<void>;
-  /** Team member: their copies, for the earnings card. */
-  myAssignments?: CrewAssignment[];
 }
 
-function formatCountdown(targetMillis: number, nowMillis: number, lang: AppLanguage): string {
-  const diff = targetMillis - nowMillis;
-  if (diff <= 0) {
-    return lang === 'en' ? 'In session window' : 'موعد الجلسة الآن';
+/** "Now", "in 2 h 10 min", "tomorrow": how far the shoot is. */
+export function countdownText(b: { sessionDateMillis: number; hasExplicitTime: boolean }, nowMillis: number, lang: AppLanguage): string {
+  const en = lang === 'en';
+  const days = daysUntil(b.sessionDateMillis, nowMillis);
+  if (days === 0) {
+    if (!b.hasExplicitTime) return en ? 'Today' : 'النهارده';
+    const mins = Math.floor((b.sessionDateMillis - nowMillis) / 60_000);
+    if (mins <= 0) return en ? 'Now' : 'دلوقتي';
+    const h = Math.floor(mins / 60);
+    if (h === 0) return en ? `In ${mins} min` : `بعد ${mins} دقيقة`;
+    return en ? `In ${h} h ${mins % 60} min` : `بعد ${h} س و ${mins % 60} د`;
   }
-  const totalMins = Math.floor(diff / 60_000);
-  const days = Math.floor(totalMins / (60 * 24));
-  const hrs = Math.floor((totalMins % (60 * 24)) / 60);
-  const mins = totalMins % 60;
-  if (days > 0) {
-    return lang === 'en' ? `In ${days}d ${hrs}h` : `بعد ${days} يوم و ${hrs} س`;
-  }
-  if (hrs > 0) {
-    return lang === 'en' ? `In ${hrs}h ${mins}m` : `بعد ${hrs} س و ${mins} د`;
-  }
-  return lang === 'en' ? `In ${mins}m` : `بعد ${mins} دقيقة`;
+  if (days === 1) return en ? 'Tomorrow' : 'بكرة';
+  if (days === 2) return en ? 'In 2 days' : 'بعد بكرة';
+  return en ? `In ${days} days` : days <= 10 ? `بعد ${days} أيام` : `بعد ${days} يوم`;
 }
 
 export function HomeTab({
   bookings,
   profile,
+  members,
   localDeviceId,
   nowMillis,
   lang,
   onCreateBooking,
   onOpenBooking,
+  onOpenList,
   onToggleCheckIn,
-  myAssignments = [],
 }: HomeTabProps) {
   const perms = usePermissions();
+  const en = lang === 'en';
+  const locale = en ? 'en-GB' : 'ar-EG-u-nu-latn';
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
+  const [messageFor, setMessageFor] = useState<Booking | null>(null);
+  const today = dayKey(nowMillis);
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
   const currency = profile.currency || 'ج.م';
   const myKey = sanitizeMemberKey(localDeviceId);
+  const minute = Math.floor(nowMillis / 60_000);
 
-  const { nextSession, todaySessions, monthStats } = useMemo(() => {
-    const active = bookings.filter((b) => b.status !== 'CANCELLED' && b.status !== 'COMPLETED');
-    const twoHoursMs = 2 * 60 * 60 * 1000;
-    const next =
-      active
-        .filter((b) => b.sessionDateMillis >= nowMillis - twoHoursMs)
-        .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis)[0] ?? null;
-
-    const today = bookings
-      .filter((b) => b.status !== 'CANCELLED' && isSameLocalDay(b.sessionDateMillis, nowMillis))
-      .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis);
-
-    const nowDate = new Date(nowMillis);
-    const curMonth = nowDate.getMonth();
-    const curYear = nowDate.getFullYear();
-    let monthCount = 0;
-    let monthRevenue = 0;
-    let monthCollected = 0;
-    let totalRemainingAll = 0;
-
-    for (const b of bookings) {
-      if (b.status === 'CANCELLED') continue;
-      const fin = calculateFinancials(b);
-      totalRemainingAll += fin.remaining;
-      const d = new Date(b.sessionDateMillis);
-      if (d.getMonth() === curMonth && d.getFullYear() === curYear) {
-        monthCount += 1;
-        monthRevenue += fin.finalTotal;
-        monthCollected += fin.depositAmount;
-      }
-    }
-
+  const { next, week, attention, month } = useMemo(() => {
+    const now = minute * 60_000;
+    const start = new Date(now).setHours(12, 0, 0, 0);
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start);
+      d.setDate(d.getDate() + i);
+      const millis = d.getTime();
+      return {
+        key: dayKey(millis),
+        millis,
+        sessions: bookings
+          .filter((b) => b.status !== 'CANCELLED' && b.sessionDateMillis > 0 && isSameLocalDay(b.sessionDateMillis, millis))
+          .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis),
+      };
+    });
+    const live = bookings.filter((b) => b.status !== 'CANCELLED');
+    const overdue = live.filter(
+      (b) => b.sessionDateMillis > 0 && daysUntil(b.sessionDateMillis, now) < 0 && calculateFinancials(b).remaining > 0
+    );
     return {
-      nextSession: next,
-      todaySessions: today,
-      monthStats: {
-        monthCount,
-        monthRevenue,
-        monthCollected,
-        totalRemainingAll,
+      next: findNextSession(bookings, now),
+      week: days,
+      attention: {
+        deliveries: pendingDeliveries(bookings, now).length,
+        deposits: live.filter((b) => b.status === 'PENDING').length,
+        overdueCount: overdue.length,
+        overdueMoney: overdue.reduce((sum, b) => sum + calculateFinancials(b).remaining, 0),
       },
+      month: financeReport(bookings, [], periodOf(now)),
     };
-  }, [bookings, nowMillis]);
+  }, [bookings, minute]);
 
-  const handleCheckInClick = async (booking: Booking) => {
+  const selected = week.find((d) => d.key === pickedDay) ?? week[0];
+  const Chevron = en ? ChevronRight : ChevronLeft;
+
+  const checkIn = async (booking: Booking) => {
     setBusyBookingId(booking.id);
     try {
       await onToggleCheckIn(booking);
@@ -128,297 +135,328 @@ export function HomeTab({
     }
   };
 
+  const nameOf = (email: string) =>
+    members.find((m) => m.memberEmail.toLowerCase() === email.toLowerCase())?.label.trim() || email.split('@')[0];
+
+  const dayTitle = (key: string, millis: number) => {
+    const n = daysUntil(millis, nowMillis);
+    if (key === today) return en ? 'Today' : 'النهارده';
+    if (n === 1) return en ? 'Tomorrow' : 'بكرة';
+    return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(millis);
+  };
+
+  const timeOf = (b: Booking) =>
+    b.hasExplicitTime
+      ? new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(b.sessionDateMillis)
+      : en ? 'No time yet' : 'الوقت لسه ما اتحددش';
+
+  const tasks = [
+    {
+      show: attention.deliveries > 0,
+      filter: 'TO_DELIVER' as BookingFilter,
+      icon: <Images size={20} />,
+      title: en ? 'Photos to deliver' : 'صور مستنية التسليم',
+      value: en ? `${attention.deliveries} order(s)` : `${attention.deliveries} أوردر`,
+    },
+    {
+      show: perms.canSeeBookingMoney && attention.overdueCount > 0,
+      filter: 'BALANCE_DUE' as BookingFilter,
+      icon: <HandCoins size={20} />,
+      title: en ? 'Unpaid after the shoot' : 'فلوس باقية بعد التصوير',
+      value: en
+        ? `${formatMoney(attention.overdueMoney, currency, lang)} from ${attention.overdueCount} client(s)`
+        : `${formatMoney(attention.overdueMoney, currency, lang)} عند ${attention.overdueCount} عميل`,
+    },
+    {
+      show: attention.deposits > 0,
+      filter: 'PENDING' as BookingFilter,
+      icon: <AlertCircle size={20} />,
+      title: en ? 'Waiting for a deposit' : 'مستنيين العربون',
+      value: en ? `${attention.deposits} booking(s)` : `${attention.deposits} حجز`,
+    },
+  ].filter((x) => x.show);
+
   return (
     <div className="screen-body">
       <IosInstallBanner lang={lang} />
-      {perms.seesOnlyAssignedBookings && (
-        <MyEarningsCard assignments={myAssignments} currency={profile.currency || 'ج.م'} lang={lang} />
-      )}
 
-      <div className="row-between">
-        <h2 className="section-title">
-          <CalendarClock size={18} style={{ color: 'var(--accent)' }} />
-          <span>{lang === 'en' ? 'Next Upcoming Session' : 'السيشن القادم'}</span>
-        </h2>
-        {perms.canCreateAndEditBookings && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={onCreateBooking}>
-            <Plus size={16} />
-            <span>{lang === 'en' ? 'New Booking' : 'حجز جديد'}</span>
-          </button>
+      <section className="hero-card" data-testid="home-hero">
+        {next ? (
+          <NextSession
+            booking={next}
+            nowMillis={nowMillis}
+            lang={lang}
+            currency={currency}
+            showMoney={perms.canSeeBookingMoney}
+            onSite={Boolean(next.locationSessions?.[myKey]?.isOnSite)}
+            busy={busyBookingId === next.id}
+            when={`${new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(next.sessionDateMillis)}${en ? ', ' : '، '}${timeOf(next)}`}
+            onOpen={() => onOpenBooking(next)}
+            onMessage={() => setMessageFor(next)}
+            onCheckIn={() => void checkIn(next)}
+          />
+        ) : (
+          <>
+            <div className="hero-title" style={{ marginTop: 0 }}>{en ? 'No sessions coming up' : 'مفيش تصوير جاي'}</div>
+            <div className="hero-sub">
+              {en ? 'New bookings show up here with their time and place.' : 'أول ما تضيف حجز هيظهر هنا بميعاده ومكانه.'}
+            </div>
+            {perms.canCreateAndEditBookings && (
+              <div className="hero-actions">
+                <button type="button" className="btn btn-primary" onClick={onCreateBooking}>
+                  <CalendarPlus size={18} />
+                  {en ? 'Add a booking' : 'ضيف حجز'}
+                </button>
+              </div>
+            )}
+          </>
         )}
-      </div>
 
-      {nextSession ? (
-        (() => {
-          const fin = calculateFinancials(nextSession);
-          const phone = extractPhones(nextSession.clientPhone, nextSession.clientPhone2)[0] ?? '';
-          const waDigits = toWhatsAppDigits(phone);
-          const mySession = nextSession.locationSessions?.[myKey];
-          const isCheckedIn = Boolean(mySession?.isOnSite);
-          const activeOthers = Object.values(nextSession.locationSessions || {}).filter((s) => s.isOnSite);
-          const dateLabel = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
-            weekday: 'short',
-            day: 'numeric',
-            month: 'short',
-            ...(nextSession.hasExplicitTime ? { hour: '2-digit', minute: '2-digit' } : {}),
-          }).format(new Date(nextSession.sessionDateMillis));
+        <div className="film">
+          <div className="film-frames" role="group" aria-label={en ? 'This week' : 'الأسبوع ده'}>
+            {week.map((d) => (
+              <button
+                key={d.key}
+                type="button"
+                className="film-frame"
+                data-busy={d.sessions.length > 0}
+                data-testid={`week-${d.key}`}
+                aria-pressed={d.key === selected.key}
+                aria-label={`${dayTitle(d.key, d.millis)}: ${d.sessions.length}`}
+                onClick={() => setPickedDay(d.key)}
+              >
+                <small>{d.key === today ? (en ? 'Today' : 'اليوم') : new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d.millis)}</small>
+                <strong>{new Intl.DateTimeFormat(locale, { day: 'numeric' }).format(d.millis)}</strong>
+                <i>{d.sessions.length > 0 ? (d.sessions.length > 4 ? d.sessions.length : '●'.repeat(d.sessions.length)) : ''}</i>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
-          return (
-            <div className="hero-card" onClick={() => onOpenBooking(nextSession)} style={{ cursor: 'pointer' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 11, position: 'relative', zIndex: 1 }}>
-                <div className="row-between">
-                  <span
-                    className="pill mono"
-                    style={{
-                      background: 'rgba(201, 164, 92, 0.2)',
-                      color: 'var(--hero-accent)',
-                      border: '1px solid rgba(201, 164, 92, 0.4)',
-                    }}
-                  >
-                    <Clock size={13} />
-                    <span>{formatCountdown(nextSession.sessionDateMillis, nowMillis, lang)}</span>
-                  </span>
-                  <span className="pill" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}>
-                    {getBookingStatusLabel(nextSession.status, lang)}
-                  </span>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 21, fontWeight: 800, lineHeight: 1.3 }}>{nextSession.clientName}</div>
-                  <div style={{ fontSize: 13.5, opacity: 0.85, marginTop: 2 }}>
-                    {nextSession.packageName}
-                    {nextSession.occasionType ? ` • ${nextSession.occasionType}` : ''}
+      <section className="stack" data-testid="home-day">
+        <div className="row-between">
+          <h2 className="section-title">{dayTitle(selected.key, selected.millis)}</h2>
+          {selected.sessions.length > 0 && perms.canCreateAndEditBookings && (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              data-testid="share-schedule"
+              onClick={() => void shareText(dayScheduleText(bookings, selected.millis, nameOf))}
+            >
+              <Send size={15} />
+              {en ? 'Send to the team' : 'ابعت الجدول للفريق'}
+            </button>
+          )}
+        </div>
+        {selected.sessions.length === 0 ? (
+          <div className="card muted-text">{en ? 'Nothing booked on this day.' : 'اليوم ده فاضي، مفيش تصوير.'}</div>
+        ) : (
+          selected.sessions.map((b) => {
+            const mine = b.locationSessions?.[myKey];
+            const onSite = Object.values(b.locationSessions || {}).filter((s) => s.isOnSite);
+            return (
+              <div key={b.id} className="card card-press stack" onClick={() => onOpenBooking(b)}>
+                <div className="row-between" style={{ alignItems: 'flex-start' }}>
+                  <div className="booking-main">
+                    <span style={{ color: 'var(--accent-ink)', fontWeight: 800, fontSize: 14 }}>{timeOf(b)}</span>
+                    <span className="booking-name">{b.clientName}</span>
+                    <span className="muted-text">{b.location || b.packageName}</span>
                   </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, opacity: 0.9 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <CalendarClock size={14} style={{ color: 'var(--hero-accent)' }} />
-                    <span>{dateLabel}</span>
-                  </div>
-                  {nextSession.location && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <MapPin size={14} style={{ color: 'var(--hero-accent)' }} />
-                      <span>{nextSession.location}</span>
-                    </div>
+                  {selected.key === today && b.status !== 'COMPLETED' && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${mine?.isOnSite ? 'btn-danger' : 'btn-soft'}`}
+                      disabled={busyBookingId === b.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void checkIn(b);
+                      }}
+                    >
+                      {mine?.isOnSite ? <Square size={13} /> : <MapPin size={15} />}
+                      {mine?.isOnSite ? (en ? 'Leave' : 'انصراف') : en ? 'Arrived' : 'وصلت'}
+                    </button>
                   )}
                 </div>
-
-                {activeOthers.length > 0 && (
+                {onSite.length > 0 && (
                   <div className="row-wrap">
-                    {activeOthers.map((s) => (
-                      <span
-                        key={s.deviceId}
-                        className="pill mono"
-                        style={{ background: 'rgba(110, 231, 183, 0.18)', color: '#6EE7B7' }}
-                      >
+                    {onSite.map((s) => (
+                      <span key={s.deviceId} className="pill pill-emerald">
                         <span className="live-dot online" />
-                        {s.memberName || 'مصور'} • {formatElapsedDuration(computeLiveElapsedMillis(s, nowMillis), lang)}
+                        {s.memberName || (en ? 'Photographer' : 'مصور')} {formatElapsedDuration(computeLiveElapsedMillis(s, nowMillis), lang)}
                       </span>
                     ))}
                   </div>
                 )}
-
-                <div
-                  className="row-between"
-                  style={{
-                    borderTop: '1px solid rgba(255,255,255,0.14)',
-                    paddingTop: 10,
-                    marginTop: 2,
-                  }}
-                >
-                  {perms.canSeeBookingMoney ? (
-                    <div style={{ fontSize: 12.5 }}>
-                      <span style={{ opacity: 0.78 }}>{lang === 'en' ? 'Remaining: ' : 'المتبقي: '}</span>
-                      <strong className="mono" style={{ color: fin.remaining > 0 ? '#FCD34D' : '#6EE7B7', fontSize: 14 }}>
-                        {formatMoney(fin.remaining, currency, lang)}
-                      </strong>
-                    </div>
-                  ) : (
-                    <span />
-                  )}
-
-                  <div className="row-wrap" onClick={(e) => e.stopPropagation()}>
-                    {phone && (
-                      <a href={`tel:${phone}`} className="btn btn-sm" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
-                        <Phone size={14} />
-                      </a>
-                    )}
-                    {waDigits && (
-                      <a
-                        href={`https://wa.me/${waDigits}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-sm"
-                        style={{ background: 'rgba(31,111,80,0.85)', color: '#fff' }}
-                      >
-                        <MessageCircle size={14} />
-                      </a>
-                    )}
-                    {nextSession.location && (
-                      <a
-                        href={`https://maps.google.com/?q=${encodeURIComponent(nextSession.location)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-sm"
-                        style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}
-                      >
-                        <Navigation size={14} />
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${isCheckedIn ? 'btn-danger' : 'btn-primary'}`}
-                      disabled={busyBookingId === nextSession.id}
-                      onClick={() => void handleCheckInClick(nextSession)}
-                    >
-                      {isCheckedIn ? <Square size={13} /> : <Play size={13} />}
-                      <span>
-                        {isCheckedIn
-                          ? lang === 'en'
-                            ? 'Check Out'
-                            : 'إنهاء اللوكيشن'
-                          : lang === 'en'
-                            ? 'Arrived'
-                            : 'وصلت اللوكيشن'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()
-      ) : (
-        <div className="card" style={{ textAlign: 'center', padding: '24px 16px' }}>
-          <div style={{ fontWeight: 800, fontSize: 15 }}>
-            {lang === 'en' ? 'No upcoming sessions scheduled' : 'لا توجد جلسات قادمة مسجلة حالياً'}
-          </div>
-          <div className="muted-text" style={{ marginTop: 4, marginBottom: 12 }}>
-            {lang === 'en' ? 'Tap New Booking to issue a receipt' : 'أضف حجزاً جديداً وسيظهر تلقائياً على الأندرويد والآيفون'}
-          </div>
-          {perms.canCreateAndEditBookings && (
-            <button type="button" className="btn btn-primary" onClick={onCreateBooking}>
-              <Plus size={17} />
-              <span>{lang === 'en' ? 'Add First Booking' : 'إضافة حجز جديد'}</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {todaySessions.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <h3 className="section-title">
-            <MapPin size={16} style={{ color: 'var(--emerald)' }} />
-            <span>
-              {lang === 'en' ? `Today's Sessions (${todaySessions.length})` : `جلسات اليوم (${todaySessions.length})`}
-            </span>
-          </h3>
-          {todaySessions.map((b) => {
-            const mySession = b.locationSessions?.[myKey];
-            const isOnSite = Boolean(mySession?.isOnSite);
-            const activeCount = Object.values(b.locationSessions || {}).filter((s) => s.isOnSite).length;
-            const timeStr = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
-              hour: '2-digit',
-              minute: '2-digit',
-            }).format(new Date(b.sessionDateMillis));
-
-            return (
-              <div
-                key={b.id}
-                className="card card-press"
-                onClick={() => onOpenBooking(b)}
-                style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 9 }}
-              >
-                <div className="row-between">
-                  <div>
-                    <div style={{ fontWeight: 800, fontSize: 15 }}>{b.clientName}</div>
-                    <div className="muted-text" style={{ fontSize: 12.5 }}>
-                      {timeStr} • {b.location || b.packageName}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${isOnSite ? 'btn-danger' : 'btn-emerald'}`}
-                    disabled={busyBookingId === b.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleCheckInClick(b);
-                    }}
-                  >
-                    {isOnSite ? <Square size={12} /> : <Play size={12} />}
-                    <span>
-                      {isOnSite
-                        ? formatElapsedDuration(computeLiveElapsedMillis(mySession, nowMillis), lang)
-                        : lang === 'en'
-                          ? 'Check In'
-                          : 'دخول'}
-                    </span>
-                  </button>
-                </div>
-                {activeCount > 0 && (
-                  <div className="row-wrap">
-                    {Object.values(b.locationSessions || {})
-                      .filter((s) => s.isOnSite)
-                      .map((s) => (
-                        <span key={s.deviceId} className="pill pill-emerald mono">
-                          <span className="live-dot online" />
-                          {s.memberName || 'مصور'} ({formatElapsedDuration(computeLiveElapsedMillis(s, nowMillis), lang)})
-                        </span>
-                      ))}
-                  </div>
-                )}
               </div>
             );
-          })}
-        </div>
+          })
+        )}
+      </section>
+
+      {tasks.length > 0 && (
+        <section className="stack" data-testid="home-attention">
+          <h2 className="section-title">{en ? 'Needs your attention' : 'محتاج متابعة'}</h2>
+          <div className="card list-card">
+            {tasks.map((x) => (
+              <button key={x.filter} type="button" className="list-row" data-testid={`attention-${x.filter}`} onClick={() => onOpenList(x.filter)}>
+                <span className="list-icon">{x.icon}</span>
+                <div>
+                  <strong>{x.title}</strong>
+                  <span className="muted-text">{x.value}</span>
+                </div>
+                <Chevron size={18} style={{ color: 'var(--muted)' }} />
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <h3 className="section-title">
-          <TrendingUp size={16} style={{ color: 'var(--accent)' }} />
-          <span>{lang === 'en' ? 'Studio Snapshot' : 'ملخص الاستوديو'}</span>
-        </h3>
-        <div className="kpi-grid">
-          <div className="card">
-            <div className="muted-text">{lang === 'en' ? 'This Month Bookings' : 'حجوزات هذا الشهر'}</div>
-            <div className="mono" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-              {monthStats.monthCount}
+      {perms.canSeeBookingMoney && month.bookingsCount > 0 && (
+        <section className="stack" data-testid="home-month">
+          <h2 className="section-title">
+            {new Intl.DateTimeFormat(locale, { month: 'long' }).format(nowMillis)}
+          </h2>
+          <div className="card stack">
+            <div className="row-between" style={{ alignItems: 'flex-end' }}>
+              <div>
+                <div className="muted-text">{en ? 'Collected' : 'اتحصّل'}</div>
+                <div className="money-headline mono">{formatMoney(month.collected, currency, lang)}</div>
+              </div>
+              <strong style={{ color: 'var(--emerald)', fontSize: 18 }}>{month.collectedPercent}%</strong>
+            </div>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${month.collectedPercent}%` }} />
+            </div>
+            <div className="row-between muted-text">
+              <span>
+                {en ? `Of ${formatMoney(month.revenue, currency, lang)}` : `من ${formatMoney(month.revenue, currency, lang)}`}
+              </span>
+              <span>{en ? `${month.bookingsCount} booking(s)` : `${month.bookingsCount} حجز`}</span>
             </div>
           </div>
-          {perms.canSeeBookingMoney && (<>
-          <div className="card">
-            <div className="muted-text">{lang === 'en' ? 'Month Revenue' : 'إيرادات الشهر'}</div>
-            <div className="mono" style={{ fontSize: 17, fontWeight: 800, marginTop: 6, color: 'var(--accent)' }}>
-              {formatMoney(monthStats.monthRevenue, currency, lang)}
-            </div>
-          </div>
-          <div className="card">
-            <div className="muted-text" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <Wallet size={13} />
-              <span>{lang === 'en' ? 'Month Collected' : 'المحصّل هذا الشهر'}</span>
-            </div>
-            <div className="mono" style={{ fontSize: 17, fontWeight: 800, marginTop: 6, color: 'var(--emerald)' }}>
-              {formatMoney(monthStats.monthCollected, currency, lang)}
-            </div>
-          </div>
-          <div className="card">
-            <div className="muted-text">{lang === 'en' ? 'Pending Balances' : 'إجمالي المتبقي'}</div>
-            <div
-              className="mono"
-              style={{
-                fontSize: 17,
-                fontWeight: 800,
-                marginTop: 6,
-                color: monthStats.totalRemainingAll > 0 ? 'var(--amber)' : 'var(--emerald)',
-              }}
-            >
-              {formatMoney(monthStats.totalRemainingAll, currency, lang)}
-            </div>
-          </div>
-          </>)}
+        </section>
+      )}
+
+      {bookings.length === 0 && (
+        <EmptyState
+          icon={<CalendarClock size={30} />}
+          title={en ? 'No bookings yet' : 'لسه مفيش حجوزات'}
+          hint={en ? 'Bookings from the Android app show up here too.' : 'الحجوزات اللي على الأندرويد بتظهر هنا كمان.'}
+        />
+      )}
+
+      {messageFor && (
+        <ClientMessageSheet
+          booking={messageFor}
+          profile={profile}
+          phone={extractPhones(messageFor.clientPhone, messageFor.clientPhone2)[0] ?? ''}
+          nowMillis={nowMillis}
+          lang={lang}
+          onClose={() => setMessageFor(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function NextSession({
+  booking: b,
+  nowMillis,
+  lang,
+  currency,
+  showMoney,
+  onSite,
+  busy,
+  when,
+  onOpen,
+  onMessage,
+  onCheckIn,
+}: {
+  booking: Booking;
+  nowMillis: number;
+  lang: AppLanguage;
+  currency: string;
+  showMoney: boolean;
+  onSite: boolean;
+  busy: boolean;
+  when: string;
+  onOpen: () => void;
+  onMessage: () => void;
+  onCheckIn: () => void;
+}) {
+  const en = lang === 'en';
+  const phone = extractPhones(b.clientPhone, b.clientPhone2)[0] ?? '';
+  const remaining = calculateFinancials(b).remaining;
+  // "I arrived" leads only when they could really be on the way; earlier in the day it is one tap away below.
+  const canArrive =
+    daysUntil(b.sessionDateMillis, nowMillis) === 0 && (!b.hasExplicitTime || b.sessionDateMillis - nowMillis < 4 * 3_600_000);
+  return (
+    <div style={{ cursor: 'pointer' }} onClick={onOpen}>
+      <div className="hero-top">
+        <span className="hero-count">{countdownText(b, nowMillis, lang)}</span>
+        {showMoney && (
+          <span className="pill pill-hero mono">
+            {remaining > 0
+              ? en ? `${formatMoney(remaining, currency, lang)} left` : `باقي ${formatMoney(remaining, currency, lang)}`
+              : en ? 'Fully paid' : 'خالص'}
+          </span>
+        )}
+      </div>
+      <div className="hero-title">{b.clientName}</div>
+      <div className="hero-sub">{[b.occasionType, b.packageName].filter((v, i, a) => v && a.indexOf(v) === i).join(en ? ', ' : '، ')}</div>
+      <div className="hero-facts">
+        <div>
+          <CalendarClock size={17} />
+          <span>{when}</span>
         </div>
+        {b.location && (
+          <div>
+            <MapPin size={17} />
+            <span>{b.location}</span>
+          </div>
+        )}
+      </div>
+      <div className="hero-actions" onClick={(e) => e.stopPropagation()}>
+        {canArrive || onSite ? (
+          <button type="button" className={`btn ${onSite ? 'btn-danger' : 'btn-primary'}`} disabled={busy} onClick={onCheckIn}>
+            {onSite ? <Square size={15} /> : <Play size={15} />}
+            {onSite ? (en ? 'I left the venue' : 'خلصت ومشيت') : en ? 'I arrived' : 'وصلت المكان'}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={onOpen}>
+            {en ? 'Open the booking' : 'افتح الحجز'}
+          </button>
+        )}
+        {phone && (
+          <>
+            <a href={`tel:${phone}`} className="btn btn-on-hero" aria-label={en ? 'Call the client' : 'اتصل بالعميل'}>
+              <Phone size={19} />
+            </a>
+            <button type="button" className="btn btn-on-hero" aria-label={en ? 'WhatsApp the client' : 'واتساب للعميل'} onClick={onMessage}>
+              <MessageCircle size={19} />
+            </button>
+          </>
+        )}
+        {b.location && (
+          <a
+            href={mapsLink(b)}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-on-hero"
+            aria-label={en ? 'Open the map' : 'افتح الخريطة'}
+          >
+            <Navigation size={19} />
+          </a>
+        )}
       </div>
     </div>
   );
+}
+
+/** The saved pin when there is one, otherwise a search for the place's name. */
+export function mapsLink(b: Pick<Booking, 'venueLat' | 'venueLng' | 'location'>): string {
+  const pinned = b.venueLat != null && b.venueLng != null && !(b.venueLat === 0 && b.venueLng === 0);
+  const q = pinned ? `${b.venueLat},${b.venueLng}` : b.location;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }

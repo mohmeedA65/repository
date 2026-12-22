@@ -220,10 +220,10 @@ export function resolvePaletteVars(style: AppThemeStyle, dark: boolean): Palette
           }
         : {
             ...sem,
-            bg: '#F6F5F1',
+            bg: '#F3F3F5',
             surface: '#FFFFFF',
-            surface2: '#ECE9E1',
-            border: '#E0DACF',
+            surface2: '#E9E9ED',
+            border: '#E1E1E6',
             accent: '#C9A45C',
             onAccent: '#18181B',
             accentSoft: '#F6EDD9',
@@ -231,9 +231,17 @@ export function resolvePaletteVars(style: AppThemeStyle, dark: boolean): Palette
             heroStart: '#18181B',
             heroEnd: '#27272A',
             heroAccent: '#C9A45C',
-            glass: 'rgba(246, 245, 241, 0.88)',
+            glass: 'rgba(243, 243, 245, 0.86)',
           };
   }
+}
+
+/** The accent for text and icons: gold and rose are too pale to read on white, so they go darker there. */
+function accentInk(style: AppThemeStyle, dark: boolean, accent: string): string {
+  if (dark) return accent;
+  if (style === 'OBSIDIAN_GOLD') return '#856319';
+  if (style === 'ROSE_CHAMPAGNE') return '#A8445D';
+  return accent;
 }
 
 export function applyDocumentTheme(style: AppThemeStyle, mode: AppThemeMode, lang: AppLanguage): boolean {
@@ -253,6 +261,7 @@ export function applyDocumentTheme(style: AppThemeStyle, mode: AppThemeMode, lan
     '--ink': vars.ink,
     '--muted': vars.muted,
     '--accent': vars.accent,
+    '--accent-ink': accentInk(style, dark, vars.accent),
     '--on-accent': vars.onAccent,
     '--accent-soft': vars.accentSoft,
     '--on-accent-soft': vars.onAccentSoft,

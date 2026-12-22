@@ -3,31 +3,31 @@ import {
   ChevronRight,
   Globe,
   LogOut,
-  Mail,
   Package,
   Palette,
   Plus,
   RefreshCw,
-  Share,
-  Shield,
-  Smartphone,
+  Send,
+  Share2,
   Trash2,
   UserPlus,
+  Users,
   Wallet,
-  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
-  calculateFinancials,
   computeLiveElapsedMillis,
   formatElapsedDuration,
   formatMoney,
   formatRelativeSeenLabel,
-  getExpenseCategoryLabel,
   normalizeToLatin,
   parseNumberOrZero,
   resolveTeamPresenceStatuses,
 } from '../lib/studioLogic';
+import { financeReport, periodOf } from '../lib/finance';
+import { appInviteText, shareText } from '../lib/share';
+import { FinanceSheet } from './FinanceSheet';
+import { Sheet, useConfirm } from './ui';
 import { STUDIO_THEME_PALETTES } from '../lib/theme';
 import { ASSIGNABLE_ROLES, roleDescription, roleLabel, usePermissions } from '../lib/roles';
 import type {
@@ -37,7 +37,6 @@ import type {
   AppThemeStyle,
   Booking,
   ConnectedDevice,
-  ExpenseCategory,
   StudioExpense,
   StudioMember,
   StudioPackage,
@@ -144,29 +143,14 @@ export function ManagementTab({
 
   const onlineCount = useMemo(() => deviceStatuses.filter((d) => d.isOnlineNow).length, [deviceStatuses]);
 
-  // Finance totals
-  const financeSummary = useMemo(() => {
-    let grossRevenue = 0;
-    let totalCollected = 0;
-    let printCosts = 0;
-    let photoFees = 0;
-    for (const b of bookings) {
-      if (b.status === 'CANCELLED') continue;
-      const fin = calculateFinancials(b);
-      grossRevenue += fin.finalTotal;
-      totalCollected += fin.depositAmount;
-      printCosts += fin.printCost;
-      photoFees += fin.photographerFee;
-    }
-    const studioExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
-    const netProfit = grossRevenue - printCosts - photoFees - studioExpenses;
-    return { grossRevenue, totalCollected, printCosts, photoFees, studioExpenses, netProfit };
-  }, [bookings, expenses]);
+  const monthProfit = useMemo(
+    () => financeReport(bookings, expenses, periodOf(nowMillis)).netProfit,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, expenses, periodOf(nowMillis).month]
+  );
+  const confirm = useConfirm();
 
   // Sub-sheet local states
-  const [expTitle, setExpTitle] = useState('');
-  const [expAmount, setExpAmount] = useState('');
-  const [expCat, setExpCat] = useState<ExpenseCategory>('EQUIPMENT');
   const [pkgName, setPkgName] = useState('');
   const [pkgPrice, setPkgPrice] = useState('');
   const [pkgDeliverables, setPkgDeliverables] = useState('');
@@ -183,348 +167,166 @@ export function ManagementTab({
     setOpenSheet('APPEARANCE');
   };
 
+  const en = lang === 'en';
+  const menu = [
+    {
+      id: 'FINANCE',
+      show: perms.canSeeProfitAndExpenses,
+      icon: <Wallet size={20} />,
+      title: en ? 'Money' : 'الفلوس والمصاريف',
+      hint: en ? `Profit this month: ${formatMoney(monthProfit, currency, lang)}` : `ربح الشهر ده: ${formatMoney(monthProfit, currency, lang)}`,
+      open: () => setOpenSheet('FINANCE'),
+    },
+    {
+      id: 'PACKAGES',
+      show: perms.canEditStudioSettings,
+      icon: <Package size={20} />,
+      title: en ? 'Packages and prices' : 'الباقات والأسعار',
+      hint: en ? `${packages.length} package(s)` : `${packages.length} باقة`,
+      open: () => setOpenSheet('PACKAGES'),
+    },
+    {
+      id: 'TEAM',
+      show: true,
+      icon: <Users size={20} />,
+      title: en ? 'Team' : 'الفريق',
+      hint: isSharedWorkspace
+        ? en ? `You are in ${sharedOwnerEmail}'s studio` : `إنت في استوديو ${sharedOwnerEmail}`
+        : en ? `${studioMembers.length} member(s)` : `${studioMembers.length} عضو`,
+      open: () => {
+        setLocalNameDraft(memberName);
+        setOpenSheet('TEAM');
+      },
+    },
+    {
+      id: 'APPEARANCE',
+      show: true,
+      icon: <Palette size={20} />,
+      title: en ? 'Studio details and look' : 'بيانات الاستوديو والشكل',
+      hint: en ? 'Name, receipt terms, colors, language' : 'الاسم وشروط الإيصال والألوان واللغة',
+      open: openStudioSheet,
+    },
+    {
+      id: 'SHARE',
+      show: !isSharedWorkspace || perms.canEditStudioSettings,
+      icon: <Share2 size={20} />,
+      title: en ? 'Send the app to the team' : 'ابعت التطبيق للفريق',
+      hint: en ? 'The right link for Android and iPhone' : 'لينك الأندرويد ولينك الآيفون في رسالة واحدة',
+      open: () => void shareText(appInviteText(lang)),
+    },
+  ].filter((m) => m.show);
+
   return (
     <div className="screen-body">
-      {/* Live Connected Team & Devices Server Card (inside Management!) */}
-      <div className="card" style={{ borderColor: 'color-mix(in srgb, var(--emerald) 45%, var(--border))', display: 'flex', flexDirection: 'column', gap: 11 }}>
-        <div className="row-between">
-          <div>
-            <div className="section-title">
-              <span className="live-dot online" />
-              <span>{lang === 'en' ? 'Live Connected Devices' : 'الأجهزة والمصورين المتصلين الآن'}</span>
+      <div className="card list-card">
+        {menu.map((m) => (
+          <button key={m.id} type="button" className="list-row" data-testid={`menu-${m.id}`} onClick={m.open}>
+            <span className="list-icon">{m.icon}</span>
+            <div>
+              <strong>{m.title}</strong>
+              <span className="muted-text">{m.hint}</span>
             </div>
-            <div className="muted-text" style={{ fontSize: 12, marginTop: 2 }}>
-              {lang === 'en'
-                ? `Live • ${onlineCount} online now • ${effectiveStudioName}`
-                : `مباشر • ${onlineCount} أونلاين الآن • ${effectiveStudioName}`}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-soft"
-            disabled={pinging}
-            onClick={async () => {
-              setPinging(true);
-              try {
-                await onPingDevices();
-                onToast(lang === 'en' ? 'Live status updated ✓' : 'تم تحديث الاتصال اللحظي ✓');
-              } finally {
-                setPinging(false);
-              }
-            }}
-          >
-            <RefreshCw size={14} className={pinging ? 'spin' : ''} />
-            <span>{lang === 'en' ? 'Ping' : 'تحديث لحظي'}</span>
+            <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
           </button>
-        </div>
+        ))}
+      </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {deviceStatuses.map((dev) => (
-            <div
-              key={dev.deviceId}
-              style={{
-                padding: '10px 12px',
-                borderRadius: 13,
-                background: 'var(--bg)',
-                border: `1px solid ${dev.isThisDevice ? 'var(--accent)' : 'var(--border)'}`,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 5,
-              }}
-            >
-              <div className="row-between">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                  <span className={`live-dot ${dev.isOnlineNow ? 'online' : 'offline'}`} />
-                  <strong style={{ fontSize: 14.5 }}>{dev.photographerName}</strong>
-                  {dev.isThisDevice && (
-                    <span className="pill pill-accent" style={{ fontSize: 10.5, padding: '2px 7px' }}>
-                      {lang === 'en' ? 'This iPhone' : 'هذا الجهاز'}
-                    </span>
-                  )}
-                </div>
-                <div className="row-wrap">
-                  <span className={`pill ${dev.isOnlineNow ? 'pill-emerald' : 'pill-muted'}`} style={{ fontSize: 11 }}>
-                    {formatRelativeSeenLabel(dev.lastSeenMillis, nowMillis, lang)}
-                  </span>
-                  {!dev.isThisDevice && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-soft"
-                      style={{ minHeight: 28, padding: '0 7px' }}
-                      aria-label="Remove device"
-                      onClick={() => void onRemoveDevice(dev.deviceId)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="row-wrap" style={{ fontSize: 12, color: 'var(--muted)' }}>
-                {dev.deviceModelName && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <Smartphone size={12} />
-                    <span>{dev.deviceModelName}</span>
-                  </span>
-                )}
-                {dev.userEmail && (
-                  <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <Mail size={12} />
-                    <span>{dev.userEmail}</span>
-                  </span>
-                )}
-              </div>
-
+      <div className="row-between">
+        <h2 className="section-title">{en ? `Phones online (${onlineCount})` : `الموبايلات المتصلة (${onlineCount})`}</h2>
+        <button
+          type="button"
+          className="btn btn-sm btn-icon btn-soft"
+          disabled={pinging}
+          aria-label={en ? 'Refresh' : 'تحديث'}
+          onClick={async () => {
+            setPinging(true);
+            try {
+              await onPingDevices();
+              onToast(en ? 'Updated ✓' : 'اتحدّث ✓');
+            } finally {
+              setPinging(false);
+            }
+          }}
+        >
+          <RefreshCw size={16} className={pinging ? 'spin' : ''} />
+        </button>
+      </div>
+      <div className="card list-card">
+        {deviceStatuses.map((dev) => (
+          <div key={dev.deviceId} className="list-row" style={{ cursor: 'default' }}>
+            <span className={`live-dot ${dev.isOnlineNow ? 'online' : 'offline'}`} />
+            <div>
+              <strong>{dev.photographerName}</strong>
+              <span className="muted-text">
+                {[
+                  dev.isThisDevice ? (en ? 'This phone' : 'الموبايل ده') : formatRelativeSeenLabel(dev.lastSeenMillis, nowMillis, lang),
+                  dev.deviceModelName,
+                ]
+                  .filter(Boolean)
+                  .join(en ? ', ' : '، ')}
+              </span>
               {dev.activeSession && (
-                <div style={{ fontSize: 12.5 }}>
+                <div style={{ marginTop: 4 }}>
                   <span className={`pill ${dev.presenceState === 'ON_SITE_NOW' ? 'pill-emerald' : 'pill-amber'}`}>
                     {dev.presenceState === 'ON_SITE_NOW'
-                      ? `${lang === 'en' ? 'At venue' : 'في اللوكيشن'}: ${dev.activeClientName} • ${formatElapsedDuration(
-                          computeLiveElapsedMillis(dev.activeSession, nowMillis),
-                          lang
-                        )}`
-                      : `${lang === 'en' ? 'Completed today' : 'أنهى اليوم'}: ${dev.activeClientName}`}
+                      ? `${en ? 'At' : 'عند'} ${dev.activeClientName} ${formatElapsedDuration(computeLiveElapsedMillis(dev.activeSession, nowMillis), lang)}`
+                      : `${en ? 'Finished today:' : 'خلّص النهارده:'} ${dev.activeClientName}`}
                   </span>
                 </div>
               )}
             </div>
-          ))}
-        </div>
+            {!dev.isThisDevice && (
+              <button
+                type="button"
+                className="btn btn-sm btn-icon btn-soft"
+                aria-label={en ? `Remove ${dev.photographerName}'s phone` : `شيل موبايل ${dev.photographerName}`}
+                onClick={async () => {
+                  const yes = await confirm({
+                    title: en ? `Remove ${dev.photographerName}'s phone from the list?` : `تشيل موبايل ${dev.photographerName} من القايمة؟`,
+                    message: en ? 'It comes back if the app is opened on it again.' : 'هيرجع يظهر لو فتحوا التطبيق عليه تاني.',
+                    action: en ? 'Remove the phone' : 'شيل الموبايل',
+                  });
+                  if (yes) await onRemoveDevice(dev.deviceId);
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            )}
+          </div>
+        ))}
       </div>
 
-      {/* Grouped iOS Management Menu */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {perms.canSeeProfitAndExpenses && (
-        <button
-          type="button"
-          className="card card-press row-between"
-          style={{ width: '100%', cursor: 'pointer', textAlign: 'start' }}
-          onClick={() => setOpenSheet('FINANCE')}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <span className="pill pill-emerald" style={{ padding: 9 }}>
-              <Wallet size={18} />
-            </span>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 15 }}>{lang === 'en' ? 'Finance & Expenses' : 'المالية والمصاريف'}</div>
-              <div className="muted-text mono" style={{ fontSize: 12 }}>
-                {lang === 'en' ? 'Net profit: ' : 'صافي الربح: '}
-                {formatMoney(financeSummary.netProfit, currency, lang)}
-              </div>
-            </div>
-          </div>
-          <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
-        </button>
-        )}
-
-        {perms.canEditStudioSettings && (
-        <button
-          type="button"
-          className="card card-press row-between"
-          style={{ width: '100%', cursor: 'pointer', textAlign: 'start' }}
-          onClick={() => setOpenSheet('PACKAGES')}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <span className="pill pill-accent" style={{ padding: 9 }}>
-              <Package size={18} />
-            </span>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 15 }}>{lang === 'en' ? 'Packages & Pricing' : 'الباقات والأسعار'}</div>
-              <div className="muted-text" style={{ fontSize: 12 }}>
-                {packages.length} {lang === 'en' ? 'saved packages' : 'باقة محفوظة'}
-              </div>
-            </div>
-          </div>
-          <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
-        </button>
-        )}
-
-        <button
-          type="button"
-          className="card card-press row-between"
-          style={{ width: '100%', cursor: 'pointer', textAlign: 'start' }}
-          onClick={() => {
-            setLocalNameDraft(memberName);
-            setOpenSheet('TEAM');
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <span className="pill pill-indigo" style={{ padding: 9 }}>
-              <Shield size={18} />
-            </span>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 15 }}>{lang === 'en' ? 'Team Access (Gmail)' : 'صلاحيات الفريق والربط (Gmail)'}</div>
-              <div className="muted-text" style={{ fontSize: 12 }}>
-                {isSharedWorkspace
-                  ? `${lang === 'en' ? 'Joined: ' : 'متصل بـ '}${sharedOwnerEmail}`
-                  : `${studioMembers.length} ${lang === 'en' ? 'team member(s)' : 'عضو مفعّل'}`}
-              </div>
-            </div>
-          </div>
-          <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
-        </button>
-
-        <button
-          type="button"
-          className="card card-press row-between"
-          style={{ width: '100%', cursor: 'pointer', textAlign: 'start' }}
-          onClick={openStudioSheet}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <span className="pill pill-amber" style={{ padding: 9 }}>
-              <Palette size={18} />
-            </span>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 15 }}>{lang === 'en' ? 'Studio Settings & Theme' : 'إعدادات الاستوديو والمظهر'}</div>
-              <div className="muted-text" style={{ fontSize: 12 }}>
-                {effectiveStudioName} • {lang === 'en' ? '5 Themes • Arabic/EN' : '5 ثيمات • عربي / English'}
-              </div>
-            </div>
-          </div>
-          <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
-        </button>
-      </div>
-
-      {/* Sign out & Account */}
       <div className="card row-between">
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{memberName}</div>
-          <div className="muted-text mono" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {userEmail}
-          </div>
+          <strong>{memberName}</strong>
+          <div className="muted-text" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</div>
         </div>
-        <button type="button" className="btn btn-sm btn-danger" onClick={() => void onSignOut()}>
-          <LogOut size={15} />
-          <span>{lang === 'en' ? 'Sign Out' : 'خروج'}</span>
+        <button type="button" className="btn btn-sm btn-danger" style={{ flex: 'none' }} onClick={() => void onSignOut()}>
+          <LogOut size={16} />
+          <span>{en ? 'Sign out' : 'خروج'}</span>
         </button>
       </div>
 
-      {/* Finance Sheet */}
       {openSheet === 'FINANCE' && perms.canSeeProfitAndExpenses && (
-        <div className="sheet-backdrop" onClick={() => setOpenSheet(null)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <strong>{lang === 'en' ? 'Finance & Studio Expenses' : 'المالية والمصاريف'}</strong>
-              <button type="button" className="btn btn-sm btn-soft" onClick={() => setOpenSheet(null)}>
-                <X size={17} />
-              </button>
-            </div>
-            <div className="sheet-body">
-              <div className="kpi-grid">
-                <div className="card">
-                  <div className="muted-text">{lang === 'en' ? 'Total Revenue' : 'إجمالي الإيرادات'}</div>
-                  <div className="mono" style={{ fontWeight: 800 }}>{formatMoney(financeSummary.grossRevenue, currency, lang)}</div>
-                </div>
-                <div className="card">
-                  <div className="muted-text">{lang === 'en' ? 'Collected' : 'المحصّل'}</div>
-                  <div className="mono" style={{ fontWeight: 800, color: 'var(--emerald)' }}>
-                    {formatMoney(financeSummary.totalCollected, currency, lang)}
-                  </div>
-                </div>
-                <div className="card">
-                  <div className="muted-text">{lang === 'en' ? 'Print + Photo Costs' : 'الطباعة والمصورين'}</div>
-                  <div className="mono" style={{ fontWeight: 800, color: 'var(--amber)' }}>
-                    {formatMoney(financeSummary.printCosts + financeSummary.photoFees, currency, lang)}
-                  </div>
-                </div>
-                <div className="card">
-                  <div className="muted-text">{lang === 'en' ? 'Net Profit' : 'صافي الربح'}</div>
-                  <div className="mono" style={{ fontWeight: 800, color: 'var(--accent)' }}>
-                    {formatMoney(financeSummary.netProfit, currency, lang)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <strong style={{ fontSize: 14 }}>{lang === 'en' ? 'Add Studio Expense' : 'إضافة مصروف جديد'}</strong>
-                <input
-                  className="field-input"
-                  value={expTitle}
-                  onChange={(e) => setExpTitle(e.target.value)}
-                  placeholder={lang === 'en' ? 'Expense description' : 'وصف المصروف (مثلاً إيجار / معدات)'}
-                />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <input
-                    className="field-input mono"
-                    inputMode="decimal"
-                    value={expAmount}
-                    onChange={(e) => setExpAmount(e.target.value)}
-                    placeholder={lang === 'en' ? 'Amount' : 'المبلغ'}
-                  />
-                  <select className="field-select" value={expCat} onChange={(e) => setExpCat(e.target.value as ExpenseCategory)}>
-                    {(['RENT', 'EQUIPMENT', 'ADS', 'PRINTING', 'TRANSPORT', 'OTHER'] as ExpenseCategory[]).map((c) => (
-                      <option key={c} value={c}>
-                        {getExpenseCategoryLabel(c, lang)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    const amt = parseNumberOrZero(normalizeToLatin(expAmount));
-                    if (!expTitle.trim() || amt <= 0) {
-                      onToast(lang === 'en' ? 'Enter title and amount > 0' : 'أدخل الوصف والمبلغ', 'error');
-                      return;
-                    }
-                    setBusy(true);
-                    try {
-                      await onSaveExpense({ title: expTitle.trim(), amount: amt, category: expCat, dateMillis: Date.now() });
-                      setExpTitle('');
-                      setExpAmount('');
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <Plus size={16} />
-                  <span>{lang === 'en' ? 'Save Expense' : 'تسجيل المصروف'}</span>
-                </button>
-              </div>
-
-              {expenses.map((exp) => (
-                <div key={exp.id} className="card row-between">
-                  <div>
-                    <div style={{ fontWeight: 700 }}>{exp.title}</div>
-                    <div className="muted-text" style={{ fontSize: 12 }}>
-                      {getExpenseCategoryLabel(exp.category, lang)} •{' '}
-                      {new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
-                        day: 'numeric',
-                        month: 'short',
-                      }).format(new Date(exp.dateMillis || Date.now()))}
-                    </div>
-                  </div>
-                  <div className="row-wrap">
-                    <strong className="mono" style={{ color: 'var(--crimson)' }}>
-                      -{formatMoney(exp.amount, currency, lang)}
-                    </strong>
-                    <button type="button" className="btn btn-sm btn-soft" onClick={() => void onDeleteExpense(exp.id)}>
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <FinanceSheet
+          bookings={bookings}
+          expenses={expenses}
+          currency={currency}
+          nowMillis={nowMillis}
+          lang={lang}
+          onSaveExpense={onSaveExpense}
+          onDeleteExpense={onDeleteExpense}
+          onToast={onToast}
+          onClose={() => setOpenSheet(null)}
+        />
       )}
 
       {/* Packages Sheet */}
       {openSheet === 'PACKAGES' && perms.canEditStudioSettings && (
-        <div className="sheet-backdrop" onClick={() => setOpenSheet(null)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <strong>{lang === 'en' ? 'Studio Packages' : 'الباقات والأسعار'}</strong>
-              <button type="button" className="btn btn-sm btn-soft" onClick={() => setOpenSheet(null)}>
-                <X size={17} />
-              </button>
-            </div>
-            <div className="sheet-body">
+        <Sheet title={lang === 'en' ? 'Studio Packages' : 'الباقات والأسعار'} lang={lang} onClose={() => setOpenSheet(null)}>
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 14 }}>{lang === 'en' ? 'Add New Package' : 'إضافة باقة جديدة'}</strong>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)', gap: 8 }}>
                   <input
                     className="field-input"
                     value={pkgName}
@@ -578,33 +380,31 @@ export function ManagementTab({
                     {p.deliverables && <div className="muted-text" style={{ fontSize: 12 }}>{p.deliverables}</div>}
                   </div>
                   <div className="row-wrap">
-                    <strong className="mono" style={{ color: 'var(--accent)' }}>
+                    <strong className="mono" style={{ color: 'var(--accent-ink)' }}>
                       {formatMoney(p.price, currency, lang)}
                     </strong>
-                    <button type="button" className="btn btn-sm btn-danger" onClick={() => void onDeletePackage(p.id)}>
+                    <button type="button" className="btn btn-sm btn-danger" aria-label={en ? `Delete ${p.name}` : `امسح ${p.name}`}
+                      onClick={async () => {
+                        const yes = await confirm({
+                          title: en ? `Delete the package "${p.name}"?` : `تمسح باقة «${p.name}»؟`,
+                          message: en ? 'Bookings that used it stay as they are.' : 'الحجوزات اللي عليها مش هتتأثر.',
+                          action: en ? 'Delete the package' : 'امسح الباقة',
+                        });
+                        if (yes) await onDeletePackage(p.id);
+                      }}>
                       <Trash2 size={14} />
                     </button>
                   </div>
                 </div>
               ))}
-            </div>
-          </div>
-        </div>
+        </Sheet>
       )}
 
       {/* Team Access Sheet */}
       {openSheet === 'TEAM' && (
-        <div className="sheet-backdrop" onClick={() => setOpenSheet(null)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <strong>{lang === 'en' ? 'Team Access & Device Name' : 'صلاحيات الفريق واسم المصور'}</strong>
-              <button type="button" className="btn btn-sm btn-soft" onClick={() => setOpenSheet(null)}>
-                <X size={17} />
-              </button>
-            </div>
-            <div className="sheet-body">
+        <Sheet title={lang === 'en' ? 'Team Access & Device Name' : 'صلاحيات الفريق واسم المصور'} lang={lang} onClose={() => setOpenSheet(null)}>
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <label className="field-label">{lang === 'en' ? 'Your Photographer Name on This iPhone' : 'اسم المصور الظاهر على هذا الآيفون'}</label>
+                <label className="field-label">{lang === 'en' ? 'Your name on this phone' : 'اسمك على الموبايل ده'}</label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input className="field-input" value={localNameDraft} onChange={(e) => setLocalNameDraft(e.target.value)} />
                   <button
@@ -633,6 +433,12 @@ export function ManagementTab({
                     type="button"
                     className="btn btn-danger"
                     onClick={async () => {
+                      const yes = await confirm({
+                        title: en ? 'Leave this studio?' : 'تسيب الاستوديو ده؟',
+                        message: en ? 'You need a new invitation to come back.' : 'علشان ترجع هتحتاج دعوة جديدة.',
+                        action: en ? 'Leave the studio' : 'سيب الاستوديو',
+                      });
+                      if (!yes) return;
                       await onLeaveSharedWorkspace();
                       setOpenSheet(null);
                     }}
@@ -686,8 +492,20 @@ export function ManagementTab({
                           <div style={{ fontWeight: 700 }}>{m.label || m.memberEmail}</div>
                           <div className="muted-text mono" style={{ fontSize: 12 }}>{m.memberEmail}</div>
                         </div>
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => void onRevokeMember(m.memberEmail)}>
-                          <Trash2 size={14} />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-icon btn-danger"
+                          aria-label={en ? `Remove ${m.label || m.memberEmail}` : `شيل ${m.label || m.memberEmail}`}
+                          onClick={async () => {
+                            const yes = await confirm({
+                              title: en ? `Remove ${m.label || m.memberEmail} from the team?` : `تشيل ${m.label || m.memberEmail} من الفريق؟`,
+                              message: en ? 'They stop seeing the studio and its orders right away.' : 'مش هيشوف الاستوديو ولا الأوردرات من اللحظة دي.',
+                              action: en ? 'Remove from the team' : 'شيله من الفريق',
+                            });
+                            if (yes) await onRevokeMember(m.memberEmail);
+                          }}
+                        >
+                          <Trash2 size={15} />
                         </button>
                       </div>
                       {onChangeMemberRole && (
@@ -718,6 +536,15 @@ export function ManagementTab({
                           <div className="muted-text" style={{ fontSize: 12 }}>{roleDescription(m.role, lang)}</div>
                         </>
                       )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-soft"
+                        data-testid={`send-app-${m.memberEmail}`}
+                        onClick={() => void shareText(appInviteText(lang, m.memberEmail))}
+                      >
+                        <Send size={15} />
+                        {en ? 'Send them the app' : 'ابعتله التطبيق'}
+                      </button>
                       {onSetMemberActive && (
                         <label className="row-between" style={{ fontSize: 13 }}>
                           <span style={{ color: m.active ? undefined : 'var(--crimson)', fontWeight: m.active ? 400 : 700 }}>
@@ -749,22 +576,12 @@ export function ManagementTab({
                   ))}
                 </>
               )}
-            </div>
-          </div>
-        </div>
+        </Sheet>
       )}
 
       {/* Studio Profile & Appearance Sheet */}
       {openSheet === 'APPEARANCE' && (
-        <div className="sheet-backdrop" onClick={() => setOpenSheet(null)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <strong>{lang === 'en' ? 'Studio Settings & Theme' : 'إعدادات الاستوديو والمظهر'}</strong>
-              <button type="button" className="btn btn-sm btn-soft" onClick={() => setOpenSheet(null)}>
-                <X size={17} />
-              </button>
-            </div>
-            <div className="sheet-body">
+        <Sheet title={lang === 'en' ? 'Studio Settings & Theme' : 'إعدادات الاستوديو والمظهر'} lang={lang} onClose={() => setOpenSheet(null)}>
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <strong style={{ fontSize: 14 }}>{lang === 'en' ? 'Color Palette' : 'ألوان التطبيق'}</strong>
                 <div className="row-wrap">
@@ -834,7 +651,7 @@ export function ManagementTab({
                   onChange={(e) => setStudioDraft((s) => ({ ...s, studioEnglishName: e.target.value }))}
                   placeholder="English Brand Subtitle"
                 />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                   <input
                     className="field-input mono"
                     value={studioDraft.studioPhone}
@@ -873,17 +690,7 @@ export function ManagementTab({
               </div>
               )}
 
-              <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Share size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                <div className="muted-text" style={{ fontSize: 12.5 }}>
-                  {lang === 'en'
-                    ? 'On iPhone Safari, tap Share -> Add to Home Screen for full-screen native app launch.'
-                    : 'لتثبيت النسخة على الآيفون كأيقونة تطبيق: افتح الرابط في Safari ← اضغط زر المشاركة ⬆️ ← إضافة إلى الشاشة الرئيسية.'}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        </Sheet>
       )}
     </div>
   );

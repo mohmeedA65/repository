@@ -3,7 +3,6 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -53,6 +52,30 @@ export interface ToastNotice {
   id: number;
   message: string;
   tone?: 'info' | 'error';
+}
+
+/** Sign-in failures in the person's words: what happened and what to do now. */
+export function signInErrorText(code: string, lang: 'ar' | 'en'): string {
+  const t = (ar: string, en: string) => (lang === 'en' ? en : ar);
+  switch (code) {
+    case 'auth/popup-blocked':
+    case 'auth/operation-not-supported-in-this-browser':
+      return t(
+        'المتصفح منع صفحة جوجل. دوس الزرار تاني، ولو فضلت المشكلة افتح اللينك في Safari أو Chrome مش من جوه واتساب.',
+        'The browser blocked the Google page. Tap the button again. If it still fails, open the link in Safari or Chrome, not inside WhatsApp.'
+      );
+    case 'auth/network-request-failed':
+    case 'auth/timeout':
+      return t('مفيش اتصال بالإنترنت. اتأكد من النت وجرّب تاني.', 'No internet connection. Check it and try again.');
+    case 'auth/user-disabled':
+      return t('الحساب ده موقوف. جرّب حساب تاني.', 'This account is disabled. Try another one.');
+    case 'auth/too-many-requests':
+      return t('محاولات كتير ورا بعض. استنى شوية وجرّب تاني.', 'Too many tries. Wait a little and try again.');
+    case 'auth/unauthorized-domain':
+      return t('اللينك ده مش مسموح بالدخول منه. افتح لينك التطبيق الأصلي.', 'Sign-in is not allowed from this link. Open the original app link.');
+    default:
+      return t(`الدخول ماكملش. جرّب تاني.${code ? ` (${code})` : ''}`, `Sign-in did not finish. Try again.${code ? ` (${code})` : ''}`);
+  }
 }
 
 export function useStudioStore(lang: 'ar' | 'en') {
@@ -110,7 +133,8 @@ export function useStudioStore(lang: 'ar' | 'en') {
       } else if (code.endsWith('unavailable') || code.endsWith('failed-precondition')) {
         message = lang === 'en' ? 'Connection problem. Please try again.' : 'مشكلة في الاتصال، يرجى المحاولة مجدداً.';
       } else {
-        message = err?.message || (lang === 'en' ? 'Something went wrong. Please try again.' : 'حدث خطأ، يرجى المحاولة مجدداً.');
+        console.error(event.reason);
+        message = (lang === 'en' ? 'Something went wrong. Please try again.' : 'حدث خطأ، يرجى المحاولة مجدداً.');
       }
       showToast(message, 'error');
     };
@@ -118,7 +142,13 @@ export function useStudioStore(lang: 'ar' | 'en') {
     return () => window.removeEventListener('unhandledrejection', onUnhandled);
   }, [lang, showToast]);
 
-  // Network online/offline + 1s live timer tick while foreground visible
+  // Someone is at a venue now: only then does the screen need to move every second.
+  const timerRunning = useMemo(
+    () => bookings.some((b) => Object.values(b.locationSessions ?? {}).some((session) => session.isOnSite)),
+    [bookings]
+  );
+
+  // Network online/offline + clock tick while foreground visible
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
@@ -128,19 +158,19 @@ export function useStudioStore(lang: 'ar' | 'en') {
       if (document.visibilityState === 'visible') {
         setNowMillis(Date.now());
       }
-    }, 1000);
+    }, timerRunning ? 1000 : 15_000);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.clearInterval(tick);
     };
-  }, []);
+  }, [timerRunning]);
 
   // Auth listener + redirect callback resolution
   useEffect(() => {
     getRedirectResult(auth).catch((err) => {
       if (err?.code && err.code !== 'auth/null-user') {
-        setAuthError(err.message || (lang === 'en' ? 'Google sign-in failed.' : 'تعذر تسجيل الدخول بحساب Google.'));
+        setAuthError(signInErrorText(err.code, lang));
       }
     });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
@@ -171,22 +201,10 @@ export function useStudioStore(lang: 'ar' | 'en') {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-browser') {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirErr: unknown) {
-          setAuthError((redirErr as { message?: string })?.message || 'Google sign-in failed.');
-        }
-      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        setAuthError(
-          code === 'auth/unauthorized-domain'
-            ? lang === 'en'
-              ? 'This domain is not authorized in Firebase Auth.'
-              : 'هذا الدومين غير مضاف في Authorized Domains بـ Firebase.'
-            : (err as { message?: string })?.message ||
-                (lang === 'en' ? 'Google sign-in failed. Please try again.' : 'تعذر تسجيل الدخول بحساب Google، يرجى المحاولة مجدداً.')
-        );
+      // No full-page redirect as a fallback: phones block it for sites outside Google's own domain,
+      // and the person comes back to the sign-in screen with no explanation.
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setAuthError(signInErrorText(code, lang));
       }
     } finally {
       setAuthBusy(false);
@@ -195,6 +213,8 @@ export function useStudioStore(lang: 'ar' | 'en') {
 
   const signOutUser = useCallback(async () => {
     await signOut(auth);
+    // The next person on this phone starts with their own name.
+    setLocalMemberName('');
   }, []);
 
   // Observe shared workspace access by signed-in email
@@ -318,11 +338,11 @@ export function useStudioStore(lang: 'ar' | 'en') {
   }, [user?.uid, workspaceOwnerId, memberRole, memberEmail, showToast]);
 
   // Admin side: keep every member's copy of an order in step with the bookings (only what differs).
-  const crewSyncBlocked = useRef(false);
+  const crewSyncBlockedUntil = useRef(0);
   const crewSyncRunning = useRef(false);
   useEffect(() => {
     if (!permissions.canCreateAndEditBookings || !workspaceOwnerId || !bookingsLoaded || !assignmentsLoaded) return;
-    if (crewSyncBlocked.current) return;
+    if (Date.now() < crewSyncBlockedUntil.current) return;
     const names: Record<string, string> = {};
     for (const m of studioMembers) names[m.memberEmail.trim().toLowerCase()] = m.label;
     const ops = planCrewAssignments(workspaceOwnerId, bookings, crewAssignments, names);
@@ -333,16 +353,19 @@ export function useStudioStore(lang: 'ar' | 'en') {
       try {
         await applyCrewAssignmentOps(workspaceOwnerId, ops);
       } catch (err) {
-        if (String((err as { code?: string })?.code ?? '').endsWith('permission-denied')) {
-          crewSyncBlocked.current = true; // rules without assignments still live
-        } else {
-          for (const op of ops) {
-            try {
-              await applyCrewAssignmentOps(workspaceOwnerId, [op]);
-            } catch {
-              // one stale copy; the next change retries it
-            }
+        // One refused copy fails the whole batch, so send them one by one. If every one is
+        // refused, wait a few minutes instead of asking again on each change.
+        let sent = 0;
+        for (const op of ops) {
+          try {
+            await applyCrewAssignmentOps(workspaceOwnerId, [op]);
+            sent += 1;
+          } catch {
+            // the next change retries it
           }
+        }
+        if (sent === 0 && String((err as { code?: string })?.code ?? '').endsWith('permission-denied')) {
+          crewSyncBlockedUntil.current = Date.now() + 5 * 60_000;
         }
       } finally {
         crewSyncRunning.current = false;

@@ -1,9 +1,14 @@
-import { CalendarDays, Copy, LogOut, MapPin, Phone, Receipt, Share2 } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Copy, LogOut, MapPin, MessageCircle, Phone, Receipt, Share2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { crewStatusLabel } from '../lib/crew';
 import { daysUntil, summarizePhotographerOrders } from '../lib/photographerOrders';
 import { formatMoney } from '../lib/studioLogic';
+import { addToPhoneCalendar } from '../lib/calendarFile';
+import { photographerMessages, whatsAppUrl } from '../lib/clientMessages';
+import { appInviteText, shareText } from '../lib/share';
+import { cleanSinglePhone, normalizeToLatin, parseNumberOrZero } from '../lib/studioLogic';
 import { MonthCalendar } from './MonthCalendar';
+import { DateBadge, EmptyState, Segments, Sheet } from './ui';
 import type { AppThemeMode, CrewAssignment, CrewAssignmentStatus } from '../types/studio';
 
 type Lang = 'ar' | 'en';
@@ -17,7 +22,7 @@ function pillClass(status: CrewAssignmentStatus): string {
 
 function dateText(millis: number, lang: Lang, withTime: boolean): string {
   if (!millis) return t(lang, 'لسه الميعاد ما اتحددش', 'Date not set yet');
-  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn', {
     weekday: 'short',
     day: 'numeric',
     month: 'long',
@@ -81,6 +86,7 @@ export function PhotographerHome({
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showAllPast, setShowAllPast] = useState(false);
+  const [messageFor, setMessageFor] = useState<CrewAssignment | null>(null);
   const money = (n: number) => formatMoney(n, currency, lang);
 
   const mark = async (a: CrewAssignment, status: CrewAssignmentStatus) => {
@@ -113,8 +119,6 @@ export function PhotographerHome({
     const rel = dayLabel(a.sessionDateMillis, nowMillis, lang);
     const kind = [a.occasionType, a.packageName].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(' • ');
     const remaining = Math.max(0, a.orderTotal - a.orderPaid);
-    const d = a.sessionDateMillis ? new Date(a.sessionDateMillis) : null;
-    const locale = lang === 'en' ? 'en-GB' : 'ar-EG';
     return (
       <div
         key={a.id}
@@ -123,20 +127,11 @@ export function PhotographerHome({
         onClick={() => onOpenOrder(a.bookingId)}
       >
         <div className="order-card-head">
-          <div className="order-date-badge">
-            {d ? (
-              <>
-                <span className="order-date-day">{new Intl.DateTimeFormat(locale, { day: 'numeric' }).format(d)}</span>
-                <span className="order-date-month">{new Intl.DateTimeFormat(locale, { month: 'short' }).format(d)}</span>
-              </>
-            ) : (
-              <span className="order-date-month">{t(lang, 'بدون ميعاد', 'No date')}</span>
-            )}
-          </div>
+          <DateBadge millis={a.sessionDateMillis} lang={lang} />
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="order-client">{a.clientName || t(lang, 'عميل', 'Client')}</div>
             {kind && <div className="muted-text" style={{ fontSize: 13 }}>{kind}</div>}
-            {a.receiptNumber && <div className="mono muted-text" style={{ fontSize: 11.5 }}>#{a.receiptNumber}</div>}
+            {a.receiptNumber && <div className="muted-text" style={{ fontSize: 12.5 }}><bdi dir="ltr">#{a.receiptNumber}</bdi></div>}
           </div>
           {rel ? (
             <span className="pill pill-accent">{rel}</span>
@@ -210,21 +205,44 @@ export function PhotographerHome({
 
         <ClientCollection a={a} lang={lang} money={money} onSave={(amount) => collect(a, amount)} />
 
-        <div className="order-actions" onClick={(e) => e.stopPropagation()}>
+        <div className="quick-actions" onClick={(e) => e.stopPropagation()}>
           {phones[0] && (
-            <a className="btn btn-outline btn-sm" href={`tel:${phones[0].replace(/[^\d+]/g, '')}`}>
-              <Phone size={15} /> {t(lang, 'اتصال', 'Call')}
+            <a className="quick-action" href={`tel:${phones[0].replace(/[^\d+]/g, '')}`}>
+              <Phone size={19} /> {t(lang, 'اتصال', 'Call')}
             </a>
           )}
+          {phones[0] && (
+            <button type="button" className="quick-action" data-testid={`photographer-message-${a.bookingId}`} onClick={() => setMessageFor(a)}>
+              <MessageCircle size={19} /> {t(lang, 'واتساب', 'WhatsApp')}
+            </button>
+          )}
           {maps && (
-            <a className="btn btn-outline btn-sm" href={maps} target="_blank" rel="noreferrer">
-              <MapPin size={15} /> {t(lang, 'الخريطة', 'Map')}
+            <a className="quick-action" href={maps} target="_blank" rel="noreferrer">
+              <MapPin size={19} /> {t(lang, 'الخريطة', 'Map')}
             </a>
+          )}
+          {a.sessionDateMillis > 0 && (
+            <button
+              type="button"
+              className="quick-action"
+              onClick={() =>
+                void addToPhoneCalendar({
+                  id: a.id,
+                  title: `${t(lang, 'تصوير', 'Shoot')}: ${a.clientName}`,
+                  startMillis: a.sessionDateMillis,
+                  hasTime: a.hasExplicitTime,
+                  location: a.location,
+                  notes: [kind, phones.join(' / '), a.crewNote].filter(Boolean).join('\n'),
+                })
+              }
+            >
+              <CalendarPlus size={19} /> {t(lang, 'للتقويم', 'Calendar')}
+            </button>
           )}
           {onShareReceipt && (
             <button
               type="button"
-              className="btn btn-outline btn-sm"
+              className="quick-action"
               disabled={busyId === `receipt-${a.id}`}
               data-testid={`photographer-receipt-${a.bookingId}`}
               onClick={async () => {
@@ -236,7 +254,7 @@ export function PhotographerHome({
                 }
               }}
             >
-              <Receipt size={15} /> {t(lang, 'الإيصال', 'Receipt')}
+              <Receipt size={19} /> {t(lang, 'الإيصال', 'Receipt')}
             </button>
           )}
         </div>
@@ -263,63 +281,62 @@ export function PhotographerHome({
 
   return (
     <div className="screen-body" data-testid="photographer-home">
-      <div className="hero-card">
-        <div style={{ fontSize: 22, fontWeight: 800 }}>{t(lang, `أهلاً، ${displayName}`, `Hi, ${displayName}`)}</div>
-        <div style={{ color: 'var(--hero-accent)', fontWeight: 700, marginTop: 4 }}>{studioName}</div>
-        <span className="pill" style={{ marginTop: 10, background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
-          {t(lang, 'حساب مصور', 'Photographer account')}
-        </span>
+      <div className="hero-card" data-testid="photographer-summary">
+        <div className="hero-top">
+          <strong style={{ fontSize: 18 }}>{t(lang, `أهلاً ${displayName}`, `Hi ${displayName}`)}</strong>
+          <span className="hero-sub">{studioName}</span>
+        </div>
+        {!notLinked && (
+          <>
+            <div className="hero-sub" style={{ marginTop: 18 }}>{t(lang, 'باقي ليك', 'Still owed to you')}</div>
+            <div className="mono" data-testid="photographer-owed" style={{ fontSize: 36, fontWeight: 800, lineHeight: 1.2, color: 'var(--hero-accent)' }}>
+              {money(summary.owed)}
+            </div>
+            <div style={{ display: 'flex', gap: 24, marginTop: 12 }}>
+              <span>
+                <span className="hero-sub">{t(lang, 'قبضت ', 'Paid ')}</span>
+                <strong className="mono">{money(summary.paid)}</strong>
+              </span>
+              <span>
+                <span className="hero-sub">{t(lang, 'أوردرات جاية ', 'Coming up ')}</span>
+                <strong className="mono">{summary.upcoming.length}</strong>
+              </span>
+            </div>
+          </>
+        )}
       </div>
+      {summary.cashHeld > 0 && (
+        <div className="order-notes" data-testid="photographer-cash-held" style={{ fontWeight: 700 }}>
+          {t(lang, `معاك ${money(summary.cashHeld)} من العملاء، سلّمها للأدمن`, `You hold ${money(summary.cashHeld)} from clients. Hand it to the admin.`)}
+        </div>
+      )}
 
       {notLinked && <NotLinkedCard email={notLinked.email} displayName={displayName} lang={lang} onToast={onToast} />}
 
-      <div className="card" data-testid="photographer-summary" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderColor: 'var(--accent)' }}>
-        <div className="muted-text">{t(lang, 'المتبقي ليك', 'Still owed to you')}</div>
-        <div className="mono" data-testid="photographer-owed" style={{ fontSize: 28, fontWeight: 800, color: 'var(--accent)' }}>
-          {money(summary.owed)}
-        </div>
-        <div style={{ display: 'flex', gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <div className="muted-text" style={{ fontSize: 12 }}>{t(lang, 'اتقبض', 'Paid')}</div>
-            <strong className="mono">{money(summary.paid)}</strong>
-          </div>
-          <div style={{ flex: 1 }}>
-            <div className="muted-text" style={{ fontSize: 12 }}>{t(lang, 'أوردرات جاية', 'Coming up')}</div>
-            <strong className="mono">{summary.upcoming.length}</strong>
-          </div>
-        </div>
-        {summary.cashHeld > 0 && (
-          <strong data-testid="photographer-cash-held">
-            {t(lang, `معاك للأدمن ${money(summary.cashHeld)} من العملاء`, `Holding ${money(summary.cashHeld)} from clients for the admin`)}
-          </strong>
-        )}
-      </div>
-
       {next && (
         <>
-          <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>{t(lang, 'الأوردر الجاي', 'Next order')}</h3>
+          <h3 className="section-title">{t(lang, 'الأوردر الجاي', 'Next order')}</h3>
           {orderCard(next, true)}
         </>
       )}
       {later.length > 0 && (
         <>
-          <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>
+          <h3 className="section-title">
             {t(lang, `الأوردرات القادمة (${later.length})`, `Coming up (${later.length})`)}
           </h3>
           {later.map((a) => orderCard(a, false))}
         </>
       )}
       {!next && !notLinked && (
-        <div className="card" style={{ textAlign: 'center' }}>
-          <strong>{t(lang, 'مفيش أوردرات جاية دلوقتي', 'No upcoming orders right now')}</strong>
-          <div className="muted-text" style={{ marginTop: 4 }}>
-            {t(lang, 'أول ما الأدمن يبعتلك أوردر هيظهر هنا على طول.', 'As soon as the admin sends you an order it shows up here.')}
-          </div>
-        </div>
+        <EmptyState
+          icon={<CalendarDays size={30} />}
+          title={t(lang, 'مفيش أوردرات جاية دلوقتي', 'No orders coming up')}
+          hint={t(lang, 'أول ما الأدمن يبعتلك أوردر هيظهر هنا على طول.', 'As soon as the admin sends you an order it shows up here.')}
+        />
       )}
       {summary.past.length > 0 && (
         <>
-          <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>
+          <h3 className="section-title">
             {t(lang, `أوردرات سابقة (${summary.past.length})`, `Past orders (${summary.past.length})`)}
           </h3>
           {past.map((a) => (
@@ -350,6 +367,30 @@ export function PhotographerHome({
           )}
         </>
       )}
+      {messageFor && (
+        <Sheet
+          title={t(lang, 'رسالة واتساب للعميل', 'WhatsApp the client')}
+          subtitle={messageFor.clientName}
+          lang={lang}
+          onTop
+          onClose={() => setMessageFor(null)}
+        >
+          {photographerMessages(messageFor, displayName, studioName).map((m) => (
+            <a
+              key={m}
+              className="card card-press"
+              dir="rtl"
+              style={{ color: 'inherit', textDecoration: 'none', lineHeight: 1.7 }}
+              href={whatsAppUrl(cleanSinglePhone(messageFor.clientPhone) || messageFor.clientPhone2, m)}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setMessageFor(null)}
+            >
+              {m}
+            </a>
+          ))}
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -370,17 +411,6 @@ function NotLinkedCard({
     `أنا ${displayName}، ضيفني على فريق الاستوديو في التطبيق بالإيميل ده:\n${email}`,
     `This is ${displayName}. Please add me to the studio team in the app with this email:\n${email}`
   );
-  const share = async () => {
-    try {
-      if (navigator.share) {
-        await navigator.share({ text: message });
-        return;
-      }
-    } catch {
-      return; // the person closed the share sheet
-    }
-    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
-  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(email);
@@ -403,7 +433,7 @@ function NotLinkedCard({
         {email}
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={() => void share()}>
+        <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={() => void shareText(message)}>
           <Share2 size={15} /> {t(lang, 'ابعته للأدمن', 'Send to admin')}
         </button>
         <button type="button" className="btn btn-outline" style={{ flex: 1 }} onClick={() => void copy()}>
@@ -444,28 +474,18 @@ export function PhotographerAccount({
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <strong style={{ fontSize: 18 }}>{displayName}</strong>
         <span className="muted-text" style={{ direction: 'ltr', textAlign: 'start' }}>{email}</span>
-        <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{t(lang, `مصور في ${studioName}`, `Photographer at ${studioName}`)}</span>
+        <span style={{ color: 'var(--accent-ink)', fontWeight: 700 }}>{t(lang, `مصور في ${studioName}`, `Photographer at ${studioName}`)}</span>
       </div>
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <strong>{t(lang, 'الشكل واللغة', 'Look and language')}</strong>
-        <div className="row-wrap">
-          <button type="button" className="btn btn-outline btn-sm" onClick={onToggleLang}>
-            {lang === 'en' ? 'العربية' : 'English'}
-          </button>
-        </div>
-        <div className="row-wrap">
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={`btn btn-sm ${themeMode === m.id ? 'btn-primary' : 'btn-outline'}`}
-              onClick={() => onChangeThemeMode(m.id)}
-            >
-              {t(lang, m.ar, m.en)}
-            </button>
-          ))}
-        </div>
+        <Segments value={themeMode} onChange={onChangeThemeMode} options={modes.map((m) => ({ id: m.id, label: t(lang, m.ar, m.en) }))} />
+        <button type="button" className="btn btn-soft" onClick={onToggleLang}>
+          {lang === 'en' ? 'العربية' : 'English'}
+        </button>
       </div>
+      <button type="button" className="btn btn-soft" onClick={() => void shareText(appInviteText(lang))}>
+        <Share2 size={17} /> {t(lang, 'ابعت التطبيق لزميلك', 'Send the app to a colleague')}
+      </button>
       <button type="button" className="btn btn-outline" data-testid="photographer-sign-out" onClick={onSignOut}>
         <LogOut size={16} /> {t(lang, 'تسجيل الخروج', 'Sign out')}
       </button>
@@ -491,6 +511,7 @@ export function PhotographerCalendar({
         items={assignments.map((a) => ({
           id: a.bookingId,
           dateMillis: a.sessionDateMillis,
+          hasTime: a.hasExplicitTime,
           title: a.clientName || t(lang, 'عميل', 'Client'),
           subtitle: [a.occasionType, a.location].filter(Boolean).join(' • '),
           cancelled: a.bookingStatus === 'CANCELLED',
@@ -526,13 +547,13 @@ function ClientCollection({
     setText(String(a.collectedAmount > 0 ? a.collectedAmount : a.clientDue));
     setEditing(true);
   };
-  const amount = Number(text.replace(/,/g, '').trim());
-  const valid = text.trim() !== '' && Number.isFinite(amount) && amount >= 0;
+  const amount = parseNumberOrZero(text);
+  const valid = /\d/.test(text) && amount >= 0 && amount <= 100_000_000;
   return (
     <div
       data-testid={`client-collection-${a.bookingId}`}
       onClick={(e) => e.stopPropagation()}
-      style={{ background: 'var(--surface-2)', borderRadius: 12, padding: 10, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--text)' }}
+      style={{ background: 'var(--surface-2)', borderRadius: 18, padding: 14, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--ink)' }}
     >
       {editing ? (
         <>
@@ -542,7 +563,7 @@ function ClientCollection({
             inputMode="decimal"
             data-testid="collection-amount"
             value={text}
-            onChange={(e) => setText(e.target.value.replace(/[^\d.,]/g, '').slice(0, 12))}
+            onChange={(e) => setText(normalizeToLatin(e.target.value).replace(/[^\d.]/g, '').slice(0, 12))}
           />
           <div style={{ display: 'flex', gap: 8 }}>
             <button

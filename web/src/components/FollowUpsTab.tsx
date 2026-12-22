@@ -1,5 +1,8 @@
-import { CheckCircle2, Circle, MessageCircle, Phone, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Circle, MessageCircle, Phone, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { dayKey } from '../lib/calendar';
+import { daysUntil } from '../lib/photographerOrders';
+import { EmptyState, Segments, Sheet, useConfirm } from './ui';
 import {
   extractPhones,
   getFollowUpPriorityLabel,
@@ -29,11 +32,14 @@ export function FollowUpsTab({
   onDeleteTask,
   onToast,
 }: FollowUpsTabProps) {
+  const confirm = useConfirm();
+  // Late from the day after it was due, not during the day itself.
+  const isLate = (t: FollowUpTask) => !t.done && t.dueDateMillis > 0 && daysUntil(t.dueDateMillis, nowMillis) < 0;
   const [filter, setFilter] = useState<FollowUpFilterChip>('OPEN');
   const [showAdd, setShowAdd] = useState(false);
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
-  const [dueDateStr, setDueDateStr] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dueDateStr, setDueDateStr] = useState(() => dayKey(Date.now()));
   const [stage, setStage] = useState<FollowUpStage>('BEFORE_EVENT');
   const [priority, setPriority] = useState<FollowUpPriority>('MEDIUM');
   const [note, setNote] = useState('');
@@ -43,13 +49,14 @@ export function FollowUpsTab({
     return tasks.filter((t) => {
       if (filter === 'OPEN') return !t.done;
       if (filter === 'DONE') return t.done;
-      if (filter === 'OVERDUE') return !t.done && t.dueDateMillis > 0 && t.dueDateMillis < nowMillis;
+      if (filter === 'OVERDUE') return isLate(t);
       return true;
     });
-  }, [tasks, filter, nowMillis]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, filter, dayKey(nowMillis)]);
 
   const chips: Array<{ id: FollowUpFilterChip; ar: string; en: string }> = [
-    { id: 'OPEN', ar: 'قيد المتابعة', en: 'Open' },
+    { id: 'OPEN', ar: 'مفتوحة', en: 'Open' },
     { id: 'OVERDUE', ar: 'متأخرة', en: 'Overdue' },
     { id: 'ALL', ar: 'الكل', en: 'All' },
     { id: 'DONE', ar: 'مكتملة', en: 'Done' },
@@ -84,37 +91,29 @@ export function FollowUpsTab({
 
   return (
     <div className="screen-body">
-      <div className="row-between">
-        <div className="chips-scroll" style={{ flex: 1 }}>
-          {chips.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={`chip ${filter === c.id ? 'active' : ''}`}
-              onClick={() => setFilter(c.id)}
-            >
-              {lang === 'en' ? c.en : c.ar}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAdd(true)}>
-          <Plus size={16} />
-          <span>{lang === 'en' ? 'Task' : 'مهمة'}</span>
-        </button>
-      </div>
+      <Segments
+        value={filter}
+        onChange={setFilter}
+        options={chips.map((c) => ({ id: c.id, label: lang === 'en' ? c.en : c.ar }))}
+      />
+      <button type="button" className="btn btn-primary" onClick={() => setShowAdd(true)}>
+        <Plus size={18} />
+        <span>{lang === 'en' ? 'New task' : 'مهمة جديدة'}</span>
+      </button>
 
       {filtered.length === 0 ? (
-        <div className="card" style={{ textAlign: 'center', padding: 24 }}>
-          <div style={{ fontWeight: 700 }}>{lang === 'en' ? 'No follow-up tasks here' : 'لا توجد مهام متابعة حالياً'}</div>
-        </div>
+        <EmptyState
+          title={lang === 'en' ? 'No tasks here' : 'مفيش مهام هنا'}
+          hint={lang === 'en' ? 'Add a client you need to call or remind.' : 'ضيف عميل محتاج تكلمه أو تفكّره بحاجة.'}
+        />
       ) : (
         filtered.map((task) => {
-          const isOverdue = !task.done && task.dueDateMillis > 0 && task.dueDateMillis < nowMillis;
+          const isOverdue = isLate(task);
           const phone = extractPhones(task.clientPhone)[0] ?? '';
           const wa = toWhatsAppDigits(phone);
           const dateText =
             task.dueDateMillis > 0
-              ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
+              ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn', {
                   day: 'numeric',
                   month: 'short',
                 }).format(new Date(task.dueDateMillis))
@@ -193,7 +192,13 @@ export function FollowUpsTab({
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  onClick={() => void onDeleteTask(task.id)}
+                  onClick={async () => {
+                    const yes = await confirm({
+                      title: lang === 'en' ? `Delete the task for ${task.clientName}?` : `تمسح مهمة ${task.clientName}؟`,
+                      action: lang === 'en' ? 'Delete the task' : 'امسح المهمة',
+                    });
+                    if (yes) await onDeleteTask(task.id);
+                  }}
                   aria-label="Delete task"
                 >
                   <Trash2 size={14} />
@@ -205,15 +210,8 @@ export function FollowUpsTab({
       )}
 
       {showAdd && (
-        <div className="sheet-backdrop" onClick={() => setShowAdd(false)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <strong>{lang === 'en' ? 'New Follow-Up Task' : 'إضافة مهمة متابعة'}</strong>
-              <button type="button" className="btn btn-sm btn-soft" onClick={() => setShowAdd(false)}>
-                <X size={17} />
-              </button>
-            </div>
-            <form className="sheet-body" onSubmit={handleAddSubmit}>
+        <Sheet title={lang === 'en' ? 'New follow-up task' : 'مهمة متابعة جديدة'} lang={lang} onClose={() => setShowAdd(false)}>
+            <form className="stack" onSubmit={handleAddSubmit}>
               <div className="field-group">
                 <label className="field-label">{lang === 'en' ? 'Client Name *' : 'اسم العميل *'}</label>
                 <input className="field-input" required value={clientName} onChange={(e) => setClientName(e.target.value)} />
@@ -255,8 +253,7 @@ export function FollowUpsTab({
                 {saving ? (lang === 'en' ? 'Saving...' : 'جاري الحفظ...') : lang === 'en' ? 'Save Task' : 'حفظ المهمة'}
               </button>
             </form>
-          </div>
-        </div>
+        </Sheet>
       )}
     </div>
   );

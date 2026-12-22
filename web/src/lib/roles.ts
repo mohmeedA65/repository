@@ -105,8 +105,8 @@ export function roleDescription(role: StudioRole, lang: 'ar' | 'en'): string {
         : 'الحجوزات والعملاء والدفعات والمتابعات. من غير المصاريف والأرباح وحسابات المصورين والإعدادات، ومن غير مسح حجوزات.';
     case 'PHOTOGRAPHER':
       return en
-        ? 'Only bookings assigned to them, with no money shown, plus venue check-in.'
-        : 'الحجوزات المتسندة ليه بس، من غير أي أرقام فلوس، ويسجل وصوله للوكيشن.';
+        ? 'Only the orders sent to them, with the client\'s details, what is left to collect and their own fee. No other orders, expenses or profit.'
+        : 'الأوردرات اللي اتبعتت له بس: بيانات العميل والباقي عليه وأجره هو. مش بيشوف باقي الأوردرات ولا المصاريف ولا الأرباح.';
   }
 }
 

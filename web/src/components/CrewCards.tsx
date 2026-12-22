@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CrewAssignment, CrewAssignmentStatus } from '../types/studio';
-import { crewStatusLabel, memberEarnings } from '../lib/crew';
+import { crewStatusLabel } from '../lib/crew';
 import { formatMoney } from '../lib/studioLogic';
 
 type Lang = 'ar' | 'en';
@@ -13,7 +13,7 @@ function pillClass(status: CrewAssignmentStatus): string {
 
 function timeText(millis: number, lang: Lang): string {
   if (!millis) return '';
-  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG', {
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn', {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -139,7 +139,7 @@ export function CrewStatusCard({
             )}
             {a.collectedAmount > 0 && !a.cashHandedOver && (
               <div className="row-between" style={{ gap: 8 }}>
-                <strong style={{ color: 'var(--accent)', fontSize: 13.5 }}>
+                <strong style={{ color: 'var(--accent-ink)', fontSize: 13.5 }}>
                   {lang === 'en'
                     ? `Holding ${formatMoney(a.collectedAmount, currency, lang)} from the client`
                     : `معاه ليك ${formatMoney(a.collectedAmount, currency, lang)} من العميل`}
@@ -171,37 +171,6 @@ export function CrewStatusCard({
   );
 }
 
-/** Member home: what they're owed and how many new orders are waiting. */
-export function MyEarningsCard({ assignments, currency, lang }: { assignments: CrewAssignment[]; currency: string; lang: Lang }) {
-  const { unpaid, paid, newCount } = memberEarnings(assignments);
-  return (
-    <div className="card" data-testid="my-earnings-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <strong>{lang === 'en' ? 'My earnings' : 'مستحقاتي'}</strong>
-      <div className="row-between">
-        <div>
-          <div className="muted-text" style={{ fontSize: 12 }}>{lang === 'en' ? 'Still owed' : 'لسه ليك'}</div>
-          <strong className="mono" style={{ fontSize: 20 }} data-testid="my-earnings-unpaid">
-            {formatMoney(unpaid, currency, lang)}
-          </strong>
-        </div>
-        <div>
-          <div className="muted-text" style={{ fontSize: 12 }}>{lang === 'en' ? 'Paid to you' : 'اتدفع لك'}</div>
-          <strong className="mono" style={{ fontSize: 20 }}>{formatMoney(paid, currency, lang)}</strong>
-        </div>
-      </div>
-      <span style={{ color: newCount > 0 ? 'var(--accent)' : undefined, fontWeight: newCount > 0 ? 700 : 400 }}>
-        {newCount > 0
-          ? lang === 'en'
-            ? `${newCount} new order(s) to receive`
-            : `عندك ${newCount} أوردر جديد محتاج تستلمه`
-          : lang === 'en'
-            ? 'No new orders waiting'
-            : 'مفيش أوردرات جديدة مستنياك'}
-      </span>
-    </div>
-  );
-}
-
 /** The member's fee for this order, which the admin sets right here, and whether it was paid. */
 function FeeRow({
   a,
@@ -221,7 +190,7 @@ function FeeRow({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
-  const toLatin = (v: string) => v.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^\d.]/g, '');
+  const toLatin = (v: string) => v.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace('٫', '.').replace(/[^\d.]/g, '');
   const value = Number(toLatin(text));
   const valid = text.trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 100_000_000;
 

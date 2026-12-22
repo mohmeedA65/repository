@@ -1,4 +1,4 @@
-import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   findBookingConflicts,
@@ -22,7 +22,9 @@ import type {
   StudioProfile,
 } from '../types/studio';
 import { usePermissions } from '../lib/roles';
+import { formatMoney } from '../lib/studioLogic';
 import { SaveContactButton } from './SaveContactButton';
+import { Sheet, useConfirm } from './ui';
 
 interface BookingEditorModalProps {
   initialBooking: Booking | null;
@@ -90,8 +92,11 @@ export function BookingEditorModal({
   );
   const [occasionType, setOccasionType] = useState(initialBooking?.occasionType ?? '');
   const [packageName, setPackageName] = useState(initialBooking?.packageName ?? '');
+  // An order whose date is not set yet opens with an empty date, not with a made-up one.
   const [dateStr, setDateStr] = useState(() =>
-    toLocalDateInput(initialBooking?.sessionDateMillis || Date.now() + 24 * 60 * 60 * 1000)
+    initialBooking && !initialBooking.sessionDateMillis
+      ? ''
+      : toLocalDateInput(initialBooking?.sessionDateMillis || Date.now() + 24 * 60 * 60 * 1000)
   );
   const [hasExplicitTime, setHasExplicitTime] = useState(initialBooking?.hasExplicitTime ?? true);
   const [timeStr, setTimeStr] = useState(() =>
@@ -117,7 +122,10 @@ export function BookingEditorModal({
     ];
   }, [teamMembers, initialBooking]);
   const [baseAmountText, setBaseAmountText] = useState(initialBaseAmount);
-  const [extras, setExtras] = useState<ReceiptExtra[]>(initialExtras);
+  const [extraRows, setExtraRows] = useState(() =>
+    initialExtras.map((e) => ({ label: e.label, priceText: e.price > 0 ? String(e.price) : '' }))
+  );
+  const extras: ReceiptExtra[] = extraRows.map((r) => ({ label: r.label, price: parseNumberOrZero(normalizeToLatin(r.priceText)) }));
   const [depositText, setDepositText] = useState(
     initialBooking && initialBooking.depositAmount > 0 ? String(initialBooking.depositAmount) : ''
   );
@@ -131,6 +139,21 @@ export function BookingEditorModal({
   const [status, setStatus] = useState<BookingStatus>(initialBooking?.status ?? 'CONFIRMED');
   const [notes, setNotes] = useState(initialBooking?.notes ?? '');
   const [saving, setSaving] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const confirm = useConfirm();
+  const close = async () => {
+    if (saving) return;
+    if (
+      touched &&
+      !(await confirm({
+        title: lang === 'en' ? 'Leave without saving?' : 'تقفل من غير حفظ؟',
+        message: lang === 'en' ? 'What you typed will be lost.' : 'اللي كتبته مش هيتحفظ.',
+        action: lang === 'en' ? 'Leave without saving' : 'اقفل من غير حفظ',
+      }))
+    )
+      return;
+    onClose();
+  };
 
   const sessionDateMillis = useMemo(() => {
     if (!dateStr) return 0;
@@ -222,7 +245,9 @@ export function BookingEditorModal({
           status:
             !isEditing && depositAmount <= 0 && status === 'CONFIRMED'
               ? 'PENDING'
-              : status,
+              : initialBooking?.status === 'PENDING' && status === 'PENDING' && depositAmount > 0 && initialBooking.depositAmount <= 0
+                ? 'CONFIRMED'
+                : status,
           notes: notes.trim(),
           // Keep the booking's own reminder when editing; new bookings take the studio default (0 = no reminder is valid).
           reminderMinutesBefore: initialBooking
@@ -237,24 +262,17 @@ export function BookingEditorModal({
   };
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-header">
-          <strong style={{ fontSize: 16.5 }}>
-            {isEditing
-              ? lang === 'en'
-                ? 'Edit Booking'
-                : 'تعديل الحجز'
-              : lang === 'en'
-                ? 'New Booking & Receipt'
-                : 'حجز وإيصال جديد'}
-          </strong>
-          <button type="button" className="btn btn-sm btn-soft" onClick={onClose} aria-label="Close">
-            <X size={17} />
-          </button>
-        </div>
-
-        <form className="sheet-body" onSubmit={handleSubmit}>
+    <Sheet
+      title={isEditing ? (lang === 'en' ? 'Edit booking' : 'تعديل الحجز') : lang === 'en' ? 'New booking' : 'حجز جديد'}
+      lang={lang}
+      onClose={() => void close()}
+    >
+        <form
+          className="stack"
+          style={{ gap: 14 }}
+          onSubmit={handleSubmit}
+          onChange={() => setTouched(true)}
+        >
           {(slotConflicts.length > 0 || photoConflicts.length > 0) && (
             <div className="card" style={{ borderColor: 'var(--amber)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13 }}>
@@ -286,7 +304,7 @@ export function BookingEditorModal({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Receipt #' : 'رقم الإيصال'}</label>
               <input className="field-input mono" value={receiptNumber} onChange={(e) => setReceiptNumber(e.target.value)} />
@@ -306,7 +324,7 @@ export function BookingEditorModal({
             <input className="field-input" required value={clientName} onChange={(e) => setClientName(e.target.value)} />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Phone(s)' : 'رقم الهاتف (أو رقمين)'}</label>
               <input
@@ -342,7 +360,7 @@ export function BookingEditorModal({
             <input className="field-input" required value={packageName} onChange={(e) => setPackageName(e.target.value)} />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Session Date' : 'تاريخ الجلسة'}</label>
               <input type="date" className="field-input" value={dateStr} onChange={(e) => setDateStr(e.target.value)} />
@@ -367,7 +385,7 @@ export function BookingEditorModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Venue / Location' : 'المكان / القاعة'}</label>
               <input className="field-input" value={location} onChange={(e) => setLocation(e.target.value)} />
@@ -391,6 +409,7 @@ export function BookingEditorModal({
                       className={`chip ${selected ? 'active' : ''}`}
                       aria-pressed={selected}
                       onClick={() => {
+                        setTouched(true);
                         setAssignedEmails((cur) =>
                           selected ? cur.filter((e) => e !== email) : [...cur, email].slice(0, 10)
                         );
@@ -404,8 +423,8 @@ export function BookingEditorModal({
               </div>
               <div className="muted-text" style={{ fontSize: 12 }}>
                 {lang === 'en'
-                  ? "A member only sees orders sent to them and their own fee, never the client's price."
-                  : 'العضو يشوف الأوردرات اللي اتبعتت له بس وأجره هو، من غير سعر العميل.'}
+                  ? "Everyone you pick gets this order: the client's details, the price, what is left, and their own fee."
+                  : 'كل واحد تختاره بيوصله الأوردر: بيانات العميل وحسابه والباقي، وأجره هو بس.'}
               </div>
               {assignedEmails.map((email) => {
                 const name = teamChoices.find((c) => c.email === email)?.name ?? email.split('@')[0];
@@ -438,7 +457,7 @@ export function BookingEditorModal({
           )}
 
           {/* Pricing & Extras */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Package Price' : 'سعر الباقة الأساسي'}</label>
               <input
@@ -469,39 +488,35 @@ export function BookingEditorModal({
               <button
                 type="button"
                 className="btn btn-sm btn-soft"
-                onClick={() => setExtras((prev) => [...prev, { label: '', price: 0 }])}
+                onClick={() => setExtraRows((prev) => [...prev, { label: '', priceText: '' }])}
               >
                 <Plus size={14} />
                 <span>{lang === 'en' ? 'Add Extra' : 'إضافة بند'}</span>
               </button>
             </div>
-            {extras.map((ex, idx) => (
-              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr auto', gap: 6, alignItems: 'center' }}>
+            {extraRows.map((ex, idx) => (
+              <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.6fr) minmax(0, 1fr) auto', gap: 6, alignItems: 'center' }}>
                 <input
                   className="field-input"
                   value={ex.label}
                   onChange={(e) =>
-                    setExtras((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))
+                    setExtraRows((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))
                   }
                   placeholder={lang === 'en' ? 'Item name' : 'اسم الإضافة'}
                 />
                 <input
                   className="field-input mono"
                   inputMode="decimal"
-                  value={ex.price > 0 ? String(ex.price) : ''}
+                  value={ex.priceText}
                   onChange={(e) =>
-                    setExtras((prev) =>
-                      prev.map((it, i) =>
-                        i === idx ? { ...it, price: parseNumberOrZero(normalizeToLatin(e.target.value)) } : it
-                      )
-                    )
+                    setExtraRows((prev) => prev.map((it, i) => (i === idx ? { ...it, priceText: e.target.value } : it)))
                   }
                   placeholder="0"
                 />
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  onClick={() => setExtras((prev) => prev.filter((_, i) => i !== idx))}
+                  onClick={() => setExtraRows((prev) => prev.filter((_, i) => i !== idx))}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -509,13 +524,13 @@ export function BookingEditorModal({
             ))}
             <div className="row-between" style={{ paddingTop: 4 }}>
               <span className="muted-text">{lang === 'en' ? 'Final Total:' : 'الإجمالي النهائي:'}</span>
-              <strong className="mono" style={{ color: 'var(--accent)', fontSize: 15 }}>
-                {totalAmount.toLocaleString('en-US')} {profile.currency}
+              <strong className="mono" style={{ color: 'var(--accent-ink)', fontSize: 15 }}>
+                {formatMoney(totalAmount, profile.currency || 'ج.م', lang)}
               </strong>
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Method' : 'طريقة الدفع'}</label>
               <select
@@ -543,7 +558,7 @@ export function BookingEditorModal({
               />
             </div>
             <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Photo Fee' : 'أجر المصور'}</label>
+              <label className="field-label">{lang === 'en' ? 'Fee, photographer without the app' : 'أجر مصور مش على التطبيق'}</label>
               <input
                 type="text"
                 inputMode="decimal"
@@ -575,7 +590,6 @@ export function BookingEditorModal({
                   : 'حفظ الحجز وإصدار الإيصال'}
           </button>
         </form>
-      </div>
-    </div>
+    </Sheet>
   );
 }

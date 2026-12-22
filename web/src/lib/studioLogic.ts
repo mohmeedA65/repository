@@ -370,10 +370,114 @@ export function applyPaymentDelta(params: {
   };
 }
 
+/** What the team costs on an order: each member's fee when set, otherwise the single photographer fee. */
+export function crewCost(booking: { photographerFee: number; crewFees?: Record<string, number> }): number {
+  const fees = Object.values(booking.crewFees ?? {}).reduce((sum, f) => sum + Math.max(0, Number(f) || 0), 0);
+  return fees > 0 ? fees : Math.max(0, Number(booking.photographerFee) || 0);
+}
+
+/**
+ * The payment log after the paid amount is typed over in the editor, so the log always adds up
+ * to what was paid. Same rules as PaymentHistoryCodec.reconcileForDepositChange on Android.
+ */
+export function reconcilePaymentHistory(params: {
+  history: string;
+  newDeposit: number;
+  method: PaymentMethod;
+  totalAmount: number;
+  nowMillis: number;
+}): string {
+  const target = Math.max(0, params.newDeposit);
+  if (target <= 0) return '';
+  const records = parsePaymentHistory(params.history);
+  if (records.length === 0) {
+    const note = params.totalAmount > 0 && target >= params.totalAmount ? 'سداد كامل' : 'عربون الحجز';
+    return serializePaymentHistory([{ amount: target, method: params.method, dateMillis: params.nowMillis, note }]);
+  }
+  const delta = Math.round((target - records.reduce((sum, r) => sum + r.amount, 0)) * 100) / 100;
+  if (Math.abs(delta) < 0.005) return params.history;
+  if (records.length === 1) {
+    return serializePaymentHistory([
+      { ...records[0], amount: target, method: params.method, dateMillis: records[0].dateMillis || params.nowMillis },
+    ]);
+  }
+  if (delta > 0) {
+    return appendPaymentHistory(params.history, {
+      amount: delta,
+      method: params.method,
+      dateMillis: params.nowMillis,
+      note: 'تعديل الدفعة',
+    });
+  }
+  // Paid less than the log says: take the difference off the newest payments first.
+  let toDeduct = -delta;
+  const kept = [...records];
+  while (toDeduct > 0.005 && kept.length > 0) {
+    const last = kept[kept.length - 1];
+    if (last.amount <= toDeduct + 0.005) {
+      toDeduct -= last.amount;
+      kept.pop();
+    } else {
+      kept[kept.length - 1] = { ...last, amount: Math.round((last.amount - toDeduct) * 100) / 100 };
+      toDeduct = 0;
+    }
+  }
+  return serializePaymentHistory(kept);
+}
+
+const TWO_HOURS = 2 * 60 * 60 * 1000;
+
+/** The next shoot: today's stay until their day ends when no hour is set or someone is on site. */
+export function findNextSession(bookings: Booking[], nowMillis: number): Booking | null {
+  const startOfToday = new Date(nowMillis).setHours(0, 0, 0, 0);
+  const isAhead = (b: Booking) => {
+    if (b.status === 'CANCELLED' || b.status === 'COMPLETED' || b.sessionDateMillis <= 0) return false;
+    if (b.sessionDateMillis < startOfToday) return false;
+    if (!b.hasExplicitTime || b.status === 'IN_PROGRESS') return true;
+    if (Object.values(b.locationSessions ?? {}).some((s) => s.isOnSite)) return true;
+    return b.sessionDateMillis >= nowMillis - TWO_HOURS;
+  };
+  return bookings.filter(isAhead).sort((a, b) => a.sessionDateMillis - b.sessionDateMillis)[0] ?? null;
+}
+
+export const DELIVERY_STAGES = ['NOT_STARTED', 'EDITING', 'PRINTING', 'READY', 'DELIVERED'] as const;
+export type DeliveryStage = (typeof DELIVERY_STAGES)[number];
+
+export function normalizeDeliveryStage(raw: string | undefined | null): DeliveryStage {
+  return DELIVERY_STAGES.find((s) => s === String(raw ?? '').trim().toUpperCase()) ?? 'NOT_STARTED';
+}
+
+export function getDeliveryStageLabel(stage: DeliveryStage, lang: AppLanguage = 'ar'): string {
+  const labels: Record<DeliveryStage, [string, string]> = {
+    NOT_STARTED: ['لم يبدأ', 'Not started'],
+    EDITING: ['فرز ومونتاج', 'Editing'],
+    PRINTING: ['في المطبعة', 'Printing'],
+    READY: ['جاهز للتسليم', 'Ready'],
+    DELIVERED: ['تم التسليم', 'Delivered'],
+  };
+  return labels[stage][lang === 'en' ? 1 : 0];
+}
+
+/** Orders shot already and not handed to the client yet, oldest first. */
+export function pendingDeliveries(bookings: Booking[], nowMillis: number): Booking[] {
+  const startOfToday = new Date(nowMillis).setHours(0, 0, 0, 0);
+  const recent = startOfToday - 60 * 86_400_000;
+  return bookings
+    .filter((b) => {
+      if (b.status === 'CANCELLED' || b.sessionDateMillis <= 0) return false;
+      if (b.sessionDateMillis >= startOfToday && b.status !== 'COMPLETED') return false;
+      const stage = normalizeDeliveryStage(b.deliveryStage);
+      if (stage === 'DELIVERED') return false;
+      // Old orders from before anyone tracked delivery would otherwise fill the list.
+      return stage !== 'NOT_STARTED' || b.sessionDateMillis >= recent;
+    })
+    .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis);
+}
+
 export function calculateFinancials(booking: Pick<
   Booking,
   'totalAmount' | 'depositAmount' | 'extrasSummary' | 'extrasTotal' | 'printCost' | 'photographerFee'
->): ReceiptFinancials {
+> & { crewFees?: Record<string, number> }): ReceiptFinancials {
   const finalTotal = Math.max(0, Number(booking.totalAmount) || 0);
   const parsedExtras = sumExtras(parseExtras(booking.extrasSummary));
   const rawExtras = Math.max(0, Number(booking.extrasTotal) || 0) || parsedExtras;
@@ -382,7 +486,7 @@ export function calculateFinancials(booking: Pick<
   const depositAmount = Math.max(0, Number(booking.depositAmount) || 0);
   const remaining = Math.max(0, finalTotal - depositAmount);
   const printCost = Math.max(0, Number(booking.printCost) || 0);
-  const photographerFee = Math.max(0, Number(booking.photographerFee) || 0);
+  const photographerFee = crewCost(booking);
   const netProfit = finalTotal - printCost - photographerFee;
   const profitMarginPercent = finalTotal > 0 ? Math.round((netProfit / finalTotal) * 100) : 0;
 
@@ -1022,4 +1126,22 @@ export function buildConnectedDevicePayload(params: {
     autoTrackingEnabled: params.autoTrackingEnabled ?? true,
     updatedAt: params.updatedAtToken,
   };
+}
+
+/**
+ * Only what the editor changed. Another phone may have recorded a payment or moved the order on
+ * while it was open, and sending every field back would undo that.
+ */
+export function buildEditedFieldsPayload(
+  before: Booking,
+  after: Booking,
+  timestampToken: unknown
+): Record<string, unknown> {
+  const old = buildUpdateBookingPayload(before.status, { ...before, receiptNumber: before.receiptNumber || '-' }, null);
+  const next = buildUpdateBookingPayload(before.status, after, null);
+  const changed: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(next)) {
+    if (JSON.stringify(value) !== JSON.stringify(old[key])) changed[key] = value;
+  }
+  return { ...changed, pendingSync: false, syncedToSheet: false, updatedAt: timestampToken };
 }
