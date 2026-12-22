@@ -3580,12 +3580,12 @@ class StudioViewModel(
                     studioName = studioProfile.value.studioName
                 )
             }
-            result.onSuccess { grantedRole ->
+            result.onSuccess {
                 val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
                 emitMessage(
                     AppLocalization.tr(
-                        "تمت إضافة $cleanEmail بدور «${grantedRole.label()}» ✓ تقدر تغيّر دوره من قائمة الفريق.",
-                        "Added $cleanEmail as ${grantedRole.label()} ✓ You can change the role from the team list."
+                        "$cleanEmail بقى في الفريق ✓",
+                        "$cleanEmail is on the team ✓"
                     )
                 )
                 onGranted()

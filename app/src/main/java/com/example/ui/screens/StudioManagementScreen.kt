@@ -710,7 +710,7 @@ private fun SettingsHubList(
                             isSharedWorkspace || studioMembersCount > 0 -> emerald
                             else -> indigo
                         },
-                        title = tr("صلاحيات الأجهزة والفريق", "Devices & Team Access"),
+                        title = tr("الفريق والصلاحيات", "Team and access"),
                         subtitle = teamSubtitle,
                         tag = "settings_hub_team_access",
                         onClick = { onSelectSection(SettingsSection.TEAM_ACCESS) }

@@ -931,7 +931,7 @@ object ReceiptGenerator {
         val effectiveQrUrl = resolveReceiptQrUrl(profile)
 
         val tajawal = ResourcesCompat.getFont(context, R.font.tajawal) ?: Typeface.DEFAULT
-        val tajawalBold = Typeface.create(tajawal, Typeface.BOLD)
+        val tajawalBold = ResourcesCompat.getFont(context, R.font.tajawal_bold) ?: Typeface.create(tajawal, Typeface.BOLD)
         val sansBold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         val mono = ResourcesCompat.getFont(context, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
         val monoBold = Typeface.create(mono, Typeface.BOLD)

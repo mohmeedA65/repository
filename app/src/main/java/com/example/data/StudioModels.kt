@@ -1302,11 +1302,11 @@ object StudioAccessLinkCodec {
             if (AppLocalization.isEnglish()) {
                 appendLine("Studio Team Access Invite: $cleanStudio")
                 appendLine("1) Open the app and sign in with your Gmail account.")
-                appendLine("2) Go to: Management -> Devices & Team Access -> paste the code below and tap Activate.")
+                appendLine("2) Go to: Management -> Team and access -> Advanced settings -> paste the code below and tap Join the studio.")
             } else {
                 appendLine("دعوة متابعة وإدارة بيانات: $cleanStudio")
                 appendLine("1) افتح التطبيق وسجّل بحساب Gmail الخاص بك.")
-                appendLine("2) افتح: الإدارة ← صلاحيات الأجهزة والفريق ← الصق الكود بالأسفل واضغط تفعيل.")
+                appendLine("2) افتح: الإدارة ← الفريق والصلاحيات ← إعدادات متقدمة ← الصق الكود اللي تحت ودوس «ادخل الاستوديو».")
             }
             appendLine()
             append(code.trim())
