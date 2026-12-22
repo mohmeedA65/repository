@@ -558,7 +558,7 @@ export function BookingEditorModal({
               />
             </div>
             <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Fee, photographer without the app' : 'أجر مصور مش على التطبيق'}</label>
+              <label className="field-label">{lang === 'en' ? 'Photographer fee (when no team is picked)' : 'أجر المصور (لو مفيش فريق)'}</label>
               <input
                 type="text"
                 inputMode="decimal"

@@ -322,7 +322,7 @@ object ReceiptPricingCalculator {
             extrasTotal = extrasTotal,
             depositAmount = booking.depositAmount.coerceAtLeast(0.0),
             printCost = booking.printCost.coerceAtLeast(0.0),
-            photographerFee = booking.photographerFee.coerceAtLeast(0.0)
+            photographerFee = booking.crewCost()
         )
     }
 
@@ -826,6 +826,9 @@ data class Booking(
     fun extrasList(): List<ReceiptExtra> = ReceiptExtrasCodec.parse(extrasSummary)
     fun financials(): ReceiptFinancials = ReceiptPricingCalculator.calculate(this)
     fun baseAmount(): Double = financials().baseAmount
+    /** What the team costs on this order: each member's fee when set, otherwise the single photographer fee. */
+    fun crewCost(): Double =
+        crewFees.values.sumOf { it.coerceAtLeast(0.0) }.takeIf { it > 0.0 } ?: photographerFee.coerceAtLeast(0.0)
     fun remainingAmount(): Double = (totalAmount - depositAmount).coerceAtLeast(0.0)
     fun resolvedPhones(): List<String> = StudioPhoneUtils.extractPhones(clientPhone, clientPhone2)
     fun primaryPhone(): String = resolvedPhones().firstOrNull().orEmpty()
@@ -1091,7 +1094,10 @@ data class ConnectedDevice(
     val lastSeenAtMillis: Long = 0L,
     val autoTrackingEnabled: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    /** The iPhone app updates itself when it opens, so it never needs the Android update. */
+    fun isWebApp(): Boolean = appVersionName.contains("PWA", ignoreCase = true)
+}
 
 @Keep
 @Immutable

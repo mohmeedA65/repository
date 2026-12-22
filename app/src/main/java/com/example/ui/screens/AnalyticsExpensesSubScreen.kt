@@ -78,6 +78,7 @@ import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
 import com.example.data.BookingStatus
+import com.example.data.CrewAssignment
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.ExpenseCategory
 import com.example.data.InsightSeverity
@@ -96,7 +97,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioDarkCrimson
@@ -124,6 +125,7 @@ internal fun AnalyticsExpensesSubScreen(
     expenses: List<StudioExpense>,
     profile: StudioProfile,
     clockMillis: Long = System.currentTimeMillis(),
+    crewAssignmentsByBooking: Map<String, List<CrewAssignment>> = emptyMap(),
     autoOpenAddExpense: Boolean = false,
     onConsumeAutoOpenExpense: () -> Unit = {},
     onSaveExpense: (StudioExpense) -> Unit,
@@ -197,10 +199,19 @@ internal fun AnalyticsExpensesSubScreen(
     val reopeningPayout = remember(photographerPayouts, reopeningPhotographerName) {
         reopeningPhotographerName?.let { name -> photographerPayouts.firstOrNull { it.photographerName == name } }
     }
-    val actualCashFlowProfit = remember(periodBookings, report) {
+    val actualCashFlowProfit = remember(periodBookings, report, crewAssignmentsByBooking) {
         val paidPhotoFees = periodBookings
-            .filter { it.statusEnum() != BookingStatus.CANCELLED && it.photographerPaid }
-            .sumOf { it.photographerFee.coerceAtLeast(0.0) }
+            .filter { it.statusEnum() != BookingStatus.CANCELLED }
+            .sumOf { booking ->
+                if (booking.crewFees.values.any { it > 0.0 }) {
+                    // Fees set per member are marked paid one by one on the order's team card.
+                    crewAssignmentsByBooking[booking.id].orEmpty().filter { it.feePaid }.sumOf { it.fee }
+                } else if (booking.photographerPaid) {
+                    booking.photographerFee.coerceAtLeast(0.0)
+                } else {
+                    0.0
+                }
+            }
         report.collected - report.printCosts - paidPhotoFees - report.operatingExpenses
     }
     val expenseCategoryEntries = remember(report.expenseByCategory) {
@@ -215,7 +226,7 @@ internal fun AnalyticsExpensesSubScreen(
     }
     val monthlyBars = remember(bookings, todayStartMillis, appLanguage) {
         val cal = Calendar.getInstance().apply { timeInMillis = todayStartMillis }
-        val monthFmt = SimpleDateFormat("MMM", if (appLanguage.isEnglish) Locale.US else Locale.forLanguageTag("ar"))
+        val monthFmt = SimpleDateFormat("MMM", if (appLanguage.isEnglish) Locale.US else Locale.forLanguageTag("ar-EG-u-nu-latn"))
         val monthKeys = ArrayList<Pair<Int, String>>(6)
         val totals = DoubleArray(6)
         val keyToIndex = HashMap<Int, Int>(8)
@@ -254,18 +265,18 @@ internal fun AnalyticsExpensesSubScreen(
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -370,7 +381,7 @@ internal fun AnalyticsExpensesSubScreen(
                             }
                         },
                         enabled = !isExportingCsv,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, studioTheme.accent),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_csv_report_button")
                     ) {
@@ -421,7 +432,7 @@ internal fun AnalyticsExpensesSubScreen(
                         ) {
                             Text(
                                 text = tr("تحصيل ${report.collectionRatePercent}%", "Collected ${report.collectionRatePercent}%"),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = studioTheme.heroAccent,
@@ -432,7 +443,7 @@ internal fun AnalyticsExpensesSubScreen(
 
                     Text(
                         text = ReceiptGenerator.formatMoney(report.realNetProfit, currency),
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 26.sp,
                         color = if (report.realNetProfit >= 0.0) StudioDarkEmerald else StudioDarkCrimson
@@ -448,7 +459,7 @@ internal fun AnalyticsExpensesSubScreen(
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Color.White.copy(alpha = 0.08f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -466,7 +477,7 @@ internal fun AnalyticsExpensesSubScreen(
                             )
                             Text(
                                 text = ReceiptGenerator.formatMoney(actualCashFlowProfit, currency),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = if (actualCashFlowProfit >= 0.0) StudioDarkEmerald else StudioDarkCrimson
@@ -539,7 +550,7 @@ internal fun AnalyticsExpensesSubScreen(
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.4f))
                 ) {
@@ -605,9 +616,9 @@ internal fun AnalyticsExpensesSubScreen(
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -633,7 +644,7 @@ internal fun AnalyticsExpensesSubScreen(
                                 if (amount > 0.0) {
                                     Text(
                                         text = BookingCalendarLogic.formatCompactAmount(amount),
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = MoneyFontFamily,
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1
@@ -668,9 +679,9 @@ internal fun AnalyticsExpensesSubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("expense_category_breakdown_card"),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -697,7 +708,7 @@ internal fun AnalyticsExpensesSubScreen(
                                     )
                                     Text(
                                         text = ReceiptGenerator.formatMoney(catAmount, currency),
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = MoneyFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                         color = crimson
@@ -751,7 +762,7 @@ internal fun AnalyticsExpensesSubScreen(
                         editingExpenseId = null
                         showAddExpenseDialog = true
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
                     modifier = Modifier.heightIn(min = 40.dp).testTag("add_expense_button")
@@ -767,9 +778,9 @@ internal fun AnalyticsExpensesSubScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -792,9 +803,9 @@ internal fun AnalyticsExpensesSubScreen(
             items(periodExpenses, key = { it.id }) { exp ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -839,7 +850,7 @@ internal fun AnalyticsExpensesSubScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = ReceiptGenerator.formatMoney(exp.amount, currency),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = crimson,
@@ -879,9 +890,9 @@ internal fun AnalyticsExpensesSubScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Text(
                         text = tr(
@@ -898,7 +909,7 @@ internal fun AnalyticsExpensesSubScreen(
             items(photographerPayouts, key = { it.photographerName }) { payout ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         1.dp,
@@ -932,7 +943,7 @@ internal fun AnalyticsExpensesSubScreen(
                             if (payout.unpaidFees > 0.0) {
                                 Button(
                                     onClick = { settlingPhotographerName = payout.photographerName },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
                                     modifier = Modifier.heightIn(min = 40.dp).testTag("settle_photographer_${payout.photographerName}")
@@ -1096,9 +1107,9 @@ private fun AnalyticsStatCard(
 ) {
     Surface(
         modifier = modifier.heightIn(min = 72.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1113,7 +1124,7 @@ private fun AnalyticsStatCard(
             )
             Text(
                 text = value,
-                fontFamily = JetBrainsMonoFontFamily,
+                fontFamily = MoneyFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
                 color = accent,
@@ -1179,7 +1190,7 @@ private fun ExpenseEditorDialog(
                 )
                 OutlinedButton(
                     onClick = { showDatePicker = true },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("expense_date_picker_button")
                 ) {
                     Icon(
@@ -1191,7 +1202,7 @@ private fun ExpenseEditorDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = tr("التاريخ: ${dateFmt.format(Date(dateMillis))}", "Date: ${dateFmt.format(Date(dateMillis))}"),
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )

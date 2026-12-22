@@ -18,6 +18,9 @@ val PlayfairDisplayFontFamily = FontFamily(
     Font(R.font.playfair_display, FontWeight.Normal),
 )
 
+/** Amounts and dates: the same face as the text around them. */
+val MoneyFontFamily = TajawalFontFamily
+
 val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
 )

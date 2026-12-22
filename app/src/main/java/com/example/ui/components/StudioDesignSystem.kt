@@ -51,10 +51,10 @@ import com.example.ui.theme.LocalStudioTheme
 object StudioDesignTokens {
     val ScreenHorizontalPadding: Dp = 16.dp
     val SectionSpacing: Dp = 14.dp
-    val CardRadius: Dp = 18.dp
-    val ControlRadius: Dp = 12.dp
-    val PillContainerRadius: Dp = 16.dp
-    const val CardBorderAlpha: Float = 0.58f
+    val CardRadius: Dp = 22.dp
+    val ControlRadius: Dp = 14.dp
+    val PillContainerRadius: Dp = 18.dp
+    const val CardBorderAlpha: Float = 0.4f
     const val DividerAlpha: Float = 0.34f
 }
 
@@ -208,7 +208,7 @@ fun StudioInlineStatusBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = tint.copy(alpha = 0.11f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.38f))
     ) {

@@ -56,7 +56,7 @@ private fun timeLabel(millis: Long): String =
     if (millis <= 0L) "" else "${ReceiptGenerator.formatSessionShortDate(millis)} ${ReceiptGenerator.formatSessionTime(millis)}"
 
 @Composable
-internal fun StatusPill(status: CrewAssignmentStatus, accent: Color) {
+internal fun StatusPill(status: CrewAssignmentStatus, accent: Color, label: String = status.label()) {
     val color = statusColor(status, accent)
     Surface(
         shape = RoundedCornerShape(50),
@@ -64,7 +64,7 @@ internal fun StatusPill(status: CrewAssignmentStatus, accent: Color) {
         border = BorderStroke(1.dp, color.copy(alpha = 0.5f))
     ) {
         Text(
-            text = status.label(),
+            text = label,
             color = color,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
@@ -145,12 +145,12 @@ fun MyAssignmentCard(
                 )
                 status == CrewAssignmentStatus.ASSIGNED -> Button(
                     onClick = { onMark(CrewAssignmentStatus.ACCEPTED) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mark_assignment_accepted")
                 ) { Text(tr("استلمت الأوردر", "I received this order"), fontWeight = FontWeight.Bold) }
                 status == CrewAssignmentStatus.ACCEPTED -> Button(
                     onClick = { onMark(CrewAssignmentStatus.DONE) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mark_assignment_done")
                 ) {
                     Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -159,7 +159,7 @@ fun MyAssignmentCard(
                 }
                 else -> OutlinedButton(
                     onClick = { onMark(CrewAssignmentStatus.ACCEPTED) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().testTag("mark_assignment_reopen")
                 ) { Text(tr("لسه ما خلصتش (رجوع)", "Not finished yet (undo)")) }
             }
@@ -319,52 +319,6 @@ fun CrewStatusCard(
     }
 }
 
-/** Team member home: what they're owed and how many new orders are waiting. */
-@Composable
-fun MyEarningsCard(
-    assignments: Collection<CrewAssignment>,
-    currency: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    val live = assignments.filterNot { it.isCancelled() }
-    val unpaid = live.filter { !it.feePaid }.sumOf { it.fee }
-    val paid = live.filter { it.feePaid }.sumOf { it.fee }
-    val newCount = live.count { it.statusEnum() == CrewAssignmentStatus.ASSIGNED }
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = accent.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-        modifier = modifier.fillMaxWidth().testTag("my_earnings_card")
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(tr("مستحقاتي", "My earnings"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("لسه ليك", "Still owed"), style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        ReceiptGenerator.formatMoney(unpaid, currency),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.testTag("my_earnings_unpaid")
-                    )
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(tr("اتدفع لك", "Paid to you"), style = MaterialTheme.typography.labelMedium)
-                    Text(ReceiptGenerator.formatMoney(paid, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                }
-            }
-            Text(
-                if (newCount > 0) tr("عندك $newCount أوردر جديد محتاج تستلمه", "$newCount new order(s) to receive")
-                else tr("مفيش أوردرات جديدة مستنياك", "No new orders waiting"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (newCount > 0) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (newCount > 0) FontWeight.Bold else FontWeight.Normal
-            )
-        }
-    }
-}
-
 /** Admin: an order nobody is on yet, with a shortcut to assign the team. */
 @Composable
 fun UnassignedCrewCard(
@@ -412,7 +366,7 @@ fun ClientCollectionSection(
     if (assignment.isCancelled() || (assignment.clientDue <= 0.0 && assignment.collectedAmount <= 0.0)) return
     var showDialog by remember { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = accent.copy(alpha = 0.10f),
         modifier = modifier.fillMaxWidth().testTag("client_collection_${assignment.bookingId}")
     ) {
@@ -460,7 +414,7 @@ fun ClientCollectionSection(
                     }
                     OutlinedButton(
                         onClick = { showDialog = true },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().testTag("collection_record")
                     ) { Text(tr("استلمت الفلوس من العميل", "I collected the money"), fontWeight = FontWeight.Bold) }
                 }

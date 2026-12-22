@@ -318,7 +318,7 @@ object SessionReminderScheduler {
     }
 
     private fun buildReminderInputData(booking: Booking, currency: String): Data {
-        val dateLocale = if (AppLocalization.isEnglish()) Locale.US else Locale.forLanguageTag("ar")
+        val dateLocale = if (AppLocalization.isEnglish()) Locale.US else Locale.forLanguageTag("ar-EG-u-nu-latn")
         val sessionTimeText = if (booking.hasExplicitTime) {
             SimpleDateFormat("EEE d MMM • hh:mm a", dateLocale)
                 .format(Date(booking.sessionDateMillis))

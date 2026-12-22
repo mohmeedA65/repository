@@ -131,7 +131,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
@@ -376,7 +376,7 @@ fun BookingDetailScreen(
                                 } else {
                                     tr("خالص ✓", "Paid ✓")
                                 },
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (remainingAmount > 0.0) amber else emerald,
@@ -582,7 +582,7 @@ fun BookingDetailScreen(
                                     // Message templates quote prices and balances
                                     if (permissions.canSeeBookingMoney) OutlinedButton(
                                         onClick = { showWhatsAppTemplates = true },
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
                                         contentPadding = PaddingValues(horizontal = 10.dp),
                                         modifier = Modifier.weight(1f).height(46.dp).testTag("detail_wa_templates_button")
@@ -607,7 +607,7 @@ fun BookingDetailScreen(
                                                 )
                                             }
                                         },
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
                                         contentPadding = PaddingValues(horizontal = 10.dp),
                                         modifier = Modifier.weight(1f).height(46.dp).testTag("detail_add_phone_calendar_button")
@@ -635,7 +635,7 @@ fun BookingDetailScreen(
                                                 )
                                             }
                                         },
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         border = BorderStroke(1.dp, indigo.copy(alpha = 0.6f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -701,7 +701,7 @@ fun BookingDetailScreen(
                             item(key = "detail_duplicate_booking", contentType = "action_button") {
                                 OutlinedButton(
                                     onClick = { onDuplicateBooking(booking) },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.55f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -732,7 +732,7 @@ fun BookingDetailScreen(
                                 if (canCollectPayment) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(22.dp),
                                         color = amber.copy(alpha = 0.11f),
                                         border = BorderStroke(1.dp, amber.copy(alpha = 0.42f))
                                     ) {
@@ -763,7 +763,7 @@ fun BookingDetailScreen(
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     showPaymentDialog = true
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(14.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
                                                 modifier = Modifier.testTag("record_payment_button")
                                             ) {
@@ -798,9 +798,9 @@ fun BookingDetailScreen(
                                 if (isEditable) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(22.dp),
                                         color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                                     ) {
                                         Column(
                                             modifier = Modifier
@@ -847,9 +847,9 @@ fun BookingDetailScreen(
                         item(key = "detail_tasks_card", contentType = "tasks_card") {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(22.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -916,7 +916,7 @@ fun BookingDetailScreen(
                                             val stage = task.stageEnum()
                                             val (stageBg, stageFg) = followUpStageColors(stage)
                                             Surface(
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(14.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
@@ -991,9 +991,9 @@ fun BookingDetailScreen(
                                 if (isEditable) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(22.dp),
                                         color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                                     ) {
                                         Column(
                                             modifier = Modifier
@@ -1011,7 +1011,7 @@ fun BookingDetailScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         onUpdateStatus(booking, BookingStatus.IN_PROGRESS)
                                                     },
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = RoundedCornerShape(14.dp),
                                                     border = BorderStroke(1.dp, indigo),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -1032,7 +1032,7 @@ fun BookingDetailScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         showCompleteConfirm = true
                                                     },
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = RoundedCornerShape(14.dp),
                                                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1043,7 +1043,7 @@ fun BookingDetailScreen(
                                                 }
                                                 OutlinedButton(
                                                     onClick = { showCancelConfirm = true },
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = RoundedCornerShape(14.dp),
                                                     border = BorderStroke(1.dp, crimson),
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1058,9 +1058,9 @@ fun BookingDetailScreen(
                                 } else if (status == BookingStatus.COMPLETED) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(22.dp),
                                         color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                                     ) {
                                         Column(
                                             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1081,7 +1081,7 @@ fun BookingDetailScreen(
                                             )
                                             OutlinedButton(
                                                 onClick = { showReopenConfirm = true },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(14.dp),
                                                 border = BorderStroke(1.dp, studioTheme.accent),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1273,7 +1273,7 @@ fun BookingDetailScreen(
                     }
                     OutlinedButton(
                         onClick = { showTaskDatePicker = true },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Icon(Icons.Outlined.Event, contentDescription = null, modifier = Modifier.size(16.dp))

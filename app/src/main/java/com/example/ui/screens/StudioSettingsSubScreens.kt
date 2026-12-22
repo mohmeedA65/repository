@@ -91,7 +91,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.widget.NextSessionWidgetUpdater
@@ -177,7 +177,7 @@ internal fun PackagesSubScreen(
                             editingPackageId = null
                             showPackageDialog = true
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = studioTheme.accent,
@@ -197,9 +197,9 @@ internal fun PackagesSubScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -219,8 +219,8 @@ internal fun PackagesSubScreen(
                         OutlinedButton(
                             onClick = onAddStarterPackages,
                             enabled = !isSaving,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                             modifier = Modifier.testTag("add_starter_packages_button")
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
@@ -239,9 +239,9 @@ internal fun PackagesSubScreen(
             items(packages, key = { it.id }) { pkg ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -290,7 +290,7 @@ internal fun PackagesSubScreen(
                                         )
                                     }
                                 },
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 color = studioTheme.accent
@@ -557,9 +557,9 @@ internal fun BrandingReceiptSubScreen(
                 StudioSectionHeader(title = tr("بيانات الاستوديو وتصميم الإيصال", "Studio Profile & Receipt Theme"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -590,7 +590,7 @@ internal fun BrandingReceiptSubScreen(
                         onValueChange = { studioName = it.take(100) },
                         label = { Text(tr("اسم الاستوديو (بالعربية)", "Studio Name (Arabic)")) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("studio_name_input")
                     )
                     OutlinedTextField(
@@ -598,7 +598,7 @@ internal fun BrandingReceiptSubScreen(
                         onValueChange = { studioEnglishName = it.take(100) },
                         label = { Text(tr("الاسم الإنجليزي / الوصف أسفل العنوان", "English Name / Subtitle")) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -611,7 +611,7 @@ internal fun BrandingReceiptSubScreen(
                             label = { Text(tr("هاتف 1", "Phone 1")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -620,7 +620,7 @@ internal fun BrandingReceiptSubScreen(
                             label = { Text(tr("هاتف 2", "Phone 2")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -633,7 +633,7 @@ internal fun BrandingReceiptSubScreen(
                             onValueChange = { studioAddress = it.take(200) },
                             label = { Text(tr("عنوان الاستوديو", "Studio Address")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(2f)
                         )
                         OutlinedTextField(
@@ -641,7 +641,7 @@ internal fun BrandingReceiptSubScreen(
                             onValueChange = { studioCurrency = it.take(15) },
                             label = { Text(tr("العملة", "Currency")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -651,7 +651,7 @@ internal fun BrandingReceiptSubScreen(
                         label = { Text(tr("رابط QR Code الحقيقي (صفحة فيسبوك / موقع)", "QR Code URL (Facebook page / Website)")) },
                         supportingText = { Text(tr("اتركه فارغاً لإخفاء رمز QR من الإيصال.", "Leave empty to hide QR code on receipts.")) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -660,7 +660,7 @@ internal fun BrandingReceiptSubScreen(
                         label = { Text(tr("ملاحظات هامة وشروط الحجز (كل سطر نقطة)", "Important Notes & Booking Terms (one per line)")) },
                         minLines = 3,
                         maxLines = 5,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
@@ -684,7 +684,7 @@ internal fun BrandingReceiptSubScreen(
                     }
                     Button(
                         onClick = { onSaveProfile(previewProfile) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = studioTheme.accent,
                             contentColor = studioTheme.onAccent
@@ -760,9 +760,9 @@ internal fun GoogleSheetsSubScreen(
                 StudioSectionHeader(title = tr("التشغيل في الخلفية والويدجت", "Background & Home Widget"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -863,7 +863,7 @@ internal fun GoogleSheetsSubScreen(
                                 onClick = {
                                     WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context)
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (bgStatus.ignoringBatteryOptimizations) {
                                         MaterialTheme.colorScheme.surfaceVariant
@@ -907,8 +907,8 @@ internal fun GoogleSheetsSubScreen(
                                         )
                                     )
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -933,9 +933,9 @@ internal fun GoogleSheetsSubScreen(
                 StudioSectionHeader(title = tr("مزامنة Google Sheets", "Google Sheets Sync"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -992,7 +992,7 @@ internal fun GoogleSheetsSubScreen(
                         onValueChange = { googleSheetsUrl = it.take(500) },
                         label = { Text(tr("رابط Web App (https://script.google.com/.../exec)", "Web App URL (https://script.google.com/.../exec)")) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("google_sheets_url_input")
                     )
 
@@ -1010,7 +1010,7 @@ internal fun GoogleSheetsSubScreen(
                         },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("google_sheets_secret_input")
                     )
 
@@ -1019,7 +1019,7 @@ internal fun GoogleSheetsSubScreen(
                         Surface(
                             color = bannerAccent.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.45f)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -1040,7 +1040,7 @@ internal fun GoogleSheetsSubScreen(
                     Button(
                         onClick = { onSaveAndTest(googleSheetsUrl.trim(), googleSheetsSecret.trim()) },
                         enabled = !isSyncingSheets,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = studioTheme.accent,
                             contentColor = studioTheme.onAccent
@@ -1076,7 +1076,7 @@ internal fun GoogleSheetsSubScreen(
                     OutlinedButton(
                         onClick = onSyncNow,
                         enabled = !isSyncingSheets && profile.googleSheetsUrl.isNotBlank() && !hasUnsavedSheetsChanges,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, emerald),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1097,9 +1097,9 @@ internal fun GoogleSheetsSubScreen(
                 StudioSectionHeader(title = tr("المزامنة التلقائية", "Background Automation"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1256,9 +1256,9 @@ internal fun NotificationsAccountSubScreen(
                 StudioSectionHeader(title = tr("تتبع اللوكيشن التلقائي (GPS)", "Automatic Venue GPS Tracking"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -1323,7 +1323,7 @@ internal fun NotificationsAccountSubScreen(
                                     Text(tr("اسم المصور على هذا الجهاز", "Photographer Name on This Device"))
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_member_name_input")
@@ -1331,7 +1331,7 @@ internal fun NotificationsAccountSubScreen(
                             Button(
                                 onClick = { onSaveDeviceMemberName(memberNameDraft) },
                                 enabled = memberNameDraft.trim().isNotEmpty() && memberNameDraft.trim() != deviceMemberName.trim(),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = studioTheme.accent,
                                     contentColor = studioTheme.onAccent
@@ -1347,7 +1347,7 @@ internal fun NotificationsAccountSubScreen(
                         // 2-step permission status pills
                         val fullReady = hasForegroundLocationPermission && hasBackgroundLocationPermission
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = (if (fullReady) emerald else amber).copy(alpha = 0.11f),
                             border = BorderStroke(1.dp, (if (fullReady) emerald else amber).copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
@@ -1405,7 +1405,7 @@ internal fun NotificationsAccountSubScreen(
 
                         if (isLocationAutoTrackingEnabled && !isDeviceLocationEnabled) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = amber.copy(alpha = 0.12f),
                                 border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -1459,7 +1459,7 @@ internal fun NotificationsAccountSubScreen(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = statusColor.copy(alpha = 0.10f),
                                 border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -1494,7 +1494,7 @@ internal fun NotificationsAccountSubScreen(
 
                         if (cloudLocationRulesPending) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = studioTheme.accent.copy(alpha = 0.08f),
                                 border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -1520,9 +1520,9 @@ internal fun NotificationsAccountSubScreen(
                 StudioSectionHeader(title = tr("التنبيهات والتذكيرات", "Alerts & Reminders"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -1557,7 +1557,7 @@ internal fun NotificationsAccountSubScreen(
                             if (!hasNotificationPermission) {
                                 Button(
                                     onClick = onRequestNotificationPermission,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f).height(46.dp).testTag("settings_enable_notif_button")
                                 ) {
                                     Text(tr("منح الإذن", "Grant Permission"), maxLines = 1, softWrap = false)
@@ -1565,8 +1565,8 @@ internal fun NotificationsAccountSubScreen(
                             }
                             OutlinedButton(
                                 onClick = onSendTestNotification,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                                 modifier = Modifier.weight(1f).height(46.dp).testTag("send_test_notification_button")
                             ) {
                                 Text(tr("تجربة إشعار الآن", "Send Test Alert"), maxLines = 1, softWrap = false)
@@ -1613,7 +1613,7 @@ internal fun NotificationsAccountSubScreen(
 
                         if (callStyleEnabled && !canUseFullScreen) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = amber.copy(alpha = 0.12f),
                                 border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -1649,7 +1649,7 @@ internal fun NotificationsAccountSubScreen(
 
                         Button(
                             onClick = { SessionReminderScheduler.sendTestCallStyleAlert(context, studioName) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = studioTheme.accent,
                                 contentColor = studioTheme.onAccent
@@ -1678,9 +1678,9 @@ internal fun NotificationsAccountSubScreen(
                 StudioSectionHeader(title = tr("حساب الاستوديو", "Studio Account"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -1703,7 +1703,7 @@ internal fun NotificationsAccountSubScreen(
                         }
                         OutlinedButton(
                             onClick = { showSignOutConfirm = true },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, crimson.copy(alpha = 0.7f)),
                             modifier = Modifier.testTag("sign_out_button")
                         ) {

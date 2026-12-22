@@ -117,7 +117,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 import java.util.TimeZone
@@ -229,13 +229,13 @@ fun BookingEditorScreen(
         val base = existingBooking?.baseAmount() ?: 0.0
         mutableStateOf(if (base > 0.0) GoogleSheetsSyncClient.formatNumericString(base) else "")
     }
-    var depositText by rememberSaveable(editorKey) {
-        mutableStateOf(
-            if (existingBooking != null && existingBooking.depositAmount > 0.0) {
-                GoogleSheetsSyncClient.formatNumericString(existingBooking.depositAmount)
-            } else ""
-        )
+    // The paid amount when the editor opened: while it is left alone, the live amount is what is saved.
+    val initialDepositText = rememberSaveable(editorKey) {
+        if (existingBooking != null && existingBooking.depositAmount > 0.0) {
+            GoogleSheetsSyncClient.formatNumericString(existingBooking.depositAmount)
+        } else ""
     }
+    var depositText by rememberSaveable(editorKey) { mutableStateOf(initialDepositText) }
     // Team members on this shoot; a photographer only sees bookings they are on
     val initialAssignedRaw = remember(editorKey) { existingBooking?.assignedEmails.orEmpty().joinToString(",") }
     var assignedRaw by rememberSaveable(editorKey) { mutableStateOf(initialAssignedRaw) }
@@ -287,6 +287,11 @@ fun BookingEditorScreen(
     var selectedMinute by rememberSaveable(editorKey) { mutableIntStateOf(defaultCal.get(Calendar.MINUTE)) }
     var hasExplicitTime by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.hasExplicitTime ?: true) }
 
+    // An order with no date yet stays without one until a day is picked here.
+    var dateChosen by rememberSaveable(editorKey) {
+        mutableStateOf(existingBooking == null || existingBooking.id.isBlank() || existingBooking.sessionDateMillis > 0L)
+    }
+
     var showAdvancedOptions by rememberSaveable(editorKey) {
         mutableStateOf(
             existingBooking != null && (
@@ -309,11 +314,6 @@ fun BookingEditorScreen(
     val initialBaseText = remember(editorKey) {
         val base = existingBooking?.baseAmount() ?: 0.0
         if (base > 0.0) GoogleSheetsSyncClient.formatNumericString(base) else ""
-    }
-    val initialDepositText = remember(editorKey) {
-        if (existingBooking != null && existingBooking.depositAmount > 0.0) {
-            GoogleSheetsSyncClient.formatNumericString(existingBooking.depositAmount)
-        } else ""
     }
     val initialPrintCostText = remember(editorKey) {
         if (existingBooking != null && existingBooking.printCost > 0.0) {
@@ -361,8 +361,8 @@ fun BookingEditorScreen(
         BackHandler { attemptCancel() }
     }
 
-    val combinedSessionMillis = remember(selectedDateMillis, selectedHour, selectedMinute) {
-        Calendar.getInstance().apply {
+    val combinedSessionMillis = remember(selectedDateMillis, selectedHour, selectedMinute, dateChosen) {
+        if (!dateChosen) 0L else Calendar.getInstance().apply {
             timeInMillis = selectedDateMillis
             set(Calendar.HOUR_OF_DAY, selectedHour)
             set(Calendar.MINUTE, selectedMinute)
@@ -372,7 +372,11 @@ fun BookingEditorScreen(
     }
 
     val parsedBase = StudioDigits.parseNumberOrZero(baseAmountText)
-    val parsedDeposit = StudioDigits.parseNumberOrZero(depositText)
+    val parsedDeposit = if (existingBooking != null && depositText == initialDepositText) {
+        existingBooking.depositAmount
+    } else {
+        StudioDigits.parseNumberOrZero(depositText)
+    }
     val parsedPrintCost = StudioDigits.parseNumberOrZero(printCostText)
     val parsedPhotoFee = StudioDigits.parseNumberOrZero(photographerFeeText)
     val liveExtras = remember(extras, newExtraLabel, newExtraPriceText) {
@@ -383,12 +387,16 @@ fun BookingEditorScreen(
             extras
         }
     }
+    // The same rule as Booking.crewCost(): the members' fees when set, otherwise the single fee.
+    val crewCostNow = assignedList.sumOf { email ->
+        (StudioDigits.normalizeToLatin(crewFeeTexts[email].orEmpty()).toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    }.takeIf { it > 0.0 } ?: parsedPhotoFee
     val financials = ReceiptPricingCalculator.calculate(
         baseAmount = parsedBase,
         extras = liveExtras,
         depositAmount = parsedDeposit,
         printCost = parsedPrintCost,
-        photographerFee = parsedPhotoFee
+        photographerFee = crewCostNow
     )
     val isOverpaid = financials.finalTotal > 0.0 && parsedDeposit > financials.finalTotal
     val currency = profile.currency.ifBlank { "ج.م" }
@@ -593,7 +601,7 @@ fun BookingEditorScreen(
                             )
                             Text(
                                 text = tr("إيصال #$effectiveReceiptNumber", "Receipt #$effectiveReceiptNumber"),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontSize = 12.sp,
                                 color = studioTheme.accent
                             )
@@ -602,8 +610,8 @@ fun BookingEditorScreen(
 
                     OutlinedButton(
                         onClick = { showLivePreview = true },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .heightIn(min = 40.dp)
@@ -640,7 +648,7 @@ fun BookingEditorScreen(
                 label = { Text(tr("اسم العميل *", "Client Name *")) },
                 leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("client_name_input")
             )
             OutlinedTextField(
@@ -661,7 +669,7 @@ fun BookingEditorScreen(
                 leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("client_phone_input")
             )
             OutlinedTextField(
@@ -671,7 +679,7 @@ fun BookingEditorScreen(
                 leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("client_phone2_input")
             )
             SaveToContactsButton(
@@ -733,7 +741,7 @@ fun BookingEditorScreen(
                 }
                 if (matchedExistingClient != null && matchedExistingClient.bookingCount > 0) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = studioTheme.accent.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
@@ -765,14 +773,14 @@ fun BookingEditorScreen(
                     items(packages, key = { it.id }) { pkg ->
                         val isPicked = packageName == pkg.name
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                             ),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable {
                                     packageName = pkg.name
                                     if (pkg.category.isNotBlank()) occasionType = pkg.category
@@ -814,7 +822,7 @@ fun BookingEditorScreen(
                                 )
                                 Text(
                                     text = ReceiptGenerator.formatMoney(pkg.price, currency),
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFamily = MoneyFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
                                     color = studioTheme.accent
@@ -831,7 +839,7 @@ fun BookingEditorScreen(
                 label = { Text(tr("اسم الباقة / تفاصيل العرض *", "Package Name / Offer Details *")) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("package_name_input")
             )
 
@@ -841,8 +849,8 @@ fun BookingEditorScreen(
             ) {
                 OutlinedButton(
                     onClick = { showDatePicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("pick_date_button")
                 ) {
@@ -857,15 +865,15 @@ fun BookingEditorScreen(
                 }
                 OutlinedButton(
                     onClick = { showTimePicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("pick_time_button")
                 ) {
                     Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (hasExplicitTime) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else tr("تحديد وقت", "Set Time"),
+                        text = if (hasExplicitTime && dateChosen) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else tr("تحديد وقت", "Set Time"),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -876,7 +884,7 @@ fun BookingEditorScreen(
             AnimatedVisibility(visible = conflictingBookings.isNotEmpty()) {
                 val firstConflict = conflictingBookings.firstOrNull()
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = amber.copy(alpha = 0.13f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                     modifier = Modifier
@@ -945,7 +953,7 @@ fun BookingEditorScreen(
             AnimatedVisibility(visible = photographerConflicts.isNotEmpty()) {
                 val firstPhotoConflict = photographerConflicts.firstOrNull()
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = crimson.copy(alpha = 0.13f),
                     border = BorderStroke(1.dp, crimson.copy(alpha = 0.5f)),
                     modifier = Modifier
@@ -1039,7 +1047,7 @@ fun BookingEditorScreen(
                 label = { Text(tr("مكان التصوير / القاعة", "Location / Venue")) },
                 leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("session_location_input")
             )
             if (existingBookings.isNotEmpty()) {
@@ -1095,8 +1103,8 @@ fun BookingEditorScreen(
                 SectionFormCard(title = tr("فريق التصوير", "Shoot Team")) {
                     Text(
                         text = tr(
-                            "اختار مين من الفريق رايح الأوردر ده وحدد أجر كل واحد. العضو يشوف الأوردرات اللي اتبعتت له بس وأجره هو، من غير سعر العميل.",
-                            "Pick who is on this order and set each person's fee. A member only sees orders sent to them and their own fee, never the client's price."
+                            "اختار مين من الفريق رايح الأوردر ده وحدد أجر كل واحد. العضو بيشوف الأوردرات اللي اتبعتت له بس: بيانات العميل والباقي عليه وأجره هو.",
+                            "Pick who is on this order and set each person's fee. A member only sees orders sent to them: the client's details, what is left to collect, and their own fee."
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1134,7 +1142,7 @@ fun BookingEditorScreen(
                             },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("crew_fee_$email")
                         )
                     }
@@ -1147,7 +1155,7 @@ fun BookingEditorScreen(
                                 Text(tr("بتظهر للعضو في الأوردر بتاعه", "Shown to the member on their order"))
                             },
                             minLines = 2,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("crew_note_input")
                         )
                     }
@@ -1169,7 +1177,7 @@ fun BookingEditorScreen(
                     label = { Text(tr("السعر ($displayCurrency)", "Price ($displayCurrency)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f).testTag("total_amount_input")
                 )
                 OutlinedTextField(
@@ -1180,7 +1188,7 @@ fun BookingEditorScreen(
                     label = { Text(tr("العربون ($displayCurrency)", "Deposit ($displayCurrency)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f).testTag("deposit_amount_input")
                 )
             }
@@ -1189,7 +1197,7 @@ fun BookingEditorScreen(
                 Surface(
                     color = amber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("overpaid_warning_banner")
                 ) {
                     Row(
@@ -1217,15 +1225,15 @@ fun BookingEditorScreen(
                 ) {
                     OutlinedButton(
                         onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal * 0.5) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                         contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier.weight(1f).height(42.dp).testTag("quick_deposit_50_button")
                     ) { Text(tr("عربون 50%", "50% Deposit"), maxLines = 1, softWrap = false) }
                     OutlinedButton(
                         onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                         contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier.weight(1f).height(42.dp).testTag("quick_deposit_100_button")
                     ) { Text(tr("مدفوع 100%", "100% Paid"), maxLines = 1, softWrap = false) }
@@ -1233,7 +1241,7 @@ fun BookingEditorScreen(
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1249,7 +1257,7 @@ fun BookingEditorScreen(
                             Text(tr("الإجمالي النهائي (شامل الإضافات):", "Final Total (incl. extras):"), style = MaterialTheme.typography.labelSmall)
                             Text(
                                 text = ReceiptGenerator.formatMoney(financials.finalTotal, currency),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
@@ -1267,7 +1275,7 @@ fun BookingEditorScreen(
                         )
                         Text(
                             text = ReceiptGenerator.formatMoney(financials.remaining, currency),
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = MoneyFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = if (financials.remaining <= 0.0) emerald else amber
@@ -1297,9 +1305,9 @@ fun BookingEditorScreen(
         item(key = "editor_section_advanced", contentType = "form_section") {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -1362,7 +1370,7 @@ fun BookingEditorScreen(
                         ) {
                             OutlinedButton(
                                 onClick = { showDeliveryDatePicker = true },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("pick_delivery_date_button")
                             ) {
                                 Icon(Icons.Outlined.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1432,7 +1440,7 @@ fun BookingEditorScreen(
                                 onValueChange = { newExtraLabel = it.take(60) },
                                 label = { Text(tr("الإضافة", "Add-on")) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1.4f)
                             )
                             OutlinedTextField(
@@ -1441,7 +1449,7 @@ fun BookingEditorScreen(
                                 label = { Text(tr("السعر", "Price")) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(0.9f)
                             )
                             IconButton(
@@ -1483,7 +1491,7 @@ fun BookingEditorScreen(
                             onValueChange = { photographerName = it.take(100) },
                             label = { Text(tr("اسم المصور المسؤول", "Assigned Photographer")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("photographer_name_input")
                         )
                         if (photographerConflicts.isNotEmpty()) {
@@ -1524,7 +1532,7 @@ fun BookingEditorScreen(
                                 label = { Text(tr("الطباعة ($displayCurrency)", "Printing ($displayCurrency)")) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
@@ -1533,12 +1541,12 @@ fun BookingEditorScreen(
                                 label = { Text(tr("أجر المصور ($displayCurrency)", "Photographer Fee ($displayCurrency)")) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         if (showInternalCosts) Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = emerald.copy(alpha = 0.10f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1550,7 +1558,7 @@ fun BookingEditorScreen(
                                 Text(tr("صافي الربح (${financials.profitMarginPercent}%):", "Net Profit (${financials.profitMarginPercent}%):"), style = MaterialTheme.typography.labelMedium)
                                 Text(
                                     text = ReceiptGenerator.formatMoney(financials.netProfit, currency),
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFamily = MoneyFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = if (financials.netProfit >= 0.0) emerald else crimson
@@ -1583,7 +1591,7 @@ fun BookingEditorScreen(
                             label = { Text(tr("ملاحظات تظهر في الإيصال", "Notes shown on receipt")) },
                             minLines = 2,
                             maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("booking_notes_input")
                         )
                     }
@@ -1643,7 +1651,7 @@ fun BookingEditorScreen(
                             )
                             Text(
                                 text = ReceiptGenerator.formatMoney(financials.finalTotal, currency),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1665,7 +1673,7 @@ fun BookingEditorScreen(
                                 } else {
                                     ReceiptGenerator.formatMoney(financials.remaining, currency)
                                 },
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = if (isSettled) emerald else amber
@@ -1689,7 +1697,7 @@ fun BookingEditorScreen(
                             }
                         },
                         enabled = !isSaving,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = studioTheme.accent,
                             contentColor = studioTheme.onAccent
@@ -1825,6 +1833,7 @@ fun BookingEditorScreen(
                                 set(Calendar.MILLISECOND, 0)
                             }
                             selectedDateMillis = localCal.timeInMillis
+                            dateChosen = true
                             val existingDeliveryMillis = ExpenseAndTeamAnalytics.parseDeliveryDateMillis(deliveryDate)
                             val sessionDayStart = BookingAutoLifecycleLogic.startOfTodayMillis(localCal.timeInMillis)
                             if (selectedPackageDeliveryDays > 0) {
@@ -1874,7 +1883,7 @@ fun BookingEditorScreen(
     if (showDeliveryDatePicker) {
         val initialDeliveryMillis = remember(deliveryDate, combinedSessionMillis) {
             val parsedExisting = ExpenseAndTeamAnalytics.parseDeliveryDateMillis(deliveryDate)
-            val baseMillis = parsedExisting ?: BookingAutoLifecycleLogic.addLocalDays(combinedSessionMillis, 14)
+            val baseMillis = parsedExisting ?: BookingAutoLifecycleLogic.addLocalDays(if (dateChosen) combinedSessionMillis else System.currentTimeMillis(), 14)
             localMillisToUtcMidnight(baseMillis)
         }
         val state = rememberDatePickerState(initialSelectedDateMillis = initialDeliveryMillis)
@@ -1952,9 +1961,9 @@ private fun SectionFormCard(
         StudioSectionHeader(title = title)
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(15.dp),

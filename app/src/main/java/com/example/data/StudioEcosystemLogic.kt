@@ -639,7 +639,7 @@ object ExpenseAndTeamAnalytics {
         val collected = periodBookings.sumOf { it.depositAmount }
         val remaining = periodBookings.sumOf { it.remainingAmount() }
         val printCosts = periodBookings.sumOf { it.printCost.coerceAtLeast(0.0) }
-        val photographerFees = periodBookings.sumOf { it.photographerFee.coerceAtLeast(0.0) }
+        val photographerFees = periodBookings.sumOf { it.crewCost() }
         val operatingExpenses = periodExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
         val realNetProfit = revenue - printCosts - photographerFees - operatingExpenses
         val collectionRate = if (revenue > 0.0) ((collected / revenue) * 100.0).roundToInt().coerceIn(0, 100) else 0
@@ -829,7 +829,41 @@ data class WhatsAppTemplateItem(
 )
 
 object WhatsAppTemplates {
-    fun buildForBooking(booking: Booking, profile: StudioProfile): List<WhatsAppTemplateItem> {
+    /** "اليوم" / "غداً" / "بعد غد", or empty when the shoot is further away, past, or has no date. */
+    fun relativeDayWord(sessionMillis: Long, nowMillis: Long): String {
+        if (sessionMillis <= 0L) return ""
+        return when (PhotographerOrders.daysUntil(sessionMillis, nowMillis)) {
+            0 -> "اليوم"
+            1 -> "غداً"
+            2 -> "بعد غد"
+            else -> ""
+        }
+    }
+
+    /** What a photographer usually needs to tell the client before the shoot. */
+    fun buildForPhotographer(order: CrewAssignment, photographer: String, studioName: String): List<String> {
+        val studio = studioName.ifBlank { "استوديو فاروق" }
+        val hello = "أهلاً أ/ ${order.clientName}، أنا $photographer المصور من $studio 📸"
+        val place = if (order.location.isNotBlank()) " في ${order.location}" else ""
+        val confirm = if (order.sessionDateMillis > 0L) {
+            val time = if (order.hasExplicitTime) " الساعة ${ReceiptGenerator.formatSessionTime(order.sessionDateMillis)}" else ""
+            "$hello\nحابب أأكد مع حضرتك ميعاد التصوير: ${ReceiptGenerator.formatSessionDate(order.sessionDateMillis)}$time$place. لو في أي تغيير بلغني."
+        } else {
+            "$hello\nحابب أحدد مع حضرتك ميعاد ومكان التصوير."
+        }
+        return listOf(
+            confirm,
+            "$hello\nممكن حضرتك تبعتلي اللوكيشن على الخريطة؟",
+            "$hello\nأنا في الطريق لحضرتك دلوقتي 🚗",
+            "$hello\nأنا وصلت المكان ومستني حضرتك."
+        )
+    }
+
+    fun buildForBooking(
+        booking: Booking,
+        profile: StudioProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<WhatsAppTemplateItem> {
         val studio = profile.studioName.ifBlank { "استوديو فاروق" }
         val currency = profile.currency.ifBlank { "ج.م" }
         val dateStr = ReceiptGenerator.formatSessionDate(booking.sessionDateMillis)
@@ -862,11 +896,18 @@ object WhatsAppTemplates {
             ),
             WhatsAppTemplateItem(
                 id = "reminder_24h",
-                title = AppLocalization.tr("تذكير قبل الموعد بـ 24 ساعة + اللوكيشن", "24h Session Reminder + Location"),
-                subtitle = AppLocalization.tr("تأكيد موعد الغد وطلب إرسال الموقع", "Confirm tomorrow's session and request GPS location"),
+                title = AppLocalization.tr("تذكير بالموعد وطلب اللوكيشن", "Session Reminder + Location"),
+                subtitle = AppLocalization.tr("تأكيد الموعد وطلب إرسال الموقع", "Confirm the session and request GPS location"),
                 message = buildString {
                     appendLine("أهلاً أ/ ${booking.clientName} 👋")
-                    appendLine("معك $studio — نذكرك بأن موعد السيشن الخاص بك غداً بإذن الله ($dateTimeStr) 📸")
+                    val day = relativeDayWord(booking.sessionDateMillis, nowMillis)
+                    appendLine(
+                        when {
+                            day.isNotBlank() -> "معك $studio — نذكرك بأن موعد السيشن الخاص بك $day بإذن الله ($dateTimeStr) 📸"
+                            booking.sessionDateMillis > 0L -> "معك $studio — نذكرك بموعد السيشن الخاص بك بإذن الله: $dateTimeStr 📸"
+                            else -> "معك $studio — نود تحديد موعد السيشن الخاص بك 📸"
+                        }
+                    )
                     if (booking.location.isNotBlank()) {
                         appendLine("المكان المسجل لدينا: ${booking.location}")
                     }
@@ -887,9 +928,11 @@ object WhatsAppTemplates {
                     if (booking.remainingAmount() > 0.0) {
                         appendLine("نود التذكير بأن المبلغ المتبقي هو $remainingStr.")
                     } else {
-                        appendLine("نشكرك على سداد كامل قيمة الحجز.")
+                        append("نشكرك على سداد كامل قيمة الحجز.")
                     }
-                    append("في حالة التحويل عبر انستاباي أو فودافون كاش برجاء إرسال صورة الإيصال، وشكراً لتعاونك ✨")
+                    if (booking.remainingAmount() > 0.0) {
+                        append("في حالة التحويل عبر انستاباي أو فودافون كاش برجاء إرسال صورة الإيصال، وشكراً لتعاونك ✨")
+                    }
                 }
             ),
             WhatsAppTemplateItem(
@@ -956,7 +999,7 @@ object WhatsAppTemplates {
         profile: StudioProfile,
         nowMillis: Long = System.currentTimeMillis()
     ): List<WhatsAppTemplateItem> {
-        val all = buildForBooking(booking, profile)
+        val all = buildForBooking(booking, profile, nowMillis)
         val recId = recommendTemplateId(booking, nowMillis)
         val rec = all.firstOrNull { it.id == recId } ?: return all
         return listOf(rec) + all.filter { it.id != recId }
@@ -968,6 +1011,78 @@ object WhatsAppTemplates {
         nowMillis: Long = System.currentTimeMillis()
     ): WhatsAppTemplateItem {
         return buildSmartOrderedForBooking(booking, profile, nowMillis).first()
+    }
+}
+
+/** Orders whose photos the client is still waiting for. Same rule as the iPhone app. */
+object PendingDeliveries {
+    private const val RECENT_DAYS = 60
+
+    fun isPending(booking: Booking, nowMillis: Long): Boolean {
+        val status = booking.statusEnum()
+        if (status == BookingStatus.CANCELLED || booking.sessionDateMillis <= 0L) return false
+        val days = PhotographerOrders.daysUntil(booking.sessionDateMillis, nowMillis)
+        if (days >= 0 && status != BookingStatus.COMPLETED) return false
+        return when (booking.deliveryStageEnum()) {
+            DeliveryStage.DELIVERED -> false
+            // Old orders from before anyone tracked delivery would otherwise fill the list.
+            DeliveryStage.NOT_STARTED -> days >= -RECENT_DAYS
+            else -> true
+        }
+    }
+}
+
+/** One day's shoots as text for the team's group. Never carries prices. Same text as the iPhone app. */
+object DayScheduleText {
+    fun build(bookings: List<Booking>, dayMillis: Long, memberName: (String) -> String): String {
+        val list = forDay(bookings, dayMillis)
+        if (list.isEmpty()) return ""
+        val blocks = list.mapIndexed { index, b ->
+            val time = if (b.hasExplicitTime) ReceiptGenerator.formatSessionTime(b.sessionDateMillis) else "الوقت لسه ما اتحددش"
+            val team = if (b.assignedEmails.isNotEmpty()) b.assignedEmails.joinToString("، ") { memberName(it) } else b.photographerName.trim()
+            listOf(
+                "${index + 1}) $time: ${b.clientName}",
+                listOf(b.occasionType, b.packageName).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" - "),
+                b.location.trim().takeIf { it.isNotEmpty() }?.let { "المكان: $it" },
+                if (b.hasResolvedVenueCoordinates()) "الخريطة: https://maps.google.com/?q=${b.venueLat},${b.venueLng}" else null,
+                b.resolvedPhones().joinToString(" / ").takeIf { it.isNotEmpty() }?.let { "الموبايل: $it" },
+                team.takeIf { it.isNotEmpty() }?.let { "الفريق: $it" },
+                b.crewNote.trim().takeIf { it.isNotEmpty() }?.let { "المطلوب: $it" }
+            ).filterNot { it.isNullOrEmpty() }.joinToString("\n")
+        }
+        return (listOf("📸 جدول التصوير: ${ReceiptGenerator.formatSessionDate(dayMillis)}") + blocks).joinToString("\n\n")
+    }
+
+    /** That day's live shoots: the ones with an hour first, in order. */
+    fun forDay(bookings: List<Booking>, dayMillis: Long): List<Booking> = bookings
+        .filter {
+            it.statusEnum() != BookingStatus.CANCELLED && it.sessionDateMillis > 0L &&
+                PhotographerOrders.daysUntil(it.sessionDateMillis, dayMillis) == 0
+        }
+        .sortedWith(compareByDescending<Booking> { it.hasExplicitTime }.thenBy { it.sessionDateMillis })
+}
+
+/** The message that sends someone the app: the right link for each phone. */
+object AppInviteText {
+    const val ANDROID_URL = "https://github.com/mohmeedA65/repository/releases/download/latest-app/FaroukStudio-latest.apk"
+    const val IPHONE_URL = "https://mohmeeda65.github.io/repository/"
+
+    fun build(memberEmail: String = ""): String {
+        val email = memberEmail.trim()
+        return AppLocalization.tr(
+            listOf(
+                "تطبيق استوديو فاروق 📸",
+                "لو موبايلك أندرويد حمّله من هنا:\n$ANDROID_URL",
+                "لو موبايلك آيفون افتح اللينك ده في Safari، ودوس «مشاركة» وبعدها «إضافة إلى الشاشة الرئيسية»:\n$IPHONE_URL",
+                if (email.isNotEmpty()) "وادخل بحساب Gmail ده:\n$email" else "وادخل بحساب Gmail اللي اتضاف في الاستوديو."
+            ).joinToString("\n\n"),
+            listOf(
+                "Farouk Studio app 📸",
+                "Android: $ANDROID_URL",
+                "iPhone: open this link in Safari, tap Share, then \"Add to Home Screen\": $IPHONE_URL",
+                if (email.isNotEmpty()) "Sign in with this Gmail: $email" else "Sign in with the Gmail the studio added."
+            ).joinToString("\n\n")
+        )
     }
 }
 
@@ -1040,7 +1155,7 @@ object StudioCsvExporter {
                 csvNumber(b.depositAmount),
                 csvNumber(b.remainingAmount()),
                 csvCell(b.photographerName),
-                csvNumber(b.photographerFee),
+                csvNumber(b.crewCost()),
                 csvCell(if (b.photographerPaid) "نعم" else "لا"),
                 csvNumber(b.printCost),
                 csvNumber(b.financials().netProfit)
@@ -1072,7 +1187,7 @@ object StudioCsvExporter {
         val totalCol = activeBookings.sumOf { it.depositAmount }
         val totalRem = activeBookings.sumOf { it.remainingAmount() }
         val totalPrint = activeBookings.sumOf { it.printCost }
-        val totalPhoto = activeBookings.sumOf { it.photographerFee }
+        val totalPhoto = activeBookings.sumOf { it.crewCost() }
         val totalExp = expenses.sumOf { it.amount }
         val realNet = totalRev - totalPrint - totalPhoto - totalExp
 

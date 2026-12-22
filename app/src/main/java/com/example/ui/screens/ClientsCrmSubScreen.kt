@@ -71,7 +71,7 @@ import com.example.ui.components.dispatchPhoneAction
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioDarkAmber
 import com.example.ui.theme.StudioDarkEmerald
@@ -190,9 +190,9 @@ internal fun ClientsCrmSubScreen(
             ) {
                 Surface(
                     modifier = Modifier.weight(1f).heightIn(min = 76.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -204,7 +204,7 @@ internal fun ClientsCrmSubScreen(
                         )
                         Text(
                             text = "${allClients.size}",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = MoneyFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
                             color = MaterialTheme.colorScheme.onSurface
@@ -213,7 +213,7 @@ internal fun ClientsCrmSubScreen(
                 }
                 Surface(
                     modifier = Modifier.weight(1f).heightIn(min = 76.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = studioTheme.accent.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.4f))
                 ) {
@@ -227,7 +227,7 @@ internal fun ClientsCrmSubScreen(
                         )
                         Text(
                             text = "$vipCount",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = MoneyFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
                             color = studioTheme.accent
@@ -251,7 +251,7 @@ internal fun ClientsCrmSubScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth().testTag("clients_crm_search_input")
             )
         }
@@ -260,9 +260,9 @@ internal fun ClientsCrmSubScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(28.dp),
@@ -294,15 +294,15 @@ internal fun ClientsCrmSubScreen(
                 contentType = { "client_card" }
             ) { client ->
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (client.isVip) studioTheme.accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        color = if (client.isVip) studioTheme.accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable { selectedClientKey = client.key }
                         .testTag("crm_client_card_${client.key}")
                 ) {
@@ -351,7 +351,7 @@ internal fun ClientsCrmSubScreen(
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
                                             text = displayPhones,
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFamily = MoneyFontFamily,
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -472,7 +472,7 @@ private fun ClientDetailView(
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
                                         text = detailPhones.joinToString(" / "),
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = MoneyFontFamily,
                                         fontSize = 13.sp,
                                         color = studioTheme.heroAccent
                                     )
@@ -499,15 +499,15 @@ private fun ClientDetailView(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tr("الحجوزات", "Bookings"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
-                            Text("${client.bookingCount}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                            Text("${client.bookingCount}", fontFamily = MoneyFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
                         }
                         Column(modifier = Modifier.weight(1.3f)) {
                             Text(tr("إجمالي المدفوع", "Total Paid"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
-                            Text(ReceiptGenerator.formatMoney(client.totalPaid, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StudioDarkEmerald)
+                            Text(ReceiptGenerator.formatMoney(client.totalPaid, currency), fontFamily = MoneyFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StudioDarkEmerald)
                         }
                         Column(modifier = Modifier.weight(1.3f)) {
                             Text(tr("المتبقي", "Remaining"), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
-                            Text(ReceiptGenerator.formatMoney(client.totalRemaining, currency), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (client.totalRemaining > 0.0) StudioDarkAmber else StudioDarkEmerald)
+                            Text(ReceiptGenerator.formatMoney(client.totalRemaining, currency), fontFamily = MoneyFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (client.totalRemaining > 0.0) StudioDarkAmber else StudioDarkEmerald)
                         }
                     }
 
@@ -521,7 +521,7 @@ private fun ClientDetailView(
                         if (actionPhones.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = onCall,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
@@ -531,7 +531,7 @@ private fun ClientDetailView(
                             }
                             OutlinedButton(
                                 onClick = onWhatsApp,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, StudioDarkEmerald),
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
@@ -544,7 +544,7 @@ private fun ClientDetailView(
 
                     Button(
                         onClick = onCreateBooking,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("crm_new_booking_for_client_button")
                     ) {

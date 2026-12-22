@@ -39,8 +39,8 @@ enum class StudioRole(val raw: String) {
             "Bookings, clients, payments and follow-ups. No expenses, profit, photographer payouts or settings, and no deleting bookings."
         )
         PHOTOGRAPHER -> AppLocalization.tr(
-            "الحجوزات المتسندة ليه بس، من غير أي أرقام فلوس، ويسجل وصوله للوكيشن.",
-            "Only bookings assigned to them, with no money shown, plus venue check-in."
+            "الأوردرات اللي اتبعتت له بس: بيانات العميل والباقي عليه وأجره هو. مش بيشوف باقي الأوردرات ولا المصاريف ولا الأرباح.",
+            "Only the orders sent to them, with the client's details, what is left to collect and their own fee. No other orders, expenses or profit."
         )
     }
 

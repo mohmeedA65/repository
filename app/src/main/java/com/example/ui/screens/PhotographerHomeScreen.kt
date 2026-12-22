@@ -67,6 +67,16 @@ import com.example.ui.components.StatusPill
 import com.example.ui.i18n.AppLocalization.tr
 import com.example.ui.theme.LocalStudioTheme
 import com.example.update.AppUpdateUiState
+import android.content.Context
+import android.content.Intent
+import android.provider.CalendarContract
+import android.widget.Toast
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.WhatsAppTemplates
+import com.example.ui.i18n.AppLocalization
 import java.net.URLEncoder
 
 /** Shown to someone who signed in but is not on a studio's team yet. */
@@ -152,14 +162,14 @@ fun PhotographerHomeScreen(
         if (next != null) {
             item(key = "ph_next_title") { SectionTitle(tr("الأوردر الجاي", "Next order")) }
             item(key = "ph_next_${next.id}") {
-                PhotographerOrderCard(next, currency, nowMillis, accent, highlighted = true, onOpen = { onOpenOrder(next.bookingId) }, onMark = { onMark(next.bookingId, it) }, onRecordCollection = { onRecordCollection(next.bookingId, it) })
+                PhotographerOrderCard(next, currency, nowMillis, accent, highlighted = true, onOpen = { onOpenOrder(next.bookingId) }, onMark = { onMark(next.bookingId, it) }, photographerName = displayName, studioName = studioName, onRecordCollection = { onRecordCollection(next.bookingId, it) })
             }
         }
         val laterOrders = summary.upcoming.drop(1)
         if (laterOrders.isNotEmpty()) {
             item(key = "ph_upcoming_title") { SectionTitle(tr("الأوردرات القادمة (${laterOrders.size})", "Coming up (${laterOrders.size})")) }
             items(laterOrders, key = { "ph_up_${it.id}" }) { order ->
-                PhotographerOrderCard(order, currency, nowMillis, accent, highlighted = false, onOpen = { onOpenOrder(order.bookingId) }, onMark = { onMark(order.bookingId, it) }, onRecordCollection = { onRecordCollection(order.bookingId, it) })
+                PhotographerOrderCard(order, currency, nowMillis, accent, highlighted = false, onOpen = { onOpenOrder(order.bookingId) }, onMark = { onMark(order.bookingId, it) }, photographerName = displayName, studioName = studioName, onRecordCollection = { onRecordCollection(order.bookingId, it) })
             }
         }
         if (summary.upcoming.isEmpty() && notLinked == null) {
@@ -210,8 +220,7 @@ private fun SectionTitle(text: String) {
 private fun EarningsSummaryCard(owed: Double, paid: Double, upcomingCount: Int, newCount: Int, currency: String, accent: Color, cashHeld: Double = 0.0) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = accent.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth().testTag("photographer_summary")
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -220,7 +229,6 @@ private fun EarningsSummaryCard(owed: Double, paid: Double, upcomingCount: Int, 
                 ReceiptGenerator.formatMoney(owed, currency),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
-                color = accent,
                 modifier = Modifier.testTag("photographer_owed")
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -278,6 +286,19 @@ private fun mapsUrl(order: CrewAssignment): String? {
     return "https://www.google.com/maps/search/?api=1&query=" + URLEncoder.encode(query, "UTF-8")
 }
 
+private fun addOrderToPhoneCalendar(context: Context, order: CrewAssignment) {
+    val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+        .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, order.sessionDateMillis)
+        .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, order.sessionDateMillis + 2L * 60L * 60L * 1000L)
+        .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, !order.hasExplicitTime)
+        .putExtra(CalendarContract.Events.TITLE, AppLocalization.tr("تصوير ${order.clientName}", "Shoot: ${order.clientName}"))
+        .putExtra(CalendarContract.Events.EVENT_LOCATION, order.location)
+        .putExtra(CalendarContract.Events.DESCRIPTION, order.crewNote)
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, AppLocalization.tr("مفيش تطبيق تقويم على الموبايل", "No calendar app on this phone"), Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 private fun PhotographerOrderCard(
     order: CrewAssignment,
@@ -287,14 +308,18 @@ private fun PhotographerOrderCard(
     highlighted: Boolean,
     onOpen: () -> Unit,
     onMark: (CrewAssignmentStatus) -> Unit,
+    photographerName: String,
+    studioName: String,
     onRecordCollection: (Double) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val studioTheme = LocalStudioTheme.current
     val status = order.statusEnum()
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = if (highlighted) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (highlighted) 1.5.dp else 1.dp, accent.copy(alpha = if (highlighted) 0.6f else 0.25f)),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (highlighted) 1.5.dp else 1.dp, if (highlighted) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
@@ -316,7 +341,16 @@ private fun PhotographerOrderCard(
                         Text(kind, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                StatusPill(status, accent)
+                // Said to the photographer, not about them
+                StatusPill(
+                    status,
+                    if (studioTheme.isDark) accent else MaterialTheme.colorScheme.secondary,
+                    when (status) {
+                        CrewAssignmentStatus.ASSIGNED -> tr("جديد", "New")
+                        CrewAssignmentStatus.ACCEPTED -> tr("مستنيك", "To shoot")
+                        CrewAssignmentStatus.DONE -> tr("خلصته", "Finished")
+                    }
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp), tint = accent)
@@ -348,7 +382,7 @@ private fun PhotographerOrderCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val maps = mapsUrl(order)
                 if (maps != null) {
-                    OutlinedButton(onClick = { runCatching { uriHandler.openUri(maps) } }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { runCatching { uriHandler.openUri(maps) } }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(tr("الخريطة", "Map"), maxLines = 1)
@@ -356,10 +390,45 @@ private fun PhotographerOrderCard(
                 }
                 val phone = order.clientPhone.ifBlank { order.clientPhone2 }.filter { it.isDigit() || it == '+' }
                 if (phone.isNotBlank()) {
-                    OutlinedButton(onClick = { runCatching { uriHandler.openUri("tel:$phone") } }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { runCatching { uriHandler.openUri("tel:$phone") } }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(tr("اتصال", "Call"), maxLines = 1)
+                    }
+                }
+            }
+            if (status != CrewAssignmentStatus.DONE) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val clientPhone = order.clientPhone.ifBlank { order.clientPhone2 }
+                if (clientPhone.isNotBlank()) Box(Modifier.weight(1f)) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    val messages = remember(order, photographerName, studioName) { WhatsAppTemplates.buildForPhotographer(order, photographerName, studioName) }
+                    OutlinedButton(onClick = { menuOpen = true }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("photographer_message_client")) {
+                        Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr("رسالة للعميل", "Message"), maxLines = 1)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        listOf(
+                            tr("تأكيد الميعاد", "Confirm the time"),
+                            tr("طلب اللوكيشن", "Ask for the location"),
+                            tr("أنا في الطريق", "I'm on my way"),
+                            tr("أنا وصلت", "I've arrived")
+                        ).forEachIndexed { index, label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    menuOpen = false
+                                    ReceiptGenerator.openWhatsAppDirect(context, clientPhone, messages[index])
+                                }
+                            )
+                        }
+                    }
+                }
+                if (order.sessionDateMillis > 0L) {
+                    OutlinedButton(onClick = { addOrderToPhoneCalendar(context, order) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f).testTag("photographer_add_calendar")) {
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr("ضيفه للتقويم", "Calendar"), maxLines = 1)
                     }
                 }
             }
@@ -368,12 +437,12 @@ private fun PhotographerOrderCard(
             when (status) {
                 CrewAssignmentStatus.ASSIGNED -> Button(
                     onClick = { onMark(CrewAssignmentStatus.ACCEPTED) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("photographer_mark_accepted")
                 ) { Text(tr("استلمت الأوردر", "I received this order"), fontWeight = FontWeight.Bold) }
                 CrewAssignmentStatus.ACCEPTED -> Button(
                     onClick = { onMark(CrewAssignmentStatus.DONE) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E9E6A)),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("photographer_mark_done")
                 ) {
@@ -395,10 +464,10 @@ private fun PhotographerOrderCard(
 @Composable
 private fun PastOrderRow(order: CrewAssignment, currency: String, accent: Color, onOpen: () -> Unit, onRecordCollection: (Double) -> Unit = {}) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen)
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onOpen)
     ) {
       Column {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -453,16 +522,16 @@ private fun NotLinkedCard(notice: NotLinkedNotice, accent: Color) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Surface(shape = RoundedCornerShape(12.dp), color = accent.copy(alpha = 0.10f), modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = RoundedCornerShape(14.dp), color = accent.copy(alpha = 0.10f), modifier = Modifier.fillMaxWidth()) {
                 Text(notice.email, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp).testTag("photographer_not_linked_email"))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = notice.onShareEmail, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                Button(onClick = notice.onShareEmail, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(tr("ابعته للأدمن", "Send to admin"), maxLines = 1)
                 }
-                OutlinedButton(onClick = notice.onCopyEmail, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = notice.onCopyEmail, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(tr("نسخ", "Copy"), maxLines = 1)
@@ -481,7 +550,7 @@ private fun NotLinkedCard(notice: NotLinkedNotice, accent: Color) {
                 Button(
                     onClick = { onJoin(code) },
                     enabled = code.isNotBlank() && !notice.isJoining,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("photographer_join_with_code")
                 ) {
                     if (notice.isJoining) {
@@ -558,7 +627,7 @@ private fun PhotographerBanner(
     progress: Float? = null
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = tint.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
@@ -572,7 +641,7 @@ private fun PhotographerBanner(
                     Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = onAction, enabled = enabled, shape = RoundedCornerShape(12.dp)) { Text(action, fontWeight = FontWeight.Bold) }
+                Button(onClick = onAction, enabled = enabled, shape = RoundedCornerShape(14.dp)) { Text(action, fontWeight = FontWeight.Bold) }
             }
             if (progress != null) {
                 LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())

@@ -64,9 +64,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -76,6 +73,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1075,7 +1076,8 @@ private fun AuthenticatedStudioShell(
                     StudioBottomNavigationBar(
                         currentTabProvider = { currentTabState.value },
                         overdueFollowUps = kpis.overdueFollowUps,
-                        onSelectTab = selectTab
+                        onSelectTab = selectTab,
+                        onCreateBooking = openNewBookingEditor
                     )
                 }
             }
@@ -1134,12 +1136,8 @@ private fun AuthenticatedStudioShell(
                                     activeDetailOpenFinance = false
                                     activeDetailBookingId = booking.id
                                 },
-                                onOpenCalendarTab = {
-                                    requestedBookingsViewMode = BookingsViewMode.CALENDAR
-                                    selectTab(StudioTab.BOOKINGS)
-                                },
-                                onOpenBalanceDueBookings = {
-                                    viewModel.setFilter(BookingFilter.BALANCE_DUE)
+                                onOpenFiltered = { filter ->
+                                    viewModel.setFilter(filter)
                                     requestedBookingsViewMode = BookingsViewMode.LIST
                                     selectTab(StudioTab.BOOKINGS)
                                 },
@@ -1360,7 +1358,7 @@ private fun AuthenticatedStudioShell(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(bottom = if (!useNavigationRail && !isSubScreenOpen) 84.dp else 8.dp)
+                .padding(bottom = if (!useNavigationRail && !isSubScreenOpen) 96.dp else 8.dp)
         )
     }
 
@@ -1568,8 +1566,7 @@ private fun HomeTabHost(
     onRequestNotificationPermission: () -> Unit,
     onCreateNewBooking: () -> Unit,
     onOpenBooking: (com.example.data.Booking) -> Unit,
-    onOpenCalendarTab: () -> Unit,
-    onOpenBalanceDueBookings: () -> Unit,
+    onOpenFiltered: (BookingFilter) -> Unit,
     onOpenAllBookings: () -> Unit,
     onOpenSettingsSection: (SettingsSection, Boolean) -> Unit,
     onOpenFollowUpsTab: () -> Unit,
@@ -1581,7 +1578,7 @@ private fun HomeTabHost(
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
-    val myAssignments by viewModel.myAssignments.collectAsStateWithLifecycle()
+    val teamMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
 
     HomeDashboardScreen(
         bookingsState = bookingsState,
@@ -1595,8 +1592,7 @@ private fun HomeTabHost(
         onRequestNotificationPermission = onRequestNotificationPermission,
         onCreateNewBooking = onCreateNewBooking,
         onOpenBooking = onOpenBooking,
-        onOpenCalendarTab = onOpenCalendarTab,
-        onOpenBalanceDueBookings = onOpenBalanceDueBookings,
+        onOpenFiltered = onOpenFiltered,
         onOpenAllBookings = onOpenAllBookings,
         onOpenSettings = { onOpenSettingsSection(SettingsSection.SHEETS, false) },
         onOpenFollowUpsTab = onOpenFollowUpsTab,
@@ -1607,7 +1603,7 @@ private fun HomeTabHost(
         appUpdateState = appUpdateState,
         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
         onOpenTeamDevices = { onOpenSettingsSection(SettingsSection.TEAM_ACCESS, false) },
-        myAssignments = myAssignments.values,
+        memberNames = teamMembers.associate { it.memberEmail.trim().lowercase() to it.label.trim() },
         modifier = modifier
     )
 }
@@ -1655,7 +1651,8 @@ private fun BookingsTabHost(
             modifier = modifier
         )
         androidx.compose.animation.AnimatedVisibility(
-            visible = currentBookingsViewMode == BookingsViewMode.LIST &&
+            visible = LocalConfiguration.current.screenWidthDp >= 600 &&
+                currentBookingsViewMode == BookingsViewMode.LIST &&
                 LocalStudioPermissions.current.canCreateAndEditBookings,
             enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.90f),
             exit = fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.90f),
@@ -1765,6 +1762,8 @@ private fun SettingsTabHost(
     val cloudLocationRulesPending by viewModel.cloudLocationRulesPending.collectAsStateWithLifecycle()
     val livePresenceError by viewModel.livePresenceError.collectAsStateWithLifecycle()
 
+    val crewAssignmentsByBooking by viewModel.crewAssignmentsByBooking.collectAsStateWithLifecycle()
+
     val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val allExpenses = (expensesState as? UiState.Success)?.data.orEmpty()
 
@@ -1798,6 +1797,7 @@ private fun SettingsTabHost(
         onThemeStyleChange = onThemeStyleChange,
         onThemeModeChange = onThemeModeChange,
         onLanguageChange = onLanguageChange,
+        crewAssignmentsByBooking = crewAssignmentsByBooking,
         requestedSection = requestedSection,
         autoOpenAddExpense = autoOpenAddExpense,
         onConsumeNavigationRequest = onConsumeNavigationRequest,
@@ -2218,56 +2218,69 @@ private fun UpdateAvailableAlertDialog(
     )
 }
 
+/** A floating bar with the tabs, and the new-booking button in the middle for whoever can add one. */
 @Composable
 private fun StudioBottomNavigationBar(
     currentTabProvider: () -> StudioTab,
     overdueFollowUps: Int,
-    onSelectTab: (StudioTab) -> Unit
+    onSelectTab: (StudioTab) -> Unit,
+    onCreateBooking: () -> Unit
 ) {
     val activeTab = currentTabProvider()
     val appLanguage = LocalAppLanguage.current
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp
+    val permissions = LocalStudioPermissions.current
+    val studioTheme = LocalStudioTheme.current
+    val tabs = StudioTab.entries.filter { it.isVisibleFor(permissions) }
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .fillMaxWidth()
     ) {
-        val permissions = LocalStudioPermissions.current
-        StudioTab.entries.filter { it.isVisibleFor(permissions) }.forEach { tab ->
-            val selected = activeTab == tab
-            val tabLabel = tab.displayLabel(appLanguage, permissions.role)
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelectTab(tab) },
-                icon = {
-                    if (tab == StudioTab.FOLLOW_UPS && overdueFollowUps > 0) {
-                        BadgedBox(
-                            badge = {
-                                Badge(containerColor = StudioCrimson, contentColor = Color.White) {
-                                    Text("$overdueFollowUps")
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tabLabel
-                            )
+        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            tabs.forEachIndexed { index, tab ->
+                if (permissions.canCreateAndEditBookings && index == tabs.size / 2) {
+                    Surface(
+                        onClick = onCreateBooking,
+                        shape = CircleShape,
+                        color = studioTheme.accent,
+                        contentColor = studioTheme.onAccent,
+                        modifier = Modifier.padding(horizontal = 4.dp).size(54.dp).testTag("nav_new_booking")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Add, contentDescription = tr("حجز جديد", "New booking"), modifier = Modifier.size(26.dp))
                         }
-                    } else {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tabLabel
-                        )
                     }
-                },
-                label = { Text(tabLabel, maxLines = 1) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-            )
+                }
+                val selected = activeTab == tab
+                val label = tab.displayLabel(appLanguage, permissions.role)
+                val ink = if (selected) studioTheme.onAccentContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (selected) studioTheme.accentContainer else Color.Transparent)
+                        .selectable(selected = selected, role = Role.Tab) { onSelectTab(tab) }
+                        .testTag("nav_tab_${tab.name.lowercase()}")
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (tab == StudioTab.FOLLOW_UPS && overdueFollowUps > 0) {
+                                Badge(containerColor = StudioCrimson, contentColor = Color.White) { Text("$overdueFollowUps") }
+                            }
+                        }
+                    ) {
+                        Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+                    }
+                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+                }
+            }
         }
     }
 }

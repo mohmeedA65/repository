@@ -42,6 +42,7 @@ import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
+import com.example.data.PendingDeliveries
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
 import com.example.location.EgyptVenueResolver
@@ -118,6 +119,7 @@ enum class BookingFilter(val arabicLabel: String, val englishLabel: String) {
     PENDING("بانتظار العربون", "Pending"),
     IN_PROGRESS("جاري التنفيذ", "In Progress"),
     BALANCE_DUE("عليه متبقي", "Balance Due"),
+    TO_DELIVER("مستني التسليم", "To Deliver"),
     COMPLETED("مكتمل", "Completed"),
     CANCELLED("ملغي", "Cancelled");
 
@@ -178,6 +180,7 @@ object BookingListLogic {
                 BookingFilter.IN_PROGRESS -> status == BookingStatus.IN_PROGRESS
                 BookingFilter.BALANCE_DUE -> status != BookingStatus.CANCELLED &&
                     booking.remainingAmount() > 0.0
+                BookingFilter.TO_DELIVER -> PendingDeliveries.isPending(booking, nowMillis)
                 BookingFilter.COMPLETED -> status == BookingStatus.COMPLETED
                 BookingFilter.CANCELLED -> status == BookingStatus.CANCELLED
             }
@@ -318,7 +321,7 @@ class StudioViewModel(
         }
 
     @Volatile
-    private var crewSyncBlockedByRules = false
+    private var crewSyncBlockedUntilMillis = 0L
     private val crewSyncMutex = Mutex()
 
     /** This member's copy of each order they were sent, by booking id. Empty for the admin side. */
@@ -1987,7 +1990,7 @@ class StudioViewModel(
                 syncedToSheet = false
             )
             val result = withSavingState {
-                val res = repository.updateBooking(pendingBooking, clearVenueCoordinates = shouldClearCoords)
+                val res = repository.updateBooking(pendingBooking, clearVenueCoordinates = shouldClearCoords, before = existing)
                 res.onSuccess {
                     if (pendingBooking.id.isNotBlank()) {
                         val movedToTodayOrFuture = pendingBooking.sessionDateMillis >= BookingAutoLifecycleLogic.startOfTodayMillis()
@@ -3607,19 +3610,18 @@ class StudioViewModel(
             ) { bookings, assignments, members -> Triple(bookings, assignments, members) }
                 .debounce(1_200L)
                 .collectLatest { (bookings, assignments, members) ->
-                    if (crewSyncBlockedByRules) return@collectLatest
+                    if (System.currentTimeMillis() < crewSyncBlockedUntilMillis) return@collectLatest
                     val names = members.associate { StudioAccessLinkCodec.normalizeEmail(it.memberEmail) to it.label }
                     val ops = CrewAssignmentPlanner.plan(currentUserId, bookings, assignments, names)
                     if (ops.isEmpty()) return@collectLatest
                     crewSyncMutex.withLock {
                         val result = repository.applyCrewAssignmentOps(ops)
                         val error = result.exceptionOrNull() ?: return@withLock
-                        if (error.isPermissionDenied()) {
-                            // Rules without assignments are still live; try again next app start.
-                            crewSyncBlockedByRules = true
-                        } else if (ops.size > 1) {
-                            // One stale write fails the whole batch: apply the rest one by one.
-                            ops.forEach { op -> repository.applyCrewAssignmentOps(listOf(op)) }
+                        // One refused copy fails the whole batch, so send them one by one. If every one
+                        // is refused, wait a few minutes instead of asking again on each change.
+                        val sent = ops.count { op -> repository.applyCrewAssignmentOps(listOf(op)).isSuccess }
+                        if (sent == 0 && error.isPermissionDenied()) {
+                            crewSyncBlockedUntilMillis = System.currentTimeMillis() + 5 * 60_000L
                         }
                     }
                 }
@@ -3705,15 +3707,27 @@ class StudioViewModel(
 
     private val cashReceiptsInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    /** Admin: a member's fee for one order paid or not. */
     /** Admin: this member's fee for this order, set from the order's team card. */
     fun setCrewFee(booking: Booking, memberEmail: String, fee: Double) {
         val latest = (bookingsState.value as? UiState.Success)?.data?.firstOrNull { it.id == booking.id } ?: booking
-        val fees = latest.crewFees.filterKeys { !it.equals(memberEmail, ignoreCase = true) } +
-            (memberEmail.trim().lowercase() to fee.coerceIn(0.0, 100_000_000.0))
-        updateBooking(latest.copy(crewFees = fees))
+        val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
+        // On a finished order the save briefly reopens it; that is not a shoot to auto-finish.
+        if (latest.statusEnum() == BookingStatus.COMPLETED) autoCompleteProcessedIds.add(latest.id)
+        viewModelScope.launch {
+            withSavingState { repository.setCrewFee(latest, memberEmail, fee, markPendingSync = hasSheets) }
+                .onSuccess {
+                    emitMessage(AppLocalization.tr("اتحفظ الأجر ✓", "Fee saved ✓"))
+                    if (hasSheets) {
+                        val fees = latest.crewFees.filterKeys { !it.equals(memberEmail, ignoreCase = true) } +
+                            (memberEmail.trim().lowercase() to fee)
+                        syncBookingToSheetIfConfigured(latest.copy(crewFees = fees))
+                    }
+                }
+                .onFailure { emitMessage(AppLocalization.tr("تعذر حفظ الأجر، جرّب تاني", "Could not save the fee, try again")) }
+        }
     }
 
+    /** Admin: a member's fee for one order paid or not. */
     fun setCrewFeePaid(assignmentId: String, paid: Boolean) {
         viewModelScope.launch {
             repository.setCrewAssignmentFeePaid(assignmentId, paid)

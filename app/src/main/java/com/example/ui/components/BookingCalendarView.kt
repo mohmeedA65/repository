@@ -80,7 +80,7 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioDarkAmber
 import com.example.ui.theme.StudioDarkEmerald
@@ -93,7 +93,7 @@ enum class CalendarZoomMode(val arabicLabel: String, val englishLabel: String) {
         if (language.isEnglish) englishLabel else arabicLabel
 }
 
-private val CalendarDayCellShape = RoundedCornerShape(12.dp)
+private val CalendarDayCellShape = RoundedCornerShape(14.dp)
 private val CalendarPillShape = RoundedCornerShape(999.dp)
 
 fun LazyListScope.bookingCalendarItems(
@@ -206,9 +206,9 @@ private fun CalendarToolbar(
     val appLanguage = LocalAppLanguage.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -288,7 +288,7 @@ private fun CalendarToolbar(
             ) {
                 // Monthly / Yearly toggle
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -323,15 +323,15 @@ private fun CalendarToolbar(
 
                 if (onToggleConfirmedOnly != null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = if (confirmedOnly) studioTheme.accent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             1.dp,
-                            if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                            if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                         ),
                         modifier = Modifier
                             .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = onToggleConfirmedOnly)
                             .testTag("calendar_confirmed_only_chip")
                     ) {
@@ -359,12 +359,12 @@ private fun CalendarToolbar(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = studioTheme.accent.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable(onClick = onJumpToToday)
                         .testTag("calendar_today_button")
                 ) {
@@ -446,9 +446,9 @@ private fun CalendarKpiTile(
 ) {
     Surface(
         modifier = modifier.heightIn(min = 76.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -463,7 +463,7 @@ private fun CalendarKpiTile(
             )
             Text(
                 text = value,
-                fontFamily = JetBrainsMonoFontFamily,
+                fontFamily = MoneyFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
                 color = accent,
@@ -507,7 +507,7 @@ private fun MonthlyGridCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -656,7 +656,7 @@ private fun CalendarDayCellTile(
             ) {
                 Text(
                     text = "${cell.activeBookingsCount}",
-                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFamily = MoneyFontFamily,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 8.sp,
                     lineHeight = 10.sp,
@@ -670,7 +670,7 @@ private fun CalendarDayCellTile(
         ) {
             Text(
                 text = cell.dayOfMonth.toString(),
-                fontFamily = JetBrainsMonoFontFamily,
+                fontFamily = MoneyFontFamily,
                 fontWeight = if (isSelected || cell.isToday || hasActive) FontWeight.Bold else FontWeight.Medium,
                 fontSize = 13.sp,
                 color = textColor
@@ -763,9 +763,9 @@ private fun SelectedDayDetailsCard(
     ) {
         // Editorial Day Agenda Header Card
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -777,15 +777,15 @@ private fun SelectedDayDetailsCard(
                 Box(
                     modifier = Modifier
                         .size(50.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
-                        .border(1.dp, studioTheme.heroAccent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+                        .border(1.dp, studioTheme.heroAccent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "${dayCell.dayOfMonth}",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = MoneyFontFamily,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 18.sp,
                             lineHeight = 19.sp,
@@ -849,7 +849,7 @@ private fun SelectedDayDetailsCard(
                         if (dayRevenue > 0.0 && LocalStudioPermissions.current.canSeeBookingMoney) {
                             Text(
                                 text = ReceiptGenerator.formatMoney(dayRevenue, currency),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = emerald,
@@ -862,7 +862,7 @@ private fun SelectedDayDetailsCard(
 
                 Button(
                     onClick = { onCreateBookingForDate(dayCell.startOfDayMillis) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = studioTheme.accent,
                         contentColor = studioTheme.onAccent
@@ -930,9 +930,9 @@ private fun SelectedDayDetailsCard(
 
         if (visibleBookings.isEmpty()) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1054,11 +1054,11 @@ private fun CalendarAgendaBookingCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier
@@ -1091,7 +1091,7 @@ private fun CalendarAgendaBookingCard(
                     ) {
                         Text(
                             text = timeLabel,
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = MoneyFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
                             color = nodeColor,
@@ -1102,7 +1102,7 @@ private fun CalendarAgendaBookingCard(
                     }
                     Text(
                         text = "#${booking.receiptNumber}",
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1215,7 +1215,7 @@ private fun CalendarAgendaBookingCard(
                             "المدفوع: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}",
                             "Paid: ${ReceiptGenerator.formatMoney(booking.depositAmount, currency)}"
                         ),
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1231,7 +1231,7 @@ private fun CalendarAgendaBookingCard(
                                 "Balance: ${ReceiptGenerator.formatMoney(remaining, currency)}"
                             )
                         },
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                         color = if (remaining <= 0.0) emerald else amber,
@@ -1334,7 +1334,7 @@ private fun YearlyOverviewSection(
                                 "${summary.totalUniqueBookedDays}/${summary.totalDaysInYear} يوم",
                                 "${summary.totalUniqueBookedDays}/${summary.totalDaysInYear} days"
                             ),
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = MoneyFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = studioTheme.heroAccent,
@@ -1395,7 +1395,7 @@ private fun YearHeroMetric(
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A6))
         Text(
             text = value,
-            fontFamily = JetBrainsMonoFontFamily,
+            fontFamily = MoneyFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
             color = color,
@@ -1422,10 +1422,10 @@ private fun YearlyMonthTileCard(
     Surface(
         modifier = modifier
             .heightIn(min = 104.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("yearly_month_tile_${tile.monthZeroBased}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = if (tile.activeBookingsCount > 0) {
             MaterialTheme.colorScheme.surface
         } else {
@@ -1480,7 +1480,7 @@ private fun YearlyMonthTileCard(
                     "${tile.uniqueBookedDays}/${tile.totalDaysInMonth} يوم",
                     "${tile.uniqueBookedDays}/${tile.totalDaysInMonth} days"
                 ),
-                fontFamily = JetBrainsMonoFontFamily,
+                fontFamily = MoneyFontFamily,
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -1489,7 +1489,7 @@ private fun YearlyMonthTileCard(
             if (tile.revenue > 0.0) {
                 Text(
                     text = "${BookingCalendarLogic.formatCompactAmount(tile.revenue)} $displayCurrency",
-                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFamily = MoneyFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = emerald,

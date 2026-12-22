@@ -88,7 +88,7 @@ import com.example.data.StudioProfile
 import com.example.receipt.InstalledWhatsAppApp
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -322,7 +322,7 @@ fun EditorialReceiptCard(
                                     if (p1.isNotBlank()) {
                                         Text(
                                             text = p1,
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFamily = MoneyFontFamily,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 9.5.sp,
                                             letterSpacing = 0.7.sp,
@@ -333,7 +333,7 @@ fun EditorialReceiptCard(
                                     if (p2.isNotBlank()) {
                                         Text(
                                             text = p2,
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFamily = MoneyFontFamily,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 9.5.sp,
                                             letterSpacing = 0.7.sp,
@@ -447,7 +447,7 @@ fun EditorialReceiptCard(
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
                                         text = "${ReceiptGenerator.formatNumberLatin(fin.remaining)} $currency",
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = MoneyFontFamily,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 12.sp,
                                         color = s.text,
@@ -822,7 +822,7 @@ fun FullScreenReceiptViewerDialog(
                         ) {
                             Text(
                                 text = "${(scale * 100).toInt()}%",
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
                                 color = Color.White,
@@ -1048,7 +1048,7 @@ private fun StackedMetaCell(
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Text(
                 text = value,
-                fontFamily = JetBrainsMonoFontFamily,
+                fontFamily = MoneyFontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
                 color = s.text,
@@ -1089,9 +1089,10 @@ private fun ReceiptDottedRow(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(
                         text = value.ifBlank { " " },
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
+                        // A full date with its time only fits when set a little smaller.
+                        fontSize = if (maxLines == 1 && value.length > 16) 9.sp else 11.sp,
                         color = s.text,
                         textAlign = TextAlign.End,
                         maxLines = maxLines,

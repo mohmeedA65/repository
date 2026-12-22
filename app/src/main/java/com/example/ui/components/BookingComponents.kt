@@ -57,7 +57,7 @@ import com.example.data.FollowUpStage
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAmberContainer
@@ -192,7 +192,9 @@ fun StudioSectionHeader(
     onAction: (() -> Unit)? = null,
     actionTag: String? = null
 ) {
-    val accent = LocalStudioTheme.current.accent
+    val studioTheme = LocalStudioTheme.current
+    // Plain gold is too pale to read on the light background.
+    val accent = if (studioTheme.isDark) studioTheme.accent else MaterialTheme.colorScheme.secondary
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -202,9 +204,9 @@ fun StudioSectionHeader(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -278,16 +280,16 @@ fun BookingListCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
             color = if (status == BookingStatus.CANCELLED) {
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
             } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
             }
         )
     ) {
@@ -318,7 +320,7 @@ fun BookingListCard(
                     )
                     Text(
                         text = "#${booking.receiptNumber}",
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontSize = 11.sp,
                         color = accent
                     )
@@ -417,7 +419,7 @@ fun BookingListCard(
                             "الإجمالي: ${ReceiptGenerator.formatMoney(booking.totalAmount, currency)}",
                             "Total: ${ReceiptGenerator.formatMoney(booking.totalAmount, currency)}"
                         ),
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -432,7 +434,7 @@ fun BookingListCard(
                                 "Balance: ${ReceiptGenerator.formatMoney(remaining, currency)}"
                             )
                         },
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         color = if (remaining <= 0.0) emerald else amber,
@@ -459,12 +461,12 @@ fun QuickActionPill(
     val bgAlpha = if (isDark) 0.16f else 0.10f
     val borderAlpha = if (isDark) 0.28f else 0.22f
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = tint.copy(alpha = bgAlpha),
         border = BorderStroke(1.dp, tint.copy(alpha = borderAlpha)),
         modifier = modifier
             .heightIn(min = 38.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .testTag(tag)
     ) {
@@ -591,7 +593,7 @@ fun PhoneActionPickerDialog(
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
                                 text = selectedPhone,
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = emerald
@@ -617,7 +619,7 @@ fun PhoneActionPickerDialog(
                                 )
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, emerald.copy(alpha = 0.75f)),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -649,7 +651,7 @@ fun PhoneActionPickerDialog(
                                     onSelectPhone(phone)
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, tint.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -683,7 +685,7 @@ fun PhoneActionPickerDialog(
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
                                         text = phone,
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = MoneyFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         color = tint

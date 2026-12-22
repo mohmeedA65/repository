@@ -48,7 +48,7 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 
 @Composable
@@ -140,14 +140,14 @@ internal fun AppearanceThemeSubScreen(
                         ) {
                             Text(
                                 text = tr("الوضع: ${themeMode.displayLabel(appLanguage)}", "Mode: ${themeMode.displayLabel(appLanguage)}"),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.72f)
                             )
                             Button(
                                 onClick = {},
                                 enabled = false,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     disabledContainerColor = themeExtras.accent,
                                     disabledContentColor = themeExtras.onAccent
@@ -167,9 +167,9 @@ internal fun AppearanceThemeSubScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioSectionHeader(title = tr("لغة التطبيق", "App Language"))
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -182,7 +182,7 @@ internal fun AppearanceThemeSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (selected) themeExtras.accent else Color.Transparent)
                                     .clickable { onLanguageChange(lang) }
                                     .testTag("language_option_${lang.code}"),
@@ -217,9 +217,9 @@ internal fun AppearanceThemeSubScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioSectionHeader(title = tr("وضع الإضاءة", "Appearance Mode"))
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -237,7 +237,7 @@ internal fun AppearanceThemeSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (selected) themeExtras.accent else Color.Transparent)
                                     .clickable { onThemeModeChange(mode) }
                                     .testTag("theme_mode_${mode.name.lowercase()}"),
@@ -276,9 +276,9 @@ internal fun AppearanceThemeSubScreen(
                     )
                 )
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {

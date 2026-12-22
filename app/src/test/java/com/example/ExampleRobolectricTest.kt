@@ -896,7 +896,8 @@ class ExampleRobolectricTest {
       ConnectedDevice(deviceId = "dev_owner", deviceName = "Owner Phone", appVersionCode = 55),
       ConnectedDevice(deviceId = "dev_old_1", deviceName = "Assistant 1", appVersionCode = 48),
       ConnectedDevice(deviceId = "dev_old_2", deviceName = "Assistant 2", appVersionCode = 54),
-      ConnectedDevice(deviceId = "dev_new", deviceName = "Tablet", appVersionCode = 55)
+      ConnectedDevice(deviceId = "dev_new", deviceName = "Tablet", appVersionCode = 55),
+      ConnectedDevice(deviceId = "dev_iphone", deviceName = "iPhone", appVersionName = "iOS PWA 1.0", appVersionCode = 1)
     )
     assertEquals(
       2,

@@ -159,7 +159,7 @@ fun PhotographerAccountScreen(
         item {
             OutlinedButton(
                 onClick = onSignOut,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("photographer_sign_out")
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))

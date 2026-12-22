@@ -85,7 +85,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
@@ -136,6 +136,7 @@ fun StudioManagementScreen(
     appLanguage: AppLanguage = AppLanguage.ARABIC,
     onLanguageChange: (AppLanguage) -> Unit = {},
     requestedSection: SettingsSection? = null,
+    crewAssignmentsByBooking: Map<String, List<com.example.data.CrewAssignment>> = emptyMap(),
     autoOpenAddExpense: Boolean = false,
     onConsumeNavigationRequest: () -> Unit = {},
     onBookingClick: (String) -> Unit = {},
@@ -302,6 +303,7 @@ fun StudioManagementScreen(
                     expenses = expenses,
                     profile = profile,
                     clockMillis = clockMillis,
+                    crewAssignmentsByBooking = crewAssignmentsByBooking,
                     autoOpenAddExpense = pendingAutoOpenExpense,
                     onConsumeAutoOpenExpense = { pendingAutoOpenExpense = false },
                     onSaveExpense = onSaveExpense,
@@ -567,7 +569,7 @@ private fun SettingsHubList(
                 }
                 // Compact inline AR/EN toggle (eliminates duplicate full card while keeping 1-tap switching)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha)),
                     modifier = Modifier.testTag("settings_hub_language_card")
@@ -604,27 +606,6 @@ private fun SettingsHubList(
         }
 
         // Connected Studio Devices & Live Photographers Attendance
-        item(key = "management_live_team_devices", contentType = "team_devices") {
-            LiveConnectedTeamCard(
-                connectedDevices = connectedDevices,
-                bookings = bookings,
-                localDeviceId = localDeviceId,
-                localMemberName = localMemberName,
-                cloudLocationRulesPending = cloudLocationRulesPending,
-                clockMillis = clockMillis,
-                localUserEmail = userEmail.orEmpty(),
-                localDeviceModelName = localDeviceName,
-                isSharedWorkspace = isSharedWorkspace,
-                sharedOwnerEmail = sharedOwnerEmail,
-                livePresenceError = livePresenceError,
-                onOpenBooking = onOpenBooking,
-                onOpenTeamDevices = { onSelectSection(SettingsSection.TEAM_ACCESS) },
-                onRetryCloudSync = onRetryCloudSync,
-                onPingLiveTeam = onPingLiveTeam
-            )
-        }
-
-        // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools), filtered by role
         if (permissions.canSeeClientsDirectory || permissions.canEditStudioSettings) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 StudioSectionHeader(title = tr("أدوات العمل اليومية", "Studio Workspace"))
@@ -679,6 +660,27 @@ private fun SettingsHubList(
         }
 
         // Section 2: 4 Consolidated System & App Settings (Zero Scattering)
+        item(key = "management_live_team_devices", contentType = "team_devices") {
+            LiveConnectedTeamCard(
+                connectedDevices = connectedDevices,
+                bookings = bookings,
+                localDeviceId = localDeviceId,
+                localMemberName = localMemberName,
+                cloudLocationRulesPending = cloudLocationRulesPending,
+                clockMillis = clockMillis,
+                localUserEmail = userEmail.orEmpty(),
+                localDeviceModelName = localDeviceName,
+                isSharedWorkspace = isSharedWorkspace,
+                sharedOwnerEmail = sharedOwnerEmail,
+                livePresenceError = livePresenceError,
+                onOpenBooking = onOpenBooking,
+                onOpenTeamDevices = { onSelectSection(SettingsSection.TEAM_ACCESS) },
+                onRetryCloudSync = onRetryCloudSync,
+                onPingLiveTeam = onPingLiveTeam
+            )
+        }
+
+        // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools), filtered by role
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioSectionHeader(title = tr("إعدادات التطبيق والنظام", "App & System Settings"))
@@ -780,7 +782,7 @@ private fun WorkspaceGridTile(
                 )
                 Text(
                     text = statText,
-                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFamily = MoneyFontFamily,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = iconTint,
@@ -807,9 +809,9 @@ private fun SettingsHubGroupCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             content()

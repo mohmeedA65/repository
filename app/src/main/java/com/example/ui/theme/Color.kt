@@ -3,10 +3,10 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // 1. Editorial Warm Linen & Obsidian Gold Studio Palette (Default)
-val StudioIvoryBackground = Color(0xFFF6F5F1)
+val StudioIvoryBackground = Color(0xFFF3F3F5)
 val StudioPaperSurface = Color(0xFFFFFFFF)
-val StudioWarmSurfaceVariant = Color(0xFFECE9E1)
-val StudioHairlineBorder = Color(0xFFE0DACF)
+val StudioWarmSurfaceVariant = Color(0xFFE9E9ED)
+val StudioHairlineBorder = Color(0xFFDCDCE2)
 
 val StudioObsidian = Color(0xFF18181B)
 val StudioCharcoal = Color(0xFF27272A)

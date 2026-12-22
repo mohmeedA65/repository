@@ -231,11 +231,11 @@ fun LiveConnectedTeamCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("management_live_team_card"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (onSiteCount > 0) emerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            color = if (onSiteCount > 0) emerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
         )
     ) {
         Column(
@@ -319,7 +319,7 @@ fun LiveConnectedTeamCard(
                 tr("غرفة الاستوديو السحابية", "Studio Cloud Room")
             }
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = if (!cloudLocationRulesPending && livePresenceError == null) {
                     emerald.copy(alpha = 0.08f)
                 } else {
@@ -382,7 +382,7 @@ fun LiveConnectedTeamCard(
 
             if (!cloudLocationRulesPending && !livePresenceError.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = amber.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
@@ -424,7 +424,7 @@ fun LiveConnectedTeamCard(
 
             if (cloudLocationRulesPending) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = amber.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
@@ -499,7 +499,7 @@ fun LiveConnectedTeamCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable(onClick = onOpenTeamDevices)
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -753,12 +753,12 @@ fun LiveConnectedTeamCard(
 
                     if (statuses.size <= 1 && !cloudLocationRulesPending) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable(onClick = onOpenTeamDevices)
                         ) {
                             Row(
@@ -890,11 +890,11 @@ fun VenueLocationTrackingCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("venue_location_tracking_card"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (hasAnyActive) emerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            color = if (hasAnyActive) emerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
         )
     ) {
         Column(
@@ -947,7 +947,7 @@ fun VenueLocationTrackingCard(
             // Explicit Cloud vs Local-only visibility status strip
             if (cloudLocationRulesPending) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = amber.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1125,7 +1125,7 @@ fun VenueLocationTrackingCard(
                     geofenceRuntime.errorDetail.isNotBlank()
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = amber.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
@@ -1209,7 +1209,7 @@ fun VenueLocationTrackingCard(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = amber.copy(alpha = 0.10f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1263,7 +1263,7 @@ fun VenueLocationTrackingCard(
             // Alert if device GPS hardware/location switch is turned off
             if (isAutoTrackingEnabled && !isDeviceLocationEnabled) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = amber.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1315,7 +1315,7 @@ fun VenueLocationTrackingCard(
             // One-tap permission guidance strip only when auto-tracking is on and permissions are incomplete
             if (isAutoTrackingEnabled && (!hasForegroundLocationPermission || !hasBackgroundLocationPermission)) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = studioTheme.accent.copy(alpha = 0.10f),
                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1818,7 +1818,7 @@ private fun VenuePinInputDialog(
                     placeholder = { Text("https://maps.app.goo.gl/... أو 30.0290, 31.2599") },
                     singleLine = false,
                     maxLines = 3,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
@@ -1889,7 +1889,7 @@ private fun ManualLocationDurationDialog(
                         label = { Text(tr("ساعات", "Hours")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -1898,7 +1898,7 @@ private fun ManualLocationDurationDialog(
                         label = { Text(tr("دقائق", "Minutes")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }

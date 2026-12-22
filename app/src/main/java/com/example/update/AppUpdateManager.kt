@@ -935,6 +935,7 @@ object AppUpdateManager {
         return devices.count { device ->
             device.deviceId.isNotBlank() &&
                 device.deviceId != localDeviceId &&
+                !device.isWebApp() &&
                 device.appVersionCode > 0 &&
                 device.appVersionCode < referenceVersionCode
         }

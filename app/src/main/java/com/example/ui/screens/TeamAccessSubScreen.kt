@@ -82,7 +82,9 @@ import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.ConnectedDevice
 import com.example.data.StudioAccessLinkCodec
+import com.example.data.AppInviteText
 import com.example.data.StudioMember
+import com.example.ui.components.shareStudioText
 import com.example.data.StudioRole
 import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
@@ -219,7 +221,7 @@ internal fun TeamAccessSubScreen(
                 StudioSectionHeader(title = tr("التحديث والمزامنة الموحّدة", "Unified Sync & App Updates"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f))
                 ) {
@@ -304,7 +306,7 @@ internal fun TeamAccessSubScreen(
                             Button(
                                 onClick = onTriggerUnifiedSync,
                                 enabled = !isBusy,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = studioTheme.accent,
                                     contentColor = studioTheme.onAccent
@@ -326,7 +328,7 @@ internal fun TeamAccessSubScreen(
                             OutlinedButton(
                                 onClick = onCheckAppUpdate,
                                 enabled = !appUpdateState.isChecking && !appUpdateState.isDownloading,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .weight(1f)
@@ -361,7 +363,7 @@ internal fun TeamAccessSubScreen(
                         val available = appUpdateState.availableUpdate
                         if (available != null) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = emerald.copy(alpha = 0.12f),
                                 border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -407,7 +409,7 @@ internal fun TeamAccessSubScreen(
                                     Button(
                                         onClick = onDownloadAndInstallUpdate,
                                         enabled = !appUpdateState.isDownloading,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = emerald,
                                             contentColor = Color.White
@@ -442,7 +444,7 @@ internal fun TeamAccessSubScreen(
                         if (!isSharedWorkspace) {
                             if (outdatedDevicesCount > 0) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = amber.copy(alpha = 0.13f),
                                     border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
                                     modifier = Modifier.fillMaxWidth()
@@ -510,10 +512,10 @@ internal fun TeamAccessSubScreen(
                             Button(
                                 onClick = openUpdateAlertDialog,
                                 enabled = !isBusy,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (outdatedDevicesCount > 0) amber else MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = if (outdatedDevicesCount > 0) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+                                    contentColor = if (outdatedDevicesCount > 0) (if (studioTheme.isDark) Color(0xFF17171A) else Color.White) else MaterialTheme.colorScheme.onSecondaryContainer
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -606,7 +608,7 @@ internal fun TeamAccessSubScreen(
                 val cleanRoomOwner = sharedOwnerEmail?.trim().orEmpty()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (!cloudLocationRulesPending && livePresenceError == null) {
                         emerald.copy(alpha = 0.08f)
                     } else {
@@ -661,7 +663,7 @@ internal fun TeamAccessSubScreen(
                 if (cloudLocationRulesPending) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = amber.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, amber.copy(alpha = 0.45f))
                     ) {
@@ -704,9 +706,9 @@ internal fun TeamAccessSubScreen(
                 if (connectedDevices.isEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -728,21 +730,21 @@ internal fun TeamAccessSubScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         connectedDevices.forEach { device ->
                             val isCurrent = device.deviceId == localDeviceId
-                            val isUpToDate = device.appVersionCode >= latestKnownCode
+                            val isUpToDate = device.isWebApp() || device.appVersionCode >= latestKnownCode
                             val presence = presenceByKey[LocationSessionEngine.sanitizeMemberKey(device.deviceId)]
                             val primaryName = device.memberName.trim()
                                 .ifBlank { presence?.photographerName?.trim().orEmpty() }
                                 .ifBlank { device.deviceName.ifBlank { "Android" } }
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
                                     1.dp,
                                     when {
                                         presence?.presenceState == DeviceVenuePresenceState.ON_SITE_NOW -> emerald.copy(alpha = 0.65f)
                                         isCurrent -> studioTheme.accent.copy(alpha = 0.6f)
-                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                     }
                                 )
                             ) {
@@ -1043,7 +1045,7 @@ internal fun TeamAccessSubScreen(
                 val myRole = LocalStudioPermissions.current.role
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = emerald.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f))
                 ) {
@@ -1090,7 +1092,7 @@ internal fun TeamAccessSubScreen(
                         OutlinedButton(
                             onClick = { showLeaveConfirm = true },
                             enabled = !isBusy,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, crimson),
                             modifier = Modifier.fillMaxWidth().height(44.dp).testTag("leave_shared_workspace_button")
                         ) {
@@ -1107,9 +1109,9 @@ internal fun TeamAccessSubScreen(
                 StudioSectionHeader(title = tr("الربط السريع بالكود", "Instant Link Code"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -1139,7 +1141,7 @@ internal fun TeamAccessSubScreen(
                         Surface(
                             color = amber.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1206,8 +1208,8 @@ internal fun TeamAccessSubScreen(
                                     cm?.setPrimaryClip(ClipData.newPlainText("Farouk Studio Access Code", shareableAccessCode))
                                     onFeedback(AppLocalization.tr("تم نسخ كود الصلاحية ✓ أرسله للهاتف الآخر", "Access code copied ✓ Send it to the other phone"))
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                                 modifier = Modifier.weight(1f).height(46.dp).testTag("copy_access_code_button")
                             ) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1232,7 +1234,7 @@ internal fun TeamAccessSubScreen(
                                         onFeedback(AppLocalization.tr("تعذر فتح نافذة المشاركة", "Unable to open share dialog"))
                                     }
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = studioTheme.accent,
                                     contentColor = studioTheme.onAccent
@@ -1262,7 +1264,7 @@ internal fun TeamAccessSubScreen(
                         label = { Text(tr("الصق كود الصلاحية أو رابط Google Sheets هنا", "Paste access code or Google Sheets URL here")) },
                         minLines = 2,
                         maxLines = 4,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("paste_access_code_input")
                     )
                     if (accessCodeStatus != null) {
@@ -1270,7 +1272,7 @@ internal fun TeamAccessSubScreen(
                         Surface(
                             color = statusAccent.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.45f)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().testTag("access_code_status_banner")
                         ) {
                             Text(
@@ -1289,7 +1291,7 @@ internal fun TeamAccessSubScreen(
                             }
                         },
                         enabled = !isBusy && codeInput.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = emerald,
                             contentColor = Color.White
@@ -1318,9 +1320,9 @@ internal fun TeamAccessSubScreen(
                     StudioSectionHeader(title = tr("الصلاحية المباشرة عبر Gmail", "Direct Gmail Access"))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -1352,7 +1354,7 @@ internal fun TeamAccessSubScreen(
                             label = { Text(tr("بريد Gmail للهاتف الآخر (example@gmail.com)", "Other phone's Gmail (example@gmail.com)")) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("member_email_input")
                         )
 
@@ -1361,7 +1363,7 @@ internal fun TeamAccessSubScreen(
                             onValueChange = { memberLabelInput = it.take(80) },
                             label = { Text(tr("الاسم أو الوصف (اختياري — مثال: هاتف المساعد)", "Name or label (optional — e.g. Assistant's phone)")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("member_label_input")
                         )
 
@@ -1373,7 +1375,7 @@ internal fun TeamAccessSubScreen(
                                 }
                             },
                             enabled = !isBusy && memberEmailInput.isNotBlank(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = studioTheme.accent,
                                 contentColor = studioTheme.onAccent
@@ -1389,6 +1391,22 @@ internal fun TeamAccessSubScreen(
                 }
             }
 
+            item {
+                OutlinedButton(
+                    onClick = {
+                        if (!shareStudioText(context, AppInviteText.build())) {
+                            onFeedback(AppLocalization.tr("تعذر فتح نافذة المشاركة", "Unable to open share dialog"))
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("share_app_button")
+                ) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(tr("ابعت لينك التطبيق (أندرويد وآيفون)", "Send the app link (Android and iPhone)"), fontWeight = FontWeight.Bold)
+                }
+            }
+
             if (studioMembers.isNotEmpty()) {
                 item {
                     StudioSectionHeader(
@@ -1399,9 +1417,9 @@ internal fun TeamAccessSubScreen(
                 items(studioMembers, key = { it.memberEmail.ifBlank { it.id } }) { member ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1464,6 +1482,16 @@ internal fun TeamAccessSubScreen(
                                 }
                             }
                             IconButton(
+                                onClick = { shareStudioText(context, AppInviteText.build(member.memberEmail)) },
+                                modifier = Modifier.testTag("share_app_${member.memberEmail}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = tr("ابعتله لينك التطبيق", "Send them the app link"),
+                                    tint = studioTheme.accent
+                                )
+                            }
+                            IconButton(
                                 onClick = { pendingRevokeEmail = member.memberEmail },
                                 modifier = Modifier.testTag("revoke_member_${member.memberEmail}")
                             ) {
@@ -1494,11 +1522,11 @@ internal fun TeamAccessSubScreen(
                                 pendingRoleMember = null
                                 if (!selected) onChangeMemberRole(member.memberEmail, option)
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (selected) emerald.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (selected) emerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                if (selected) emerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                             ),
                             modifier = Modifier.fillMaxWidth().testTag("role_option_${option.raw}")
                         ) {
@@ -1601,7 +1629,7 @@ internal fun TeamAccessSubScreen(
                         label = { Text(tr("رسالة الإشعار للأجهزة الأقدم", "Notification message for older devices")) },
                         minLines = 2,
                         maxLines = 3,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().testTag("broadcast_notes_input")
                     )
                     TextButton(
@@ -1632,7 +1660,7 @@ internal fun TeamAccessSubScreen(
                             onValueChange = { broadcastVersionName = it.take(30) },
                             label = { Text(tr("رقم الإصدار (مثال: 2.0.58)", "Version Name (e.g. 2.0.58)")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -1641,7 +1669,7 @@ internal fun TeamAccessSubScreen(
                             label = { Text(tr("رقم البناء (Version Code)", "Build Version Code")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().testTag("broadcast_version_code_input")
                         )
                         OutlinedTextField(
@@ -1649,7 +1677,7 @@ internal fun TeamAccessSubScreen(
                             onValueChange = { broadcastApkUrl = it.take(500) },
                             label = { Text(tr("رابط ملف الـ APK الرسمي (GitHub Releases)", "Official APK URL (GitHub Releases)")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

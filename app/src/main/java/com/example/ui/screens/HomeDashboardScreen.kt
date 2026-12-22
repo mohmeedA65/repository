@@ -1,6 +1,25 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.NearMe
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.example.data.BookingStatus
+import com.example.data.DayScheduleText
+import com.example.data.PendingDeliveries
+import com.example.ui.BookingFilter
+import com.example.ui.components.HomeTask
+import com.example.ui.components.HomeTasksCard
+import com.example.ui.components.MonthMoneyCard
+import com.example.ui.components.WeekDay
+import com.example.ui.components.WeekFilmStrip
+import com.example.ui.components.shareStudioText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,14 +40,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
@@ -38,8 +55,6 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -57,16 +72,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.CrewAssignment
-import com.example.ui.components.MyEarningsCard
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
@@ -78,21 +89,17 @@ import com.example.widget.NextSessionWidgetLogic
 import com.example.ui.StudioKpis
 import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
-import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
 import com.example.ui.components.LiveOnSiteBadge
 import com.example.ui.components.StudioLoadingSkeleton
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
-import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
-import com.example.ui.components.semanticIndigoColor
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.StudioAmber
-import com.example.ui.theme.StudioDarkEmerald
 import com.example.update.AppUpdateUiState
 import java.util.Calendar
 import java.util.Locale
@@ -111,8 +118,7 @@ fun HomeDashboardScreen(
     onRequestNotificationPermission: () -> Unit,
     onCreateNewBooking: () -> Unit,
     onOpenBooking: (Booking) -> Unit,
-    onOpenCalendarTab: () -> Unit = {},
-    onOpenBalanceDueBookings: () -> Unit = {},
+    onOpenFiltered: (BookingFilter) -> Unit = {},
     onOpenAllBookings: () -> Unit,
     onOpenSettings: () -> Unit = {},
     onOpenFollowUpsTab: () -> Unit = {},
@@ -123,19 +129,17 @@ fun HomeDashboardScreen(
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onDownloadAndInstallUpdate: () -> Unit = {},
     onOpenTeamDevices: () -> Unit = {},
-    myAssignments: Collection<CrewAssignment> = emptyList(),
+    /** Team members' names by lowercase email, for the day's schedule text. */
+    memberNames: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val permissions = LocalStudioPermissions.current
     val appLanguage = LocalAppLanguage.current
-    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     val currency = profile.currency.ifBlank { "ج.م" }
-    val displayCurrency = localizedCurrency(currency)
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
-    val crimson = semanticCrimsonColor()
-    val indigo = semanticIndigoColor()
 
     val nowMillis = clockMillis
     val greetingHour = remember(nowMillis) {
@@ -152,6 +156,51 @@ fun HomeDashboardScreen(
         allBookings
             .filter { NextSessionWidgetLogic.isBookingActiveForWidget(it, nowMillis) }
             .sortedBy { it.sessionDateMillis }
+    }
+
+    var selectedDay by rememberSaveable { mutableIntStateOf(0) }
+    val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+    val week = remember(allBookings, todayStart) {
+        (0..6).map { offset ->
+            val day = BookingAutoLifecycleLogic.addLocalDays(todayStart, offset)
+            WeekDay(day, DayScheduleText.forDay(allBookings, day).size)
+        }
+    }
+    val daySessions = remember(allBookings, week, selectedDay) { DayScheduleText.forDay(allBookings, week[selectedDay].startMillis) }
+    val monthBookings = remember(allBookings, todayStart) {
+        val cal = Calendar.getInstance().apply { timeInMillis = todayStart }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        allBookings.filter {
+            if (it.sessionDateMillis <= 0L || it.statusEnum() == BookingStatus.CANCELLED) return@filter false
+            cal.timeInMillis = it.sessionDateMillis
+            cal.get(Calendar.YEAR) == year && cal.get(Calendar.MONTH) == month
+        }
+    }
+    val deliveries = remember(allBookings, todayStart) { allBookings.count { PendingDeliveries.isPending(it, todayStart) } }
+    val unpaid = remember(allBookings, todayStart) {
+        allBookings.filter { it.statusEnum() != BookingStatus.CANCELLED && it.sessionDateMillis in 1 until todayStart && it.remainingAmount() > 0.0 }
+    }
+    val waitingDeposit = remember(allBookings) { allBookings.count { it.statusEnum() == BookingStatus.PENDING } }
+    val tasks = buildList {
+        if (deliveries > 0) add(
+            HomeTask("deliveries", Icons.Outlined.PhotoLibrary, tr("صور مستنية التسليم", "Photos to deliver"), tr("$deliveries أوردر", "$deliveries order(s)")) { onOpenFiltered(BookingFilter.TO_DELIVER) }
+        )
+        if (permissions.canSeeBookingMoney && unpaid.isNotEmpty()) {
+            val sum = ReceiptGenerator.formatMoney(unpaid.sumOf { it.remainingAmount() }, currency)
+            add(HomeTask("unpaid", Icons.Outlined.Payments, tr("فلوس باقية بعد التصوير", "Unpaid after the shoot"), tr("$sum عند ${unpaid.size} عميل", "$sum from ${unpaid.size} client(s)")) { onOpenFiltered(BookingFilter.BALANCE_DUE) })
+        }
+        if (waitingDeposit > 0) add(
+            HomeTask("deposits", Icons.Outlined.Schedule, tr("مستنيين العربون", "Waiting for a deposit"), tr("$waitingDeposit حجز", "$waitingDeposit booking(s)")) { onOpenFiltered(BookingFilter.PENDING) }
+        )
+        if (permissions.canUseFollowUps && kpis.pendingFollowUps > 0) add(
+            HomeTask(
+                "follow_ups", Icons.Outlined.TaskAlt, tr("مهام المتابعة", "Follow-ups"),
+                if (kpis.overdueFollowUps > 0) tr("${kpis.pendingFollowUps} مفتوحة، منها ${kpis.overdueFollowUps} متأخرة", "${kpis.pendingFollowUps} open, ${kpis.overdueFollowUps} overdue")
+                else tr("${kpis.pendingFollowUps} مفتوحة", "${kpis.pendingFollowUps} open"),
+                onOpenFollowUpsTab
+            )
+        )
     }
 
     PullToRefreshBox(
@@ -243,9 +292,9 @@ fun HomeDashboardScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .clickable(onClick = onOpenTeamDevices),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = emerald.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f))
                     ) {
@@ -304,7 +353,7 @@ fun HomeDashboardScreen(
                                 Button(
                                     onClick = onDownloadAndInstallUpdate,
                                     enabled = !appUpdateState.isDownloading,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = emerald),
                                     modifier = Modifier.testTag("home_app_update_button")
                                 ) {
@@ -336,7 +385,7 @@ fun HomeDashboardScreen(
                 item(key = "home_notif_prompt", contentType = "banner") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = amber.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, amber.copy(alpha = 0.45f))
                     ) {
@@ -366,194 +415,11 @@ fun HomeDashboardScreen(
                             }
                             Button(
                                 onClick = onRequestNotificationPermission,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = StudioAmber),
                                 modifier = Modifier.testTag("enable_notifications_button")
                             ) {
                                 Text(tr("تفعيل", "Enable"), color = Color.White)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3 Compact KPI Tiles in one balanced row
-            if (permissions.seesOnlyAssignedBookings) item(key = "home_my_earnings", contentType = "earnings") {
-                MyEarningsCard(
-                    assignments = myAssignments,
-                    currency = profile.currency.ifBlank { "ج.م" },
-                    accent = LocalStudioTheme.current.accent
-                )
-            }
-            item(key = "home_kpi_strip", contentType = "kpi_row") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CompactKpiTile(
-                        title = tr("حجوزات الشهر", "This Month"),
-                        value = "${kpis.monthlyBookingsCount}",
-                        subtitle = tr("${kpis.upcomingCount} قادم", "${kpis.upcomingCount} upcoming"),
-                        icon = Icons.Outlined.EventAvailable,
-                        accentColor = studioTheme.accent,
-                        onClick = onOpenCalendarTab,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (permissions.canSeeBookingMoney) CompactKpiTile(
-                        title = tr("المتبقي", "Balance Due"),
-                        value = BookingCalendarLogic.formatCompactAmount(kpis.totalRemaining),
-                        subtitle = if (kpis.totalRemaining <= 0.0) tr("خالص ✓", "Settled ✓") else displayCurrency,
-                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                        accentColor = if (kpis.totalRemaining <= 0.0) emerald else amber,
-                        onClick = onOpenBalanceDueBookings,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (permissions.canUseFollowUps) CompactKpiTile(
-                        title = tr("المتابعة", "Follow-Ups"),
-                        value = "${kpis.pendingFollowUps}",
-                        subtitle = if (kpis.overdueFollowUps > 0) {
-                            tr("${kpis.overdueFollowUps} متأخرة", "${kpis.overdueFollowUps} overdue")
-                        } else {
-                            tr("مفتوحة ✓", "Open ✓")
-                        },
-                        icon = Icons.Outlined.TaskAlt,
-                        accentColor = if (kpis.overdueFollowUps > 0) crimson else indigo,
-                        onClick = onOpenFollowUpsTab,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Quick Actions: New Booking + Expense + 1-Tap Studio Shortcuts (not for photographers)
-            if (permissions.canCreateAndEditBookings) item(key = "home_quick_actions", contentType = "quick_actions") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCreateNewBooking()
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = studioTheme.accent,
-                                contentColor = studioTheme.onAccent
-                            ),
-                            modifier = Modifier
-                                .weight(1.45f)
-                                .height(52.dp)
-                                .testTag("home_new_booking_button")
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = tr("حجز جديد", "New Booking"),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                        if (permissions.canSeeProfitAndExpenses) OutlinedButton(
-                            onClick = onQuickAddExpense,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                                .testTag("home_quick_expense_button")
-                        ) {
-                            Icon(
-                                Icons.Outlined.AccountBalanceWallet,
-                                contentDescription = null,
-                                tint = studioTheme.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = tr("+ مصروف", "+ Expense"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onOpenClients)
-                                .testTag("home_quick_clients_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PeopleOutline,
-                                    contentDescription = null,
-                                    tint = studioTheme.accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tr("دليل العملاء", "Clients Directory"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (permissions.canSeeProfitAndExpenses) Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onOpenAnalytics)
-                                .testTag("home_quick_analytics_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Analytics,
-                                    contentDescription = null,
-                                    tint = emerald,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tr("التقارير والأرباح", "Analytics & Profit"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -571,7 +437,7 @@ fun HomeDashboardScreen(
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(20.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -585,7 +451,7 @@ fun HomeDashboardScreen(
                                 )
                                 OutlinedButton(
                                     onClick = onRetry,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.testTag("home_retry_button")
                                 ) {
                                     Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -598,52 +464,108 @@ fun HomeDashboardScreen(
                 }
 
                 is UiState.Empty, is UiState.Success -> {
-                    val nextSession = upcomingBookings.firstOrNull()
-
-                    if (nextSession != null) {
-                        item(key = "home_next_spotlight", contentType = "spotlight") {
-                            NextSessionSpotlightCard(
-                                nextSession = nextSession,
-                                currency = currency,
-                                nowMillis = nowMillis,
-                                onOpenSession = { booking -> onOpenBooking(booking) }
-                            )
-                        }
-                    }
-
-                    item(key = "home_upcoming_header", contentType = "section_header") {
-                        StudioSectionHeader(
-                            title = tr("مواعيد اليوم والقادمة", "Today & Upcoming"),
-                            actionLabel = if (allBookings.isNotEmpty()) {
-                                tr("عرض الكل (${allBookings.size})", "View All (${allBookings.size})")
-                            } else {
-                                null
-                            },
-                            onAction = if (allBookings.isNotEmpty()) onOpenAllBookings else null,
-                            actionTag = "view_all_bookings_link"
+                    item(key = "home_next_spotlight", contentType = "spotlight") {
+                        HomeHeroCard(
+                            nextSession = upcomingBookings.firstOrNull(),
+                            currency = currency,
+                            nowMillis = nowMillis,
+                            week = week,
+                            selectedDay = selectedDay,
+                            onSelectDay = { selectedDay = it },
+                            onOpenSession = onOpenBooking,
+                            onCreateBooking = onCreateNewBooking
                         )
                     }
 
-                    if (upcomingBookings.isEmpty()) {
-                        item {
+                    if (allBookings.isEmpty()) {
+                        item(key = "home_empty") {
                             EmptyUpcomingCallout(
                                 hasSheetUrl = profile.googleSheetsUrl.isNotBlank(),
                                 onOpenSettings = onOpenSettings,
                                 onRefreshFromSheets = onRefreshFromSheets
                             )
                         }
-                    } else {
-                        items(
-                            items = upcomingBookings.take(8),
-                            key = { it.id },
-                            contentType = { "upcoming_session_row" }
-                        ) { booking ->
-                            CompactUpcomingSessionRow(
-                                booking = booking,
-                                currency = currency,
-                                nowMillis = nowMillis,
-                                onClick = { onOpenBooking(booking) }
+                    }
+
+                    item(key = "home_day_header", contentType = "section_header") {
+                        StudioSectionHeader(
+                            title = when (selectedDay) {
+                                0 -> tr("النهارده", "Today")
+                                1 -> tr("بكرة", "Tomorrow")
+                                else -> ReceiptGenerator.formatSessionDate(week[selectedDay].startMillis)
+                            },
+                            actionLabel = if (daySessions.isNotEmpty()) tr("ابعت الجدول للفريق", "Send to the team") else null,
+                            onAction = if (daySessions.isNotEmpty()) {
+                                {
+                                    shareStudioText(
+                                        context,
+                                        DayScheduleText.build(allBookings, week[selectedDay].startMillis) { email ->
+                                            memberNames[email.lowercase()].orEmpty().ifBlank { email.substringBefore('@') }
+                                        }
+                                    )
+                                }
+                            } else null,
+                            actionTag = "home_send_schedule"
+                        )
+                    }
+                    if (daySessions.isEmpty()) {
+                        item(key = "home_day_empty") {
+                            Text(
+                                text = tr("مفيش تصوير في اليوم ده.", "No shoots on this day."),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    } else {
+                        items(daySessions, key = { "day_${it.id}" }, contentType = { "upcoming_session_row" }) { booking ->
+                            CompactUpcomingSessionRow(booking, currency, nowMillis) { onOpenBooking(booking) }
+                        }
+                    }
+
+                    if (tasks.isNotEmpty()) {
+                        item(key = "home_tasks_header", contentType = "section_header") {
+                            StudioSectionHeader(title = tr("محتاج متابعة", "Needs attention"))
+                        }
+                        item(key = "home_tasks") { HomeTasksCard(tasks) }
+                    }
+
+                    val later = upcomingBookings.filter { b -> daySessions.none { it.id == b.id } }.take(5)
+                    if (later.isNotEmpty()) {
+                        item(key = "home_upcoming_header", contentType = "section_header") {
+                            StudioSectionHeader(
+                                title = tr("الحجوزات الجاية", "Coming up"),
+                                actionLabel = tr("عرض الكل (${allBookings.size})", "View All (${allBookings.size})"),
+                                onAction = onOpenAllBookings,
+                                actionTag = "view_all_bookings_link"
+                            )
+                        }
+                        items(later, key = { it.id }, contentType = { "upcoming_session_row" }) { booking ->
+                            CompactUpcomingSessionRow(booking, currency, nowMillis) { onOpenBooking(booking) }
+                        }
+                    }
+
+                    if (permissions.canSeeBookingMoney && monthBookings.isNotEmpty()) {
+                        item(key = "home_month_header", contentType = "section_header") {
+                            StudioSectionHeader(title = BookingCalendarLogic.monthName(Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.MONTH)))
+                        }
+                        item(key = "home_month") {
+                            MonthMoneyCard(
+                                collected = monthBookings.sumOf { it.depositAmount },
+                                total = monthBookings.sumOf { it.totalAmount },
+                                bookings = monthBookings.size,
+                                currency = currency,
+                                onClick = if (permissions.canSeeProfitAndExpenses) onOpenAnalytics else onOpenAllBookings
+                            )
+                        }
+                    }
+
+                    if (permissions.canCreateAndEditBookings) item(key = "home_shortcuts") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HomeShortcut(tr("العملاء", "Clients"), Icons.Outlined.PeopleOutline, "home_quick_clients_button", onOpenClients, Modifier.weight(1f))
+                            if (permissions.canSeeProfitAndExpenses) {
+                                HomeShortcut(tr("ضيف مصروف", "Add expense"), Icons.Outlined.AccountBalanceWallet, "home_quick_expense_button", onQuickAddExpense, Modifier.weight(1f))
+                                HomeShortcut(tr("الأرباح", "Profit"), Icons.Outlined.Analytics, "home_quick_analytics_button", onOpenAnalytics, Modifier.weight(1f))
+                            }
                         }
                     }
 
@@ -655,232 +577,123 @@ fun HomeDashboardScreen(
 }
 
 @Composable
-private fun CompactKpiTile(
-    title: String,
-    value: String,
-    subtitle: String,
-    icon: ImageVector,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun HomeShortcut(label: String, icon: ImageVector, tag: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier
-            .heightIn(min = 108.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() },
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        modifier = modifier.heightIn(min = 72.dp).testTag(tag)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(imageVector = icon, contentDescription = title, tint = accentColor, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The next shoot, with the coming week as a strip of film under it. */
+@Composable
+private fun HomeHeroCard(
+    nextSession: Booking?,
+    currency: String,
+    nowMillis: Long,
+    week: List<WeekDay>,
+    selectedDay: Int,
+    onSelectDay: (Int) -> Unit,
+    onOpenSession: (Booking) -> Unit,
+    onCreateBooking: () -> Unit
+) {
+    val studioTheme = LocalStudioTheme.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .background(Brush.linearGradient(colors = listOf(studioTheme.heroEnd, studioTheme.heroStart)))
+            .testTag("next_session_spotlight_card")
+    ) {
+        if (nextSession != null) {
+            NextSessionDetails(nextSession, currency, nowMillis, onOpenSession)
+        } else {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("مفيش تصوير جاي", "No sessions coming up"), style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                Text(tr("أول ما تضيف حجز هيظهر هنا بميعاده ومكانه.", "New bookings show up here with their time and place."), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.75f))
+                if (LocalStudioPermissions.current.canCreateAndEditBookings) Button(
+                    onClick = onCreateBooking,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = studioTheme.heroAccent, contentColor = Color(0xFF17171A)),
+                    modifier = Modifier.height(48.dp).testTag("home_new_booking_button")
+                ) { Text(tr("ضيف حجز", "Add a booking"), fontWeight = FontWeight.Bold) }
             }
-            Text(
-                text = value,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        }
+        WeekFilmStrip(week, selectedDay, onSelectDay)
+    }
+}
+
+@Composable
+private fun NextSessionDetails(session: Booking, currency: String, nowMillis: Long, onOpen: (Booking) -> Unit) {
+    val context = LocalContext.current
+    val studioTheme = LocalStudioTheme.current
+    val soft = Color.White.copy(alpha = 0.78f)
+    val remaining = session.remainingAmount()
+    val time = if (session.hasExplicitTime) formatArabicCompactTime(session.sessionDateMillis) else tr("الوقت لسه ما اتحددش", "No time yet")
+    Column(
+        Modifier.fillMaxWidth().clickable { onOpen(session) }.padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(formatCountdownArabic(session.sessionDateMillis, nowMillis, session.hasExplicitTime), style = MaterialTheme.typography.titleMedium, color = studioTheme.heroAccent, modifier = Modifier.weight(1f))
+            if (LocalStudioPermissions.current.canSeeBookingMoney) Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.14f)) {
+                Text(
+                    if (remaining <= 0.0) tr("مدفوع بالكامل", "Paid in full")
+                    else tr("باقي ${ReceiptGenerator.formatMoney(remaining, currency)}", "${ReceiptGenerator.formatMoney(remaining, currency)} left"),
+                    style = MaterialTheme.typography.labelMedium, color = Color.White,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                )
+            }
+        }
+        Text(session.clientName, style = MaterialTheme.typography.displayMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val kind = listOf(session.occasionType, session.packageName).filter { it.isNotBlank() }.distinct().joinToString(tr("، ", ", "))
+        if (kind.isNotBlank()) Text(kind, style = MaterialTheme.typography.bodyMedium, color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (session.activeOnSiteSessions().isNotEmpty()) LiveOnSiteBadge(booking = session, onDarkSurface = true)
+        HeroLine(Icons.Outlined.Schedule, ReceiptGenerator.formatSessionDate(session.sessionDateMillis) + tr("، ", ", ") + time)
+        if (session.location.isNotBlank()) HeroLine(Icons.Outlined.LocationOn, session.location)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { onOpen(session) },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = studioTheme.heroAccent, contentColor = Color(0xFF17171A)),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("spotlight_open_receipt_button")
+            ) { Text(tr("افتح الحجز", "Open booking"), fontWeight = FontWeight.Bold, maxLines = 1) }
+            val phone = session.primaryPhone()
+            if (phone.isNotBlank()) {
+                HeroIconButton(Icons.Outlined.Call, tr("اتصال بالعميل", "Call the client")) { ReceiptGenerator.dialClient(context, phone) }
+                HeroIconButton(Icons.AutoMirrored.Outlined.Chat, tr("واتساب العميل", "WhatsApp the client")) { ReceiptGenerator.openWhatsAppDirect(context, phone, "") }
+            }
+            if (session.location.isNotBlank() || session.hasResolvedVenueCoordinates()) {
+                HeroIconButton(Icons.Outlined.NearMe, tr("فتح الموقع على خرائط جوجل", "Open location in Google Maps"), "spotlight_open_maps_button") {
+                    ReceiptGenerator.openBookingLocationInGoogleMaps(context, session)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun NextSessionSpotlightCard(
-    nextSession: Booking,
-    currency: String,
-    nowMillis: Long,
-    onOpenSession: (Booking) -> Unit
-) {
-    val context = LocalContext.current
-    val appLanguage = LocalAppLanguage.current
-    val studioTheme = LocalStudioTheme.current
-    val countdownLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, nowMillis, appLanguage) {
-        BookingAutoLifecycleLogic.formatSmartCountdownArabic(
-            sessionMillis = nextSession.sessionDateMillis,
-            hasExplicitTime = nextSession.hasExplicitTime,
-            nowMillis = nowMillis
-        )
+private fun HeroLine(icon: ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, contentDescription = null, tint = LocalStudioTheme.current.heroAccent, modifier = Modifier.size(17.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    val dateLabel = remember(nextSession.sessionDateMillis, nextSession.hasExplicitTime, appLanguage) {
-        if (nextSession.hasExplicitTime) {
-            "${ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)} • ${formatArabicCompactTime(nextSession.sessionDateMillis)}"
-        } else {
-            ReceiptGenerator.formatSessionShortDate(nextSession.sessionDateMillis)
-        }
-    }
+}
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onOpenSession(nextSession) }
-            .testTag("next_session_spotlight_card"),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = studioTheme.heroStart),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
-                .padding(18.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = studioTheme.heroAccent.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Outlined.Schedule, contentDescription = null, tint = studioTheme.heroAccent, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = tr("السيشن القادم • $countdownLabel", "Next Session • $countdownLabel"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = studioTheme.heroAccent
-                            )
-                        }
-                    }
-                    Text(
-                        text = "#${nextSession.receiptNumber}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.7f)
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = nextSession.clientName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = nextSession.packageName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = studioTheme.heroAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (nextSession.activeOnSiteSessions().isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        LiveOnSiteBadge(booking = nextSession, onDarkSurface = true)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
-                        Text(
-                            text = dateLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
-                    }
-                    if (nextSession.location.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { ReceiptGenerator.openBookingLocationInGoogleMaps(context, nextSession) }
-                                .padding(vertical = 2.dp, horizontal = 4.dp)
-                                .testTag("spotlight_open_maps_button")
-                        ) {
-                            Icon(Icons.Outlined.LocationOn, contentDescription = tr("فتح الموقع على خرائط جوجل", "Open location in Google Maps"), tint = studioTheme.heroAccent, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = nextSession.location,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.92f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (LocalStudioPermissions.current.canSeeBookingMoney) Column {
-                        Text(
-                            text = tr("المتبقي عند التصوير", "Balance Due on Shoot Day"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.65f)
-                        )
-                        Text(
-                            text = if (nextSession.remainingAmount() <= 0.0) {
-                                tr("خالص الدفع", "Paid in Full")
-                            } else {
-                                ReceiptGenerator.formatMoney(nextSession.remainingAmount(), currency)
-                            },
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = if (nextSession.remainingAmount() <= 0.0) StudioDarkEmerald else studioTheme.heroAccent
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onOpenSession(nextSession) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, studioTheme.heroAccent),
-                        modifier = Modifier.height(44.dp).testTag("spotlight_open_receipt_button")
-                    ) {
-                        Text(tr("عرض الإيصال HD", "View HD Receipt"), color = studioTheme.heroAccent)
-                    }
-                }
-            }
-        }
+@Composable
+private fun HeroIconButton(icon: ImageVector, label: String, tag: String = "", onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.12f), modifier = Modifier.size(48.dp).testTag(tag)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -911,12 +724,12 @@ private fun CompactUpcomingSessionRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable { onClick() }
             .testTag("upcoming_booking_card_${booking.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(13.dp),
@@ -935,7 +748,7 @@ private fun CompactUpcomingSessionRow(
                 ) {
                     Text(
                         text = timeText,
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -974,7 +787,7 @@ private fun CompactUpcomingSessionRow(
                     Spacer(modifier = Modifier.width(8.dp))
                     if (LocalStudioPermissions.current.canSeeBookingMoney) Text(
                         text = remainingText,
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         color = if (remaining <= 0.0) emerald else amber,
@@ -1015,7 +828,7 @@ private fun EmptyUpcomingCallout(
     val studioTheme = LocalStudioTheme.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
@@ -1047,7 +860,7 @@ private fun EmptyUpcomingCallout(
             )
             OutlinedButton(
                 onClick = if (hasSheetUrl) onRefreshFromSheets else onOpenSettings,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.testTag("empty_home_sheets_action_button")
             ) {
                 Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))

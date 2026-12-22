@@ -114,7 +114,7 @@ import com.example.ui.components.followUpStageColors
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
 import com.example.ui.theme.StudioEmerald
@@ -247,7 +247,7 @@ fun FollowUpQueueScreen(
                     editingTaskId = null
                     showTaskSheet = true
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = studioTheme.accent,
@@ -408,7 +408,7 @@ fun FollowUpQueueScreen(
                             item {
                                 Surface(
                                     color = MaterialTheme.colorScheme.errorContainer,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -422,7 +422,7 @@ fun FollowUpQueueScreen(
                                         )
                                         OutlinedButton(
                                             onClick = onRetry,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.testTag("followups_retry_button")
                                         ) {
                                             Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -451,7 +451,7 @@ fun FollowUpQueueScreen(
                                                 editingTaskId = null
                                                 showTaskSheet = true
                                             },
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.testTag("empty_add_followup_button")
                                         ) {
                                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -589,11 +589,11 @@ private fun PriorityBookingFollowUpCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("priority_followup_booking_${booking.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isUpcomingSoon) studioTheme.accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+            color = if (isUpcomingSoon) studioTheme.accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
         )
     ) {
         Column(
@@ -649,7 +649,7 @@ private fun PriorityBookingFollowUpCard(
                                         "متبقي ${ReceiptGenerator.formatMoney(remaining, currency)}",
                                         "Due ${ReceiptGenerator.formatMoney(remaining, currency)}"
                                     ),
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFamily = MoneyFontFamily,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = amber,
@@ -662,7 +662,7 @@ private fun PriorityBookingFollowUpCard(
                 }
                 Text(
                     text = "#${booking.receiptNumber}",
-                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFamily = MoneyFontFamily,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -775,11 +775,11 @@ private fun FollowUpTaskCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("followup_card_${task.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (overdue) 1.5.dp else 1.dp,
-            color = if (overdue) crimson.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+            color = if (overdue) crimson.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
         )
     ) {
         Column(
@@ -1055,7 +1055,7 @@ private fun FollowUpEditorSheet(
                 },
                 label = { Text(tr("اسم العميل *", "Client Name *")) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("followup_sheet_client_input")
             )
             OutlinedTextField(
@@ -1064,7 +1064,7 @@ private fun FollowUpEditorSheet(
                 label = { Text(tr("رقم هاتف العميل", "Client Phone")) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1104,7 +1104,7 @@ private fun FollowUpEditorSheet(
             ) {
                 OutlinedButton(
                     onClick = { showDatePicker = true },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {
                     Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1113,7 +1113,7 @@ private fun FollowUpEditorSheet(
                 }
                 OutlinedButton(
                     onClick = { showTimePicker = true },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {
                     Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1127,7 +1127,7 @@ private fun FollowUpEditorSheet(
                 onValueChange = { note = it.take(500) },
                 label = { Text(tr("ملاحظة المتابعة", "Follow-Up Note")) },
                 minLines = 2,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("followup_sheet_note_input")
             )
 
@@ -1151,7 +1151,7 @@ private fun FollowUpEditorSheet(
                     }
                 },
                 enabled = clientName.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = studioTheme.accent,
                     contentColor = studioTheme.onAccent

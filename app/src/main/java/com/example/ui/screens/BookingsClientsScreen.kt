@@ -54,6 +54,7 @@ import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
 import com.example.data.BookingStatus
+import com.example.data.PendingDeliveries
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.ui.BookingFilter
@@ -138,6 +139,7 @@ fun BookingsClientsScreen(
             BookingFilter.ALL,
             BookingFilter.UPCOMING,
             BookingFilter.BALANCE_DUE,
+            BookingFilter.TO_DELIVER,
             BookingFilter.CONFIRMED,
             BookingFilter.PENDING,
             BookingFilter.IN_PROGRESS,
@@ -156,6 +158,7 @@ fun BookingsClientsScreen(
             var pending = 0
             var inProgress = 0
             var balanceDue = 0
+            var toDeliver = 0
             var completed = 0
             var cancelled = 0
             for (booking in bookings) {
@@ -179,6 +182,7 @@ fun BookingsClientsScreen(
                 if (status != BookingStatus.CANCELLED && booking.remainingAmount() > 0.0) {
                     balanceDue++
                 }
+                if (PendingDeliveries.isPending(booking, todayStartMillis)) toDeliver++
             }
             mapOf(
                 BookingFilter.ALL to totalCount,
@@ -187,6 +191,7 @@ fun BookingsClientsScreen(
                 BookingFilter.PENDING to pending,
                 BookingFilter.IN_PROGRESS to inProgress,
                 BookingFilter.BALANCE_DUE to balanceDue,
+                BookingFilter.TO_DELIVER to toDeliver,
                 BookingFilter.COMPLETED to completed,
                 BookingFilter.CANCELLED to cancelled
             )
@@ -319,7 +324,7 @@ fun BookingsClientsScreen(
                     item {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = MaterialTheme.colorScheme.errorContainer
                         ) {
                             Column(
@@ -333,7 +338,7 @@ fun BookingsClientsScreen(
                                 )
                                 OutlinedButton(
                                     onClick = onRetry,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.testTag("bookings_retry_button")
                                 ) {
                                     Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -401,7 +406,7 @@ fun BookingsClientsScreen(
                                         }
                                     },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     modifier = Modifier.fillMaxWidth().testTag("bookings_search_input")
                                 )
 
@@ -478,7 +483,7 @@ fun BookingsClientsScreen(
                                             if (searchQuery.isNotBlank()) {
                                                 OutlinedButton(
                                                     onClick = { onSearchQueryChange("") },
-                                                    shape = RoundedCornerShape(12.dp)
+                                                    shape = RoundedCornerShape(14.dp)
                                                 ) {
                                                     Text(tr("مسح البحث", "Clear Search"))
                                                 }
@@ -486,7 +491,7 @@ fun BookingsClientsScreen(
                                             if (selectedFilter != BookingFilter.ALL && bookings.isNotEmpty()) {
                                                 OutlinedButton(
                                                     onClick = { onFilterChange(BookingFilter.ALL) },
-                                                    shape = RoundedCornerShape(12.dp)
+                                                    shape = RoundedCornerShape(14.dp)
                                                 ) {
                                                     Text(tr("عرض جميع الحجوزات (${bookings.size})", "Show All Bookings (${bookings.size})"))
                                                 }
@@ -494,14 +499,14 @@ fun BookingsClientsScreen(
                                             if (filterListByCalendarMonth) {
                                                 OutlinedButton(
                                                     onClick = { filterListByCalendarMonth = false },
-                                                    shape = RoundedCornerShape(12.dp)
+                                                    shape = RoundedCornerShape(14.dp)
                                                 ) {
                                                     Text(tr("عرض جميع الشهور", "Show All Months"))
                                                 }
                                             }
                                             Button(
                                                 onClick = onCreateBooking,
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(16.dp),
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = studioTheme.accent,
                                                     contentColor = studioTheme.onAccent

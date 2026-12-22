@@ -12,6 +12,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -378,9 +379,96 @@ class StudioRepository(
         }
     }
 
+    /** Every booking field the editor can change, cleaned the way the rules expect. */
+    private fun editableFields(booking: Booking): MutableMap<String, Any> {
+        val (cleanPhone1, cleanPhone2) = StudioPhoneUtils.splitBookingPhones(booking.clientPhone, booking.clientPhone2)
+        val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
+        return mutableMapOf(
+            "receiptNumber" to booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40),
+            "clientName" to booking.clientName.trim().take(100),
+            "clientPhone" to cleanPhone1.take(30),
+            "clientPhone2" to cleanPhone2.take(30),
+            "occasionType" to booking.occasionType.trim().take(80),
+            "packageName" to booking.packageName.trim().take(120),
+            "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
+            "hasExplicitTime" to booking.hasExplicitTime,
+            "deliveryDate" to booking.deliveryDate.trim().take(40),
+            "location" to booking.location.trim().take(200),
+            "totalAmount" to booking.totalAmount.coerceIn(0.0, 100_000_000.0),
+            "depositAmount" to booking.depositAmount.coerceIn(0.0, 100_000_000.0),
+            "extrasSummary" to booking.extrasSummary.trim().take(1000),
+            "extrasTotal" to booking.extrasTotal.coerceIn(0.0, 100_000_000.0),
+            "photographerName" to booking.photographerName.trim().take(100),
+            "printCost" to booking.printCost.coerceIn(0.0, 100_000_000.0),
+            "photographerFee" to booking.photographerFee.coerceIn(0.0, 100_000_000.0),
+            "paymentMethod" to PaymentMethod.fromRaw(booking.paymentMethod).name,
+            "status" to BookingStatus.fromRaw(booking.status).name,
+            "reminderMinutesBefore" to booking.reminderMinutesBefore.coerceIn(0L, 43_200L),
+            "notes" to booking.notes.trim().take(1000),
+            "followUpNote" to booking.followUpNote.trim().take(500),
+            "followUpDone" to booking.followUpDone,
+            "deliveryStage" to DeliveryStage.fromRaw(booking.deliveryStage).name,
+            "galleryLink" to booking.galleryLink.trim().take(500),
+            "paymentHistory" to booking.paymentHistory.trim().take(4000),
+            "photographerPaid" to booking.photographerPaid,
+            "assignedEmails" to cleanAssigned,
+            "crewFees" to cleanCrewFees(booking.crewFees, cleanAssigned),
+            "crewNote" to booking.crewNote.trim().take(1000)
+        )
+    }
+
+    /**
+     * One member's fee for one order. The rules lock a finished order's fees but let it be reopened,
+     * so there the fee goes in between a reopen and a finish. Both writes are queued together, so
+     * they arrive in order.
+     */
+    suspend fun setCrewFee(booking: Booking, memberEmail: String, fee: Double, markPendingSync: Boolean): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
+        return try {
+            val uid = requireUserId()
+            require(booking.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
+            check(booking.statusEnum() != BookingStatus.CANCELLED) { AppLocalization.tr("الأوردر ده ملغي", "This order is cancelled") }
+            val docRef = db.collection("users").document(uid).collection("bookings").document(booking.id)
+            docPath = docRef.path
+            val feePath = FieldPath.of("crewFees", memberEmail.trim().lowercase())
+            val amount = fee.coerceIn(0.0, 100_000_000.0)
+            val now = FieldValue.serverTimestamp()
+            if (booking.statusEnum() == BookingStatus.COMPLETED) {
+                val reopen = docRef.update("status", BookingStatus.IN_PROGRESS.name, "updatedAt", now)
+                val finish = docRef.update(
+                    feePath, amount,
+                    "status", BookingStatus.COMPLETED.name,
+                    "pendingSync", markPendingSync,
+                    "syncedToSheet", false,
+                    "updatedAt", now
+                )
+                reopen.awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                finish.awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            } else {
+                docRef.update(
+                    feePath, amount,
+                    "pendingSync", markPendingSync,
+                    "syncedToSheet", false,
+                    "updatedAt", now
+                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Saves an edited order. With [before] (the order as it is now), only the fields that differ
+     * are sent, so a payment or status recorded on another phone meanwhile is not undone.
+     */
     suspend fun updateBooking(
         booking: Booking,
-        clearVenueCoordinates: Boolean = false
+        clearVenueCoordinates: Boolean = false,
+        before: Booking? = null
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
         return try {
@@ -394,43 +482,14 @@ class StudioRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("bookings").document(booking.id)
             docPath = docRef.path
-            val (cleanPhone1, cleanPhone2) = StudioPhoneUtils.splitBookingPhones(
-                booking.clientPhone,
-                booking.clientPhone2
-            )
-
-            val updates = mutableMapOf<String, Any>(
-                "receiptNumber" to booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40),
-                "clientName" to cleanClientName,
-                "clientPhone" to cleanPhone1.take(30),
-                "clientPhone2" to cleanPhone2.take(30),
-                "occasionType" to booking.occasionType.trim().take(80),
-                "packageName" to cleanPackageName,
-                "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
-                "hasExplicitTime" to booking.hasExplicitTime,
-                "deliveryDate" to booking.deliveryDate.trim().take(40),
-                "location" to booking.location.trim().take(200),
-                "totalAmount" to booking.totalAmount.coerceIn(0.0, 100_000_000.0),
-                "depositAmount" to booking.depositAmount.coerceIn(0.0, 100_000_000.0),
-                "extrasSummary" to booking.extrasSummary.trim().take(1000),
-                "extrasTotal" to booking.extrasTotal.coerceIn(0.0, 100_000_000.0),
-                "photographerName" to booking.photographerName.trim().take(100),
-                "printCost" to booking.printCost.coerceIn(0.0, 100_000_000.0),
-                "photographerFee" to booking.photographerFee.coerceIn(0.0, 100_000_000.0),
-                "paymentMethod" to PaymentMethod.fromRaw(booking.paymentMethod).name,
-                "status" to BookingStatus.fromRaw(booking.status).name,
-                "reminderMinutesBefore" to booking.reminderMinutesBefore.coerceIn(0L, 43_200L),
-                "notes" to booking.notes.trim().take(1000),
-                "followUpNote" to booking.followUpNote.trim().take(500),
-                "followUpDone" to booking.followUpDone,
-                "pendingSync" to booking.pendingSync,
-                "syncedToSheet" to booking.syncedToSheet,
-                "deliveryStage" to DeliveryStage.fromRaw(booking.deliveryStage).name,
-                "galleryLink" to booking.galleryLink.trim().take(500),
-                "paymentHistory" to booking.paymentHistory.trim().take(4000),
-                "photographerPaid" to booking.photographerPaid,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+            val updates = editableFields(booking)
+            if (before != null) {
+                val old = editableFields(before)
+                updates.entries.removeAll { (key, value) -> old[key] == value }
+            }
+            updates["pendingSync"] = booking.pendingSync
+            updates["syncedToSheet"] = booking.syncedToSheet
+            updates["updatedAt"] = FieldValue.serverTimestamp()
             if (clearVenueCoordinates) {
                 updates["venueLat"] = FieldValue.delete()
                 updates["venueLng"] = FieldValue.delete()
@@ -439,10 +498,6 @@ class StudioRepository(
                 updates["venueLng"] = booking.venueLng!!
                 updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
             }
-            val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
-            updates["assignedEmails"] = cleanAssigned
-            updates["crewFees"] = cleanCrewFees(booking.crewFees, cleanAssigned)
-            updates["crewNote"] = booking.crewNote.trim().take(1000)
             val hasExtendedLocationFields = updates.containsKey("venueLat") ||
                 updates.containsKey("venueLng") ||
                 updates.containsKey("venueRadiusMeters") ||
@@ -684,7 +739,10 @@ class StudioRepository(
                     }
                     val statusChanged = sheetTerminalStatus != null && sheetTerminalStatus != existing.statusEnum()
                     val depositChanged = abs(sheetRow.depositAmount - existing.depositAmount) > 0.01
-                    val photoFeeChanged = sheetRow.photographerFee > 0.0 && abs(sheetRow.photographerFee - existing.photographerFee) > 0.01
+                    // The sheet only knows one total for the team, so it never overrides fees set per member.
+                    val hasMemberFees = existing.crewFees.values.any { it > 0.0 }
+                    val photoFeeChanged = !hasMemberFees && sheetRow.photographerFee > 0.0 &&
+                        abs(sheetRow.photographerFee - existing.photographerFee) > 0.01
                     val extrasChanged = sheetRow.extrasSummary.isNotBlank() && sheetRow.extrasSummary != existing.extrasSummary
 
                     val hasDiff = cleanClientName != existing.clientName ||

@@ -160,7 +160,7 @@ object ReceiptGenerator {
             maximumFractionDigits = 2
         }
     }
-    private val arabicLocale = Locale.forLanguageTag("ar")
+    private val arabicLocale = Locale.forLanguageTag("ar-EG-u-nu-latn")
     private val fullDateFmtTl = ThreadLocal.withInitial {
         SimpleDateFormat("EEEE d MMMM yyyy", arabicLocale)
     }
@@ -184,6 +184,10 @@ object ReceiptGenerator {
     }
     private val timeFmtTl = ThreadLocal.withInitial {
         SimpleDateFormat("hh:mm a", Locale.US)
+    }
+
+    private val displayTimeFmtTl = ThreadLocal.withInitial {
+        SimpleDateFormat("h:mm a", Locale.US)
     }
 
     fun formatMoney(amount: Double, currency: String): String {
@@ -232,14 +236,16 @@ object ReceiptGenerator {
 
     fun formatSessionTime(millis: Long): String {
         if (millis <= 0L) return "--:--"
-        return formatWithCurrentTz(timeFmtTl, Date(millis))
+        val time = formatWithCurrentTz(displayTimeFmtTl, Date(millis))
+        return if (AppLocalization.isEnglish()) time else time.replace("AM", "ص").replace("PM", "م")
     }
 
     fun formatEventDateTime(booking: Booking): String {
         if (booking.sessionDateMillis <= 0L) return ""
         val d = formatWithCurrentTz(eventDateFmtTl, Date(booking.sessionDateMillis))
         if (!booking.hasExplicitTime) return d
-        val t = formatSessionTime(booking.sessionDateMillis)
+        // The sheet reads this one back, so it keeps the fixed AM/PM form.
+        val t = formatWithCurrentTz(timeFmtTl, Date(booking.sessionDateMillis))
         return listOf(d, t).filter { it.isNotBlank() }.joinToString(" · ")
     }
 

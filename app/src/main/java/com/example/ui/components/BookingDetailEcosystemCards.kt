@@ -67,7 +67,7 @@ import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,9 +94,9 @@ fun DeliveryWorkflowCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -169,7 +169,7 @@ fun DeliveryWorkflowCard(
                             } else {
                                 Text(
                                     text = "${stage.stepIndex + 1}",
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFamily = MoneyFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
                                     color = if (isCurrent) studioTheme.onAccent else if (reached) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
@@ -201,7 +201,7 @@ fun DeliveryWorkflowCard(
             if (canEditDelivery && nextStage != null) {
                 Button(
                     onClick = { onUpdateDelivery(nextStage, galleryLinkInput.trim()) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (nextStage == DeliveryStage.DELIVERED) emerald else studioTheme.accent,
                         contentColor = if (nextStage == DeliveryStage.DELIVERED) Color.White else studioTheme.onAccent
@@ -228,7 +228,7 @@ fun DeliveryWorkflowCard(
                 placeholder = { Text("https://drive.google.com/...") },
                 leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("gallery_link_input")
             )
 
@@ -239,8 +239,8 @@ fun DeliveryWorkflowCard(
                 if (canEditDelivery && galleryLinkInput.trim() != booking.galleryLink.trim()) {
                     OutlinedButton(
                         onClick = { onUpdateDelivery(currentStage, galleryLinkInput.trim()) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                         modifier = Modifier.weight(1f).height(46.dp).testTag("save_gallery_link_button")
                     ) {
                         Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -256,7 +256,7 @@ fun DeliveryWorkflowCard(
                             }
                             onSendGalleryWhatsApp(galleryLinkInput.trim())
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White),
                         modifier = Modifier.weight(1f).height(46.dp).testTag("send_gallery_whatsapp_button")
                     ) {
@@ -323,9 +323,9 @@ fun PaymentHistoryCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -364,7 +364,7 @@ fun PaymentHistoryCard(
                         if (rec.dateMillis > 0L) {
                             Text(
                                 text = dateFmt.format(Date(rec.dateMillis)),
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = MoneyFontFamily,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -372,7 +372,7 @@ fun PaymentHistoryCard(
                     }
                     Text(
                         text = "+ " + ReceiptGenerator.formatMoney(rec.amount, currency),
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         color = emerald,
@@ -436,12 +436,12 @@ fun WhatsAppTemplatesSheet(
             templates.forEach { item ->
                 val isRecommended = item.id == recommendedId
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = if (isRecommended) emerald.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, if (isRecommended) emerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, if (isRecommended) emerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .clickable { onSelectTemplate(item) }
                         .testTag("wa_template_${item.id}")
                 ) {
