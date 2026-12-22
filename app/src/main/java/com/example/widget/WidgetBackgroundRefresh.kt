@@ -23,6 +23,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
+import com.example.data.SharedWorkspaceAccess
+import com.example.data.StudioAccessChange
+import com.example.data.clearStudioStateOnDevice
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
@@ -344,7 +347,10 @@ class StudioBackgroundWidgetWorker(
     workerParams: WorkerParameters
 ) : CoroutineWorker(appContext, workerParams) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = refresh(mayRestart = true)
+
+    /** @param mayRestart whether a role change found on the way may start the run again, once. */
+    private suspend fun refresh(mayRestart: Boolean): Result {
         AppLocalization.load(applicationContext)
         val nowMillis = System.currentTimeMillis()
         val forceSheetsSync = inputData.getBoolean(WidgetBackgroundRefreshScheduler.KEY_FORCE_SHEETS_SYNC, false)
@@ -401,7 +407,12 @@ class StudioBackgroundWidgetWorker(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (forgetStudioIfRemoved(e, signedInUid, workspaceOwnerId)) return Result.success()
+                when (applyAccessChange(e, signedInUid, workspaceOwnerId, sharedAccess?.role)) {
+                    StudioAccessChange.REMOVED -> return Result.success()
+                    // Again with the new role, which also replaces the old role's reminders, venue alerts and widget.
+                    StudioAccessChange.ROLE_CHANGED -> if (mayRestart) return refresh(mayRestart = false)
+                    StudioAccessChange.NONE -> Unit
+                }
                 Log.w(TAG, "Background orders refresh fell back to local cache", e)
             }
         } else if (isCloudDue && GoogleSheetsSyncClient.isNetworkAvailable(applicationContext)) {
@@ -535,7 +546,12 @@ class StudioBackgroundWidgetWorker(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (forgetStudioIfRemoved(e, signedInUid, workspaceOwnerId)) return Result.success()
+                when (applyAccessChange(e, signedInUid, workspaceOwnerId, sharedAccess?.role)) {
+                    StudioAccessChange.REMOVED -> return Result.success()
+                    // Again with the new role, which also replaces the old role's reminders, venue alerts and widget.
+                    StudioAccessChange.ROLE_CHANGED -> if (mayRestart) return refresh(mayRestart = false)
+                    StudioAccessChange.NONE -> Unit
+                }
                 Log.w(TAG, "Background widget cloud sync fell back to local cache", e)
             }
         }
@@ -593,6 +609,10 @@ class StudioBackgroundWidgetWorker(
                 "تم التحديث السحابي التلقائي بنجاح ✓",
                 "Cloud background refresh succeeded ✓"
             )
+            !isCloudDue -> AppLocalization.tr(
+                "التذكيرات ومواعيد النهارده محدّثة ✓",
+                "Reminders and today's shoots are up to date ✓"
+            )
             else -> AppLocalization.tr(
                 "تم التحديث من النسخة المحلية (بدون إنترنت)",
                 "Refreshed from local cache (offline)"
@@ -643,28 +663,40 @@ class StudioBackgroundWidgetWorker(
         FirebaseFirestore.getInstance(applicationContext.getString(R.string.firestore_database_id))
 
     /**
-     * A refused read clears the studio's data from this phone only when the membership itself is
-     * gone. A read this role was never allowed, or an expired sign-in, is refused the same way.
+     * A refused read asks the server what this person may do now, and removes from the phone what
+     * they may no longer see. A read this role was never allowed, or an expired sign-in, is
+     * refused the same way and changes nothing.
      */
-    private suspend fun forgetStudioIfRemoved(error: Exception, signedInUid: String, workspaceOwnerId: String): Boolean {
+    private suspend fun applyAccessChange(
+        error: Exception,
+        signedInUid: String,
+        workspaceOwnerId: String,
+        savedRole: String?
+    ): StudioAccessChange {
         val refused = (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
-        if (!refused || workspaceOwnerId == signedInUid) return false
+        if (!refused || workspaceOwnerId == signedInUid) return StudioAccessChange.NONE
         val email = StudioAccessLinkCodec.normalizeEmail(Firebase.auth.currentUser?.email.orEmpty())
-        if (email.isBlank()) return false
+        if (email.isBlank()) return StudioAccessChange.NONE
         val access = try {
             firestore().collection("studio_access").document(email).get(Source.SERVER).await()
+                .toObject(SharedWorkspaceAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Could not tell whether this phone is still on the team", e)
-            return false
+            return StudioAccessChange.NONE
         }
-        val isMember = access.exists() && access.getBoolean("active") == true && access.getString("ownerUid") == workspaceOwnerId
-        if (isMember) return false
-        StudioLocalSnapshotCache.clearWorkspaceSnapshot(applicationContext, workspaceOwnerId)
-        StudioLocalSnapshotCache.saveSharedWorkspace(applicationContext, signedInUid, null)
-        NextSessionWidgetUpdater.clearOnSignOut(applicationContext)
-        return true
+        val change = StudioAccessChange.of(savedRole, access, workspaceOwnerId)
+        when (change) {
+            StudioAccessChange.REMOVED -> clearStudioStateOnDevice(applicationContext)
+            StudioAccessChange.ROLE_CHANGED -> {
+                StudioLocalSnapshotCache.clearWorkspaceSnapshot(applicationContext, workspaceOwnerId)
+                StudioLocalSnapshotCache.saveSharedWorkspace(applicationContext, signedInUid, access)
+            }
+            StudioAccessChange.NONE -> Unit
+        }
+        Log.i(TAG, "Read refused, access change: $change")
+        return change
     }
 
     private companion object {

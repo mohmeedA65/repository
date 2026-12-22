@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.data.StudioAccessChange
+import com.example.data.SharedWorkspaceAccess
 import com.example.data.StudioPermissions
 import com.example.data.StudioRole
 import org.junit.Assert.assertEquals
@@ -63,5 +65,18 @@ class StudioRolesTest {
         assertTrue(owner.canManageTeam)
         assertFalse(full.canManageTeam)
         assertEquals(owner.copy(role = StudioRole.FULL_ACCESS, canManageTeam = false), full)
+    }
+
+    @Test
+    fun `a refused read tells a removed member from a changed role and from a read that was never allowed`() {
+        fun access(role: String, active: Boolean = true, owner: String = "owner1") =
+            SharedWorkspaceAccess(ownerUid = owner, role = role, active = active)
+
+        assertEquals(StudioAccessChange.REMOVED, StudioAccessChange.of("PHOTOGRAPHER", null, "owner1"))
+        assertEquals(StudioAccessChange.REMOVED, StudioAccessChange.of("PHOTOGRAPHER", access("PHOTOGRAPHER", active = false), "owner1"))
+        assertEquals(StudioAccessChange.REMOVED, StudioAccessChange.of("MANAGER", access("MANAGER", owner = "owner2"), "owner1"))
+        assertEquals(StudioAccessChange.ROLE_CHANGED, StudioAccessChange.of("MANAGER", access("PHOTOGRAPHER"), "owner1"))
+        assertEquals(StudioAccessChange.ROLE_CHANGED, StudioAccessChange.of(null, access("PHOTOGRAPHER"), "owner1"))
+        assertEquals(StudioAccessChange.NONE, StudioAccessChange.of("PHOTOGRAPHER", access("PHOTOGRAPHER"), "owner1"))
     }
 }
