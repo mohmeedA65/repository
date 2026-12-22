@@ -125,7 +125,7 @@ internal fun TeamAccessSubScreen(
     onBroadcastAppUpdate: (String, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
     onRemoveConnectedDevice: (String) -> Unit = {},
     onApplyAccessCode: (String, () -> Unit) -> Unit,
-    onGrantMemberAccess: (String, String, () -> Unit) -> Unit,
+    onGrantMemberAccess: (String, String, StudioRole, () -> Unit) -> Unit,
     onRevokeMemberAccess: (String) -> Unit,
     onChangeMemberRole: (String, StudioRole) -> Unit = { _, _ -> },
     onSetMemberActive: (String, Boolean) -> Unit = { _, _ -> },
@@ -329,11 +329,7 @@ internal fun TeamAccessSubScreen(
                         )
                         Button(
                             onClick = {
-                                val email = memberEmailInput.trim()
-                                val role = newMemberRole
-                                onGrantMemberAccess(email, memberLabelInput) {
-                                    // Everyone joins as a photographer first, so a failure leaves the smaller access
-                                    if (role != StudioRole.PHOTOGRAPHER) onChangeMemberRole(email, role)
+                                onGrantMemberAccess(memberEmailInput.trim(), memberLabelInput, newMemberRole) {
                                     memberEmailInput = ""
                                     memberLabelInput = ""
                                     newMemberRole = StudioRole.PHOTOGRAPHER

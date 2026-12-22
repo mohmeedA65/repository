@@ -1823,8 +1823,8 @@ private fun SettingsTabHost(
                 onForceReloadSession()
             }
         },
-        onGrantMemberAccess = { email, label, onDone ->
-            viewModel.grantStudioMemberAccess(email, label, onDone)
+        onGrantMemberAccess = { email, label, role, onDone ->
+            viewModel.grantStudioMemberAccess(email, label, role, onDone)
         },
         onRevokeMemberAccess = { email ->
             viewModel.revokeStudioMemberAccess(email)

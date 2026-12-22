@@ -68,6 +68,7 @@ import com.example.data.StudioExpense
 import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioProfile
+import com.example.data.StudioRole
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
 import com.example.location.GeofenceRuntimeSnapshot
@@ -152,7 +153,7 @@ fun StudioManagementScreen(
     onSaveAndTestGoogleSheets: (String, String) -> Unit,
     onSyncPendingNow: () -> Unit,
     onApplyAccessCode: (String, () -> Unit) -> Unit = { _, _ -> },
-    onGrantMemberAccess: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onGrantMemberAccess: (String, String, StudioRole, () -> Unit) -> Unit = { _, _, _, _ -> },
     onRevokeMemberAccess: (String) -> Unit = {},
     onChangeMemberRole: (String, com.example.data.StudioRole) -> Unit = { _, _ -> },
     onSetMemberActive: (String, Boolean) -> Unit = { _, _ -> },

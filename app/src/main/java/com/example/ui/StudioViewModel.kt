@@ -3570,6 +3570,7 @@ class StudioViewModel(
     fun grantStudioMemberAccess(
         memberEmail: String,
         label: String,
+        role: StudioRole,
         onGranted: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -3577,15 +3578,16 @@ class StudioViewModel(
                 repository.grantStudioMemberAccess(
                     memberEmailRaw = memberEmail,
                     label = label,
-                    studioName = studioProfile.value.studioName
+                    studioName = studioProfile.value.studioName,
+                    role = role
                 )
             }
-            result.onSuccess {
+            result.onSuccess { grantedRole ->
                 val cleanEmail = StudioAccessLinkCodec.normalizeEmail(memberEmail)
                 emitMessage(
                     AppLocalization.tr(
-                        "$cleanEmail بقى في الفريق ✓",
-                        "$cleanEmail is on the team ✓"
+                        "$cleanEmail بقى في الفريق، والدور: ${grantedRole.label()} ✓",
+                        "$cleanEmail is on the team as ${grantedRole.label()} ✓"
                     )
                 )
                 onGranted()

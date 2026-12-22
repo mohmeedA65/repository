@@ -1083,8 +1083,8 @@ export async function grantStudioMemberAccess(
     existingAccess?.exists() && existingAccess.data()?.ownerUid === ownerUid
       ? existingAccess.data()?.createdAt
       : null;
-  // A new person starts as a photographer; re-adding someone keeps the role they had.
-  const role: MemberRole = existingMember?.exists() ? roleFromStored(existingMember.data()?.role) : 'PHOTOGRAPHER';
+  // The button says "as photographer", so re-adding someone never brings back a wider role.
+  const role: MemberRole = 'PHOTOGRAPHER';
 
   const writeGrant = async (grantRole: MemberRole) => {
     const batch = writeBatch(db);
@@ -1110,15 +1110,8 @@ export async function grantStudioMemberAccess(
     });
     await batch.commit();
   };
-  try {
-    await writeGrant(role);
-    return role;
-  } catch (err) {
-    // Rules published before team roles only accept FULL_ACCESS.
-    if (role === 'FULL_ACCESS' || (err as { code?: string })?.code !== 'permission-denied') throw err;
-    await writeGrant('FULL_ACCESS');
-    return 'FULL_ACCESS';
-  }
+  await writeGrant(role);
+  return role;
 }
 
 /** Owner only: change what a team member can see and do, on both of their access docs. */

@@ -2195,23 +2195,9 @@ class StudioRepository(
                 }.commit().await()
             }
 
-            val grantedRole = try {
-                commitGrant(chosenRole.raw)
-                chosenRole
-            } catch (e: FirebaseFirestoreException) {
-                // Rules deployed before team roles only accept FULL_ACCESS: keep inviting working
-                // as it did until the new rules are published.
-                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
-                    chosenRole != StudioRole.FULL_ACCESS
-                ) {
-                    commitGrant(StudioRole.FULL_ACCESS.raw)
-                    StudioRole.FULL_ACCESS
-                } else {
-                    throw e
-                }
-            }
-
-            Result.success(grantedRole)
+            // Never fall back to a wider role than the one chosen
+            commitGrant(chosenRole.raw)
+            Result.success(chosenRole)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseFirestoreException) {
