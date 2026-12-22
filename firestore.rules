@@ -159,6 +159,30 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // The fields that may still change once a booking is finished; same limits as in isValidBooking.
+    function isValidFinishedBookingChange(data) {
+      return isValidSyncState(data) &&
+        isValidNumber(data.depositAmount) && data.depositAmount >= 0 && data.depositAmount <= 100000000 &&
+        data.paymentMethod is string &&
+        data.paymentMethod in ['CASH', 'INSTAPAY', 'VODAFONE_CASH', 'BANK_TRANSFER', 'CARD'] &&
+        data.get('paymentHistory', '') is string && data.get('paymentHistory', '').size() <= 4000 &&
+        data.get('deliveryStage', 'NOT_STARTED') in ['NOT_STARTED', 'EDITING', 'PRINTING', 'READY', 'DELIVERED'] &&
+        data.get('galleryLink', '') is string && data.get('galleryLink', '').size() <= 500 &&
+        data.get('photographerPaid', false) is bool &&
+        (data.get('venueLat', null) == null || (isValidNumber(data.venueLat) && data.venueLat >= -90 && data.venueLat <= 90)) &&
+        (data.get('venueLng', null) == null || (isValidNumber(data.venueLng) && data.venueLng >= -180 && data.venueLng <= 180)) &&
+        data.get('venueRadiusMeters', 250) is int && data.get('venueRadiusMeters', 250) >= 50 && data.get('venueRadiusMeters', 250) <= 5000 &&
+        data.get('locationSessions', {}) is map && data.get('locationSessions', {}).size() <= 25 &&
+        data.followUpNote is string && data.followUpNote.size() <= 500 &&
+        data.followUpDone is bool;
+    }
+
+    function isValidSyncState(data) {
+      return data.get('pendingSync', false) is bool &&
+        data.get('syncedToSheet', false) is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // One team member's copy of one order: only what they need for the shoot and their own fee.
     // It never carries the client's price, deposit or payments, so a photographer can read it.
     function isValidAssignment(data, userId) {
@@ -207,6 +231,18 @@ service cloud.firestore {
         (!('orderPaid' in data) || (isValidNumber(data.orderPaid) && data.orderPaid >= 0 && data.orderPaid <= 100000000)) &&
         (!('clientNotes' in data) || (data.clientNotes is string && data.clientNotes.size() <= 2000)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // The fields a team member may change on their own copy of an order; same limits as above.
+    function isValidMemberProgress(data) {
+      return data.status is string && data.status in ['ASSIGNED', 'ACCEPTED', 'DONE'] &&
+        data.get('acceptedAtMillis', 0) is int && data.get('acceptedAtMillis', 0) >= 0 &&
+        data.get('doneAtMillis', 0) is int && data.get('doneAtMillis', 0) >= 0 &&
+        data.get('locationSessions', {}) is map && data.get('locationSessions', {}).size() <= 5 &&
+        isValidNumber(data.get('collectedAmount', 0)) &&
+        data.get('collectedAmount', 0) >= 0 && data.get('collectedAmount', 0) <= 100000000 &&
+        data.get('collectedAtMillis', 0) is int && data.get('collectedAtMillis', 0) >= 0 &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -406,15 +442,16 @@ service cloud.firestore {
       // One update rule, and the long booking schema check only where other fields can
       // change: Firestore caps a request at 1000 evaluated expressions.
       allow update: if isValidId(bookingId) && (
-                        (canManageBookings(userId) &&
-                         isValidBooking(incoming(), userId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt && (
+                        (canManageBookings(userId) && (
                           // Action 1: Active booking editing, payment, delivery workflow, reminder, sync, or status transition.
                           // Any field of the booking schema may change here; isValidBooking already limits the keys and
-                          // userId/createdAt are pinned above, so no second key list (it cost ~40 of the 1000 expressions).
-                          existing().status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] ||
-                          // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up, location check-out & sync state on completed bookings
+                          // userId/createdAt are pinned, so no second key list (it cost ~40 of the 1000 expressions).
+                          (existing().status in ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] &&
+                           isValidBooking(incoming(), userId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt) ||
+                          // Action 2: Remaining balance collection, post-production delivery, photographer payout, follow-up, location check-out & sync state on completed bookings.
+                          // Everything outside the list is unchanged, so only the listed fields are checked again.
                           (existing().status == 'COMPLETED' &&
                            incoming().status == 'COMPLETED' &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
@@ -423,19 +460,22 @@ service cloud.firestore {
                              'venueLat', 'venueLng', 'venueRadiusMeters', 'locationSessions',
                              'followUpNote', 'followUpDone',
                              'pendingSync', 'syncedToSheet', 'updatedAt'
-                           ])) ||
+                           ]) &&
+                           isValidFinishedBookingChange(incoming())) ||
                           // Action 3: Reopening a completed booking back to IN_PROGRESS
                           (existing().status == 'COMPLETED' &&
                            incoming().status == 'IN_PROGRESS' &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'pendingSync', 'syncedToSheet', 'updatedAt'
-                           ])) ||
+                           ]) &&
+                           isValidSyncState(incoming())) ||
                           // Action 4: Sync status bookkeeping only on cancelled bookings
                           (existing().status == 'CANCELLED' &&
                            incoming().status == 'CANCELLED' &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'pendingSync', 'syncedToSheet', 'updatedAt'
-                           ]))
+                           ]) &&
+                           isValidSyncState(incoming()))
                         )) ||
                         // A photographer may only record venue check-in / check-out on their own bookings.
                         (isPhotographerMember(userId) &&
@@ -463,28 +503,31 @@ service cloud.firestore {
                        isValidId(assignmentId) &&
                        isValidAssignment(incoming(), userId);
 
-      allow update: if isValidId(assignmentId) &&
-                       isValidAssignment(incoming(), userId) &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().bookingId == existing().bookingId &&
-                       incoming().memberEmail == existing().memberEmail &&
-                       incoming().createdAt == existing().createdAt && (
-                         canManageBookings(userId) ||
-                         // The member only marks progress (received / done), their own check-in and
-                         // what they collected from the client; the fee, what the client owes, the
-                         // hand-over and the shoot details stay as the admin set them.
-                         (isPhotographerMember(userId) &&
-                          existing().memberEmail == signedInEmail() &&
-                          existing().bookingStatus != 'CANCELLED' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'status', 'acceptedAtMillis', 'doneAtMillis', 'locationSessions',
-                            'collectedAmount', 'collectedAtMillis', 'updatedAt'
-                          ]) &&
-                          // Only the member who collects from the client records an amount, and once
-                          // the admin has taken the cash, the amount is settled.
-                          (incoming().get('collectedAmount', 0) == existing().get('collectedAmount', 0) ||
-                           (existing().get('clientDue', 0) > 0 && existing().get('cashHandedOver', false) == false)))
-                       );
+      // The member branch checks only the fields a member may change, because the full schema check
+      // on top of the role lookups passes the limit of 1000 evaluated expressions and refuses everything.
+      allow update: if isValidId(assignmentId) && (
+                       (canManageBookings(userId) &&
+                        isValidAssignment(incoming(), userId) &&
+                        incoming().ownerUid == existing().ownerUid &&
+                        incoming().bookingId == existing().bookingId &&
+                        incoming().memberEmail == existing().memberEmail &&
+                        incoming().createdAt == existing().createdAt) ||
+                       // The member only marks progress (received / done), their own check-in and
+                       // what they collected from the client; the fee, what the client owes, the
+                       // hand-over and the shoot details stay as the admin set them.
+                       (isPhotographerMember(userId) &&
+                        existing().memberEmail == signedInEmail() &&
+                        existing().bookingStatus != 'CANCELLED' &&
+                        incoming().diff(existing()).affectedKeys().hasOnly([
+                          'status', 'acceptedAtMillis', 'doneAtMillis', 'locationSessions',
+                          'collectedAmount', 'collectedAtMillis', 'updatedAt'
+                        ]) &&
+                        isValidMemberProgress(incoming()) &&
+                        // Only the member who collects from the client records an amount, and once
+                        // the admin has taken the cash, the amount is settled.
+                        (incoming().get('collectedAmount', 0) == existing().get('collectedAmount', 0) ||
+                         (existing().get('clientDue', 0) > 0 && existing().get('cashHandedOver', false) == false)))
+                      );
 
       allow delete: if canManageBookings(userId) && isValidId(assignmentId);
     }

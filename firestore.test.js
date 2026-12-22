@@ -1281,3 +1281,112 @@ test("Members can still edit a booking that carries every optional field (rules 
     );
   }
 });
+
+test("Photographers can report progress on an order copy that carries every field (rules expression budget)", async () => {
+  const carol = "carol@gmail.com";
+  await seedRoleTeam({ [carol]: "PHOTOGRAPHER" });
+  const session = {
+    deviceId: "dev_1",
+    memberName: "كارول",
+    checkInMillis: Date.now() - 600000,
+    checkOutMillis: 0,
+    totalMinutes: 0,
+    isOnSite: true,
+    segmentStartMillis: Date.now() - 600000,
+    lastUpdatedMillis: Date.now() - 1000,
+  };
+  const path = `users/${ALICE_UID}/assignments/b_full__carol`;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(path).set(
+      validAssignmentPayload(ALICE_UID, "b_full", carol, {
+        clientPhone2: "01101234567",
+        venueLat: 30.0459,
+        venueLng: 31.2326,
+        venueRadiusMeters: 250,
+        reminderMinutesBefore: 1440,
+        status: "ACCEPTED",
+        acceptedAtMillis: Date.now() - 900000,
+        doneAtMillis: 0,
+        locationSessions: { dev_1: session },
+        clientDue: 8000,
+        orderTotal: 12000,
+        orderPaid: 4000,
+        clientNotes: "ملاحظات العميل",
+        collectedAmount: 0,
+        collectedAtMillis: 0,
+        cashHandedOver: false,
+      })
+    );
+  });
+  const mine = testEnv
+    .authenticatedContext("carol_uid", { email: carol, email_verified: true })
+    .firestore()
+    .doc(path);
+  const at = () => new Date(Date.now() - 600);
+  await assertSucceeds(mine.update({ "locationSessions.dev_2": session, updatedAt: at() }));
+  await assertSucceeds(mine.update({ status: "DONE", doneAtMillis: Date.now(), updatedAt: at() }));
+  await assertSucceeds(mine.update({ collectedAmount: 8000, collectedAtMillis: Date.now(), updatedAt: at() }));
+
+  await assertFails(mine.update({ collectedAmount: -1, updatedAt: at() }));
+  await assertFails(mine.update({ status: "LOST", updatedAt: at() }));
+  await assertFails(mine.update({ locationSessions: "none", updatedAt: at() }));
+  await assertFails(mine.update({ clientDue: 0, updatedAt: at() }));
+  await assertFails(mine.update({ cashHandedOver: true, updatedAt: at() }));
+});
+
+test("Members can finish the paperwork of a completed booking that carries every field (rules expression budget)", async () => {
+  const sam = "sam@gmail.com";
+  const mona = "mona@gmail.com";
+  await seedRoleTeam({ [sam]: "FULL_ACCESS", [mona]: "MANAGER" });
+  const path = `users/${ALICE_UID}/bookings/b_done_full`;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(path).set(
+      validBookingPayload(ALICE_UID, {
+        receiptNumber: "FS-26101",
+        clientPhone2: "01101234567",
+        occasionType: "زفاف",
+        hasExplicitTime: true,
+        deliveryDate: "2027-01-20",
+        extrasSummary: "ألبوم",
+        extrasTotal: 500,
+        photographerName: "كارول",
+        printCost: 100,
+        photographerFee: 1500,
+        pendingSync: false,
+        syncedToSheet: true,
+        deliveryStage: "EDITING",
+        galleryLink: "",
+        paymentHistory: "2026-12-01|4000|CASH",
+        photographerPaid: false,
+        venueLat: 30.05,
+        venueLng: 31.23,
+        venueRadiusMeters: 300,
+        locationSessions: {},
+        assignedEmails: ["carol@gmail.com"],
+        crewFees: { "carol@gmail.com": 1500 },
+        crewNote: "تصوير الزفة",
+        status: "COMPLETED",
+      })
+    );
+  });
+  const at = () => new Date(Date.now() - 600);
+  for (const [uid, email] of [["sam_uid", sam], ["mona_uid", mona]]) {
+    const doc = testEnv.authenticatedContext(uid, { email, email_verified: true }).firestore().doc(path);
+    await assertSucceeds(doc.update({ deliveryStage: "DELIVERED", galleryLink: "https://photos.example/x", updatedAt: at() }));
+    await assertSucceeds(doc.update({ depositAmount: 5000, paymentHistory: "2026-12-01|4000|CASH;2026-12-20|1000|CASH", updatedAt: at() }));
+    await assertSucceeds(doc.update({ photographerPaid: true, updatedAt: at() }));
+
+    await assertFails(doc.update({ depositAmount: -1, updatedAt: at() }));
+    await assertFails(doc.update({ deliveryStage: "LOST", updatedAt: at() }));
+    await assertFails(doc.update({ venueLat: 500, updatedAt: at() }));
+    await assertFails(doc.update({ photographerPaid: "yes", updatedAt: at() }));
+    await assertFails(doc.update({ totalAmount: 1, updatedAt: at() }));
+    await assertFails(doc.update({ clientName: "تغيير", updatedAt: at() }));
+    await assertFails(doc.update({ status: "CANCELLED", updatedAt: at() }));
+    await assertFails(doc.update({ followUpDone: true, updatedAt: new Date(Date.now() + 9e6) }));
+    // Reopening is allowed on its own, and finishing again.
+    await assertFails(doc.update({ status: "IN_PROGRESS", totalAmount: 1, updatedAt: at() }));
+    await assertSucceeds(doc.update({ status: "IN_PROGRESS", updatedAt: at() }));
+    await assertSucceeds(doc.update({ status: "COMPLETED", updatedAt: at() }));
+  }
+});
