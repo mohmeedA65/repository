@@ -74,7 +74,7 @@ import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
-import com.example.ui.components.LiveConnectedTeamCard
+import com.example.ui.components.TeamPeopleCard
 import com.example.ui.components.StudioDesignTokens
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
@@ -256,6 +256,7 @@ fun StudioManagementScreen(
                     sharedOwnerEmail = sharedOwnerEmail,
                     bookings = bookings,
                     connectedDevices = connectedDevices,
+                    studioMembers = studioMembers,
                     localDeviceId = localDeviceId,
                     localMemberName = deviceMemberName,
                     localDeviceName = localDeviceName,
@@ -455,6 +456,7 @@ private fun SettingsHubList(
     sharedOwnerEmail: String? = null,
     bookings: List<Booking> = emptyList(),
     connectedDevices: List<ConnectedDevice> = emptyList(),
+    studioMembers: List<StudioMember> = emptyList(),
     localDeviceId: String = "",
     localMemberName: String = "",
     localDeviceName: String = "",
@@ -661,22 +663,20 @@ private fun SettingsHubList(
 
         // Section 2: 4 Consolidated System & App Settings (Zero Scattering)
         item(key = "management_live_team_devices", contentType = "team_devices") {
-            LiveConnectedTeamCard(
+            TeamPeopleCard(
                 connectedDevices = connectedDevices,
+                members = studioMembers,
                 bookings = bookings,
                 localDeviceId = localDeviceId,
                 localMemberName = localMemberName,
-                cloudLocationRulesPending = cloudLocationRulesPending,
-                clockMillis = clockMillis,
                 localUserEmail = userEmail.orEmpty(),
                 localDeviceModelName = localDeviceName,
-                isSharedWorkspace = isSharedWorkspace,
-                sharedOwnerEmail = sharedOwnerEmail,
-                livePresenceError = livePresenceError,
+                clockMillis = clockMillis,
+                connectionPaused = cloudLocationRulesPending,
+                connectionProblem = livePresenceError,
                 onOpenBooking = onOpenBooking,
-                onOpenTeamDevices = { onSelectSection(SettingsSection.TEAM_ACCESS) },
-                onRetryCloudSync = onRetryCloudSync,
-                onPingLiveTeam = onPingLiveTeam
+                onRefresh = onPingLiveTeam,
+                onManageTeam = { onSelectSection(SettingsSection.TEAM_ACCESS) }
             )
         }
 

@@ -1083,3 +1083,142 @@ button.card {
 .order-fee-paid { color: var(--emerald); font-weight: 700; font-size: 13px; }
 .order-fee-owed { color: var(--accent-ink); font-weight: 700; font-size: 13px; }
 .order-notes { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--amber-soft); font-size: 14.5px; white-space: pre-wrap; }
+
+/* Team and phones */
+.person-badge {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.person-badge i {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2.5px solid var(--surface);
+  background: #22a06b;
+}
+
+.person {
+  border-bottom: 1px solid var(--border);
+}
+
+.person .list-row {
+  border-bottom: 0;
+}
+
+.person-online,
+.person-shoot {
+  display: block;
+  font-size: 13px;
+}
+
+.person-online {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.person-arrow {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.18s;
+}
+
+.person-arrow.open {
+  transform: rotate(180deg);
+}
+
+.person-phones {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 10px;
+}
+
+.person-phones li {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 52px;
+}
+
+.person-phones li > svg {
+  flex: none;
+  width: 46px;
+  color: var(--muted);
+}
+
+.person-phones li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.person-phones li span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-manage {
+  justify-content: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+
+.on-site-panel {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, var(--hero-start), var(--hero-end));
+  color: #fff;
+}
+
+.on-site-panel .person-badge {
+  background: var(--hero-accent);
+  color: #18181b;
+}
+
+.on-site-panel .person-badge i {
+  border-color: var(--hero-start);
+}
+
+.on-site-panel > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.on-site-panel > div > * {
+  display: block;
+}
+
+.on-site-panel > div > span {
+  font-size: 13px;
+  opacity: 0.82;
+}
+
+.on-site-panel > b {
+  flex: none;
+  font-size: 18px;
+  color: #6ee7b7;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-arrow {
+    transition: none;
+  }
+}

@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,8 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Campaign
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -38,8 +35,6 @@ import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -68,7 +63,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,7 +70,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
@@ -88,13 +81,10 @@ import com.example.ui.components.shareStudioText
 import com.example.data.StudioRole
 import com.example.data.StudioProfile
 import com.example.data.WorkspaceSyncState
-import com.example.location.DeviceVenuePresenceState
-import com.example.location.LocationSessionEngine
-import com.example.location.TeamPresenceResolver
 import com.example.sync.SheetSyncResult
-import com.example.ui.components.LiveSessionTimerText
+import com.example.ui.components.PersonBadge
 import com.example.ui.components.StudioSectionHeader
-import com.example.ui.components.formatLocalizedClock
+import com.example.ui.components.TeamPeopleCard
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticIndigoColor
@@ -548,496 +538,24 @@ internal fun TeamAccessSubScreen(
             }
         }
 
-        // Card 0B: Connected Devices Live Registry
+        // Everyone in the studio and their phones
         item {
-            val presenceByKey = remember(
-                connectedDevices,
-                bookings,
-                localDeviceId,
-                localMemberName,
-                userEmail,
-                localDeviceName,
-                clockMillis
-            ) {
-                TeamPresenceResolver.buildDeviceStatuses(
-                    connectedDevices = connectedDevices,
-                    bookings = bookings,
-                    localDeviceId = localDeviceId,
-                    localMemberName = localMemberName,
-                    nowMillis = clockMillis,
-                    includeLocalFallback = true,
-                    localUserEmail = userEmail.orEmpty(),
-                    localDeviceModelName = localDeviceName
-                ).associateBy { it.deviceKey }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioSectionHeader(
-                        title = tr(
-                            "الأجهزة المتصلة بالاستوديو (${connectedDevices.size})",
-                            "Connected Studio Devices (${connectedDevices.size})"
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        onClick = onPingLiveTeam,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.55f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp).testTag("team_access_ping_live_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            tint = emerald,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = tr("تحديث لحظي", "Live Ping"),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = emerald
-                        )
-                    }
-                }
-                val cleanRoomOwner = sharedOwnerEmail?.trim().orEmpty()
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (!cloudLocationRulesPending && livePresenceError == null) {
-                        emerald.copy(alpha = 0.08f)
-                    } else {
-                        amber.copy(alpha = 0.09f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (!cloudLocationRulesPending && livePresenceError == null) {
-                            emerald.copy(alpha = 0.3f)
-                        } else {
-                            amber.copy(alpha = 0.4f)
-                        }
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (!cloudLocationRulesPending && livePresenceError == null) {
-                                Icons.Outlined.CloudDone
-                            } else {
-                                Icons.Outlined.CloudOff
-                            },
-                            contentDescription = null,
-                            tint = if (!cloudLocationRulesPending && livePresenceError == null) emerald else amber,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = when {
-                                !cloudLocationRulesPending && livePresenceError == null && isSharedWorkspace ->
-                                    tr(
-                                        "متصل بالغرفة السحابية المشتركة (${cleanRoomOwner.ifBlank { sharedStudioName.orEmpty() }})",
-                                        "Connected to Shared Cloud Room (${cleanRoomOwner.ifBlank { sharedStudioName.orEmpty() }})"
-                                    )
-                                !cloudLocationRulesPending && livePresenceError == null ->
-                                    tr(
-                                        "غرفة السيرفر اللحظي نشطة — كل الأجهزة المربوطة هنا ترى بعضها لحظياً",
-                                        "Live cloud server room active — all linked devices here see each other in real time"
-                                    )
-                                else -> livePresenceError ?: tr(
-                                    "تحقق من اتصال السحابة أو قواعد Firebase",
-                                    "Check cloud connection or Firebase rules"
-                                )
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                if (cloudLocationRulesPending) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = amber.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, amber.copy(alpha = 0.45f))
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = tr(
-                                        "مزامنة الأجهزة وسجلات اللوكيشن متوقفة حالياً لأن قواعد Firebase القديمة مفعّلة — انشر ملف firestore.rules في Firebase Console لتظهر كل الأجهزة والعدادات للجميع.",
-                                        "Cross-device registry & venue timers are paused because legacy Firebase rules are active — publish firestore.rules in Firebase Console so every device sees all devices & timers."
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onRetryCloudSync,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, amber),
-                                modifier = Modifier.fillMaxWidth().height(38.dp)
-                            ) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null, tint = amber, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tr("إعادة فحص السحابة والاتصال الآن", "Retry Cloud Sync Now"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = amber
-                                )
-                            }
-                        }
-                    }
-                }
-                if (connectedDevices.isEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Outlined.Devices, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
-                            Text(
-                                text = tr(
-                                    "ستظهر هنا كل الهواتف المتصلة وإصدار التطبيق على كل جهاز ووقت آخر مزامنة تلقائياً بمجرد تفعيل قواعد السحابة.",
-                                    "All linked phones, their installed app version, and last sync time appear here automatically once cloud rules are active."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        connectedDevices.forEach { device ->
-                            val isCurrent = device.deviceId == localDeviceId
-                            val isUpToDate = device.isWebApp() || device.appVersionCode >= latestKnownCode
-                            val presence = presenceByKey[LocationSessionEngine.sanitizeMemberKey(device.deviceId)]
-                            val primaryName = device.memberName.trim()
-                                .ifBlank { presence?.photographerName?.trim().orEmpty() }
-                                .ifBlank { device.deviceName.ifBlank { "Android" } }
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    when {
-                                        presence?.presenceState == DeviceVenuePresenceState.ON_SITE_NOW -> emerald.copy(alpha = 0.65f)
-                                        isCurrent -> studioTheme.accent.copy(alpha = 0.6f)
-                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                                    }
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PhoneAndroid,
-                                            contentDescription = null,
-                                            tint = if (presence?.presenceState == DeviceVenuePresenceState.ON_SITE_NOW) {
-                                                emerald
-                                            } else if (isUpToDate) {
-                                                studioTheme.accent
-                                            } else {
-                                                amber
-                                            },
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = primaryName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (isCurrent) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = studioTheme.accent.copy(alpha = 0.16f)
-                                                    ) {
-                                                        Text(
-                                                            text = tr("جهازك", "Your device"),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = studioTheme.accent,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (device.deviceName.isNotBlank()) {
-                                                Text(
-                                                    text = "📱 ${device.deviceName}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            if (device.userEmail.isNotBlank()) {
-                                                Text(
-                                                    text = "✉️ ${device.userEmail}",
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            val lastTime = formatDeviceTimestamp(
-                                                maxOf(
-                                                    device.updatedAt?.toDate()?.time ?: 0L,
-                                                    device.lastSeenAtMillis,
-                                                    device.lastSyncedAtMillis
-                                                )
-                                            )
-                                            val seenRelative = TeamPresenceResolver.formatRelativeSeenLabel(
-                                                lastSeenMillis = presence?.lastSeenAtMillis
-                                                    ?: maxOf(device.lastSeenAtMillis, device.lastSyncedAtMillis),
-                                                nowMillis = clockMillis,
-                                                isEnglish = appLanguage.isEnglish
-                                            )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                val isOnline = presence?.isOnlineNow == true || isCurrent
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (isOnline) {
-                                                        emerald.copy(alpha = 0.14f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceVariant
-                                                    }
-                                                ) {
-                                                    Text(
-                                                        text = if (isOnline) {
-                                                            tr("🟢 متصل الآن", "🟢 Online now")
-                                                        } else {
-                                                            val offSuffix = seenRelative.ifBlank { lastTime }
-                                                            tr("⚫ غير متصل • $offSuffix", "⚫ Offline • $offSuffix")
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isOnline) emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                            Text(
-                                                text = if (isUpToDate) {
-                                                    tr(
-                                                        "إصدار v${device.appVersionName} (محدّث ✓) • $lastTime",
-                                                        "v${device.appVersionName} (Up to date ✓) • $lastTime"
-                                                    )
-                                                } else {
-                                                    tr(
-                                                        "إصدار v${device.appVersionName} (بحاجة لتحديث) • $lastTime",
-                                                        "v${device.appVersionName} (Update needed) • $lastTime"
-                                                    )
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isUpToDate) emerald else amber,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                        if (!isCurrent && !isSharedWorkspace) {
-                                            IconButton(onClick = { onRemoveConnectedDevice(device.deviceId) }) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = tr("إزالة الجهاز", "Remove device"),
-                                                    tint = crimson
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Live venue attendance strip for this connected device
-                                    val activeBooking = presence?.activeBooking
-                                    val activeSession = presence?.activeSession
-                                    when (presence?.presenceState) {
-                                        DeviceVenuePresenceState.ON_SITE_NOW if activeBooking != null && activeSession != null -> {
-                                            val arrivalClock = if (activeSession.checkInMillis > 0L) {
-                                                formatLocalizedClock(activeSession.checkInMillis, appLanguage.isEnglish)
-                                            } else {
-                                                "—"
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(11.dp),
-                                                color = emerald.copy(alpha = 0.11f),
-                                                border = BorderStroke(1.dp, emerald.copy(alpha = 0.4f)),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(11.dp))
-                                                    .clickable { onOpenBooking(activeBooking.id) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = tr(
-                                                                "🟢 باللوكيشن الآن • ${activeBooking.location.ifBlank { activeBooking.clientName }}",
-                                                                "🟢 On-site now • ${activeBooking.location.ifBlank { activeBooking.clientName }}"
-                                                            ),
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = emerald,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = tr(
-                                                                "وقت الوصول: $arrivalClock • ${activeBooking.clientName}",
-                                                                "Arrival: $arrivalClock • ${activeBooking.clientName}"
-                                                            ),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    LiveSessionTimerText(
-                                                        session = activeSession,
-                                                        isEnglish = appLanguage.isEnglish,
-                                                        fontSize = 14.sp,
-                                                        color = emerald
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        DeviceVenuePresenceState.COMPLETED_TODAY if activeBooking != null && activeSession != null -> {
-                                            val arrivalClock = if (activeSession.checkInMillis > 0L) {
-                                                formatLocalizedClock(activeSession.checkInMillis, appLanguage.isEnglish)
-                                            } else {
-                                                "—"
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(11.dp),
-                                                color = indigo.copy(alpha = 0.08f),
-                                                border = BorderStroke(1.dp, indigo.copy(alpha = 0.3f)),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(11.dp))
-                                                    .clickable { onOpenBooking(activeBooking.id) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = tr(
-                                                            "✅ أنهى اللوكيشن اليوم • ${activeBooking.location.ifBlank { activeBooking.clientName }} (وصول $arrivalClock)",
-                                                            "✅ Completed today • ${activeBooking.location.ifBlank { activeBooking.clientName }} (In $arrivalClock)"
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    LiveSessionTimerText(
-                                                        session = activeSession,
-                                                        isEnglish = appLanguage.isEnglish,
-                                                        fontSize = 12.sp,
-                                                        color = indigo
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        else -> {
-                                            val nextVenue = presence?.nextTodayBooking?.location?.trim()
-                                                ?.takeIf { it.isNotEmpty() }
-                                            Surface(
-                                                shape = RoundedCornerShape(11.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = if (nextVenue != null) {
-                                                            tr(
-                                                                "⚪ لم يصل للوكيشن بعد • $nextVenue",
-                                                                "⚪ Not at venue yet • $nextVenue"
-                                                            )
-                                                        } else {
-                                                            tr(
-                                                                "⚪ خارج اللوكيشن حالياً",
-                                                                "⚪ Not at a shoot venue right now"
-                                                            )
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Text(
-                                                        text = if (device.autoTrackingEnabled) {
-                                                            tr("تتبع GPS مفعّل", "GPS Active")
-                                                        } else {
-                                                            tr("تتبع GPS متوقف", "GPS Off")
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (device.autoTrackingEnabled) emerald else amber
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            TeamPeopleCard(
+                connectedDevices = connectedDevices,
+                members = studioMembers,
+                bookings = bookings,
+                localDeviceId = localDeviceId,
+                localMemberName = localMemberName,
+                localUserEmail = userEmail.orEmpty(),
+                localDeviceModelName = localDeviceName,
+                clockMillis = clockMillis,
+                connectionPaused = cloudLocationRulesPending,
+                connectionProblem = livePresenceError,
+                latestVersionCode = latestKnownCode,
+                onOpenBooking = { onOpenBooking(it.id) },
+                onRefresh = onPingLiveTeam,
+                onRemoveDevice = if (isSharedWorkspace) null else onRemoveConnectedDevice
+            )
         }
 
         if (isSharedWorkspace) {
@@ -1415,41 +933,55 @@ internal fun TeamAccessSubScreen(
                     )
                 }
                 items(studioMembers, key = { it.memberEmail.ifBlank { it.id } }) { member ->
+                    val memberName = member.label.ifBlank { member.memberEmail.substringBefore("@") }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = member.label.ifBlank { member.memberEmail },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (member.label.isNotBlank()) {
+                        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                                modifier = Modifier.padding(end = 8.dp)
+                            ) {
+                                PersonBadge(memberName, online = false)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = memberName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = member.memberEmail,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Text(
+                                        text = if (member.active) tr("الحساب شغال", "Account active")
+                                        else tr("الحساب موقوف", "Account suspended"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (member.active) emerald else crimson,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                                val memberRole = StudioRole.fromStored(member.role)
+                                Switch(
+                                    checked = member.active,
+                                    onCheckedChange = { onSetMemberActive(member.memberEmail, it) },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("member_active_${member.memberEmail}")
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                                 AssistChip(
                                     onClick = { pendingRoleMember = member },
                                     label = {
                                         Text(
-                                            text = tr("الدور: ", "Role: ") + memberRole.label(),
+                                            text = tr("الدور: ", "Role: ") + StudioRole.fromStored(member.role).label(),
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1463,43 +995,27 @@ internal fun TeamAccessSubScreen(
                                     },
                                     modifier = Modifier.testTag("member_role_${member.memberEmail}")
                                 )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = if (member.active) tr("الحساب شغال", "Account active")
-                                        else tr("الحساب موقوف", "Account suspended"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (member.active) MaterialTheme.colorScheme.onSurfaceVariant else crimson,
-                                        fontWeight = if (member.active) FontWeight.Normal else FontWeight.Bold,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Switch(
-                                        checked = member.active,
-                                        onCheckedChange = { onSetMemberActive(member.memberEmail, it) },
-                                        enabled = !isBusy,
-                                        modifier = Modifier.testTag("member_active_${member.memberEmail}")
+                                Spacer(modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { shareStudioText(context, AppInviteText.build(member.memberEmail)) },
+                                    modifier = Modifier.testTag("share_app_${member.memberEmail}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = tr("ابعتله لينك التطبيق", "Send them the app link"),
+                                        tint = studioTheme.accent
                                     )
                                 }
-                            }
-                            IconButton(
-                                onClick = { shareStudioText(context, AppInviteText.build(member.memberEmail)) },
-                                modifier = Modifier.testTag("share_app_${member.memberEmail}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = tr("ابعتله لينك التطبيق", "Send them the app link"),
-                                    tint = studioTheme.accent
-                                )
-                            }
-                            IconButton(
-                                onClick = { pendingRevokeEmail = member.memberEmail },
-                                modifier = Modifier.testTag("revoke_member_${member.memberEmail}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = tr("إلغاء الصلاحية", "Revoke access"),
-                                    tint = crimson
-                                )
+                                IconButton(
+                                    onClick = { pendingRevokeEmail = member.memberEmail },
+                                    modifier = Modifier.testTag("revoke_member_${member.memberEmail}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = tr("إلغاء الصلاحية", "Revoke access"),
+                                        tint = crimson
+                                    )
+                                }
                             }
                         }
                     }

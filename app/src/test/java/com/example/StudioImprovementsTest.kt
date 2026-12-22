@@ -94,4 +94,38 @@ class StudioImprovementsTest {
         assertTrue(text.contains(AppInviteText.ANDROID_URL) && text.contains(AppInviteText.IPHONE_URL))
         assertTrue(text.contains("karim@example.com"))
     }
+
+    @Test
+    fun teamPeopleShowsEachPersonOnceWithOnlyTheirOwnShoot() {
+        val now = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 12) }.timeInMillis
+        fun device(id: String, email: String, name: String, seen: Long) = com.example.data.ConnectedDevice(
+            deviceId = id, deviceName = "Phone $id", memberName = name, userEmail = email, lastSeenAtMillis = seen
+        )
+        val bookings = listOf(
+            Booking(id = "b1", clientName = "Nada", sessionDateMillis = now + 60_000, status = "CONFIRMED", assignedEmails = listOf("Karim@test.com"))
+        )
+        val statuses = com.example.location.TeamPresenceResolver.buildDeviceStatuses(
+            connectedDevices = listOf(
+                device("a1", "owner@test.com", "Mohamed", now),
+                device("a2", "owner@test.com", "Mohamed", now - 900_000),
+                device("k1", "karim@test.com", "K", now - 900_000)
+            ),
+            bookings = bookings, localDeviceId = "a1", nowMillis = now
+        )
+        val people = com.example.location.TeamPeople.build(
+            statuses,
+            listOf(
+                com.example.data.StudioMember(memberEmail = "karim@test.com", label = "Karim Samy"),
+                com.example.data.StudioMember(memberEmail = "sara@test.com", label = "Sara Ali"),
+                com.example.data.StudioMember(memberEmail = "old@test.com", label = "Old", active = false)
+            ),
+            bookings, now
+        )
+        assertEquals(listOf("Mohamed", "Karim Samy", "Sara Ali"), people.map { it.name })
+        assertEquals(listOf(2, 1, 0), people.map { it.devices.size })
+        assertEquals(listOf(null, "b1", null), people.map { it.nextToday?.id })
+        assertTrue(people.first().isMe)
+        assertEquals("KS", com.example.location.TeamPeople.initials("Karim Samy"))
+        assertEquals("ك", com.example.location.TeamPeople.initials("كريم سامي"))
+    }
 }

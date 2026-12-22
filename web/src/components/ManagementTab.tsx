@@ -6,7 +6,6 @@ import {
   Package,
   Palette,
   Plus,
-  RefreshCw,
   Send,
   Share2,
   Trash2,
@@ -16,16 +15,15 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
-  computeLiveElapsedMillis,
-  formatElapsedDuration,
   formatMoney,
-  formatRelativeSeenLabel,
   normalizeToLatin,
   parseNumberOrZero,
   resolveTeamPresenceStatuses,
 } from '../lib/studioLogic';
 import { financeReport, periodOf } from '../lib/finance';
 import { appInviteText, shareText } from '../lib/share';
+import { buildTeamPeople } from '../lib/teamPeople';
+import { PersonBadge, TeamPeople } from './TeamPeople';
 import { FinanceSheet } from './FinanceSheet';
 import { Sheet, useConfirm } from './ui';
 import { STUDIO_THEME_PALETTES } from '../lib/theme';
@@ -122,26 +120,27 @@ export function ManagementTab({
 }: ManagementTabProps) {
   const perms = usePermissions();
   const [openSheet, setOpenSheet] = useState<MgmtSheet>(null);
-  const [pinging, setPinging] = useState(false);
   const currency = profile.currency || 'ج.م';
 
-  // Live team presence sorted accurately (On-site -> Online -> Offline)
-  const deviceStatuses = useMemo(
+  const people = useMemo(
     () =>
-      resolveTeamPresenceStatuses({
-        connectedDevices,
+      buildTeamPeople(
+        resolveTeamPresenceStatuses({
+          connectedDevices,
+          bookings,
+          localDeviceId,
+          localMemberName: memberName,
+          localUserEmail: userEmail,
+          localDeviceModelName: localDeviceName,
+          nowMillis,
+          includeLocalFallback: true,
+        }),
+        studioMembers,
         bookings,
-        localDeviceId,
-        localMemberName: memberName,
-        localUserEmail: userEmail,
-        localDeviceModelName: localDeviceName,
-        nowMillis,
-        includeLocalFallback: true,
-      }).slice(0, 12),
-    [connectedDevices, bookings, localDeviceId, memberName, userEmail, localDeviceName, nowMillis]
+        nowMillis
+      ),
+    [connectedDevices, bookings, localDeviceId, memberName, userEmail, localDeviceName, nowMillis, studioMembers]
   );
-
-  const onlineCount = useMemo(() => deviceStatuses.filter((d) => d.isOnlineNow).length, [deviceStatuses]);
 
   const monthProfit = useMemo(
     () => financeReport(bookings, expenses, periodOf(nowMillis)).netProfit,
@@ -231,70 +230,17 @@ export function ManagementTab({
         ))}
       </div>
 
-      <div className="row-between">
-        <h2 className="section-title">{en ? `Phones online (${onlineCount})` : `الموبايلات المتصلة (${onlineCount})`}</h2>
-        <button
-          type="button"
-          className="btn btn-sm btn-icon btn-soft"
-          disabled={pinging}
-          aria-label={en ? 'Refresh' : 'تحديث'}
-          onClick={async () => {
-            setPinging(true);
-            try {
-              await onPingDevices();
-              onToast(en ? 'Updated ✓' : 'اتحدّث ✓');
-            } finally {
-              setPinging(false);
-            }
-          }}
-        >
-          <RefreshCw size={16} className={pinging ? 'spin' : ''} />
-        </button>
-      </div>
-      <div className="card list-card">
-        {deviceStatuses.map((dev) => (
-          <div key={dev.deviceId} className="list-row" style={{ cursor: 'default' }}>
-            <span className={`live-dot ${dev.isOnlineNow ? 'online' : 'offline'}`} />
-            <div>
-              <strong>{dev.photographerName}</strong>
-              <span className="muted-text">
-                {[
-                  dev.isThisDevice ? (en ? 'This phone' : 'الموبايل ده') : formatRelativeSeenLabel(dev.lastSeenMillis, nowMillis, lang),
-                  dev.deviceModelName,
-                ]
-                  .filter(Boolean)
-                  .join(en ? ', ' : '، ')}
-              </span>
-              {dev.activeSession && (
-                <div style={{ marginTop: 4 }}>
-                  <span className={`pill ${dev.presenceState === 'ON_SITE_NOW' ? 'pill-emerald' : 'pill-amber'}`}>
-                    {dev.presenceState === 'ON_SITE_NOW'
-                      ? `${en ? 'At' : 'عند'} ${dev.activeClientName} ${formatElapsedDuration(computeLiveElapsedMillis(dev.activeSession, nowMillis), lang)}`
-                      : `${en ? 'Finished today:' : 'خلّص النهارده:'} ${dev.activeClientName}`}
-                  </span>
-                </div>
-              )}
-            </div>
-            {!dev.isThisDevice && (
-              <button
-                type="button"
-                className="btn btn-sm btn-icon btn-soft"
-                aria-label={en ? `Remove ${dev.photographerName}'s phone` : `شيل موبايل ${dev.photographerName}`}
-                onClick={async () => {
-                  const yes = await confirm({
-                    title: en ? `Remove ${dev.photographerName}'s phone from the list?` : `تشيل موبايل ${dev.photographerName} من القايمة؟`,
-                    message: en ? 'It comes back if the app is opened on it again.' : 'هيرجع يظهر لو فتحوا التطبيق عليه تاني.',
-                    action: en ? 'Remove the phone' : 'شيل الموبايل',
-                  });
-                  if (yes) await onRemoveDevice(dev.deviceId);
-                }}
-              >
-                <Trash2 size={15} />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      <TeamPeople
+        people={people}
+        nowMillis={nowMillis}
+        lang={lang}
+        onRefresh={async () => {
+          await onPingDevices();
+          onToast(en ? 'Updated ✓' : 'اتحدّث ✓');
+        }}
+        onRemoveDevice={onRemoveDevice}
+        onManageTeam={() => setOpenSheet('TEAM')}
+      />
 
       <div className="card row-between">
         <div style={{ minWidth: 0 }}>
@@ -488,7 +434,8 @@ export function ManagementTab({
                   {studioMembers.map((m) => (
                     <div key={m.memberEmail} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div className="row-between">
-                        <div>
+                        <PersonBadge name={m.label || m.memberEmail} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontWeight: 700 }}>{m.label || m.memberEmail}</div>
                           <div className="muted-text mono" style={{ fontSize: 12 }}>{m.memberEmail}</div>
                         </div>
