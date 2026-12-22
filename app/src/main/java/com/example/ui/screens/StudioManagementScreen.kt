@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,11 +30,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,14 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.BuildConfig
@@ -75,18 +77,17 @@ import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
-import com.example.ui.components.TeamPeopleCard
+import com.example.location.DeviceVenuePresenceState
+import com.example.location.TeamPeople
+import com.example.location.TeamPresenceResolver
 import com.example.ui.components.StudioDesignTokens
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
-import com.example.ui.components.semanticEmeraldColor
-import com.example.ui.components.semanticIndigoColor
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeStyle
-import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
@@ -101,7 +102,10 @@ enum class SettingsSection {
     BRANDING,
     TEAM_ACCESS,
     SHEETS,
-    NOTIFICATIONS_ACCOUNT
+    // Kept under its old name: a phone can restore it from before the update.
+    NOTIFICATIONS_ACCOUNT,
+    SHOOT_TIME,
+    BACKGROUND_WIDGET
 }
 
 @Composable
@@ -184,6 +188,8 @@ fun StudioManagementScreen(
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
+    // Held here so coming back from a page returns to the same place in the list.
+    val hubListState = rememberLazyListState()
     var pendingAutoOpenExpense by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(requestedSection, autoOpenAddExpense) {
@@ -239,35 +245,28 @@ fun StudioManagementScreen(
                     profile = profile,
                     themeStyle = themeStyle,
                     themeMode = themeMode,
-                    appLanguage = appLanguage,
-                    onLanguageChange = onLanguageChange,
                     packagesCount = packages.size,
                     clientsCount = clientsCount,
                     vipClientsCount = vipClientsCount,
-                    expensesCount = expenses.size,
                     kpis = kpis,
                     currency = currency,
                     hasNotificationPermission = hasNotificationPermission,
+                    shootTimeOn = isLocationAutoTrackingEnabled,
+                    shootTimeReady = hasForegroundLocationPermission && hasBackgroundLocationPermission && isDeviceLocationEnabled,
                     userEmail = userEmail,
-                    studioMembersCount = studioMembers.size,
-                    connectedDevicesCount = connectedDevices.size,
                     outdatedDevicesCount = outdatedDevicesCount,
                     hasAvailableUpdate = appUpdateState.availableUpdate != null,
                     isSharedWorkspace = isSharedWorkspace,
-                    sharedOwnerEmail = sharedOwnerEmail,
                     bookings = bookings,
                     connectedDevices = connectedDevices,
                     studioMembers = studioMembers,
                     localDeviceId = localDeviceId,
                     localMemberName = deviceMemberName,
                     localDeviceName = localDeviceName,
-                    cloudLocationRulesPending = cloudLocationRulesPending,
-                    livePresenceError = livePresenceError,
                     clockMillis = clockMillis,
-                    onOpenBooking = { booking -> onBookingClick(booking.id) },
-                    onRetryCloudSync = onRetryCloudSync,
-                    onPingLiveTeam = onPingLiveTeam,
+                    listState = hubListState,
                     onSelectSection = { activeSection = it },
+                    onSignOut = onSignOut,
                     modifier = modifier
                 )
             }
@@ -399,10 +398,18 @@ fun StudioManagementScreen(
             }
 
             SettingsSection.NOTIFICATIONS_ACCOUNT -> {
-                NotificationsAccountSubScreen(
-                    userEmail = userEmail,
+                NotificationsSubScreen(
                     hasNotificationPermission = hasNotificationPermission,
                     studioName = profile.studioName,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onSendTestNotification = onSendTestNotification,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
+
+            SettingsSection.SHOOT_TIME -> {
+                ShootTimeTrackingSubScreen(
                     isLocationAutoTrackingEnabled = isLocationAutoTrackingEnabled,
                     deviceMemberName = deviceMemberName,
                     hasForegroundLocationPermission = hasForegroundLocationPermission,
@@ -414,9 +421,14 @@ fun StudioManagementScreen(
                     onSaveDeviceMemberName = onSaveDeviceMemberName,
                     onRequestLocationPermissions = onRequestLocationPermissions,
                     onOpenLocationSettings = onOpenLocationSettings,
-                    onRequestNotificationPermission = onRequestNotificationPermission,
-                    onSendTestNotification = onSendTestNotification,
-                    onSignOut = onSignOut,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
+
+            SettingsSection.BACKGROUND_WIDGET -> {
+                BackgroundWidgetSubScreen(
+                    onFeedback = onFeedback,
                     onBack = { activeSection = SettingsSection.HUB },
                     modifier = modifier
                 )
@@ -434,370 +446,262 @@ internal fun ScopedTabBackHandler(
     BackHandler(enabled = hasBackTarget && isTabActiveProvider(), onBack = onBack)
 }
 
+private class HubRow(
+    val section: SettingsSection,
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val tag: String,
+    /** Something here is off or waiting for the person. */
+    val needsAttention: Boolean = false
+)
+
+/** Four groups, one subject per row: the work, the team, this phone, the account. */
 @Composable
 private fun SettingsHubList(
     profile: StudioProfile,
     themeStyle: AppThemeStyle,
     themeMode: AppThemeMode,
-    appLanguage: AppLanguage,
-    onLanguageChange: (AppLanguage) -> Unit,
     packagesCount: Int,
     clientsCount: Int,
     vipClientsCount: Int,
-    expensesCount: Int,
     kpis: StudioKpis,
     currency: String,
     hasNotificationPermission: Boolean,
+    shootTimeOn: Boolean,
+    shootTimeReady: Boolean,
     userEmail: String?,
-    studioMembersCount: Int,
-    connectedDevicesCount: Int = 0,
-    outdatedDevicesCount: Int = 0,
-    hasAvailableUpdate: Boolean = false,
+    outdatedDevicesCount: Int,
+    hasAvailableUpdate: Boolean,
     isSharedWorkspace: Boolean,
-    sharedOwnerEmail: String? = null,
-    bookings: List<Booking> = emptyList(),
-    connectedDevices: List<ConnectedDevice> = emptyList(),
-    studioMembers: List<StudioMember> = emptyList(),
-    localDeviceId: String = "",
-    localMemberName: String = "",
-    localDeviceName: String = "",
-    cloudLocationRulesPending: Boolean = false,
-    livePresenceError: String? = null,
-    clockMillis: Long = System.currentTimeMillis(),
-    onOpenBooking: (Booking) -> Unit = {},
-    onRetryCloudSync: () -> Unit = {},
-    onPingLiveTeam: () -> Unit = onRetryCloudSync,
+    bookings: List<Booking>,
+    connectedDevices: List<ConnectedDevice>,
+    studioMembers: List<StudioMember>,
+    localDeviceId: String,
+    localMemberName: String,
+    localDeviceName: String,
+    clockMillis: Long,
+    listState: LazyListState,
     onSelectSection: (SettingsSection) -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val permissions = LocalStudioPermissions.current
+    val appLanguage = LocalAppLanguage.current
     val context = LocalContext.current
-    val emerald = semanticEmeraldColor()
-    val amber = semanticAmberColor()
-    val indigo = semanticIndigoColor()
-    val studioTheme = LocalStudioTheme.current
-    val studioAccent = studioTheme.accent
-    var ignoringBatteryOpt by remember {
+    var backgroundAllowed by remember {
         mutableStateOf(WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context))
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        ignoringBatteryOpt = WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context)
+        backgroundAllowed = WidgetBackgroundRefreshScheduler.isIgnoringBatteryOptimizations(context)
     }
-
-    val crmStat = if (vipClientsCount > 0) {
-        tr("$clientsCount عميل • $vipClientsCount VIP", "$clientsCount clients • $vipClientsCount VIP")
-    } else {
-        tr("$clientsCount عميل مسجل", "$clientsCount clients")
-    }
-    val profitStat = ReceiptGenerator.formatMoney(kpis.realNetProfit, currency)
-    val packagesStat = if (packagesCount > 0) {
-        tr("$packagesCount باقة جاهزة", "$packagesCount packages")
-    } else {
-        tr("أضف باقاتك", "Add packages")
-    }
-    val brandingStat = profile.receiptThemeEnum().displayLabel(appLanguage)
-    val teamSubtitle = when {
-        hasAvailableUpdate -> tr(
-            "تحديث موحّد جديد متاح للتطبيق! • $connectedDevicesCount جهاز متصل",
-            "New unified app update ready! • $connectedDevicesCount device(s)"
-        )
-        !isSharedWorkspace && outdatedDevicesCount > 0 -> tr(
-            "$outdatedDevicesCount جهاز بإصدار أقدم • اضغط لإرسال إشعار تحديث 🔔",
-            "$outdatedDevicesCount older device(s) • Tap to send update alert 🔔"
-        )
-        isSharedWorkspace -> tr("متصل باستوديو مشترك ومزامنة موحّدة ✓", "Connected to shared studio & unified sync ✓")
-        connectedDevicesCount > 1 -> tr(
-            "$connectedDevicesCount أجهزة متصلة بمزامنة موحّدة ✓",
-            "$connectedDevicesCount connected devices on unified sync ✓"
-        )
-        studioMembersCount > 0 -> tr(
-            "$studioMembersCount حساب مصرح له • مزامنة وتحديث موحّد",
-            "$studioMembersCount authorized accounts • unified sync & updates"
-        )
-        else -> tr(
-            "ربط الأجهزة، التحديث الموحّد، وفحص إصدار التطبيق",
-            "Link devices, unified sync & app updates"
-        )
-    }
-    val sheetsLabel = when {
-        profile.googleSheetsUrl.isBlank() -> tr("الشيت غير مربوط", "Sheets unlinked")
-        kpis.pendingSheetsSyncCount > 0 -> tr("${kpis.pendingSheetsSyncCount} بانتظار الرفع", "${kpis.pendingSheetsSyncCount} pending")
-        else -> tr("الشيت متزامن ✓", "Sheets synced ✓")
-    }
-    val bgLabel = if (ignoringBatteryOpt) {
-        tr("الخلفية والويدجت مفعّلة ✓", "Background active ✓")
-    } else {
-        tr("اضغط للسماح بالخلفية", "Tap to allow background")
-    }
-    val syncAndBgSummary = "$sheetsLabel • $bgLabel"
-    val notifSummary = if (hasNotificationPermission) {
-        tr(
-            "التنبيهات مفعّلة ✓ • ${userEmail ?: "حساب Google"}",
-            "Reminders enabled ✓ • ${userEmail ?: "Google Account"}"
-        )
-    } else {
-        tr("إذن الإشعارات غير مفعّل • اضغط للتفعيل", "Notification permission disabled • Tap to enable")
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    val people = remember(
+        connectedDevices, studioMembers, bookings, localDeviceId, localMemberName, userEmail, localDeviceName, clockMillis
     ) {
-        // Clean Studio Header + Compact AR/EN Language Toggle Pill
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = tr("مركز الاستوديو", "Studio Hub"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = studioAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                // Compact inline AR/EN toggle (eliminates duplicate full card while keeping 1-tap switching)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha)),
-                    modifier = Modifier.testTag("settings_hub_language_card")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        AppLanguage.entries.forEach { lang ->
-                            val selected = appLanguage == lang
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (selected) studioAccent else Color.Transparent)
-                                    .clickable { onLanguageChange(lang) }
-                                    .testTag("hub_language_${lang.code}")
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (lang == AppLanguage.ARABIC) "عربي" else "EN",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Connected Studio Devices & Live Photographers Attendance
-        if (permissions.canSeeClientsDirectory || permissions.canEditStudioSettings) item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioSectionHeader(title = tr("أدوات العمل اليومية", "Studio Workspace"))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (permissions.canSeeClientsDirectory) WorkspaceGridTile(
-                        icon = Icons.Outlined.PeopleOutline,
-                        iconTint = indigo,
-                        title = tr("دليل العملاء", "Clients CRM"),
-                        statText = crmStat,
-                        tag = "settings_hub_clients",
-                        onClick = { onSelectSection(SettingsSection.CLIENTS) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (permissions.canSeeProfitAndExpenses) WorkspaceGridTile(
-                        icon = Icons.Outlined.BarChart,
-                        iconTint = emerald,
-                        title = tr("التقارير والأرباح", "Analytics"),
-                        statText = profitStat,
-                        subtitleHint = if (expensesCount > 0) tr("$expensesCount مصروف", "$expensesCount expenses") else tr("صافي الربح", "Net profit"),
-                        tag = "settings_hub_analytics",
-                        onClick = { onSelectSection(SettingsSection.ANALYTICS) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (permissions.canEditStudioSettings) WorkspaceGridTile(
-                        icon = Icons.Outlined.CameraAlt,
-                        iconTint = studioAccent,
-                        title = tr("باقات التصوير", "Packages"),
-                        statText = packagesStat,
-                        tag = "settings_hub_packages",
-                        onClick = { onSelectSection(SettingsSection.PACKAGES) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (permissions.canEditStudioSettings) WorkspaceGridTile(
-                        icon = Icons.Outlined.Storefront,
-                        iconTint = studioAccent,
-                        title = tr("هوية الإيصال", "Receipt Brand"),
-                        statText = brandingStat,
-                        tag = "settings_hub_branding",
-                        onClick = { onSelectSection(SettingsSection.BRANDING) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Section 2: 4 Consolidated System & App Settings (Zero Scattering)
-        item(key = "management_live_team_devices", contentType = "team_devices") {
-            TeamPeopleCard(
+        TeamPeople.build(
+            statuses = TeamPresenceResolver.buildDeviceStatuses(
                 connectedDevices = connectedDevices,
-                members = studioMembers,
                 bookings = bookings,
                 localDeviceId = localDeviceId,
                 localMemberName = localMemberName,
+                nowMillis = clockMillis,
+                includeLocalFallback = true,
                 localUserEmail = userEmail.orEmpty(),
-                localDeviceModelName = localDeviceName,
-                clockMillis = clockMillis,
-                connectionPaused = cloudLocationRulesPending,
-                connectionProblem = livePresenceError,
-                onOpenBooking = onOpenBooking,
-                onRefresh = onPingLiveTeam,
-                onManageTeam = { onSelectSection(SettingsSection.TEAM_ACCESS) }
+                localDeviceModelName = localDeviceName
+            ),
+            members = studioMembers,
+            bookings = bookings,
+            nowMillis = clockMillis
+        )
+    }
+    val onSite = people.filter { it.presence == DeviceVenuePresenceState.ON_SITE_NOW }
+    val teamNeedsUpdate = !isSharedWorkspace && outdatedDevicesCount > 0
+
+    val work = buildList {
+        if (permissions.canSeeClientsDirectory) add(
+            HubRow(
+                section = SettingsSection.CLIENTS,
+                icon = Icons.Outlined.PeopleOutline,
+                title = tr("العملاء", "Clients"),
+                subtitle = if (vipClientsCount > 0) {
+                    tr("$clientsCount عميل، منهم $vipClientsCount VIP", "$clientsCount clients, $vipClientsCount VIP")
+                } else {
+                    tr("$clientsCount عميل", "$clientsCount clients")
+                },
+                tag = "settings_hub_clients"
+            )
+        )
+        if (permissions.canSeeProfitAndExpenses) add(
+            HubRow(
+                section = SettingsSection.ANALYTICS,
+                icon = Icons.Outlined.BarChart,
+                title = tr("الفلوس والمصاريف", "Money and expenses"),
+                subtitle = ReceiptGenerator.formatMoney(kpis.realNetProfit, currency).let {
+                    tr("صافي الربح $it", "Net profit $it")
+                },
+                tag = "settings_hub_analytics"
+            )
+        )
+        if (permissions.canEditStudioSettings) {
+            add(
+                HubRow(
+                    section = SettingsSection.PACKAGES,
+                    icon = Icons.Outlined.CameraAlt,
+                    title = tr("الباقات والأسعار", "Packages and prices"),
+                    subtitle = if (packagesCount > 0) {
+                        tr("$packagesCount باقة", "$packagesCount packages")
+                    } else {
+                        tr("لسه مفيش باقات، ضيف أول واحدة", "No packages yet, add the first one")
+                    },
+                    tag = "settings_hub_packages"
+                )
+            )
+            add(
+                HubRow(
+                    section = SettingsSection.BRANDING,
+                    icon = Icons.Outlined.Storefront,
+                    title = tr("بيانات الاستوديو والإيصال", "Studio details and receipt"),
+                    subtitle = tr("الاسم والتليفون وشكل الإيصال وشروطه", "Name, phone, receipt style and terms"),
+                    tag = "settings_hub_branding"
+                )
+            )
+            add(
+                HubRow(
+                    section = SettingsSection.SHEETS,
+                    icon = Icons.Outlined.CloudSync,
+                    title = tr("مزامنة Google Sheets", "Google Sheets sync"),
+                    subtitle = when {
+                        profile.googleSheetsUrl.isBlank() -> tr("مش مربوط", "Not linked")
+                        kpis.pendingSheetsSyncCount > 0 -> tr(
+                            "${kpis.pendingSheetsSyncCount} حجز لسه ما اترفعش",
+                            "${kpis.pendingSheetsSyncCount} bookings not uploaded yet"
+                        )
+                        else -> tr("كله مرفوع", "Everything is uploaded")
+                    },
+                    tag = "settings_hub_sheets",
+                    needsAttention = profile.googleSheetsUrl.isNotBlank() && kpis.pendingSheetsSyncCount > 0
+                )
             )
         }
-
-        // Section 1: 2x2 Quick Studio Workspace Grid (Daily Business Tools), filtered by role
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("إعدادات التطبيق والنظام", "App & System Settings"))
-                SettingsHubGroupCard {
-                    SettingsHubRow(
-                        icon = Icons.Outlined.Palette,
-                        iconTint = studioAccent,
-                        title = tr("المظهر والثيم واللغة", "Theme, Appearance & Language"),
-                        subtitle = "${themeStyle.displayName(appLanguage)} • ${themeMode.displayLabel(appLanguage)}",
-                        tag = "settings_hub_appearance",
-                        onClick = { onSelectSection(SettingsSection.APPEARANCE) }
-                    )
-                    if (permissions.canEditStudioSettings) SettingsHubDivider()
-                    if (permissions.canEditStudioSettings) SettingsHubRow(
-                        icon = Icons.Outlined.CloudSync,
-                        iconTint = if (!ignoringBatteryOpt || kpis.pendingSheetsSyncCount > 0) amber else emerald,
-                        title = tr("المزامنة والخلفية والويدجت", "Sync, Background & Widget"),
-                        subtitle = syncAndBgSummary,
-                        tag = "settings_hub_sheets",
-                        onClick = { onSelectSection(SettingsSection.SHEETS) }
-                    )
-                    SettingsHubDivider()
-                    SettingsHubRow(
-                        icon = Icons.Outlined.GroupAdd,
-                        iconTint = when {
-                            hasAvailableUpdate || (!isSharedWorkspace && outdatedDevicesCount > 0) -> amber
-                            isSharedWorkspace || studioMembersCount > 0 -> emerald
-                            else -> indigo
-                        },
-                        title = tr("الفريق والصلاحيات", "Team and access"),
-                        subtitle = teamSubtitle,
-                        tag = "settings_hub_team_access",
-                        onClick = { onSelectSection(SettingsSection.TEAM_ACCESS) }
-                    )
-                    SettingsHubDivider()
-                    SettingsHubRow(
-                        icon = Icons.Outlined.NotificationsActive,
-                        iconTint = if (hasNotificationPermission) emerald else amber,
-                        title = tr("الإشعارات والحساب", "Notifications & Account"),
-                        subtitle = notifSummary,
-                        tag = "settings_hub_notifications",
-                        onClick = { onSelectSection(SettingsSection.NOTIFICATIONS_ACCOUNT) }
-                    )
-                }
-            }
-        }
     }
-}
+    val team = listOf(
+        HubRow(
+            section = SettingsSection.TEAM_ACCESS,
+            icon = Icons.Outlined.GroupAdd,
+            title = tr("الفريق والصلاحيات", "Team and access"),
+            subtitle = when {
+                hasAvailableUpdate -> tr("في تحديث جديد للتطبيق", "A new app update is ready")
+                onSite.size == 1 -> tr("${onSite[0].name} في التصوير دلوقتي", "${onSite[0].name} is at a shoot now")
+                onSite.size > 1 -> tr("${onSite.size} في التصوير دلوقتي", "${onSite.size} are at a shoot now")
+                teamNeedsUpdate -> tr("$outdatedDevicesCount جهاز محتاج تحديث", "$outdatedDevicesCount phones need the update")
+                else -> tr("${people.size} في الفريق", "${people.size} in the team")
+            },
+            tag = "settings_hub_team_access",
+            needsAttention = hasAvailableUpdate || (onSite.isEmpty() && teamNeedsUpdate)
+        )
+    )
+    val phone = listOf(
+        HubRow(
+            section = SettingsSection.NOTIFICATIONS_ACCOUNT,
+            icon = Icons.Outlined.NotificationsActive,
+            title = tr("التنبيهات", "Notifications"),
+            subtitle = if (hasNotificationPermission) {
+                tr("شغالة قبل كل سيشن", "On before every session")
+            } else {
+                tr("مقفولة، ادخل فعّلها", "Off, open to turn on")
+            },
+            tag = "settings_hub_notifications",
+            needsAttention = !hasNotificationPermission
+        ),
+        HubRow(
+            section = SettingsSection.SHOOT_TIME,
+            icon = Icons.Outlined.GpsFixed,
+            title = tr("تسجيل وقت التصوير", "Shoot time tracking"),
+            subtitle = when {
+                !shootTimeOn -> tr("مقفول", "Off")
+                shootTimeReady -> tr("بيسجل الوصول والانصراف لوحده", "Records arrival and leaving by itself")
+                else -> tr("محتاج إذن الموقع", "Needs location permission")
+            },
+            tag = "settings_hub_shoot_time",
+            needsAttention = shootTimeOn && !shootTimeReady
+        ),
+        HubRow(
+            section = SettingsSection.BACKGROUND_WIDGET,
+            icon = Icons.Outlined.Widgets,
+            title = tr("الخلفية والويدجت", "Background and widget"),
+            subtitle = if (backgroundAllowed) {
+                tr("بيتحدّث والتطبيق مقفول", "Updates while the app is closed")
+            } else {
+                tr("محتاج إذن علشان يتحدّث لوحده", "Needs permission to update by itself")
+            },
+            tag = "settings_hub_background",
+            needsAttention = !backgroundAllowed
+        ),
+        HubRow(
+            section = SettingsSection.APPEARANCE,
+            icon = Icons.Outlined.Palette,
+            title = tr("الشكل واللغة", "Look and language"),
+            subtitle = "${themeStyle.displayName(appLanguage)}، ${themeMode.displayLabel(appLanguage)}".let {
+                if (appLanguage.isEnglish) it.replace("،", ",") else it
+            },
+            tag = "settings_hub_appearance"
+        )
+    )
 
-@Composable
-private fun WorkspaceGridTile(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    statText: String,
-    tag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitleHint: String? = null
-) {
-    Surface(
-        modifier = modifier
-            .heightIn(min = 114.dp)
-            .clip(RoundedCornerShape(StudioDesignTokens.CardRadius))
-            .clickable(onClick = onClick)
-            .testTag(tag),
-        shape = RoundedCornerShape(StudioDesignTokens.CardRadius),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha))
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(iconTint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        item(key = "title") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = tr("الإدارة", "Manage"),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = statText,
-                    fontFamily = MoneyFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = iconTint,
+                    text = profile.studioName.ifBlank { tr("استوديو فاروق", "Farouk Studio") },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (!subtitleHint.isNullOrBlank()) {
-                    Text(
-                        text = subtitleHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            }
+        }
+        if (work.isNotEmpty()) item(key = "work") {
+            SettingsHubGroup(tr("الشغل", "The work"), work, onSelectSection)
+        }
+        item(key = "team") { SettingsHubGroup(tr("الفريق", "Team"), team, onSelectSection) }
+        item(key = "phone") { SettingsHubGroup(tr("الموبايل ده", "This phone"), phone, onSelectSection) }
+        item(key = "account") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioSectionHeader(title = tr("الحساب", "Account"))
+                AccountCard(userEmail = userEmail, onSignOut = onSignOut)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHubGroup(title: String, rows: List<HubRow>, onSelectSection: (SettingsSection) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StudioSectionHeader(title = title)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(StudioDesignTokens.CardRadius),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = StudioDesignTokens.CardBorderAlpha))
+        ) {
+            Column {
+                rows.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(
+                        // Starts under the text, so the icons read as one column.
+                        modifier = Modifier.padding(start = 66.dp, end = 14.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                     )
+                    SettingsHubRow(row) { onSelectSection(row.section) }
                 }
             }
         }
@@ -805,68 +709,33 @@ private fun WorkspaceGridTile(
 }
 
 @Composable
-private fun SettingsHubGroupCard(
-    content: @Composable () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            content()
-        }
+private fun SettingsHubRow(row: HubRow, onClick: () -> Unit) {
+    val theme = LocalStudioTheme.current
+    val amber = semanticAmberColor()
+    val tint = when {
+        row.needsAttention -> amber
+        theme.isDark -> theme.accent
+        else -> MaterialTheme.colorScheme.secondary
     }
-}
-
-@Composable
-private fun SettingsHubDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 14.dp),
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
-    )
-}
-
-@Composable
-private fun SettingsHubRow(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    tag: String,
-    onClick: () -> Unit
-) {
-    val appLanguage = LocalAppLanguage.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
-            .testTag(tag)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .clickable(onClick = onClick)
+            .testTag(row.tag)
+            .heightIn(min = 66.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(iconTint.copy(alpha = 0.14f)),
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.13f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
+            Icon(row.icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = title,
+                text = row.title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -874,20 +743,20 @@ private fun SettingsHubRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = subtitle,
+                text = row.subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                color = if (row.needsAttention) amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Icon(
-            imageVector = if (appLanguage.isEnglish) {
+            imageVector = if (LocalAppLanguage.current.isEnglish) {
                 Icons.AutoMirrored.Filled.KeyboardArrowRight
             } else {
                 Icons.AutoMirrored.Filled.KeyboardArrowLeft
             },
-            contentDescription = tr("فتح", "Open"),
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
             modifier = Modifier.size(20.dp)
         )

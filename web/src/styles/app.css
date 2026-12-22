@@ -500,6 +500,12 @@ button.card {
   min-width: 0;
 }
 
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .field-label {
   font-size: 13px;
   font-weight: 700;
@@ -925,6 +931,12 @@ button.card {
 }
 
 /* Rows grouped in one card, like the phone's own settings */
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .list-card {
   padding: 4px 16px;
 }
@@ -1168,13 +1180,6 @@ button.card {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.team-manage {
-  justify-content: center;
-  gap: 8px;
-  font-weight: 700;
-  color: var(--accent-ink);
 }
 
 .on-site-panel {

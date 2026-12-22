@@ -274,6 +274,26 @@ internal fun TeamAccessSubScreen(
             }
         }
 
+        // Everyone in the studio and their phones
+        item {
+            TeamPeopleCard(
+                connectedDevices = connectedDevices,
+                members = studioMembers,
+                bookings = bookings,
+                localDeviceId = localDeviceId,
+                localMemberName = localMemberName,
+                localUserEmail = userEmail.orEmpty(),
+                localDeviceModelName = localDeviceName,
+                clockMillis = clockMillis,
+                connectionPaused = cloudLocationRulesPending,
+                connectionProblem = livePresenceError,
+                latestVersionCode = latestKnownCode,
+                onOpenBooking = { onOpenBooking(it.id) },
+                onRefresh = onPingLiveTeam,
+                onRemoveDevice = if (isSharedWorkspace) null else onRemoveConnectedDevice
+            )
+        }
+
         // Adding people and choosing what each one sees (owner only)
         if (!isSharedWorkspace) {
             item {
@@ -463,26 +483,6 @@ internal fun TeamAccessSubScreen(
                     }
                 }
             }
-        }
-
-        // Everyone in the studio and their phones
-        item {
-            TeamPeopleCard(
-                connectedDevices = connectedDevices,
-                members = studioMembers,
-                bookings = bookings,
-                localDeviceId = localDeviceId,
-                localMemberName = localMemberName,
-                localUserEmail = userEmail.orEmpty(),
-                localDeviceModelName = localDeviceName,
-                clockMillis = clockMillis,
-                connectionPaused = cloudLocationRulesPending,
-                connectionProblem = livePresenceError,
-                latestVersionCode = latestKnownCode,
-                onOpenBooking = { onOpenBooking(it.id) },
-                onRefresh = onPingLiveTeam,
-                onRemoveDevice = if (isSharedWorkspace) null else onRemoveConnectedDevice
-            )
         }
 
         item {

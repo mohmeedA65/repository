@@ -70,7 +70,7 @@ internal fun AppearanceThemeSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { SubScreenTopBar(title = tr("ثيم ومظهر التطبيق", "Theme & Appearance"), onBack = onBack) }
+        item { SubScreenTopBar(title = tr("الشكل واللغة", "Look and language"), onBack = onBack) }
 
         // Live Preview Hero Card
         item {

@@ -169,7 +169,7 @@ internal fun PackagesSubScreen(
     ) {
         item {
             SubScreenTopBar(
-                title = tr("باقات التصوير", "Photography Packages"),
+                title = tr("الباقات والأسعار", "Packages and prices"),
                 onBack = onBack,
                 action = {
                     Button(
@@ -550,7 +550,7 @@ internal fun BrandingReceiptSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = tr("هوية الاستوديو والإيصال", "Studio Identity & Receipt"), onBack = onBack) }
+        item { SubScreenTopBar(title = tr("بيانات الاستوديو والإيصال", "Studio details and receipt"), onBack = onBack) }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -740,10 +740,8 @@ internal fun GoogleSheetsSubScreen(
     var googleSheetsUrl by rememberSaveable(profile.googleSheetsUrl) { mutableStateOf(profile.googleSheetsUrl) }
     var googleSheetsSecret by rememberSaveable(profile.googleSheetsSecret) { mutableStateOf(profile.googleSheetsSecret) }
     var syncStatus by remember(profile.googleSheetsUrl) { mutableStateOf(GoogleSheetsSyncScheduler.loadStatus(context)) }
-    var bgStatus by remember { mutableStateOf(WidgetBackgroundRefreshScheduler.loadStatus(context)) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        bgStatus = WidgetBackgroundRefreshScheduler.loadStatus(context)
         syncStatus = GoogleSheetsSyncScheduler.loadStatus(context)
     }
 
@@ -752,185 +750,10 @@ internal fun GoogleSheetsSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = tr("المزامنة والخلفية والويدجت", "Sync, Background & Widget"), onBack = onBack) }
-
-        // Unified Background Auto-Refresh & Home Widget Card (Top priority, zero scattering)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("التشغيل في الخلفية والويدجت", "Background & Home Widget"))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(15.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.Sync, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
-                                Text(
-                                    text = tr("التحديث التلقائي للأوردرات والويدجت", "Auto-Refresh Orders & Widget"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            val statusColor = if (bgStatus.ignoringBatteryOptimizations) emerald else amber
-                            Surface(
-                                color = statusColor.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = if (bgStatus.ignoringBatteryOptimizations) {
-                                        tr("مسموح ✓", "Unrestricted ✓")
-                                    } else {
-                                        tr("مقيّد بالبطارية", "Restricted")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = if (bgStatus.ignoringBatteryOptimizations) {
-                                tr(
-                                    "التطبيق مسموح له بالعمل في الخلفية بدون قيود ✓. تتحدث الويدجت والأوردرات تلقائياً كل 15 دقيقة وعند انتهاء كل أوردر أو منتصف الليل دون فتح التطبيق.",
-                                    "Unrestricted background running is active ✓. The widget and orders update every 15 minutes, after each session ends, and at midnight."
-                                )
-                            } else {
-                                tr(
-                                    "يقوم الهاتف أحياناً بإيقاف تحديث الويدجت في الخلفية لتوفير البطارية. اضغط «السماح بالعمل في الخلفية» لتحديث الأوردرات والويدجت تلقائياً باستمرار.",
-                                    "Android battery saving can pause background widget updates. Tap \"Allow Background\" for continuous automatic updates."
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (bgStatus.lastRefreshMillis > 0L) {
-                            val lastBgText = remember(bgStatus.lastRefreshMillis) {
-                                SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US)
-                                    .format(Date(bgStatus.lastRefreshMillis))
-                            }
-                            Surface(
-                                color = emerald.copy(alpha = 0.10f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = tr("آخر تحديث تلقائي للويدجت: $lastBgText", "Last background widget refresh: $lastBgText"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = emerald
-                                    )
-                                    if (bgStatus.lastSummary.isNotBlank()) {
-                                        Text(
-                                            text = bgStatus.lastSummary,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (bgStatus.ignoringBatteryOptimizations) {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    } else {
-                                        studioTheme.accent
-                                    },
-                                    contentColor = if (bgStatus.ignoringBatteryOptimizations) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        studioTheme.onAccent
-                                    }
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .testTag("settings_allow_background_button")
-                            ) {
-                                Text(
-                                    text = if (bgStatus.ignoringBatteryOptimizations) {
-                                        tr("إعدادات الخلفية والبطارية", "Background Settings")
-                                    } else {
-                                        tr("السماح بالعمل في الخلفية", "Allow Background")
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    NextSessionWidgetUpdater.pushUpdates(context)
-                                    WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
-                                    WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = true)
-                                    bgStatus = WidgetBackgroundRefreshScheduler.loadStatus(context)
-                                    onFeedback(
-                                        AppLocalization.tr(
-                                            "جاري تحديث الويدجت والأوردرات في الخلفية ✓",
-                                            "Refreshing widget & orders in background ✓"
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .testTag("settings_refresh_widget_now_button")
-                            ) {
-                                Text(
-                                    text = tr("تحديث الويدجت الآن", "Refresh Widget Now"),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        item { SubScreenTopBar(title = tr("مزامنة Google Sheets", "Google Sheets sync"), onBack = onBack) }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("مزامنة Google Sheets", "Google Sheets Sync"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -1204,11 +1027,207 @@ internal fun GoogleSheetsSubScreen(
     }
 }
 
+/** Lets the widget and the orders refresh while the app is closed. */
 @Composable
-internal fun NotificationsAccountSubScreen(
-    userEmail: String?,
-    hasNotificationPermission: Boolean,
-    studioName: String = "",
+internal fun BackgroundWidgetSubScreen(
+    onFeedback: (String) -> Unit = {},
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    val studioTheme = LocalStudioTheme.current
+    val context = LocalContext.current
+    var bgStatus by remember { mutableStateOf(WidgetBackgroundRefreshScheduler.loadStatus(context)) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        bgStatus = WidgetBackgroundRefreshScheduler.loadStatus(context)
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { SubScreenTopBar(title = tr("الخلفية والويدجت", "Background and widget"), onBack = onBack) }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.Sync, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = tr("التحديث التلقائي للأوردرات والويدجت", "Auto-Refresh Orders & Widget"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val statusColor = if (bgStatus.ignoringBatteryOptimizations) emerald else amber
+                            Surface(
+                                color = statusColor.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (bgStatus.ignoringBatteryOptimizations) {
+                                        tr("مسموح ✓", "Unrestricted ✓")
+                                    } else {
+                                        tr("مقيّد بالبطارية", "Restricted")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = if (bgStatus.ignoringBatteryOptimizations) {
+                                tr(
+                                    "التطبيق مسموح له بالعمل في الخلفية بدون قيود ✓. تتحدث الويدجت والأوردرات تلقائياً كل 15 دقيقة وعند انتهاء كل أوردر أو منتصف الليل دون فتح التطبيق.",
+                                    "Unrestricted background running is active ✓. The widget and orders update every 15 minutes, after each session ends, and at midnight."
+                                )
+                            } else {
+                                tr(
+                                    "يقوم الهاتف أحياناً بإيقاف تحديث الويدجت في الخلفية لتوفير البطارية. اضغط «اسمح بالخلفية» لتحديث الأوردرات والويدجت تلقائياً باستمرار.",
+                                    "Android battery saving can pause background widget updates. Tap \"Allow Background\" for continuous automatic updates."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (bgStatus.lastRefreshMillis > 0L) {
+                            val lastBgText = remember(bgStatus.lastRefreshMillis) {
+                                SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US)
+                                    .format(Date(bgStatus.lastRefreshMillis))
+                            }
+                            Surface(
+                                color = emerald.copy(alpha = 0.10f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("آخر تحديث تلقائي للويدجت: $lastBgText", "Last background widget refresh: $lastBgText"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = emerald
+                                    )
+                                    if (bgStatus.lastSummary.isNotBlank()) {
+                                        Text(
+                                            text = bgStatus.lastSummary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    WidgetBackgroundRefreshScheduler.openBatteryOptimizationSettings(context)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (bgStatus.ignoringBatteryOptimizations) {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    } else {
+                                        studioTheme.accent
+                                    },
+                                    contentColor = if (bgStatus.ignoringBatteryOptimizations) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        studioTheme.onAccent
+                                    }
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("settings_allow_background_button")
+                            ) {
+                                Text(
+                                    text = if (bgStatus.ignoringBatteryOptimizations) {
+                                        tr("إعدادات البطارية", "Battery settings")
+                                    } else {
+                                        tr("اسمح بالخلفية", "Allow")
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    NextSessionWidgetUpdater.pushUpdates(context)
+                                    WidgetBackgroundRefreshScheduler.schedulePeriodicRefresh(context)
+                                    WidgetBackgroundRefreshScheduler.enqueueImmediateRefresh(context, forceSheetsSync = true)
+                                    bgStatus = WidgetBackgroundRefreshScheduler.loadStatus(context)
+                                    onFeedback(
+                                        AppLocalization.tr(
+                                            "جاري تحديث الويدجت والأوردرات في الخلفية ✓",
+                                            "Refreshing widget & orders in background ✓"
+                                        )
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("settings_refresh_widget_now_button")
+                            ) {
+                                Text(
+                                    text = tr("تحديث الويدجت الآن", "Refresh Widget Now"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Records arrival and leaving at the shoot, and the name shown for this phone. */
+@Composable
+internal fun ShootTimeTrackingSubScreen(
     isLocationAutoTrackingEnabled: Boolean = true,
     deviceMemberName: String = "",
     hasForegroundLocationPermission: Boolean = false,
@@ -1220,40 +1239,24 @@ internal fun NotificationsAccountSubScreen(
     onSaveDeviceMemberName: (String) -> Unit = {},
     onRequestLocationPermissions: () -> Unit = {},
     onOpenLocationSettings: () -> Unit = {},
-    onRequestNotificationPermission: () -> Unit,
-    onSendTestNotification: () -> Unit,
-    onSignOut: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val studioTheme = LocalStudioTheme.current
     val emerald = semanticEmeraldColor()
     val amber = semanticAmberColor()
     val crimson = semanticCrimsonColor()
-    var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
     var memberNameDraft by rememberSaveable(deviceMemberName) { mutableStateOf(deviceMemberName) }
-    var callStyleEnabled by remember {
-        mutableStateOf(SessionReminderScheduler.isCallStyleAlertsEnabled(context))
-    }
-    var canUseFullScreen by remember {
-        mutableStateOf(SessionReminderScheduler.canUseFullScreenIntent(context))
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        callStyleEnabled = SessionReminderScheduler.isCallStyleAlertsEnabled(context)
-        canUseFullScreen = SessionReminderScheduler.canUseFullScreenIntent(context)
-    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = tr("الإشعارات والحساب", "Notifications & Account"), onBack = onBack) }
+        item { SubScreenTopBar(title = tr("تسجيل وقت التصوير", "Shoot time tracking"), onBack = onBack) }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("تتبع اللوكيشن التلقائي (GPS)", "Automatic Venue GPS Tracking"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -1514,10 +1517,42 @@ internal fun NotificationsAccountSubScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun NotificationsSubScreen(
+    hasNotificationPermission: Boolean,
+    studioName: String = "",
+    onRequestNotificationPermission: () -> Unit,
+    onSendTestNotification: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val studioTheme = LocalStudioTheme.current
+    val emerald = semanticEmeraldColor()
+    val amber = semanticAmberColor()
+    var callStyleEnabled by remember {
+        mutableStateOf(SessionReminderScheduler.isCallStyleAlertsEnabled(context))
+    }
+    var canUseFullScreen by remember {
+        mutableStateOf(SessionReminderScheduler.canUseFullScreenIntent(context))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        callStyleEnabled = SessionReminderScheduler.isCallStyleAlertsEnabled(context)
+        canUseFullScreen = SessionReminderScheduler.canUseFullScreenIntent(context)
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { SubScreenTopBar(title = tr("التنبيهات", "Notifications"), onBack = onBack) }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("التنبيهات والتذكيرات", "Alerts & Reminders"))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -1672,52 +1707,54 @@ internal fun NotificationsAccountSubScreen(
                 }
             }
         }
+    }
+}
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionHeader(title = tr("حساب الاستوديو", "Studio Account"))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(15.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tr("حساب المزامنة السحابية", "Cloud Sync Account"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = userEmail ?: tr("متصل بحساب Google", "Connected to Google Account"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { showSignOutConfirm = true },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, crimson.copy(alpha = 0.7f)),
-                            modifier = Modifier.testTag("sign_out_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = tr("تسجيل الخروج", "Sign out"),
-                                tint = crimson,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("خروج", "Sign Out"), color = crimson, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
+/** The signed-in account and the way out of it. */
+@Composable
+internal fun AccountCard(userEmail: String?, onSignOut: () -> Unit) {
+    val crimson = semanticCrimsonColor()
+    var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("حساب Google", "Google account"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = userEmail ?: tr("متصل", "Connected"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = { showSignOutConfirm = true },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, crimson.copy(alpha = 0.7f)),
+                modifier = Modifier.testTag("sign_out_button")
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = tr("تسجيل الخروج", "Sign out"),
+                    tint = crimson,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(tr("خروج", "Sign Out"), color = crimson, maxLines = 1, softWrap = false)
             }
         }
     }

@@ -181,7 +181,7 @@ internal fun ClientsCrmSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = tr("دليل العملاء (CRM)", "Clients Directory (CRM)"), onBack = onBack) }
+        item { SubScreenTopBar(title = tr("العملاء", "Clients"), onBack = onBack) }
 
         item {
             Row(

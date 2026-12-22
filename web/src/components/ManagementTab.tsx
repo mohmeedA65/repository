@@ -8,6 +8,7 @@ import {
   Plus,
   Send,
   Share2,
+  Store,
   Trash2,
   UserPlus,
   Users,
@@ -41,7 +42,7 @@ import type {
   StudioProfile,
 } from '../types/studio';
 
-type MgmtSheet = null | 'FINANCE' | 'PACKAGES' | 'TEAM' | 'APPEARANCE';
+type MgmtSheet = null | 'FINANCE' | 'PACKAGES' | 'STUDIO' | 'TEAM' | 'APPEARANCE';
 
 interface ManagementTabProps {
   userEmail: string;
@@ -163,95 +164,123 @@ export function ManagementTab({
 
   const openStudioSheet = () => {
     setStudioDraft(profile);
-    setOpenSheet('APPEARANCE');
+    setOpenSheet('STUDIO');
   };
 
   const en = lang === 'en';
-  const menu = [
+  const onSite = people.filter((p) => p.focus?.presenceState === 'ON_SITE_NOW');
+  // The same groups as the Android app: the work, the team, this phone, the account.
+  const groups = [
     {
-      id: 'FINANCE',
-      show: perms.canSeeProfitAndExpenses,
-      icon: <Wallet size={20} />,
-      title: en ? 'Money' : 'الفلوس والمصاريف',
-      hint: en ? `Profit this month: ${formatMoney(monthProfit, currency, lang)}` : `ربح الشهر ده: ${formatMoney(monthProfit, currency, lang)}`,
-      open: () => setOpenSheet('FINANCE'),
+      title: en ? 'The work' : 'الشغل',
+      rows: [
+        {
+          id: 'FINANCE',
+          show: perms.canSeeProfitAndExpenses,
+          icon: <Wallet size={20} />,
+          title: en ? 'Money and expenses' : 'الفلوس والمصاريف',
+          hint: en ? `Profit this month: ${formatMoney(monthProfit, currency, lang)}` : `ربح الشهر ده: ${formatMoney(monthProfit, currency, lang)}`,
+          open: () => setOpenSheet('FINANCE'),
+        },
+        {
+          id: 'PACKAGES',
+          show: perms.canEditStudioSettings,
+          icon: <Package size={20} />,
+          title: en ? 'Packages and prices' : 'الباقات والأسعار',
+          hint: packages.length
+            ? en ? `${packages.length} package(s)` : `${packages.length} باقة`
+            : en ? 'No packages yet, add the first one' : 'لسه مفيش باقات، ضيف أول واحدة',
+          open: () => setOpenSheet('PACKAGES'),
+        },
+        {
+          id: 'STUDIO',
+          show: perms.canEditStudioSettings,
+          icon: <Store size={20} />,
+          title: en ? 'Studio details and receipt' : 'بيانات الاستوديو والإيصال',
+          hint: en ? 'Name, phone, currency, receipt terms' : 'الاسم والتليفون والعملة وشروط الإيصال',
+          open: openStudioSheet,
+        },
+      ],
     },
     {
-      id: 'PACKAGES',
-      show: perms.canEditStudioSettings,
-      icon: <Package size={20} />,
-      title: en ? 'Packages and prices' : 'الباقات والأسعار',
-      hint: en ? `${packages.length} package(s)` : `${packages.length} باقة`,
-      open: () => setOpenSheet('PACKAGES'),
-    },
-    {
-      id: 'TEAM',
-      show: true,
-      icon: <Users size={20} />,
       title: en ? 'Team' : 'الفريق',
-      hint: isSharedWorkspace
-        ? en ? `You are in ${sharedOwnerEmail}'s studio` : `إنت في استوديو ${sharedOwnerEmail}`
-        : en ? `${studioMembers.length} member(s)` : `${studioMembers.length} عضو`,
-      open: () => {
-        setLocalNameDraft(memberName);
-        setOpenSheet('TEAM');
-      },
+      rows: [
+        {
+          id: 'TEAM',
+          show: true,
+          icon: <Users size={20} />,
+          title: en ? 'Team and access' : 'الفريق والصلاحيات',
+          hint:
+            onSite.length === 1
+              ? en ? `${onSite[0].name} is at a shoot now` : `${onSite[0].name} في التصوير دلوقتي`
+              : onSite.length > 1
+                ? en ? `${onSite.length} are at a shoot now` : `${onSite.length} في التصوير دلوقتي`
+                : en ? `${people.length} in the team` : `${people.length} في الفريق`,
+          open: () => {
+            setLocalNameDraft(memberName);
+            setOpenSheet('TEAM');
+          },
+        },
+        {
+          id: 'SHARE',
+          show: !isSharedWorkspace || perms.canEditStudioSettings,
+          icon: <Share2 size={20} />,
+          title: en ? 'Send the app to the team' : 'ابعت التطبيق للفريق',
+          hint: en ? 'The Android and iPhone links in one message' : 'لينك الأندرويد والآيفون في رسالة واحدة',
+          open: () => void shareText(appInviteText(lang)),
+        },
+      ],
     },
     {
-      id: 'APPEARANCE',
-      show: true,
-      icon: <Palette size={20} />,
-      title: en ? 'Studio details and look' : 'بيانات الاستوديو والشكل',
-      hint: en ? 'Name, receipt terms, colors, language' : 'الاسم وشروط الإيصال والألوان واللغة',
-      open: openStudioSheet,
+      title: en ? 'This phone' : 'الموبايل ده',
+      rows: [
+        {
+          id: 'APPEARANCE',
+          show: true,
+          icon: <Palette size={20} />,
+          title: en ? 'Look and language' : 'الشكل واللغة',
+          hint: en ? 'Colors, dark mode, English' : 'الألوان والوضع الداكن واللغة',
+          open: () => setOpenSheet('APPEARANCE'),
+        },
+      ],
     },
-    {
-      id: 'SHARE',
-      show: !isSharedWorkspace || perms.canEditStudioSettings,
-      icon: <Share2 size={20} />,
-      title: en ? 'Send the app to the team' : 'ابعت التطبيق للفريق',
-      hint: en ? 'The right link for Android and iPhone' : 'لينك الأندرويد ولينك الآيفون في رسالة واحدة',
-      open: () => void shareText(appInviteText(lang)),
-    },
-  ].filter((m) => m.show);
+  ]
+    .map((g) => ({ ...g, rows: g.rows.filter((r) => r.show) }))
+    .filter((g) => g.rows.length > 0);
 
   return (
     <div className="screen-body">
-      <div className="card list-card">
-        {menu.map((m) => (
-          <button key={m.id} type="button" className="list-row" data-testid={`menu-${m.id}`} onClick={m.open}>
-            <span className="list-icon">{m.icon}</span>
-            <div>
-              <strong>{m.title}</strong>
-              <span className="muted-text">{m.hint}</span>
-            </div>
-            <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
+      {groups.map((g) => (
+        <section key={g.title} className="menu-group">
+          <h2 className="section-title">{g.title}</h2>
+          <div className="card list-card">
+            {g.rows.map((m) => (
+              <button key={m.id} type="button" className="list-row" data-testid={`menu-${m.id}`} onClick={m.open}>
+                <span className="list-icon">{m.icon}</span>
+                <div>
+                  <strong>{m.title}</strong>
+                  <span className="muted-text">{m.hint}</span>
+                </div>
+                <ChevronIcon size={18} style={{ color: 'var(--muted)' }} />
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <section className="menu-group">
+        <h2 className="section-title">{en ? 'Account' : 'الحساب'}</h2>
+        <div className="card row-between">
+          <div style={{ minWidth: 0 }}>
+            <strong>{memberName}</strong>
+            <div className="muted-text" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</div>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger" style={{ flex: 'none' }} onClick={() => void onSignOut()}>
+            <LogOut size={16} />
+            <span>{en ? 'Sign out' : 'خروج'}</span>
           </button>
-        ))}
-      </div>
-
-      <TeamPeople
-        people={people}
-        nowMillis={nowMillis}
-        lang={lang}
-        onRefresh={async () => {
-          await onPingDevices();
-          onToast(en ? 'Updated ✓' : 'اتحدّث ✓');
-        }}
-        onRemoveDevice={onRemoveDevice}
-        onManageTeam={() => setOpenSheet('TEAM')}
-      />
-
-      <div className="card row-between">
-        <div style={{ minWidth: 0 }}>
-          <strong>{memberName}</strong>
-          <div className="muted-text" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</div>
         </div>
-        <button type="button" className="btn btn-sm btn-danger" style={{ flex: 'none' }} onClick={() => void onSignOut()}>
-          <LogOut size={16} />
-          <span>{en ? 'Sign out' : 'خروج'}</span>
-        </button>
-      </div>
+      </section>
 
       {openSheet === 'FINANCE' && perms.canSeeProfitAndExpenses && (
         <FinanceSheet
@@ -348,7 +377,18 @@ export function ManagementTab({
 
       {/* Team Access Sheet */}
       {openSheet === 'TEAM' && (
-        <Sheet title={lang === 'en' ? 'Team Access & Device Name' : 'صلاحيات الفريق واسم المصور'} lang={lang} onClose={() => setOpenSheet(null)}>
+        <Sheet title={en ? 'Team and access' : 'الفريق والصلاحيات'} lang={lang} onClose={() => setOpenSheet(null)}>
+              <TeamPeople
+                people={people}
+                nowMillis={nowMillis}
+                lang={lang}
+                onRefresh={async () => {
+                  await onPingDevices();
+                  onToast(en ? 'Updated ✓' : 'اتحدّث ✓');
+                }}
+                onRemoveDevice={onRemoveDevice}
+              />
+
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <label className="field-label">{lang === 'en' ? 'Your name on this phone' : 'اسمك على الموبايل ده'}</label>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -397,7 +437,7 @@ export function ManagementTab({
                   <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <strong style={{ fontSize: 14 }}>
                       <UserPlus size={15} style={{ marginInlineEnd: 6, verticalAlign: 'middle' }} />
-                      {lang === 'en' ? 'Invite Team Member by Gmail' : 'منح صلاحية لمصور أو شريك بالـ Gmail'}
+                      {en ? 'Add someone to the team' : 'إضافة حد للفريق'}
                     </strong>
                     <input
                       className="field-input"
@@ -526,9 +566,9 @@ export function ManagementTab({
         </Sheet>
       )}
 
-      {/* Studio Profile & Appearance Sheet */}
+      {/* Look, language and studio details */}
       {openSheet === 'APPEARANCE' && (
-        <Sheet title={lang === 'en' ? 'Studio Settings & Theme' : 'إعدادات الاستوديو والمظهر'} lang={lang} onClose={() => setOpenSheet(null)}>
+        <Sheet title={en ? 'Look and language' : 'الشكل واللغة'} lang={lang} onClose={() => setOpenSheet(null)}>
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <strong style={{ fontSize: 14 }}>{lang === 'en' ? 'Color Palette' : 'ألوان التطبيق'}</strong>
                 <div className="row-wrap">
@@ -583,41 +623,54 @@ export function ManagementTab({
                 </div>
               </div>
 
-              {perms.canEditStudioSettings && (
+        </Sheet>
+      )}
+
+      {openSheet === 'STUDIO' && perms.canEditStudioSettings && (
+        <Sheet title={en ? 'Studio details and receipt' : 'بيانات الاستوديو والإيصال'} lang={lang} onClose={() => setOpenSheet(null)}>
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <strong style={{ fontSize: 14 }}>{lang === 'en' ? 'Studio Info & Receipt Terms' : 'بيانات الاستوديو والإيصال'}</strong>
-                <input
-                  className="field-input"
-                  value={studioDraft.studioName}
-                  onChange={(e) => setStudioDraft((s) => ({ ...s, studioName: e.target.value }))}
-                  placeholder={lang === 'en' ? 'Studio Name' : 'اسم الاستوديو'}
-                />
-                <input
-                  className="field-input"
-                  value={studioDraft.studioEnglishName}
-                  onChange={(e) => setStudioDraft((s) => ({ ...s, studioEnglishName: e.target.value }))}
-                  placeholder="English Brand Subtitle"
-                />
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                  <input
-                    className="field-input mono"
-                    value={studioDraft.studioPhone}
-                    onChange={(e) => setStudioDraft((s) => ({ ...s, studioPhone: e.target.value }))}
-                    placeholder={lang === 'en' ? 'Phone 1' : 'هاتف 1'}
-                  />
+                <label className="form-field">
+                  <span className="field-label">{en ? 'Studio name' : 'اسم الاستوديو'}</span>
                   <input
                     className="field-input"
-                    value={studioDraft.currency}
-                    onChange={(e) => setStudioDraft((s) => ({ ...s, currency: e.target.value }))}
-                    placeholder="ج.م"
+                    value={studioDraft.studioName}
+                    onChange={(e) => setStudioDraft((s) => ({ ...s, studioName: e.target.value }))}
                   />
+                </label>
+                <label className="form-field">
+                  <span className="field-label">{en ? 'English name' : 'الاسم بالإنجليزي'}</span>
+                  <input
+                    className="field-input"
+                    value={studioDraft.studioEnglishName}
+                    onChange={(e) => setStudioDraft((s) => ({ ...s, studioEnglishName: e.target.value }))}
+                  />
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                  <label className="form-field">
+                    <span className="field-label">{en ? 'Phone' : 'التليفون'}</span>
+                    <input
+                      className="field-input mono"
+                      value={studioDraft.studioPhone}
+                      onChange={(e) => setStudioDraft((s) => ({ ...s, studioPhone: e.target.value }))}
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span className="field-label">{en ? 'Currency' : 'العملة'}</span>
+                    <input
+                      className="field-input"
+                      value={studioDraft.currency}
+                      onChange={(e) => setStudioDraft((s) => ({ ...s, currency: e.target.value }))}
+                    />
+                  </label>
                 </div>
-                <textarea
-                  className="field-textarea"
-                  value={studioDraft.receiptTerms}
-                  onChange={(e) => setStudioDraft((s) => ({ ...s, receiptTerms: e.target.value }))}
-                  placeholder={lang === 'en' ? 'Receipt terms...' : 'شروط الإيصال'}
-                />
+                <label className="form-field">
+                  <span className="field-label">{en ? 'Receipt terms' : 'شروط الإيصال'}</span>
+                  <textarea
+                    className="field-textarea"
+                    value={studioDraft.receiptTerms}
+                    onChange={(e) => setStudioDraft((s) => ({ ...s, receiptTerms: e.target.value }))}
+                  />
+                </label>
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -632,11 +685,9 @@ export function ManagementTab({
                     }
                   }}
                 >
-                  {lang === 'en' ? 'Save Studio Settings' : 'حفظ إعدادات الاستوديو'}
+                  {en ? 'Save' : 'حفظ'}
                 </button>
               </div>
-              )}
-
         </Sheet>
       )}
     </div>

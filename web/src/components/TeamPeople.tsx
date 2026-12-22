@@ -1,4 +1,4 @@
-import { ChevronDown, RefreshCw, Smartphone, Trash2, UserPlus } from 'lucide-react';
+import { ChevronDown, RefreshCw, Smartphone, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { appInviteText, shareText } from '../lib/share';
 import { computeLiveElapsedMillis, formatElapsedDuration, formatRelativeSeenLabel } from '../lib/studioLogic';
@@ -24,11 +24,10 @@ interface TeamPeopleProps {
   lang: AppLanguage;
   onRefresh: () => Promise<void>;
   onRemoveDevice: (deviceId: string) => Promise<void>;
-  onManageTeam: () => void;
 }
 
 /** The studio's people and their phones. Whoever is at a shoot now comes first, with the time running. */
-export function TeamPeople({ people, nowMillis, lang, onRefresh, onRemoveDevice, onManageTeam }: TeamPeopleProps) {
+export function TeamPeople({ people, nowMillis, lang, onRefresh, onRemoveDevice }: TeamPeopleProps) {
   const en = lang === 'en';
   const confirm = useConfirm();
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -80,7 +79,7 @@ export function TeamPeople({ people, nowMillis, lang, onRefresh, onRemoveDevice,
         </div>
       ))}
 
-      <div className="card list-card">
+      {others.length > 0 && <div className="card list-card">
         {others.map((p) => {
           const open = openKey === p.key;
           const never = p.devices.length === 0;
@@ -173,11 +172,7 @@ export function TeamPeople({ people, nowMillis, lang, onRefresh, onRemoveDevice,
             </div>
           );
         })}
-        <button type="button" className="list-row team-manage" onClick={onManageTeam}>
-          <UserPlus size={18} />
-          {en ? 'Manage the team or add a photographer' : 'إدارة الفريق وإضافة مصور'}
-        </button>
-      </div>
+      </div>}
     </>
   );
 }
