@@ -4,6 +4,15 @@ on:
   push:
     branches:
       - main
+    # Every run publishes a new version that all phones are asked to install, so changes that
+    # do not touch the Android app must not start one.
+    paths-ignore:
+      - 'web/**'
+      - 'firestore.rules'
+      - 'firestore.test.js'
+      - 'firebase.json'
+      - '**.md'
+      - '.github/workflows/deploy-ios-pwa.yml'
   workflow_dispatch:
 
 permissions:

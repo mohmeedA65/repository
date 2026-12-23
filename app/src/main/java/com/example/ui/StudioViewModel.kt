@@ -4046,7 +4046,7 @@ class StudioViewModel(
                     )
                 )
                 if (promptWhenReady &&
-                    StudioDeviceIdentity.getLastPromptedUpdateVersionCode(ctx) < update.versionCode
+                    StudioDeviceIdentity.mayPromptForUpdate(ctx, update.versionCode)
                 ) {
                     StudioDeviceIdentity.recordPromptedUpdateVersionCode(ctx, update.versionCode)
                     _pendingUpdateAlert.value = PendingUpdateAlert(
@@ -4100,7 +4100,7 @@ class StudioViewModel(
                         )
                     }
                     if (promptWhenReady &&
-                        StudioDeviceIdentity.getLastPromptedUpdateVersionCode(ctx) < update.versionCode
+                        StudioDeviceIdentity.mayPromptForUpdate(ctx, update.versionCode)
                     ) {
                         StudioDeviceIdentity.recordPromptedUpdateVersionCode(ctx, update.versionCode)
                         _pendingUpdateAlert.value = PendingUpdateAlert(
@@ -4317,6 +4317,12 @@ class StudioViewModel(
                 _appUpdateState.value = _appUpdateState.value.copy(statusMessage = msg)
                 emitMessage(msg)
             }
+            ApkInstallResult.ALREADY_RUNNING -> emitMessage(
+                AppLocalization.tr(
+                    "التحديث بيتثبت دلوقتي، استنى لحظات",
+                    "The update is already installing, give it a moment"
+                )
+            )
             ApkInstallResult.NEEDS_INSTALL_PERMISSION -> emitMessage(
                 AppLocalization.tr(
                     "فعّل «السماح بتثبيت التطبيقات من هذا المصدر» ثم اضغط تثبيت مجدداً",

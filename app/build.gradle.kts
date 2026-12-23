@@ -69,6 +69,9 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      // CI publishes this build to the phones and is the only one that sets APP_VERSION_CODE. A
+      // debuggable app lets anyone with a USB cable read the clients' data from the phone.
+      isDebuggable = System.getenv("APP_VERSION_CODE") == null
     }
   }
   compileOptions {

@@ -60,6 +60,7 @@ data class AppUpdateInfo(
 
 enum class ApkInstallResult {
     LAUNCHED,
+    ALREADY_RUNNING,
     NEEDS_INSTALL_PERMISSION,
     SIGNATURE_CONFLICT,
     VERSION_DOWNGRADE,
@@ -101,6 +102,9 @@ object StudioDeviceIdentity {
     private const val KEY_INTERNAL_INTENT_TOKEN = "internal_intent_token"
     private const val KEY_AUTO_DOWNLOAD_UPDATES = "auto_download_updates"
     private const val KEY_LAST_PROMPTED_UPDATE_CODE = "last_prompted_update_version_code"
+    private const val KEY_LAST_NOTIFIED_AT_MS = "last_notified_update_at_ms"
+    private const val KEY_LAST_PROMPTED_AT_MS = "last_prompted_update_at_ms"
+    const val AUTO_NUDGE_INTERVAL_MILLIS = 24L * 60L * 60L * 1000L
     private val INTERNAL_TOKEN_REGEX = Regex("^[a-f0-9]{48}$")
 
     fun getOrCreateDeviceId(context: Context): String {
@@ -201,6 +205,7 @@ object StudioDeviceIdentity {
         val prevNonce = prefs.getLong(KEY_LAST_NOTIFIED_NONCE, 0L)
         prefs.edit()
             .putInt(KEY_LAST_NOTIFIED_VERSION_CODE, maxOf(prevCode, versionCode))
+            .putLong(KEY_LAST_NOTIFIED_AT_MS, System.currentTimeMillis())
             .putLong(KEY_LAST_NOTIFIED_NONCE, maxOf(prevNonce, syncNonce.coerceAtLeast(0L)))
             .apply()
     }
@@ -212,6 +217,8 @@ object StudioDeviceIdentity {
             .remove(KEY_LAST_NOTIFIED_VERSION_CODE)
             .remove(KEY_LAST_NOTIFIED_NONCE)
             .remove(KEY_LAST_PROMPTED_UPDATE_CODE)
+            .remove(KEY_LAST_NOTIFIED_AT_MS)
+            .remove(KEY_LAST_PROMPTED_AT_MS)
             .apply()
     }
 
@@ -235,12 +242,26 @@ object StudioDeviceIdentity {
             .getInt(KEY_LAST_PROMPTED_UPDATE_CODE, 0)
     }
 
+    /** Whether the app may bring up a newer version by itself: once per version, and once a day at most. */
+    fun mayPromptForUpdate(context: Context, versionCode: Int, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        getLastPromptedUpdateVersionCode(context) < versionCode &&
+            isDayPassed(context, KEY_LAST_PROMPTED_AT_MS, nowMillis)
+
+    fun mayNotifyOfUpdate(context: Context, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isDayPassed(context, KEY_LAST_NOTIFIED_AT_MS, nowMillis)
+
+    private fun isDayPassed(context: Context, key: String, nowMillis: Long): Boolean {
+        val last = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong(key, 0L)
+        return nowMillis - last !in 0L until AUTO_NUDGE_INTERVAL_MILLIS
+    }
+
     fun recordPromptedUpdateVersionCode(context: Context, versionCode: Int) {
         if (versionCode <= 0) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val prev = prefs.getInt(KEY_LAST_PROMPTED_UPDATE_CODE, 0)
         prefs.edit()
             .putInt(KEY_LAST_PROMPTED_UPDATE_CODE, maxOf(prev, versionCode))
+            .putLong(KEY_LAST_PROMPTED_AT_MS, System.currentTimeMillis())
             .apply()
     }
 
@@ -292,6 +313,7 @@ object AppUpdateManager {
     private const val MIN_VALID_APK_BYTES = 50_000L
     private const val UPDATE_READY_NOTIFICATION_ID = 9951
     private val downloadMutex = Mutex()
+    internal val installGate = UpdateInstallGate()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -771,6 +793,7 @@ object AppUpdateManager {
 
     fun installApk(context: Context, apkFile: File): ApkInstallResult {
         validateApkForInstall(context, apkFile)?.let { return it }
+        if (!installGate.tryStart(System.currentTimeMillis())) return ApkInstallResult.ALREADY_RUNNING
 
         val sessionAttempt = runCatching {
             val appCtx = context.applicationContext ?: context
@@ -799,6 +822,7 @@ object AppUpdateManager {
                 }
             }
             val sessionId = installer.createSession(params)
+            installGate.onSessionCreated(sessionId)
             var session: PackageInstaller.Session? = null
             try {
                 session = installer.openSession(sessionId)
@@ -842,6 +866,7 @@ object AppUpdateManager {
         if (sessionAttempt.isSuccess) {
             return sessionAttempt.getOrThrow()
         }
+        installGate.reset()
         return launchLegacyApkInstaller(context, apkFile)
     }
 
@@ -945,14 +970,15 @@ object AppUpdateManager {
         context: Context,
         currentVersionCode: Int,
         candidateVersionCode: Int,
-        syncNonce: Long = 0L
+        syncNonce: Long = 0L,
+        nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
         if (candidateVersionCode <= currentVersionCode) return false
         val lastNotifiedCode = StudioDeviceIdentity.getLastNotifiedUpdateVersionCode(context)
         val lastNotifiedNonce = StudioDeviceIdentity.getLastNotifiedUpdateNonce(context)
-        if (candidateVersionCode > lastNotifiedCode) return true
+        // The admin asked for this update on purpose.
         if (syncNonce > 0L && syncNonce > lastNotifiedNonce) return true
-        return false
+        return candidateVersionCode > lastNotifiedCode && StudioDeviceIdentity.mayNotifyOfUpdate(context, nowMillis)
     }
 
     fun parseAlertFromIntent(context: Context, intent: Intent?): PendingUpdateAlert? {

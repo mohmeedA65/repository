@@ -129,6 +129,9 @@ class AppUpdateInstallReceiver : BroadcastReceiver() {
         )
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty().trim()
 
+        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            AppUpdateManager.installGate.onSessionFinished(sessionId)
+        }
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val rawConfirmIntent = IntentCompat.getParcelableExtra(
