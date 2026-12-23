@@ -30,12 +30,13 @@ import { Sheet, useConfirm } from './ui';
 import { STUDIO_THEME_PALETTES } from '../lib/theme';
 import { ASSIGNABLE_ROLES, roleDescription, roleLabel, usePermissions } from '../lib/roles';
 import type {
-  MemberRole,
   AppLanguage,
   AppThemeMode,
   AppThemeStyle,
   Booking,
   ConnectedDevice,
+  CrewAssignment,
+  MemberRole,
   StudioExpense,
   StudioMember,
   StudioPackage,
@@ -52,6 +53,7 @@ interface ManagementTabProps {
   bookings: Booking[];
   packages: StudioPackage[];
   expenses: StudioExpense[];
+  crewAssignments: CrewAssignment[];
   profile: StudioProfile;
   studioMembers: StudioMember[];
   connectedDevices: ConnectedDevice[];
@@ -80,6 +82,7 @@ interface ManagementTabProps {
   onToggleLanguage: () => void;
   onSignOut: () => Promise<void>;
   onToast: (msg: string, tone?: 'info' | 'error') => void;
+  onOpenBooking: (id: string) => void;
 }
 
 export function ManagementTab({
@@ -90,6 +93,7 @@ export function ManagementTab({
   bookings,
   packages,
   expenses,
+  crewAssignments,
   profile,
   studioMembers,
   connectedDevices,
@@ -118,6 +122,7 @@ export function ManagementTab({
   onToggleLanguage,
   onSignOut,
   onToast,
+  onOpenBooking,
 }: ManagementTabProps) {
   const perms = usePermissions();
   const [openSheet, setOpenSheet] = useState<MgmtSheet>(null);
@@ -286,9 +291,11 @@ export function ManagementTab({
         <FinanceSheet
           bookings={bookings}
           expenses={expenses}
-          currency={currency}
+          assignments={crewAssignments}
+          profile={profile}
           nowMillis={nowMillis}
           lang={lang}
+          onOpenBooking={onOpenBooking}
           onSaveExpense={onSaveExpense}
           onDeleteExpense={onDeleteExpense}
           onToast={onToast}

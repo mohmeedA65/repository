@@ -148,7 +148,7 @@ fun StudioManagementScreen(
     onCreateBookingForClient: (String, String) -> Unit = { _, _ -> },
     onSaveExpense: (StudioExpense) -> Unit = {},
     onDeleteExpense: (StudioExpense) -> Unit = {},
-    onMarkPhotographerPaid: (List<String>, String, Boolean) -> Unit = { _, _, _ -> },
+    onMarkPhotographerPaid: (List<String>, List<String>, String, Boolean) -> Unit = { _, _, _, _ -> },
     onFeedback: (String) -> Unit = {},
     onSavePackage: (StudioPackage) -> Unit,
     onDeletePackage: (String) -> Unit,
@@ -310,6 +310,7 @@ fun StudioManagementScreen(
                     onSaveExpense = onSaveExpense,
                     onDeleteExpense = onDeleteExpense,
                     onMarkPhotographerPaid = onMarkPhotographerPaid,
+                    onBookingClick = onBookingClick,
                     onFeedback = onFeedback,
                     onBack = { activeSection = SettingsSection.HUB },
                     modifier = modifier

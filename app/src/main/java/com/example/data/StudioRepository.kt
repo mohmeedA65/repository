@@ -1014,28 +1014,26 @@ class StudioRepository(
         }
     }
 
+    /** Marks fees paid (or not), on the orders themselves and on the members' copies of orders. */
     suspend fun markPhotographerPaid(
         bookingIds: List<String>,
-        paid: Boolean = true
+        paid: Boolean = true,
+        assignmentIds: List<String> = emptyList()
     ): Result<Unit> {
         val cleanIds = bookingIds.distinct().filter { it.isNotBlank() }
-        if (cleanIds.isEmpty()) return Result.success(Unit)
+        val cleanCopies = assignmentIds.distinct().filter { it.isNotBlank() }
+        if (cleanIds.isEmpty() && cleanCopies.isEmpty()) return Result.success(Unit)
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
         return try {
             val uid = requireUserId()
-            val colRef = db.collection("users").document(uid).collection("bookings")
+            val userRef = db.collection("users").document(uid)
             var batch = db.batch()
             var ops = 0
-            for (id in cleanIds) {
-                val docRef = colRef.document(id)
+            val changes = cleanIds.map { userRef.collection("bookings").document(it) to "photographerPaid" } +
+                cleanCopies.map { userRef.collection("assignments").document(it) to "feePaid" }
+            for ((docRef, field) in changes) {
                 docPath = docRef.path
-                batch.update(
-                    docRef,
-                    mapOf(
-                        "photographerPaid" to paid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                batch.update(docRef, mapOf(field to paid, "updatedAt" to FieldValue.serverTimestamp()))
                 ops++
                 if (ops >= 400) {
                     batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)

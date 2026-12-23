@@ -1801,8 +1801,8 @@ private fun SettingsTabHost(
         onCreateBookingForClient = onCreateBookingForClient,
         onSaveExpense = { expense -> viewModel.saveExpense(expense) },
         onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
-        onMarkPhotographerPaid = { bookingIds, name, paid ->
-            viewModel.markPhotographerPaid(bookingIds, name, paid)
+        onMarkPhotographerPaid = { bookingIds, assignmentIds, name, paid ->
+            viewModel.markPhotographerPaid(bookingIds, name, paid, assignmentIds)
         },
         onFeedback = { msg -> viewModel.emitMessage(msg) },
         onSavePackage = { pkg -> viewModel.savePackage(pkg) },

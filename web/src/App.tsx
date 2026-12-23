@@ -343,6 +343,8 @@ export function App() {
           bookings={store.bookings}
           packages={store.packages}
           expenses={store.expenses}
+          crewAssignments={store.crewAssignments}
+          onOpenBooking={(id) => setSelectedBookingId(id)}
           profile={store.profile}
           studioMembers={store.studioMembers}
           connectedDevices={store.connectedDevices}

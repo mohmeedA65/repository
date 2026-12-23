@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,10 +29,8 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -65,7 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -81,14 +77,15 @@ import com.example.data.BookingStatus
 import com.example.data.CrewAssignment
 import com.example.data.ExpenseAndTeamAnalytics
 import com.example.data.ExpenseCategory
-import com.example.data.InsightSeverity
+import com.example.data.MoneyInsights
+import com.example.data.MoneyTipAction
+import com.example.data.RecurringExpense
 import com.example.data.StudioCsvExporter
 import com.example.data.StudioDigits
 import com.example.data.StudioExpense
-import com.example.data.StudioIntelligenceEngine
 import com.example.data.StudioProfile
+import com.example.data.WhatsAppTemplates
 import com.example.receipt.ReceiptGenerator
-import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -100,8 +97,6 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
 import com.example.ui.theme.StudioCrimson
-import com.example.ui.theme.StudioDarkCrimson
-import com.example.ui.theme.StudioDarkEmerald
 import com.example.ui.theme.StudioEmerald
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -119,6 +114,13 @@ private enum class ReportPeriodMode(val arabicLabel: String, val englishLabel: S
         if (language.isEnglish) englishLabel else arabicLabel
 }
 
+private enum class MoneyTab(val arabicLabel: String, val englishLabel: String) {
+    SUMMARY("الملخص", "Summary"),
+    PLACES("الأماكن", "Places"),
+    EXPENSES("المصاريف", "Expenses"),
+    TEAM("المصورين", "Team")
+}
+
 @Composable
 internal fun AnalyticsExpensesSubScreen(
     bookings: List<Booking>,
@@ -130,7 +132,8 @@ internal fun AnalyticsExpensesSubScreen(
     onConsumeAutoOpenExpense: () -> Unit = {},
     onSaveExpense: (StudioExpense) -> Unit,
     onDeleteExpense: (StudioExpense) -> Unit,
-    onMarkPhotographerPaid: (List<String>, String, Boolean) -> Unit,
+    onMarkPhotographerPaid: (List<String>, List<String>, String, Boolean) -> Unit,
+    onBookingClick: (String) -> Unit = {},
     onFeedback: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -151,6 +154,8 @@ internal fun AnalyticsExpensesSubScreen(
     var selectedYear by rememberSaveable { mutableIntStateOf(nowCal.get(Calendar.YEAR)) }
     var selectedMonth by rememberSaveable { mutableIntStateOf(nowCal.get(Calendar.MONTH)) }
 
+    var tab by rememberSaveable { mutableStateOf(MoneyTab.SUMMARY) }
+    var billToRecord by remember { mutableStateOf<RecurringExpense?>(null) }
     var showAddExpenseDialog by rememberSaveable { mutableStateOf(false) }
     var editingExpenseId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingExpenseId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -160,6 +165,7 @@ internal fun AnalyticsExpensesSubScreen(
 
     LaunchedEffect(autoOpenAddExpense) {
         if (autoOpenAddExpense) {
+            tab = MoneyTab.EXPENSES
             editingExpenseId = null
             showAddExpenseDialog = true
             onConsumeAutoOpenExpense()
@@ -190,8 +196,8 @@ internal fun AnalyticsExpensesSubScreen(
     val report = remember(bookings, expenses, filterYear, filterMonth) {
         ExpenseAndTeamAnalytics.computeFinancialReport(bookings, expenses, filterYear, filterMonth)
     }
-    val photographerPayouts = remember(periodBookings) {
-        ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(periodBookings)
+    val photographerPayouts = remember(periodBookings, crewAssignmentsByBooking) {
+        ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(periodBookings, crewAssignmentsByBooking)
     }
     val settlingPayout = remember(photographerPayouts, settlingPhotographerName) {
         settlingPhotographerName?.let { name -> photographerPayouts.firstOrNull { it.photographerName == name } }
@@ -199,20 +205,11 @@ internal fun AnalyticsExpensesSubScreen(
     val reopeningPayout = remember(photographerPayouts, reopeningPhotographerName) {
         reopeningPhotographerName?.let { name -> photographerPayouts.firstOrNull { it.photographerName == name } }
     }
-    val actualCashFlowProfit = remember(periodBookings, report, crewAssignmentsByBooking) {
-        val paidPhotoFees = periodBookings
+    val cashProfit = remember(periodBookings, report, crewAssignmentsByBooking) {
+        val paidFees = periodBookings
             .filter { it.statusEnum() != BookingStatus.CANCELLED }
-            .sumOf { booking ->
-                if (booking.crewFees.values.any { it > 0.0 }) {
-                    // Fees set per member are marked paid one by one on the order's team card.
-                    crewAssignmentsByBooking[booking.id].orEmpty().filter { it.feePaid }.sumOf { it.fee }
-                } else if (booking.photographerPaid) {
-                    booking.photographerFee.coerceAtLeast(0.0)
-                } else {
-                    0.0
-                }
-            }
-        report.collected - report.printCosts - paidPhotoFees - report.operatingExpenses
+            .sumOf { ExpenseAndTeamAnalytics.paidCrewCost(it, crewAssignmentsByBooking[it.id].orEmpty()) }
+        report.collected - report.printCosts - paidFees - report.operatingExpenses
     }
     val expenseCategoryEntries = remember(report.expenseByCategory) {
         report.expenseByCategory.entries
@@ -220,784 +217,420 @@ internal fun AnalyticsExpensesSubScreen(
             .sortedByDescending { it.value }
     }
 
-    // 6-Month Revenue Bar Chart Data (single-pass O(N) bucketing keyed by day boundary)
-    val todayStartMillis = remember(clockMillis) {
-        BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis)
+    // The clock ticks all the time; these only change with the day.
+    val today = remember(clockMillis) { BookingAutoLifecycleLogic.startOfTodayMillis(clockMillis) }
+    val isThisMonth = periodMode == ReportPeriodMode.MONTH &&
+        selectedYear == nowCal.get(Calendar.YEAR) && selectedMonth == nowCal.get(Calendar.MONTH)
+    val outlook = remember(bookings, expenses, today) { MoneyInsights.monthOutlook(bookings, expenses, today) }
+    val tips = remember(bookings, expenses, crewAssignmentsByBooking, currency, today, appLanguage) {
+        MoneyInsights.tips(
+            bookings = bookings,
+            expenses = expenses,
+            team = ExpenseAndTeamAnalytics.aggregatePhotographerPayouts(bookings, crewAssignmentsByBooking),
+            currency = currency,
+            nowMillis = today
+        )
     }
-    val monthlyBars = remember(bookings, todayStartMillis, appLanguage) {
-        val cal = Calendar.getInstance().apply { timeInMillis = todayStartMillis }
-        val monthFmt = SimpleDateFormat("MMM", if (appLanguage.isEnglish) Locale.US else Locale.forLanguageTag("ar-EG-u-nu-latn"))
-        val monthKeys = ArrayList<Pair<Int, String>>(6)
-        val totals = DoubleArray(6)
-        val keyToIndex = HashMap<Int, Int>(8)
-        for (i in 0 until 6) {
-            val back = 5 - i
-            val mCal = (cal.clone() as Calendar).apply {
-                set(Calendar.DAY_OF_MONTH, 1)
-                add(Calendar.MONTH, -back)
-            }
-            val bucketKey = mCal.get(Calendar.YEAR) * 12 + mCal.get(Calendar.MONTH)
-            monthKeys.add(bucketKey to monthFmt.format(mCal.time))
-            keyToIndex[bucketKey] = i
-        }
-        val bCal = Calendar.getInstance()
-        for (b in bookings) {
-            if (b.statusEnum() == BookingStatus.CANCELLED || b.sessionDateMillis <= 0L) continue
-            bCal.timeInMillis = b.sessionDateMillis
-            val idx = keyToIndex[bCal.get(Calendar.YEAR) * 12 + bCal.get(Calendar.MONTH)]
-            if (idx != null) {
-                totals[idx] += b.totalAmount
-            }
-        }
-        monthKeys.mapIndexed { idx, (_, label) -> label to totals[idx] }
-    }
-    val maxBar = (monthlyBars.maxOfOrNull { it.second } ?: 1.0).coerceAtLeast(1.0)
+    val lateBalances = remember(bookings, today) { MoneyInsights.lateClientBalances(bookings, today) }
+    val monthlyBars = remember(bookings, today) { monthlyIncome(bookings, today) }
     val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
+
+    fun openBill(bill: RecurringExpense) {
+        tab = MoneyTab.EXPENSES
+        editingExpenseId = null
+        billToRecord = bill
+        showAddExpenseDialog = true
+    }
+
+    fun exportCsv() {
+        if (isExportingCsv) return
+        isExportingCsv = true
+        scope.launch {
+            val ok = StudioCsvExporter.exportAndShareCsvAsync(
+                context = context,
+                bookings = periodBookings,
+                expenses = periodExpenses,
+                currency = currency,
+                periodLabel = periodLabel,
+                studioName = profile.studioName
+            )
+            isExportingCsv = false
+            if (!ok) onFeedback(AppLocalization.tr("تعذر تصدير ملف التقرير CSV", "Failed to export CSV report"))
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SubScreenTopBar(title = tr("الفلوس والمصاريف", "Money and expenses"), onBack = onBack) }
-
-        // Period Filter + CSV Export Card
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            SubScreenTopBar(title = tr("الفلوس والمصاريف", "Money and expenses"), onBack = onBack) {
+                TextButton(
+                    onClick = { exportCsv() },
+                    enabled = !isExportingCsv,
+                    modifier = Modifier.testTag("export_csv_report_button")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            ReportPeriodMode.entries.forEach { mode ->
-                                val selected = periodMode == mode
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) studioTheme.accent else Color.Transparent)
-                                        .clickable { periodMode = mode }
-                                        .testTag("report_period_${mode.name.lowercase()}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = mode.displayLabel(appLanguage),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) studioTheme.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (periodMode != ReportPeriodMode.ALL) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    if (periodMode == ReportPeriodMode.MONTH) {
-                                        if (selectedMonth == 0) {
-                                            selectedYear -= 1
-                                            selectedMonth = 11
-                                        } else {
-                                            selectedMonth -= 1
-                                        }
-                                    } else {
-                                        selectedYear -= 1
-                                    }
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (appLanguage.isEnglish) Icons.Filled.ChevronLeft else Icons.Filled.ChevronRight,
-                                    contentDescription = tr("الفترة السابقة", "Previous period")
-                                )
-                            }
-                            Text(
-                                text = periodLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            IconButton(
-                                onClick = {
-                                    if (periodMode == ReportPeriodMode.MONTH) {
-                                        if (selectedMonth == 11) {
-                                            selectedYear += 1
-                                            selectedMonth = 0
-                                        } else {
-                                            selectedMonth += 1
-                                        }
-                                    } else {
-                                        selectedYear += 1
-                                    }
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (appLanguage.isEnglish) Icons.Filled.ChevronRight else Icons.Filled.ChevronLeft,
-                                    contentDescription = tr("الفترة التالية", "Next period")
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            if (!isExportingCsv) {
-                                isExportingCsv = true
-                                scope.launch {
-                                    val ok = StudioCsvExporter.exportAndShareCsvAsync(
-                                        context = context,
-                                        bookings = periodBookings,
-                                        expenses = periodExpenses,
-                                        currency = currency,
-                                        periodLabel = periodLabel,
-                                        studioName = profile.studioName
-                                    )
-                                    isExportingCsv = false
-                                    if (!ok) onFeedback(AppLocalization.tr("تعذر تصدير ملف التقرير CSV", "Failed to export CSV report"))
-                                }
-                            }
-                        },
-                        enabled = !isExportingCsv,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, studioTheme.accent),
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_csv_report_button")
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isExportingCsv) {
-                                tr("جاري تجهيز ملف Excel / CSV...", "Preparing Excel / CSV file...")
-                            } else {
-                                tr("تصدير تقرير ($periodLabel) — CSV / Excel", "Export Report ($periodLabel) — CSV / Excel")
-                            },
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isExportingCsv) tr("بيتجهز...", "Preparing...") else tr("ملف Excel", "Excel file"))
                 }
             }
         }
 
-        // Real Net Profit Hero Card
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = studioTheme.heroStart,
-                border = BorderStroke(1.dp, studioTheme.heroAccent.copy(alpha = 0.5f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.linearGradient(colors = listOf(studioTheme.heroStart, studioTheme.heroEnd)))
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = tr("صافي الربح الحقيقي ($periodLabel)", "Real Net Profit ($periodLabel)"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFFD1CCC2)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = studioTheme.heroAccent.copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                text = tr("تحصيل ${report.collectionRatePercent}%", "Collected ${report.collectionRatePercent}%"),
-                                fontFamily = MoneyFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = studioTheme.heroAccent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = ReceiptGenerator.formatMoney(report.realNetProfit, currency),
-                        fontFamily = MoneyFontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 26.sp,
-                        color = if (report.realNetProfit >= 0.0) StudioDarkEmerald else StudioDarkCrimson
-                    )
-
-                    Text(
-                        text = tr(
-                            "الإيرادات − (الطباعة + أجور المصورين + المصروفات التشغيلية)",
-                            "Revenue − (Printing + Photographer Fees + Operating Expenses)"
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFA8A296)
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White.copy(alpha = 0.08f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tr("التدفق النقدي الفعلي (الكاش باليد):", "Actual Cash-Flow Profit:"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFD1CCC2)
-                            )
-                            Text(
-                                text = ReceiptGenerator.formatMoney(actualCashFlowProfit, currency),
-                                fontFamily = MoneyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = if (actualCashFlowProfit >= 0.0) StudioDarkEmerald else StudioDarkCrimson
-                            )
-                        }
-                    }
-                }
-            }
+            MoneySegments(
+                options = MoneyTab.entries.map { it to tr(it.arabicLabel, it.englishLabel) },
+                selected = tab,
+                tagPrefix = "money_tab",
+                main = true,
+                onSelect = { tab = it }
+            )
         }
 
-        // KPI Breakdown Grid (2x2)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AnalyticsStatCard(
-                        title = tr("الإيرادات (${report.bookingsCount} حجز)", "Revenue (${report.bookingsCount} bookings)"),
-                        value = ReceiptGenerator.formatMoney(report.revenue, currency),
-                        accent = studioTheme.accent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AnalyticsStatCard(
-                        title = tr("المحصّل فعلياً", "Collected"),
-                        value = ReceiptGenerator.formatMoney(report.collected, currency),
-                        accent = emerald,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AnalyticsStatCard(
-                        title = tr("المتبقي تحصيله", "Outstanding"),
-                        value = ReceiptGenerator.formatMoney(report.remaining, currency),
-                        accent = amber,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AnalyticsStatCard(
-                        title = tr("مصروفات + طباعة وفريق", "Expenses + Print & Team"),
-                        value = ReceiptGenerator.formatMoney(
-                            report.operatingExpenses + report.printCosts + report.photographerFees,
-                            currency
-                        ),
-                        accent = crimson,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Smart Business Insights & Month-over-Month Trend Card
-        if (bookings.isNotEmpty()) {
+        if (tab != MoneyTab.PLACES) {
             item {
-                val insights = remember(bookings, expenses, currency, clockMillis, appLanguage) {
-                    StudioIntelligenceEngine.detectInsights(bookings, expenses, currency, clockMillis)
-                }
-                val currentMonthRev = monthlyBars.lastOrNull()?.second ?: 0.0
-                val prevMonthRev = monthlyBars.dropLast(1).lastOrNull()?.second ?: 0.0
-                val growthText = when {
-                    prevMonthRev > 0.0 -> {
-                        val deltaPct = (((currentMonthRev - prevMonthRev) / prevMonthRev) * 100.0).toInt()
-                        if (deltaPct >= 0) {
-                            tr("نمو +$deltaPct% مقارنة بالشهر الماضي", "Up +$deltaPct% vs last month")
+                PeriodPicker(
+                    mode = periodMode,
+                    label = periodLabel,
+                    onModeChange = { periodMode = it },
+                    onStep = { step ->
+                        if (periodMode == ReportPeriodMode.MONTH) {
+                            val index = selectedYear * 12 + selectedMonth + step
+                            selectedYear = index / 12
+                            selectedMonth = index % 12
                         } else {
-                            tr("تغير $deltaPct% مقارنة بالشهر الماضي", "Down $deltaPct% vs last month")
+                            selectedYear += step
                         }
                     }
-                    currentMonthRev > 0.0 -> tr(
-                        "إيرادات الشهر الحالي: ${ReceiptGenerator.formatMoney(currentMonthRev, currency)}",
-                        "This month revenue: ${ReceiptGenerator.formatMoney(currentMonthRev, currency)}"
-                    )
-                    else -> tr("تحليل ذكي للأداء المالي والتشغيلي", "Smart financial & operational insights")
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.4f))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tr("تحليلات ذكية للاستوديو", "Smart Studio Insights"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        when (tab) {
+            MoneyTab.SUMMARY -> {
+                item { ProfitCard(report, cashProfit, outlook.takeIf { isThisMonth }, periodLabel, currency) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AnalyticsStatCard(
+                                title = tr("الدخل (${MoneyInsights.arabicCount(report.bookingsCount, "حجز واحد", "حجزين", "حجوزات")})", "Income (${report.bookingsCount} bookings)"),
+                                value = ReceiptGenerator.formatMoney(report.revenue, currency),
+                                accent = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = growthText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (currentMonthRev >= prevMonthRev) emerald else amber,
-                                maxLines = 1,
-                                softWrap = false
+                            AnalyticsStatCard(
+                                title = tr("اتحصّل", "Collected"),
+                                value = ReceiptGenerator.formatMoney(report.collected, currency),
+                                accent = emerald,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        insights.take(3).forEach { insight ->
-                            val iColor = when (insight.severity) {
-                                InsightSeverity.CRITICAL -> crimson
-                                InsightSeverity.WARNING -> amber
-                                InsightSeverity.OPPORTUNITY -> studioTheme.accent
-                                InsightSeverity.POSITIVE -> emerald
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = iColor.copy(alpha = 0.09f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                                    Text(
-                                        text = insight.title,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = iColor
-                                    )
-                                    Text(
-                                        text = insight.detail,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AnalyticsStatCard(
+                                title = tr("باقي على العملاء", "Clients still owe"),
+                                value = ReceiptGenerator.formatMoney(report.remaining, currency),
+                                accent = amber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AnalyticsStatCard(
+                                title = tr("المصورين والطباعة والمصاريف", "Team, printing and expenses"),
+                                value = ReceiptGenerator.formatMoney(
+                                    report.operatingExpenses + report.printCosts + report.photographerFees,
+                                    currency
+                                ),
+                                accent = crimson,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                if (tips.isNotEmpty()) {
+                    item {
+                        MoneyTipsCard(tips) { action ->
+                            when (action) {
+                                is MoneyTipAction.OpenBooking -> onBookingClick(action.bookingId)
+                                is MoneyTipAction.RecordExpense -> openBill(action.expense)
+                                MoneyTipAction.ShowPlaces -> tab = MoneyTab.PLACES
+                                MoneyTipAction.ShowTeam -> {
+                                    // The cash may be from any month.
+                                    periodMode = ReportPeriodMode.ALL
+                                    tab = MoneyTab.TEAM
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
-
-        // 6-Month Revenue Bar Chart
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = tr("الإيرادات خلال آخر 6 أشهر", "Revenue Over Last 6 Months"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                if (lateBalances.isNotEmpty()) {
+                    item {
+                        LateBalancesCard(
+                            bookings = lateBalances,
+                            currency = currency,
+                            nowMillis = clockMillis,
+                            onOpen = { onBookingClick(it.id) },
+                            onRemind = { booking ->
+                                val message = WhatsAppTemplates.buildForBooking(booking, profile, clockMillis)
+                                    .first { it.id == "remaining_balance" }.message
+                                ReceiptGenerator.openWhatsAppDirect(context, booking.primaryPhone(), message)
+                            }
+                        )
+                    }
+                }
+                item {
+                    MonthlyIncomeCard(
+                        months = monthlyBars,
+                        selected = if (periodMode == ReportPeriodMode.MONTH) selectedYear * 12 + selectedMonth else null,
+                        onSelect = { month ->
+                            periodMode = ReportPeriodMode.MONTH
+                            selectedYear = month / 12
+                            selectedMonth = month % 12
+                        }
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(126.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        monthlyBars.forEach { (monthLabel, amount) ->
-                            val frac = (amount / maxBar).toFloat().coerceIn(0.05f, 1f)
+                }
+            }
+
+            MoneyTab.PLACES -> item {
+                PlacesCard(bookings = bookings, nowMillis = clockMillis, currency = currency) { place ->
+                    if (!ReceiptGenerator.openLocationInGoogleMaps(context, place.mapQuery)) {
+                        onFeedback(AppLocalization.tr("مش لاقي تطبيق خرايط على الموبايل", "No maps app on this phone"))
+                    }
+                }
+            }
+
+            MoneyTab.EXPENSES -> {
+                if (isThisMonth && outlook.missingExpenses.isNotEmpty()) {
+                    item { UsualBillsCard(outlook.missingExpenses, currency, onRecord = { openBill(it) }) }
+                }
+                // Expense Breakdown by Category (renders computed report.expenseByCategory)
+                if (expenseCategoryEntries.isNotEmpty() && report.operatingExpenses > 0.0) {
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("expense_category_breakdown_card"),
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        ) {
                             Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Bottom
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (amount > 0.0) {
-                                    Text(
-                                        text = BookingCalendarLogic.formatCompactAmount(amount),
-                                        fontFamily = MoneyFontFamily,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.65f)
-                                        .height((76f * frac).dp)
-                                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-                                        .background(if (amount > 0.0) studioTheme.accent else MaterialTheme.colorScheme.surfaceVariant)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = monthLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    text = tr("توزيع المصروفات حسب التصنيف", "Expense Breakdown by Category"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Expense Breakdown by Category (renders computed report.expenseByCategory)
-        if (expenseCategoryEntries.isNotEmpty() && report.operatingExpenses > 0.0) {
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("expense_category_breakdown_card"),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = tr("توزيع المصروفات حسب التصنيف", "Expense Breakdown by Category"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        expenseCategoryEntries.forEach { (category, catAmount) ->
-                            val ratio = (catAmount / report.operatingExpenses).toFloat().coerceIn(0f, 1f)
-                            val pct = (ratio * 100f).toInt()
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${category.displayLabel(appLanguage)} ($pct%)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = ReceiptGenerator.formatMoney(catAmount, currency),
-                                        fontFamily = MoneyFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = crimson
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(ratio)
-                                            .height(6.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(crimson.copy(alpha = 0.85f))
-                                    )
+                                expenseCategoryEntries.forEach { (category, catAmount) ->
+                                    val ratio = (catAmount / report.operatingExpenses).toFloat().coerceIn(0f, 1f)
+                                    val pct = (ratio * 100f).toInt()
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${category.displayLabel(appLanguage)} ($pct%)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = ReceiptGenerator.formatMoney(catAmount, currency),
+                                                fontFamily = MoneyFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = crimson
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(ratio)
+                                                    .height(6.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(crimson.copy(alpha = 0.85f))
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // Operating Expenses Section Header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = tr("المصروفات التشغيلية (${periodExpenses.size})", "Operating Expenses (${periodExpenses.size})"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Button(
-                    onClick = {
-                        editingExpenseId = null
-                        showAddExpenseDialog = true
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
-                    modifier = Modifier.heightIn(min = 40.dp).testTag("add_expense_button")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(tr("مصروف", "Expense"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            }
-        }
-
-        if (periodExpenses.isEmpty()) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
+                // Operating Expenses Section Header
+                item {
                     Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = studioTheme.accent)
-                        Text(
-                            text = tr(
-                                "لا توجد مصروفات مسجلة في $periodLabel. أضف الإيجار أو الإعلانات أو المعدات لحساب صافي الربح الحقيقي.",
-                                "No expenses recorded for $periodLabel. Add rent, ads, or gear costs to calculate real net profit."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            items(periodExpenses, key = { it.id }) { exp ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = exp.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        text = exp.categoryEnum().displayLabel(appLanguage),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                             Text(
-                                text = dateFmt.format(Date(exp.dateMillis)) +
-                                    if (exp.note.isNotBlank()) " · ${exp.note}" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = tr("المصروفات التشغيلية (${periodExpenses.size})", "Operating Expenses (${periodExpenses.size})"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = ReceiptGenerator.formatMoney(exp.amount, currency),
-                                fontFamily = MoneyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = crimson,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            IconButton(
-                                onClick = {
-                                    editingExpenseId = exp.id
-                                    showAddExpenseDialog = true
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(Icons.Filled.Edit, contentDescription = tr("تعديل المصروف", "Edit expense"), modifier = Modifier.size(17.dp))
-                            }
-                            IconButton(
-                                onClick = { deletingExpenseId = exp.id },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المصروف", "Delete expense"), tint = crimson, modifier = Modifier.size(17.dp))
-                            }
+                        Button(
+                            onClick = {
+                                editingExpenseId = null
+                                showAddExpenseDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = studioTheme.accent, contentColor = studioTheme.onAccent),
+                            modifier = Modifier.heightIn(min = 40.dp).testTag("add_expense_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(tr("مصروف", "Expense"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
-            }
-        }
 
-        // Photographers & Team Payouts Section
-        item {
-            StudioSectionHeader(
-                title = tr("حسابات المصورين والفريق (${photographerPayouts.size})", "Photographers & Team Payouts (${photographerPayouts.size})"),
-                modifier = Modifier.padding(top = 6.dp)
-            )
-        }
-
-        if (photographerPayouts.isEmpty()) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Text(
-                        text = tr(
-                            "لا توجد أجور مصورين مسجلة في $periodLabel. أضف اسم المصور وأجره داخل أي حجز لتتبع مستحقاته هنا.",
-                            "No photographer fees recorded for $periodLabel. Assign a photographer and fee inside any booking to track payouts here."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-        } else {
-            items(photographerPayouts, key = { it.photographerName }) { payout ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (payout.unpaidFees > 0.0) amber.copy(alpha = 0.45f) else emerald.copy(alpha = 0.4f)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
+                if (periodExpenses.isEmpty()) {
+                    item {
+                        Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = payout.photographerName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = studioTheme.accent)
                                 Text(
                                     text = tr(
-                                        "${payout.bookingCount} سيشن • الإجمالي: ${ReceiptGenerator.formatMoney(payout.totalFees, currency)}",
-                                        "${payout.bookingCount} sessions • Total: ${ReceiptGenerator.formatMoney(payout.totalFees, currency)}"
+                                        "لا توجد مصروفات مسجلة في $periodLabel. أضف الإيجار أو الإعلانات أو المعدات لحساب صافي الربح الحقيقي.",
+                                        "No expenses recorded for $periodLabel. Add rent, ads, or gear costs to calculate real net profit."
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (payout.unpaidFees > 0.0) {
-                                Button(
-                                    onClick = { settlingPhotographerName = payout.photographerName },
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
-                                    modifier = Modifier.heightIn(min = 40.dp).testTag("settle_photographer_${payout.photographerName}")
-                                ) {
-                                    Text(tr("تسديد المستحق", "Settle Due"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = emerald, modifier = Modifier.size(18.dp))
-                                    Text(tr("مسدد", "Settled"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = emerald)
-                                    if (payout.paidBookingIds.isNotEmpty()) {
-                                        OutlinedButton(
-                                            onClick = { reopeningPhotographerName = payout.photographerName },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 34.dp)
-                                                .testTag("reopen_photographer_${payout.photographerName}")
+                        }
+                    }
+                } else {
+                    items(periodExpenses, key = { it.id }) { exp ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = exp.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant
                                         ) {
-                                            Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Text(tr("تراجع", "Reopen"), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                            Text(
+                                                text = exp.categoryEnum().displayLabel(appLanguage),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
                                         }
+                                    }
+                                    Text(
+                                        text = dateFmt.format(Date(exp.dateMillis)) +
+                                            if (exp.note.isNotBlank()) " · ${exp.note}" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = ReceiptGenerator.formatMoney(exp.amount, currency),
+                                        fontFamily = MoneyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = crimson,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            editingExpenseId = exp.id
+                                            showAddExpenseDialog = true
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = tr("تعديل المصروف", "Edit expense"), modifier = Modifier.size(17.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { deletingExpenseId = exp.id },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = tr("حذف المصروف", "Delete expense"), tint = crimson, modifier = Modifier.size(17.dp))
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+            MoneyTab.TEAM -> {
+                if (photographerPayouts.isEmpty()) {
+                    item {
+                        MoneyCard {
                             Text(
                                 text = tr(
-                                    "مدفوع: ${ReceiptGenerator.formatMoney(payout.paidFees, currency)}",
-                                    "Paid: ${ReceiptGenerator.formatMoney(payout.paidFees, currency)}"
+                                    "مفيش أجور مصورين في $periodLabel. اختار المصور وأجره من الحجز، وحسابه هيظهر هنا.",
+                                    "No photographer fees in $periodLabel. Pick a photographer and fee on a booking and the account shows here."
                                 ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = emerald
-                            )
-                            Text(
-                                text = tr(
-                                    "مستحق: ${ReceiptGenerator.formatMoney(payout.unpaidFees, currency)}",
-                                    "Due: ${ReceiptGenerator.formatMoney(payout.unpaidFees, currency)}"
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (payout.unpaidFees > 0.0) amber else emerald
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+                }
+                items(photographerPayouts, key = { it.photographerName }) { payout ->
+                    TeamAccountCard(
+                        account = payout,
+                        currency = currency,
+                        onSettle = { settlingPhotographerName = payout.photographerName },
+                        onReopen = { reopeningPhotographerName = payout.photographerName },
+                        onOpenCashOrder = { payout.cashBookingIds.firstOrNull()?.let(onBookingClick) }
+                    )
                 }
             }
         }
@@ -1007,16 +640,20 @@ internal fun AnalyticsExpensesSubScreen(
 
     if (showAddExpenseDialog) {
         ExpenseEditorDialog(
-            initial = editingExpense,
+            initial = editingExpense ?: billToRecord?.let {
+                StudioExpense(title = it.title, category = it.category.name, amount = it.amount, dateMillis = System.currentTimeMillis())
+            },
             currency = currency,
             onDismiss = {
                 showAddExpenseDialog = false
                 editingExpenseId = null
+                billToRecord = null
             },
             onSave = { saved ->
                 onSaveExpense(saved)
                 showAddExpenseDialog = false
                 editingExpenseId = null
+                billToRecord = null
             }
         )
     }
@@ -1048,15 +685,20 @@ internal fun AnalyticsExpensesSubScreen(
             text = {
                 Text(
                     tr(
-                        "هل تريد تأكيد تسديد مستحقات المصور \"${settlingPayout.photographerName}\" لعدد ${settlingPayout.unpaidBookingIds.size} سيشن بإجمالي ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}؟",
-                        "Mark payout for \"${settlingPayout.photographerName}\" (${settlingPayout.unpaidBookingIds.size} sessions, total ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}) as settled?"
+                        "هل تريد تأكيد تسديد مستحقات المصور \"${settlingPayout.photographerName}\" وقيمتها ${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}؟",
+                        "Mark payout for \"${settlingPayout.photographerName}\" (${ReceiptGenerator.formatMoney(settlingPayout.unpaidFees, currency)}) as settled?"
                     )
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onMarkPhotographerPaid(settlingPayout.unpaidBookingIds, settlingPayout.photographerName, true)
+                        onMarkPhotographerPaid(
+                            settlingPayout.unpaidBookingIds,
+                            settlingPayout.unpaidAssignmentIds,
+                            settlingPayout.photographerName,
+                            true
+                        )
                         settlingPhotographerName = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
@@ -1076,15 +718,20 @@ internal fun AnalyticsExpensesSubScreen(
             text = {
                 Text(
                     tr(
-                        "هل تريد التراجع عن تسديد مستحقات \"${reopeningPayout.photographerName}\" لعدد ${reopeningPayout.paidBookingIds.size} سيشن وإعادتها كغير مسددة؟",
-                        "Mark ${reopeningPayout.paidBookingIds.size} settled session(s) for \"${reopeningPayout.photographerName}\" back as unpaid?"
+                        "هل تريد التراجع عن تسديد مستحقات \"${reopeningPayout.photographerName}\" (${ReceiptGenerator.formatMoney(reopeningPayout.paidFees, currency)}) ورجوعها كأنها ما اتدفعتش؟",
+                        "Mark \"${reopeningPayout.photographerName}\" (${ReceiptGenerator.formatMoney(reopeningPayout.paidFees, currency)}) as not paid again?"
                     )
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onMarkPhotographerPaid(reopeningPayout.paidBookingIds, reopeningPayout.photographerName, false)
+                        onMarkPhotographerPaid(
+                            reopeningPayout.paidBookingIds,
+                            reopeningPayout.paidAssignmentIds,
+                            reopeningPayout.photographerName,
+                            false
+                        )
                         reopeningPhotographerName = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color.White),
@@ -1096,6 +743,59 @@ internal fun AnalyticsExpensesSubScreen(
             }
         )
     }
+}
+
+@Composable
+private fun PeriodPicker(
+    mode: ReportPeriodMode,
+    label: String,
+    onModeChange: (ReportPeriodMode) -> Unit,
+    onStep: (Int) -> Unit
+) {
+    val english = LocalAppLanguage.current.isEnglish
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        MoneySegments(
+            options = ReportPeriodMode.entries.map { it to it.displayLabel(LocalAppLanguage.current) },
+            selected = mode,
+            tagPrefix = "report_period",
+            onSelect = onModeChange
+        )
+        if (mode != ReportPeriodMode.ALL) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { onStep(-1) }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = if (english) Icons.Filled.ChevronLeft else Icons.Filled.ChevronRight,
+                        contentDescription = tr("الفترة السابقة", "Previous period")
+                    )
+                }
+                Text(text = label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                IconButton(onClick = { onStep(1) }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = if (english) Icons.Filled.ChevronRight else Icons.Filled.ChevronLeft,
+                        contentDescription = tr("الفترة التالية", "Next period")
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Income of the last six months by month index (year * 12 + month), oldest first. */
+private fun monthlyIncome(bookings: List<Booking>, nowMillis: Long): List<Pair<Int, Double>> {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val current = cal.get(Calendar.YEAR) * 12 + cal.get(Calendar.MONTH)
+    val totals = DoubleArray(6)
+    for (b in bookings) {
+        if (b.statusEnum() == BookingStatus.CANCELLED || b.sessionDateMillis <= 0L) continue
+        cal.timeInMillis = b.sessionDateMillis
+        val slot = 5 - (current - (cal.get(Calendar.YEAR) * 12 + cal.get(Calendar.MONTH)))
+        if (slot in 0..5) totals[slot] += b.totalAmount
+    }
+    return totals.mapIndexed { slot, total -> (current - 5 + slot) to total }
 }
 
 @Composable
@@ -1167,7 +867,7 @@ private fun ExpenseEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) tr("تسجيل مصروف جديد", "Add New Expense") else tr("تعديل المصروف", "Edit Expense")) },
+        title = { Text(if (initial?.id.isNullOrBlank()) tr("تسجيل مصروف جديد", "Add New Expense") else tr("تعديل المصروف", "Edit Expense")) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

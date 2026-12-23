@@ -2142,11 +2142,12 @@ class StudioViewModel(
     fun markPhotographerPaid(
         bookingIds: List<String>,
         photographerName: String,
-        paid: Boolean = true
+        paid: Boolean = true,
+        assignmentIds: List<String> = emptyList()
     ) {
-        if (bookingIds.isEmpty()) return
+        if (bookingIds.isEmpty() && assignmentIds.isEmpty()) return
         viewModelScope.launch {
-            val result = repository.markPhotographerPaid(bookingIds, paid)
+            val result = repository.markPhotographerPaid(bookingIds, paid, assignmentIds)
             result.onSuccess {
                 emitMessage(
                     if (paid) {

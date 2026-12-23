@@ -579,7 +579,13 @@ data class PhotographerPayoutSummary(
     val paidFees: Double,
     val unpaidFees: Double,
     val unpaidBookingIds: List<String>,
-    val paidBookingIds: List<String> = emptyList()
+    val paidBookingIds: List<String> = emptyList(),
+    /** Members' own copies of orders; their fee is marked paid there, not on the order. */
+    val unpaidAssignmentIds: List<String> = emptyList(),
+    val paidAssignmentIds: List<String> = emptyList(),
+    /** Cash taken from clients and not handed over yet, and the orders it belongs to. */
+    val cashHeld: Double = 0.0,
+    val cashBookingIds: List<String> = emptyList()
 )
 
 @Immutable
@@ -664,51 +670,94 @@ object ExpenseAndTeamAnalytics {
         )
     }
 
-    fun aggregatePhotographerPayouts(bookings: List<Booking>): List<PhotographerPayoutSummary> {
-        val grouped = LinkedHashMap<String, MutableList<Booking>>()
-        val displayNames = LinkedHashMap<String, String>()
-        for (b in bookings) {
-            if (b.statusEnum() == BookingStatus.CANCELLED) continue
-            val rawName = b.photographerName.trim().replace(Regex("\\s+"), " ")
-            val normKey = StudioArabicSearch.normalize(rawName)
-            if (normKey.isBlank() || b.photographerFee <= 0.0) continue
-            grouped.getOrPut(normKey) { mutableListOf() }.add(b)
-            val existingDisplay = displayNames[normKey]
-            if (existingDisplay == null || (rawName.any { it == 'أ' || it == 'إ' || it == 'ة' } && !existingDisplay.any { it == 'أ' || it == 'إ' || it == 'ة' })) {
-                displayNames[normKey] = rawName
-            }
-        }
-        return grouped.map { (normKey, list) ->
-            val name = displayNames[normKey] ?: list.first().photographerName.trim()
-            var total = 0.0
+    /**
+     * What each photographer earned, got and still has of the studio's cash. Orders sent to members'
+     * accounts are counted per member; the rest by the photographer name typed on the order.
+     */
+    fun aggregatePhotographerPayouts(
+        bookings: List<Booking>,
+        assignmentsByBooking: Map<String, List<CrewAssignment>> = emptyMap()
+    ): List<PhotographerPayoutSummary> {
+        class Account(var name: String) {
+            val orders = HashSet<String>()
             var paid = 0.0
             var unpaid = 0.0
-            val unpaidIds = mutableListOf<String>()
-            val paidIds = mutableListOf<String>()
-            for (b in list) {
-                val fee = b.photographerFee.coerceAtLeast(0.0)
-                total += fee
-                if (b.photographerPaid) {
-                    paid += fee
-                    if (b.id.isNotBlank()) paidIds.add(b.id)
-                } else {
-                    unpaid += fee
-                    if (b.id.isNotBlank()) unpaidIds.add(b.id)
+            var cash = 0.0
+            val unpaidOrders = mutableListOf<String>()
+            val paidOrders = mutableListOf<String>()
+            val unpaidCopies = mutableListOf<String>()
+            val paidCopies = mutableListOf<String>()
+            val cashOrders = mutableListOf<String>()
+
+            fun addFee(fee: Double, isPaid: Boolean, orderId: String?, copyId: String?) {
+                if (isPaid) paid += fee else unpaid += fee
+                orderId?.takeIf { it.isNotBlank() }?.let { (if (isPaid) paidOrders else unpaidOrders).add(it) }
+                copyId?.takeIf { it.isNotBlank() }?.let { (if (isPaid) paidCopies else unpaidCopies).add(it) }
+            }
+        }
+
+        val accounts = LinkedHashMap<String, Account>()
+        fun hasFullSpelling(name: String) = name.any { it == 'أ' || it == 'إ' || it == 'ة' }
+        fun account(rawName: String): Account? {
+            val name = rawName.trim().replace(Regex("\\s+"), " ")
+            val key = StudioArabicSearch.normalize(name)
+            if (key.isBlank()) return null
+            return accounts.getOrPut(key) { Account(name) }.also {
+                if (hasFullSpelling(name) && !hasFullSpelling(it.name)) it.name = name
+            }
+        }
+
+        bookings.forEachIndexed { index, b ->
+            if (b.statusEnum() == BookingStatus.CANCELLED) return@forEachIndexed
+            val orderKey = b.id.ifBlank { "#$index" }
+            val copies = assignmentsByBooking[b.id].orEmpty()
+            for (copy in copies) {
+                val cash = copy.cashToHandOver()
+                if (copy.fee <= 0.0 && cash <= 0.0) continue
+                val account = account(copy.memberName.ifBlank { copy.memberEmail.substringBefore('@') }) ?: continue
+                account.orders.add(orderKey)
+                if (copy.fee > 0.0) {
+                    // One photographer and one fee: it may have been marked paid on the order itself.
+                    val feeIsOnOrder = b.crewFees.values.none { it > 0.0 }
+                    account.addFee(copy.fee, copy.feePaid || (feeIsOnOrder && b.photographerPaid), b.id.takeIf { feeIsOnOrder }, copy.id)
+                }
+                if (cash > 0.0) {
+                    account.cash += cash
+                    account.cashOrders.add(b.id)
                 }
             }
+            if (copies.none { it.fee > 0.0 } && b.photographerFee > 0.0) {
+                val account = account(b.photographerName) ?: return@forEachIndexed
+                account.orders.add(orderKey)
+                account.addFee(b.photographerFee, b.photographerPaid, b.id, null)
+            }
+        }
+        return accounts.values.map {
             PhotographerPayoutSummary(
-                photographerName = name,
-                bookingCount = list.size,
-                totalFees = total,
-                paidFees = paid,
-                unpaidFees = unpaid,
-                unpaidBookingIds = unpaidIds,
-                paidBookingIds = paidIds
+                photographerName = it.name,
+                bookingCount = it.orders.size,
+                totalFees = it.paid + it.unpaid,
+                paidFees = it.paid,
+                unpaidFees = it.unpaid,
+                unpaidBookingIds = it.unpaidOrders,
+                paidBookingIds = it.paidOrders,
+                unpaidAssignmentIds = it.unpaidCopies,
+                paidAssignmentIds = it.paidCopies,
+                cashHeld = it.cash,
+                cashBookingIds = it.cashOrders
             )
         }.sortedWith(
             compareByDescending<PhotographerPayoutSummary> { it.unpaidFees }
                 .thenByDescending { it.totalFees }
         )
+    }
+
+    /** What was really paid to the team for one order. */
+    fun paidCrewCost(booking: Booking, copies: List<CrewAssignment>): Double {
+        val withFee = copies.filter { it.fee > 0.0 }
+        if (withFee.isEmpty()) return if (booking.photographerPaid) booking.photographerFee.coerceAtLeast(0.0) else 0.0
+        val paidOnOrder = booking.photographerPaid && booking.crewFees.values.none { it > 0.0 }
+        return withFee.filter { it.feePaid || paidOnOrder }.sumOf { it.fee }
     }
 
     fun suggestPhotographers(bookings: List<Booking>, query: String = "", limit: Int = 6): List<String> {
