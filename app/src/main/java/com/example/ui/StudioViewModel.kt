@@ -61,6 +61,7 @@ import com.example.location.ShootPresenceService
 import com.example.receipt.ReceiptGenerator
 import com.example.location.TeamPresenceResolver
 import com.example.notifications.SessionReminderScheduler
+import com.example.importing.BookingImportController
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
 import com.example.sync.SheetSyncResult
@@ -155,6 +156,7 @@ object BookingListLogic {
         val normQuery = StudioArabicSearch.normalize(searchQuery)
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val cal = if (monthFilter != null) Calendar.getInstance() else null
+        val deliveries = PendingDeliveries(nowMillis)
         val filtered = bookings.filter { booking ->
             val matchesMonth = if (cal == null || monthFilter == null) {
                 true
@@ -187,7 +189,7 @@ object BookingListLogic {
                 BookingFilter.IN_PROGRESS -> status == BookingStatus.IN_PROGRESS
                 BookingFilter.BALANCE_DUE -> status != BookingStatus.CANCELLED &&
                     booking.remainingAmount() > 0.0
-                BookingFilter.TO_DELIVER -> PendingDeliveries.isPending(booking, nowMillis)
+                BookingFilter.TO_DELIVER -> deliveries.isPending(booking)
                 BookingFilter.COMPLETED -> status == BookingStatus.COMPLETED
                 BookingFilter.CANCELLED -> status == BookingStatus.CANCELLED
             }
@@ -265,6 +267,17 @@ class StudioViewModel(
                 paymentHistory = ""
             )
         }
+    }
+
+    /** One Excel import, from picking the file to saving it. */
+    val bookingImport by lazy {
+        BookingImportController(
+            scope = viewModelScope,
+            repository = repository,
+            members = { studioMembers.value },
+            profile = { studioProfile.value },
+            onSaved = { if (studioProfile.value.googleSheetsUrl.isNotBlank()) refreshFromGoogleSheets(manualTrigger = false) }
+        )
     }
 
     private val syncMutex: Mutex

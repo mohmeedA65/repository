@@ -1064,20 +1064,27 @@ object WhatsAppTemplates {
 }
 
 /** Orders whose photos the client is still waiting for. Same rule as the iPhone app. */
-object PendingDeliveries {
-    private const val RECENT_DAYS = 60
+class PendingDeliveries(nowMillis: Long) {
+    // Worked out once: a calendar per order froze the screen for seconds in a studio with thousands of orders.
+    private val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
+    private val oldestUntracked = BookingAutoLifecycleLogic.addLocalDays(todayStart, -RECENT_DAYS)
 
-    fun isPending(booking: Booking, nowMillis: Long): Boolean {
+    fun isPending(booking: Booking): Boolean {
         val status = booking.statusEnum()
         if (status == BookingStatus.CANCELLED || booking.sessionDateMillis <= 0L) return false
-        val days = PhotographerOrders.daysUntil(booking.sessionDateMillis, nowMillis)
-        if (days >= 0 && status != BookingStatus.COMPLETED) return false
+        if (booking.sessionDateMillis >= todayStart && status != BookingStatus.COMPLETED) return false
         return when (booking.deliveryStageEnum()) {
             DeliveryStage.DELIVERED -> false
             // Old orders from before anyone tracked delivery would otherwise fill the list.
-            DeliveryStage.NOT_STARTED -> days >= -RECENT_DAYS
+            DeliveryStage.NOT_STARTED -> booking.sessionDateMillis >= oldestUntracked
             else -> true
         }
+    }
+
+    companion object {
+        private const val RECENT_DAYS = 60
+
+        fun isPending(booking: Booking, nowMillis: Long): Boolean = PendingDeliveries(nowMillis).isPending(booking)
     }
 }
 
@@ -1103,12 +1110,13 @@ object DayScheduleText {
     }
 
     /** That day's live shoots: the ones with an hour first, in order. */
-    fun forDay(bookings: List<Booking>, dayMillis: Long): List<Booking> = bookings
-        .filter {
-            it.statusEnum() != BookingStatus.CANCELLED && it.sessionDateMillis > 0L &&
-                PhotographerOrders.daysUntil(it.sessionDateMillis, dayMillis) == 0
-        }
-        .sortedWith(compareByDescending<Booking> { it.hasExplicitTime }.thenBy { it.sessionDateMillis })
+    fun forDay(bookings: List<Booking>, dayMillis: Long): List<Booking> {
+        val start = BookingAutoLifecycleLogic.startOfTodayMillis(dayMillis)
+        val end = BookingAutoLifecycleLogic.addLocalDays(start, 1)
+        return bookings
+            .filter { it.sessionDateMillis > 0L && it.sessionDateMillis in start until end && it.statusEnum() != BookingStatus.CANCELLED }
+            .sortedWith(compareByDescending<Booking> { it.hasExplicitTime }.thenBy { it.sessionDateMillis })
+    }
 }
 
 /** The message that sends someone the app: the right link for each phone. */

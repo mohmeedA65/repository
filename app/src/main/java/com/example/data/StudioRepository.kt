@@ -16,12 +16,18 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
@@ -51,6 +57,7 @@ class StudioRepository(
     companion object {
         private const val TAG = "StudioRepository"
         private const val OFFLINE_WRITE_TIMEOUT_MS = 2_500L
+        private const val IMPORT_BATCH = 400
 
         fun normalizeReceiptKey(receiptNumber: String): String =
             StudioDigits.normalizeToLatin(receiptNumber).trim().lowercase(Locale.US)
@@ -131,7 +138,7 @@ class StudioRepository(
      * Live bookings of the workspace. A photographer passes [onlyAssignedToEmail]: the rules
      * only let them query the bookings whose `assignedEmails` contains their own address.
      */
-    fun observeBookings(userId: String, onlyAssignedToEmail: String? = null): Flow<List<Booking>> = callbackFlow {
+    fun observeBookings(userId: String, onlyAssignedToEmail: String? = null): Flow<List<Booking>> = callbackFlow<QuerySnapshot> {
         val uid = requireUserId()
         check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/bookings"
@@ -151,14 +158,17 @@ class StudioRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val list = snapshot?.toObjects(
-                    Booking::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedBy { it.sessionDateMillis }.orEmpty()
-                trySend(list)
+                if (snapshot != null) trySend(snapshot)
             }
         awaitClose { registration.remove() }
     }
+        .conflate()
+        // Thousands of orders take seconds to read, too long for the thread that draws the screen.
+        .map { snapshot ->
+            snapshot.toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.sessionDateMillis }
+        }
+        .flowOn(Dispatchers.Default)
 
     fun observeFollowUpTasks(userId: String): Flow<List<FollowUpTask>> = callbackFlow {
         val uid = requireUserId()
@@ -279,74 +289,10 @@ class StudioRepository(
             require(cleanClientName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال اسم العميل", "Please enter the client name") }
             require(cleanPackageName.isNotEmpty()) { AppLocalization.tr("يرجى إدخال نوع السيشن أو الباقة", "Please enter the session type or package") }
 
-            val receiptNo = booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40)
-            val total = booking.totalAmount.coerceIn(0.0, 100_000_000.0)
-            val deposit = booking.depositAmount.coerceIn(0.0, 100_000_000.0)
-            val extrasTotal = booking.extrasTotal.coerceIn(0.0, 100_000_000.0)
-            val printCost = booking.printCost.coerceIn(0.0, 100_000_000.0)
-            val photographerFee = booking.photographerFee.coerceIn(0.0, 100_000_000.0)
-            val reminder = booking.reminderMinutesBefore.coerceIn(0L, 43_200L)
-            val paymentMethod = PaymentMethod.fromRaw(booking.paymentMethod).name
-            val status = BookingStatus.fromRaw(booking.status).name
-            val (cleanPhone1, cleanPhone2) = StudioPhoneUtils.splitBookingPhones(
-                booking.clientPhone,
-                booking.clientPhone2
-            )
-
             val docRef = db.collection("users").document(uid).collection("bookings").document()
             docPath = docRef.path
 
-            val payload = mutableMapOf<String, Any>(
-                "userId" to uid,
-                "receiptNumber" to receiptNo,
-                "clientName" to cleanClientName,
-                "clientPhone" to cleanPhone1.take(30),
-                "clientPhone2" to cleanPhone2.take(30),
-                "occasionType" to booking.occasionType.trim().take(80),
-                "packageName" to cleanPackageName,
-                "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
-                "hasExplicitTime" to booking.hasExplicitTime,
-                "deliveryDate" to booking.deliveryDate.trim().take(40),
-                "location" to booking.location.trim().take(200),
-                "totalAmount" to total,
-                "depositAmount" to deposit,
-                "extrasSummary" to booking.extrasSummary.trim().take(1000),
-                "extrasTotal" to extrasTotal,
-                "photographerName" to booking.photographerName.trim().take(100),
-                "printCost" to printCost,
-                "photographerFee" to photographerFee,
-                "paymentMethod" to paymentMethod,
-                "status" to status,
-                "reminderMinutesBefore" to reminder,
-                "notes" to booking.notes.trim().take(1000),
-                "followUpNote" to booking.followUpNote.trim().take(500),
-                "followUpDone" to booking.followUpDone,
-                "pendingSync" to booking.pendingSync,
-                "syncedToSheet" to booking.syncedToSheet,
-                "deliveryStage" to DeliveryStage.fromRaw(booking.deliveryStage).name,
-                "galleryLink" to booking.galleryLink.trim().take(500),
-                "paymentHistory" to booking.paymentHistory.trim().take(4000),
-                "photographerPaid" to booking.photographerPaid,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (booking.hasResolvedVenueCoordinates()) {
-                payload["venueLat"] = booking.venueLat!!
-                payload["venueLng"] = booking.venueLng!!
-                payload["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
-            }
-            if (booking.locationSessions.isNotEmpty()) {
-                payload["locationSessions"] = booking.locationSessions.entries.take(25).associate { (k, v) ->
-                    LocationSessionEngine.sanitizeMemberKey(k) to v.toFirestoreMap()
-                }
-            }
-            val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
-            if (cleanAssigned.isNotEmpty()) {
-                payload["assignedEmails"] = cleanAssigned
-                val fees = cleanCrewFees(booking.crewFees, cleanAssigned)
-                if (fees.isNotEmpty()) payload["crewFees"] = fees
-            }
-            booking.crewNote.trim().take(1000).takeIf { it.isNotEmpty() }?.let { payload["crewNote"] = it }
+            val payload = newBookingFields(booking, uid)
             val hasExtendedLocationFields = payload.containsKey("venueLat") ||
                 payload.containsKey("locationSessions") ||
                 payload.containsKey("assignedEmails") ||
@@ -378,6 +324,173 @@ class StudioRepository(
             Result.failure(e)
         }
     }
+
+    /** Every field of a new order, cleaned the way the rules expect. */
+    private fun newBookingFields(booking: Booking, uid: String): MutableMap<String, Any> {
+        val receiptNo = booking.receiptNumber.trim().ifBlank { generateReceiptNumber() }.take(40)
+        val total = booking.totalAmount.coerceIn(0.0, 100_000_000.0)
+        val deposit = booking.depositAmount.coerceIn(0.0, 100_000_000.0)
+        val extrasTotal = booking.extrasTotal.coerceIn(0.0, 100_000_000.0)
+        val printCost = booking.printCost.coerceIn(0.0, 100_000_000.0)
+        val photographerFee = booking.photographerFee.coerceIn(0.0, 100_000_000.0)
+        val reminder = booking.reminderMinutesBefore.coerceIn(0L, 43_200L)
+        val paymentMethod = PaymentMethod.fromRaw(booking.paymentMethod).name
+        val status = BookingStatus.fromRaw(booking.status).name
+        val (cleanPhone1, cleanPhone2) = StudioPhoneUtils.splitBookingPhones(
+            booking.clientPhone,
+            booking.clientPhone2
+        )
+
+        val payload = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "receiptNumber" to receiptNo,
+            "clientName" to booking.clientName.trim().take(100),
+            "clientPhone" to cleanPhone1.take(30),
+            "clientPhone2" to cleanPhone2.take(30),
+            "occasionType" to booking.occasionType.trim().take(80),
+            "packageName" to booking.packageName.trim().take(120),
+            "sessionDateMillis" to booking.sessionDateMillis.coerceAtLeast(0L),
+            "hasExplicitTime" to booking.hasExplicitTime,
+            "deliveryDate" to booking.deliveryDate.trim().take(40),
+            "location" to booking.location.trim().take(200),
+            "totalAmount" to total,
+            "depositAmount" to deposit,
+            "extrasSummary" to booking.extrasSummary.trim().take(1000),
+            "extrasTotal" to extrasTotal,
+            "photographerName" to booking.photographerName.trim().take(100),
+            "printCost" to printCost,
+            "photographerFee" to photographerFee,
+            "paymentMethod" to paymentMethod,
+            "status" to status,
+            "reminderMinutesBefore" to reminder,
+            "notes" to booking.notes.trim().take(1000),
+            "followUpNote" to booking.followUpNote.trim().take(500),
+            "followUpDone" to booking.followUpDone,
+            "pendingSync" to booking.pendingSync,
+            "syncedToSheet" to booking.syncedToSheet,
+            "deliveryStage" to DeliveryStage.fromRaw(booking.deliveryStage).name,
+            "galleryLink" to booking.galleryLink.trim().take(500),
+            "paymentHistory" to booking.paymentHistory.trim().take(4000),
+            "photographerPaid" to booking.photographerPaid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (booking.hasResolvedVenueCoordinates()) {
+            payload["venueLat"] = booking.venueLat!!
+            payload["venueLng"] = booking.venueLng!!
+            payload["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
+        }
+        if (booking.locationSessions.isNotEmpty()) {
+            payload["locationSessions"] = booking.locationSessions.entries.take(25).associate { (k, v) ->
+                LocationSessionEngine.sanitizeMemberKey(k) to v.toFirestoreMap()
+            }
+        }
+        val cleanAssigned = cleanAssignedEmails(booking.assignedEmails)
+        if (cleanAssigned.isNotEmpty()) {
+            payload["assignedEmails"] = cleanAssigned
+            val fees = cleanCrewFees(booking.crewFees, cleanAssigned)
+            if (fees.isNotEmpty()) payload["crewFees"] = fees
+        }
+        booking.crewNote.trim().take(1000).takeIf { it.isNotEmpty() }?.let { payload["crewNote"] = it }
+        return payload
+    }
+
+    /** The orders as the server has them now; never the phone's own copy. */
+    suspend fun fetchBookingsFromServer(): Result<List<Booking>> = try {
+        val uid = requireUserId()
+        check(isNetworkAvailable()) { AppLocalization.tr("مفيش إنترنت دلوقتي", "No internet right now") }
+        val snapshot = db.collection("users").document(uid).collection("bookings").get(Source.SERVER).await()
+        Result.success(
+            withContext(Dispatchers.Default) {
+                snapshot.toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /**
+     * Saves an imported file: everything, or nothing. Up to [IMPORT_BATCH] orders go in one atomic
+     * write. A bigger file needs several, so if one is refused the ones before it are taken back.
+     * [onProgress] gets how many orders are saved so far.
+     */
+    suspend fun saveImportedBookings(
+        creates: List<Booking>,
+        updates: List<Pair<Booking, Booking>>,
+        onProgress: (Int) -> Unit = {}
+    ): Result<Unit> {
+        if (creates.isEmpty() && updates.isEmpty()) return Result.success(Unit)
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
+        return try {
+            val uid = requireUserId()
+            val col = db.collection("users").document(uid).collection("bookings")
+            path = col.path
+            check(isNetworkAvailable()) { AppLocalization.tr("مفيش إنترنت دلوقتي", "No internet right now") }
+            // Changes to orders that already exist go last, so taking the import back mostly means
+            // deleting orders it created a moment ago.
+            val writes: List<ImportWrite> = creates.map { b ->
+                require(b.clientName.isNotBlank() && b.packageName.isNotBlank()) { "Imported order without a name" }
+                ImportWrite(col.document(), newBookingFields(b, uid), undo = null)
+            } + updates.map { (before, after) ->
+                val old = editableFields(before)
+                val changed = editableFields(after).filterTo(mutableMapOf()) { (key, value) -> old[key] != value }
+                val undo = changed.keys.associateWith { old.getValue(it) } +
+                    mapOf("pendingSync" to before.pendingSync, "syncedToSheet" to before.syncedToSheet)
+                if (before.location.trim() != after.location.trim()) {
+                    changed["venueLat"] = FieldValue.delete()
+                    changed["venueLng"] = FieldValue.delete()
+                }
+                changed["pendingSync"] = after.pendingSync
+                changed["syncedToSheet"] = after.syncedToSheet
+                changed["updatedAt"] = FieldValue.serverTimestamp()
+                val pin = if (before.hasResolvedVenueCoordinates()) mapOf("venueLat" to before.venueLat!!, "venueLng" to before.venueLng!!) else emptyMap()
+                ImportWrite(col.document(before.id), changed, undo = undo + pin)
+            }
+            // All of them are handed over at once: if the internet drops or the app is closed half
+            // way, the phone keeps the rest and sends it later instead of leaving half a file.
+            val chunks = writes.chunked(IMPORT_BATCH)
+            val commits = chunks.map { chunk ->
+                val batch = db.batch()
+                chunk.forEach { w -> if (w.undo == null) batch.set(w.ref, w.fields) else batch.update(w.ref, w.fields) }
+                batch.commit()
+            }
+            val saved = ArrayList<ImportWrite>()
+            var refused: Exception? = null
+            commits.forEachIndexed { i, commit ->
+                try {
+                    commit.await()
+                    saved += chunks[i]
+                    if (refused == null) onProgress(saved.size)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (refused == null) refused = e
+                }
+            }
+            refused?.let { cause ->
+                for (chunk in saved.chunked(IMPORT_BATCH)) {
+                    val batch = db.batch()
+                    chunk.forEach { w ->
+                        if (w.undo == null) batch.delete(w.ref)
+                        else batch.update(w.ref, w.undo + ("updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                    batch.commit().await()
+                }
+                throw cause
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /** [undo] holds an existing order's old values; null means the order is new. */
+    private class ImportWrite(val ref: DocumentReference, val fields: Map<String, Any>, val undo: Map<String, Any>?)
 
     /** Every booking field the editor can change, cleaned the way the rules expect. */
     private fun editableFields(booking: Booking): MutableMap<String, Any> {
@@ -1272,7 +1385,7 @@ class StudioRepository(
      * All assignments (admin side), or only the ones sent to [onlyForEmail] (a team member). The
      * Firestore rules only allow a member's query when it asks for their own email.
      */
-    fun observeCrewAssignments(userId: String, onlyForEmail: String? = null): Flow<List<CrewAssignment>> = callbackFlow {
+    fun observeCrewAssignments(userId: String, onlyForEmail: String? = null): Flow<List<CrewAssignment>> = callbackFlow<QuerySnapshot> {
         val uid = requireUserId()
         check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/assignments"
@@ -1286,14 +1399,16 @@ class StudioRepository(
                 close(error)
                 return@addSnapshotListener
             }
-            val list = snapshot?.toObjects(
-                CrewAssignment::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            )?.sortedBy { it.sessionDateMillis }.orEmpty()
-            trySend(list)
+            if (snapshot != null) trySend(snapshot)
         }
         awaitClose { registration.remove() }
     }
+        .conflate()
+        .map { snapshot ->
+            snapshot.toObjects(CrewAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.sessionDateMillis }
+        }
+        .flowOn(Dispatchers.Default)
 
     /** Applies the planner's writes; returns how many documents changed. */
     suspend fun applyCrewAssignmentOps(ops: List<CrewAssignmentOp>): Result<Int> {
@@ -1928,6 +2043,22 @@ class StudioRepository(
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
+    }
+
+    /** Orders that came back on purpose may follow the sheet again. */
+    suspend fun removeDeletedReceiptNumbers(receiptNumbers: Collection<String>): Result<Unit> = try {
+        val keys = receiptNumbers.map { normalizeReceiptKey(it) }.filter { it.isNotBlank() }.distinct()
+        val docRef = db.collection("users").document(requireUserId()).collection("settings").document("studio")
+        for (chunk in keys.chunked(200)) {
+            docRef.update(
+                mapOf("deletedReceiptNumbers" to FieldValue.arrayRemove(*chunk.toTypedArray()), "updatedAt" to FieldValue.serverTimestamp())
+            ).awaitWriteOrLocalQueue(docRef.path, OperationType.UPDATE)
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     suspend fun addStarterPackages(): Result<Unit> {

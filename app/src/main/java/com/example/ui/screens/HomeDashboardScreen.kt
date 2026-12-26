@@ -177,7 +177,7 @@ fun HomeDashboardScreen(
             cal.get(Calendar.YEAR) == year && cal.get(Calendar.MONTH) == month
         }
     }
-    val deliveries = remember(allBookings, todayStart) { allBookings.count { PendingDeliveries.isPending(it, todayStart) } }
+    val deliveries = remember(allBookings, todayStart) { PendingDeliveries(todayStart).let { rule -> allBookings.count(rule::isPending) } }
     val unpaid = remember(allBookings, todayStart) {
         allBookings.filter { it.statusEnum() != BookingStatus.CANCELLED && it.sessionDateMillis in 1 until todayStart && it.remainingAmount() > 0.0 }
     }

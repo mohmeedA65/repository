@@ -152,6 +152,7 @@ fun BookingsClientsScreen(
             emptyMap()
         } else {
             val cal = if (filterListByCalendarMonth) Calendar.getInstance() else null
+            val deliveries = PendingDeliveries(todayStartMillis)
             var totalCount = 0
             var confirmed = 0
             var upcoming = 0
@@ -182,7 +183,7 @@ fun BookingsClientsScreen(
                 if (status != BookingStatus.CANCELLED && booking.remainingAmount() > 0.0) {
                     balanceDue++
                 }
-                if (PendingDeliveries.isPending(booking, todayStartMillis)) toDeliver++
+                if (deliveries.isPending(booking)) toDeliver++
             }
             mapOf(
                 BookingFilter.ALL to totalCount,

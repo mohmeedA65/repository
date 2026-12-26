@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,6 +74,7 @@ import com.example.data.StudioProfile
 import com.example.data.StudioRole
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
+import com.example.importing.BookingImportController
 import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.SheetSyncResult
@@ -102,6 +104,7 @@ enum class SettingsSection {
     BRANDING,
     TEAM_ACCESS,
     SHEETS,
+    EXCEL,
     // Kept under its old name: a phone can restore it from before the update.
     NOTIFICATIONS_ACCOUNT,
     SHOOT_TIME,
@@ -156,6 +159,7 @@ fun StudioManagementScreen(
     onSaveProfile: (StudioProfile) -> Unit,
     onSaveAndTestGoogleSheets: (String, String) -> Unit,
     onSyncPendingNow: () -> Unit,
+    bookingImport: BookingImportController? = null,
     onApplyAccessCode: (String, () -> Unit) -> Unit = { _, _ -> },
     onGrantMemberAccess: (String, String, StudioRole, () -> Unit) -> Unit = { _, _, _, _ -> },
     onRevokeMemberAccess: (String) -> Unit = {},
@@ -231,7 +235,7 @@ fun StudioManagementScreen(
     val allowedSection = when (activeSection) {
         SettingsSection.CLIENTS -> permissions.canSeeClientsDirectory
         SettingsSection.ANALYTICS -> permissions.canSeeProfitAndExpenses
-        SettingsSection.PACKAGES, SettingsSection.BRANDING, SettingsSection.SHEETS -> permissions.canEditStudioSettings
+        SettingsSection.PACKAGES, SettingsSection.BRANDING, SettingsSection.SHEETS, SettingsSection.EXCEL -> permissions.canEditStudioSettings
         else -> true
     }
     AnimatedContent(
@@ -392,6 +396,19 @@ fun StudioManagementScreen(
                     sheetsTestResult = sheetsTestResult,
                     onSaveAndTest = onSaveAndTestGoogleSheets,
                     onSyncNow = onSyncPendingNow,
+                    onFeedback = onFeedback,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
+
+            SettingsSection.EXCEL -> bookingImport?.let { controller ->
+                ExcelImportSubScreen(
+                    controller = controller,
+                    bookings = bookings,
+                    expenses = expenses,
+                    currency = currency,
+                    isTabActiveProvider = resolvedTabActiveProvider,
                     onFeedback = onFeedback,
                     onBack = { activeSection = SettingsSection.HUB },
                     modifier = modifier
@@ -581,6 +598,15 @@ private fun SettingsHubList(
                     },
                     tag = "settings_hub_sheets",
                     needsAttention = profile.googleSheetsUrl.isNotBlank() && kpis.pendingSheetsSyncCount > 0
+                )
+            )
+            add(
+                HubRow(
+                    section = SettingsSection.EXCEL,
+                    icon = Icons.Outlined.UploadFile,
+                    title = tr("استيراد وتصدير Excel", "Excel import and export"),
+                    subtitle = tr("هات أوردرات من ملف أو نزّل نسخة", "Bring orders from a file or get a copy"),
+                    tag = "settings_hub_excel"
                 )
             )
         }

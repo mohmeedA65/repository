@@ -1813,6 +1813,7 @@ private fun SettingsTabHost(
             viewModel.saveAndTestGoogleSheets(url, secret)
         },
         onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
+        bookingImport = viewModel.bookingImport,
         onApplyAccessCode = { code, onDone ->
             viewModel.applyStudioAccessCode(code) {
                 onDone()
