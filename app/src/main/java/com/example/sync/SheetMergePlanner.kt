@@ -301,6 +301,8 @@ object SheetMergePlanner {
                     )
                 )
             )
+            // The same as a payment written in the app: money in means the order is confirmed.
+            if (after.statusEnum() == BookingStatus.PENDING) set(SheetField.STATUS, after.copy(status = BookingStatus.CONFIRMED.name))
         }
         return if (fields.isEmpty()) null else SheetOrderUpdate(app, after, fields)
     }

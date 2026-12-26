@@ -16,6 +16,7 @@ import com.example.R
 import com.example.data.Booking
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
+import com.example.data.StoredRecords
 import com.example.data.StudioRepository
 import com.example.notifications.SessionReminderScheduler
 import com.example.ui.i18n.AppLocalization
@@ -212,8 +213,7 @@ class GoogleSheetsPeriodicSyncWorker(
             )
 
             val bookingsCol = db.collection("users").document(workspaceOwnerId).collection("bookings")
-            val initialBookings = bookingsCol.get().await()
-                .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val initialBookings = StoredRecords.bookings(bookingsCol.get().await())
 
             val report = GoogleSheetsSyncCoordinator.syncWorkspace(
                 context = applicationContext,
@@ -228,8 +228,7 @@ class GoogleSheetsPeriodicSyncWorker(
             val pulledCount = report.pulledImportedCount + report.pulledUpdatedCount
 
             val finalBookings = if (pushedOk > 0 || pulledCount > 0 || report.autoCompletedCount > 0) {
-                bookingsCol.get().await()
-                    .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                StoredRecords.bookings(bookingsCol.get().await())
             } else {
                 report.updatedBookings
             }

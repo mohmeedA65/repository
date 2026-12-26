@@ -89,6 +89,14 @@ class GoogleSheetsSyncClient(
             .writeTimeout(25, TimeUnit.SECONDS)
             .build()
 
+        /** Google answers some failures with a whole web page, which tells the person nothing. */
+        fun readableServerDetail(body: String): String =
+            if (body.isBlank() || body.trimStart().startsWith("<")) {
+                AppLocalization.tr("راجع رابط Google Sheets وصلاحياته", "check the Google Sheets link and its access")
+            } else {
+                body.take(180)
+            }
+
         fun isValidAppsScriptUrl(rawUrl: String): Boolean {
             val trimmed = rawUrl.trim()
             if (trimmed.isEmpty()) return false
@@ -1105,7 +1113,7 @@ class GoogleSheetsSyncClient(
             httpClient.newCall(request).execute().use { response ->
                 val bodyText = response.body?.string().orEmpty().trim()
                 if (!response.isSuccessful) {
-                    val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
+                    val detail = readableServerDetail(bodyText)
                     return@use SheetSyncResult(
                         success = false,
                         message = AppLocalization.tr(
@@ -1121,8 +1129,8 @@ class GoogleSheetsSyncClient(
             SheetSyncResult(
                 success = false,
                 message = AppLocalization.tr(
-                    "Error: تعذر الاتصال بـ Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
-                    "Error: Could not reach Google Sheets — ${ex.localizedMessage ?: "Check internet connection"}"
+                    "Error: تعذر الاتصال بـ Google Sheets — راجع النت وجرّب تاني",
+                    "Error: Could not reach Google Sheets — check the internet and try again"
                 )
             )
         }
@@ -1183,7 +1191,7 @@ class GoogleSheetsSyncClient(
             httpClient.newCall(request).execute().use { response ->
                 val bodyText = response.body?.string().orEmpty().trim()
                 if (!response.isSuccessful) {
-                    val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
+                    val detail = readableServerDetail(bodyText)
                     return@use SheetSyncResult(
                         success = false,
                         message = AppLocalization.tr(
@@ -1199,8 +1207,8 @@ class GoogleSheetsSyncClient(
             SheetSyncResult(
                 success = false,
                 message = AppLocalization.tr(
-                    "Error: تعذر الاتصال بـ Google Sheets للحذف — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
-                    "Error: Could not reach Google Sheets to delete — ${ex.localizedMessage ?: "Check internet connection"}"
+                    "Error: تعذر الاتصال بـ Google Sheets للحذف — راجع النت وجرّب تاني",
+                    "Error: Could not reach Google Sheets to delete — check the internet and try again"
                 )
             )
         }
@@ -1242,7 +1250,7 @@ class GoogleSheetsSyncClient(
             httpClient.newCall(request).execute().use { response ->
                 val bodyText = response.body?.string().orEmpty().trim()
                 if (!response.isSuccessful) {
-                    val detail = bodyText.take(180).ifBlank { "HTTP ${response.code}" }
+                    val detail = readableServerDetail(bodyText)
                     return@use SheetFetchResult(
                         success = false,
                         message = AppLocalization.tr(
@@ -1258,8 +1266,8 @@ class GoogleSheetsSyncClient(
             SheetFetchResult(
                 success = false,
                 message = AppLocalization.tr(
-                    "Error: تعذر الوصول إلى Google Sheets — ${ex.localizedMessage ?: "تحقق من الإنترنت"}",
-                    "Error: Could not reach Google Sheets — ${ex.localizedMessage ?: "Check internet connection"}"
+                    "Error: تعذر الوصول إلى Google Sheets — راجع النت وجرّب تاني",
+                    "Error: Could not reach Google Sheets — check the internet and try again"
                 )
             )
         }

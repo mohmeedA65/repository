@@ -1148,10 +1148,13 @@ object AppInviteText {
 // =============================================================================
 
 object StudioCsvExporter {
+    /** Line breaks and control characters: some programs start a new cell at them, past the check for formulas. */
+    private val UNSEEN_CHARACTERS = Regex("[\\p{Cntrl}\\u2028\\u2029]+")
+
     const val UTF8_BOM = "\uFEFF"
 
     private fun csvCell(raw: String): String {
-        val clean = raw.replace("\r\n", " ").replace("\n", " ")
+        val clean = raw.replace(UNSEEN_CHARACTERS, " ")
         val trimmedStart = clean.trimStart()
         val guarded = if (
             trimmedStart.startsWith("=") ||

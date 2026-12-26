@@ -34,6 +34,7 @@ import com.example.data.CrewAssignmentPlanner
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
+import com.example.data.StoredRecords
 import com.example.data.StudioRepository
 import com.example.data.StudioRole
 import com.example.location.LocationGeofenceManager
@@ -461,10 +462,7 @@ class StudioBackgroundWidgetWorker(
                     runCatching { activeQuery.get(Source.SERVER).await() }
                         .getOrElse { activeQuery.get().await() }
                 }
-                var cloudBookings = bookingsSnap.toObjects(
-                    Booking::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+                var cloudBookings = StoredRecords.bookings(bookingsSnap)
                 syncedFromCloud = true
 
                 if (shouldRunSheetsSync) {
@@ -479,10 +477,7 @@ class StudioBackgroundWidgetWorker(
                     )
                     autoCompletedCount = report.autoCompletedCount
                     cloudBookings = if (report.pushedCount > 0 || report.pulledImportedCount > 0 || report.pulledUpdatedCount > 0) {
-                        bookingsCol.get().await().toObjects(
-                            Booking::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
+                        StoredRecords.bookings(bookingsCol.get().await())
                     } else {
                         report.updatedBookings
                     }
@@ -524,8 +519,7 @@ class StudioBackgroundWidgetWorker(
                     val preservedInactive = finalBookings.filter { it.id !in activeById && !it.statusEnum().isEditable }
                     // Open here but no longer open in the cloud: finished or cancelled on another phone, or deleted.
                     val closedElsewhere = noLongerActive(finalBookings, cloudBookings).map { it.id }.chunked(10).flatMap { ids ->
-                        bookingsCol.whereIn(FieldPath.documentId(), ids).get(Source.SERVER).await()
-                            .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        StoredRecords.bookings(bookingsCol.whereIn(FieldPath.documentId(), ids).get(Source.SERVER).await())
                     }
                     finalBookings = (cloudBookings + closedElsewhere + preservedInactive)
                         .distinctBy { it.id }
@@ -638,7 +632,7 @@ class StudioBackgroundWidgetWorker(
                 listOf(BookingStatus.PENDING.name, BookingStatus.CONFIRMED.name, BookingStatus.IN_PROGRESS.name)
             )
             .get(Source.SERVER).await()
-            .toObjects(CrewAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .let(StoredRecords::assignments)
             .map { it.toMemberBooking() }
     }
 
@@ -659,7 +653,7 @@ class StudioBackgroundWidgetWorker(
                 if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
                 null
             }
-            copy?.toObject(CrewAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            copy?.takeIf { it.exists() }?.let(StoredRecords::assignment)
                 ?.toMemberBooking()
                 ?.takeIf { it.statusEnum() != BookingStatus.CANCELLED }
         }

@@ -246,4 +246,13 @@ class SheetMergePlannerTest {
         assertEquals("del__-1_wgzv", StudioRepository.sheetDeletionId("ا-1"))
         assertTrue(StudioRepository.sheetDeletionId("إيصال 5") != StudioRepository.sheetDeletionId("إيصار 5"))
     }
+
+    @Test
+    fun `a deposit written in the sheet confirms the order, like a payment in the app`() {
+        val waiting = order { copy(status = BookingStatus.PENDING.name, depositAmount = 0.0, paymentHistory = "") }
+        val update = plan(rows(cells(waiting, "deposit" to 1500)), waiting).updates.single()
+        assertEquals(1500.0, update.after.depositAmount, 0.0)
+        assertEquals(BookingStatus.CONFIRMED.name, update.after.status)
+        assertTrue(update.fields.toString(), SheetField.STATUS in update.fields)
+    }
 }

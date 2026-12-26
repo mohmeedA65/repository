@@ -522,7 +522,7 @@ object StudioLocalSnapshotCache {
         }
     }
 
-    private fun parseBookings(arr: JSONArray): List<Booking> = buildList(arr.length()) {
+    internal fun parseBookings(arr: JSONArray): List<Booking> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -595,7 +595,7 @@ object StudioLocalSnapshotCache {
         }
     }
 
-    private fun parseFollowUps(arr: JSONArray): List<FollowUpTask> = buildList(arr.length()) {
+    internal fun parseFollowUps(arr: JSONArray): List<FollowUpTask> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -637,7 +637,7 @@ object StudioLocalSnapshotCache {
         }
     }
 
-    private fun parsePackages(arr: JSONArray): List<StudioPackage> = buildList(arr.length()) {
+    internal fun parsePackages(arr: JSONArray): List<StudioPackage> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -676,7 +676,7 @@ object StudioLocalSnapshotCache {
         }
     }
 
-    private fun parseExpenses(arr: JSONArray): List<StudioExpense> = buildList(arr.length()) {
+    internal fun parseExpenses(arr: JSONArray): List<StudioExpense> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(

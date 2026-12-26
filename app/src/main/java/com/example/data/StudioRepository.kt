@@ -192,7 +192,7 @@ class StudioRepository(
         .conflate()
         // Thousands of orders take seconds to read, too long for the thread that draws the screen.
         .map { snapshot ->
-            snapshot.toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            StoredRecords.bookings(snapshot)
                 .sortedBy { it.sessionDateMillis }
         }
         .flowOn(Dispatchers.Default)
@@ -210,10 +210,7 @@ class StudioRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val list = snapshot?.toObjects(
-                    FollowUpTask::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedWith(
+                val list = snapshot?.let(StoredRecords::followUps)?.sortedWith(
                     compareBy<FollowUpTask> { it.done }
                         .thenBy { it.dueDateMillis }
                 ).orEmpty()
@@ -235,10 +232,7 @@ class StudioRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val list = snapshot?.toObjects(
-                    StudioPackage::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedBy { it.price }.orEmpty()
+                val list = snapshot?.let(StoredRecords::packages)?.sortedBy { it.price }.orEmpty()
                 trySend(list)
             }
         awaitClose { registration.remove() }
@@ -257,10 +251,7 @@ class StudioRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val list = snapshot?.toObjects(
-                    StudioExpense::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedByDescending { it.dateMillis }.orEmpty()
+                val list = snapshot?.let(StoredRecords::expenses)?.sortedByDescending { it.dateMillis }.orEmpty()
                 trySend(list)
             }
         awaitClose { registration.remove() }
@@ -429,7 +420,7 @@ class StudioRepository(
         val snapshot = db.collection("users").document(uid).collection("bookings").get(Source.SERVER).await()
         Result.success(
             withContext(Dispatchers.Default) {
-                snapshot.toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                StoredRecords.bookings(snapshot)
             }
         )
     } catch (e: CancellationException) {
@@ -754,10 +745,7 @@ class StudioRepository(
             val uid = requireUserId()
             val colRef = db.collection("users").document(uid).collection("bookings")
             // Without the server's own list a merge would be guessing, so it waits for the next sync.
-            val fresh = colRef.get(Source.SERVER).await().toObjects(
-                Booking::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            )
+            val fresh = StoredRecords.bookings(colRef.get(Source.SERVER).await())
             val plan = withContext(Dispatchers.Default) {
                 SheetMergePlanner.plan(rows, seenBookings, fresh, deletedReceiptNumbers, excludedReopenedIds)
             }
@@ -868,7 +856,7 @@ class StudioRepository(
             val docRef = db.collection("users").document(requireUserId()).collection("bookings").document(sent.id)
             docPath = docRef.path
             val current = db.runTransaction { tx ->
-                val live = tx.get(docRef).toObject(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val live = StoredRecords.booking(tx.get(docRef))
                     ?: return@runTransaction false
                 val same = SheetMergePlanner.sameContent(sent, live)
                 if (live.pendingSync == same || live.syncedToSheet != same) {
@@ -955,7 +943,7 @@ class StudioRepository(
                 val txBooking = withTimeout(15_000L) {
                     db.runTransaction { tx ->
                         val snap = tx.get(docRef)
-                        val live = snap.toObject(Booking::class.java) ?: booking
+                        val live = StoredRecords.booking(snap) ?: booking
                         val mutation = PaymentHistoryCodec.applyPaymentDelta(
                             currentDeposit = live.depositAmount,
                             totalAmount = live.totalAmount,
@@ -1321,7 +1309,7 @@ class StudioRepository(
     }
         .conflate()
         .map { snapshot ->
-            snapshot.toObjects(CrewAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            StoredRecords.assignments(snapshot)
                 .sortedBy { it.sessionDateMillis }
         }
         .flowOn(Dispatchers.Default)
@@ -1466,9 +1454,9 @@ class StudioRepository(
             docPath = assignmentRef.path
             val recorded = withTimeout(15_000L) {
                 db.runTransaction { tx ->
-                    val assignment = tx.get(assignmentRef).toObject(CrewAssignment::class.java)
+                    val assignment = StoredRecords.assignment(tx.get(assignmentRef))
                         ?: throw IllegalStateException("assignment missing")
-                    val live = tx.get(bookingRef).toObject(Booking::class.java)
+                    val live = StoredRecords.booking(tx.get(bookingRef))
                         ?: throw IllegalStateException("booking missing")
                     check(assignment.bookingId == bookingId) { "order mismatch" }
                     val amount = assignment.cashToHandOver()
@@ -2151,10 +2139,7 @@ class StudioRepository(
                     }
                     return@addSnapshotListener
                 }
-                val members = snapshot?.toObjects(
-                    StudioMember::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedBy { it.memberEmail }.orEmpty()
+                val members = snapshot?.let { StoredRecords.readable<StudioMember>(it) }?.sortedBy { it.memberEmail }.orEmpty()
                 trySend(members)
             }
         awaitClose { registration.remove() }
@@ -2617,10 +2602,7 @@ class StudioRepository(
                     }
                     return@addSnapshotListener
                 }
-                val devices = snapshot?.toObjects(
-                    ConnectedDevice::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.sortedByDescending {
+                val devices = snapshot?.let { StoredRecords.readable<ConnectedDevice>(it) }?.sortedByDescending {
                     maxOf(
                         it.updatedAt?.toDate()?.time ?: 0L,
                         it.lastSeenAtMillis,

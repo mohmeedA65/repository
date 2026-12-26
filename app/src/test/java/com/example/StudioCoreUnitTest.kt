@@ -949,6 +949,16 @@ class StudioCoreUnitTest {
     }
 
     @Test
+    fun `csv exporter keeps an order on one line whatever its notes hold`() {
+        val order = Booking(receiptNumber = "1052", clientName = "منى", notes = "سطر\r=1+1\n+2\u2028@x\tآخر", location = "\r=HYPERLINK(1)")
+        val csv = StudioCsvExporter.buildCsvContent(listOf(order), emptyList(), "ج.م", "ديسمبر 2026")
+        val line = csv.lines().single { "1052" in it }
+        assertTrue(line, "سطر =1+1 +2 @x آخر" in line)
+        assertTrue(line, "' =HYPERLINK(1)" in line)
+        assertFalse(line, line.any { it == '\r' || it == '\t' || it == '\u2028' })
+    }
+
+    @Test
     fun `receipt generator normalizes Arabic-Indic phone digits for WhatsApp and dialer`() {
         assertEquals("201012345678", ReceiptGenerator.normalizeWhatsAppPhone("٠١٠١٢٣٤٥٦٧٨"))
         assertEquals("201012345678", ReceiptGenerator.normalizeWhatsAppPhone("+٢٠ ١٠١٢٣٤٥٦٧٨"))

@@ -33,6 +33,7 @@ import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
 import com.example.data.PendingSheetDeletion
 import com.example.data.SmartPriorityItem
+import com.example.data.StoredRecords
 import com.example.data.StudioArabicSearch
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.StudioRole
@@ -273,7 +274,12 @@ class StudioViewModel(
                 extrasTotal = 0.0,
                 printCost = 0.0,
                 photographerFee = 0.0,
-                paymentHistory = ""
+                paymentHistory = "",
+                // Only what concerns this person: not the studio's own notes, nor who else is on it and for how much.
+                notes = booking.crewNote,
+                followUpNote = "",
+                assignedEmails = booking.assignedEmails.filter { it == assignedToEmail },
+                crewFees = booking.crewFees.filterKeys { it == assignedToEmail }
             )
         }
     }
@@ -820,6 +826,20 @@ class StudioViewModel(
     init {
         loadPersistedReopenedIds()
         startCrewAssignmentSync()
+        viewModelScope.launch {
+            val told = HashSet<String>()
+            StoredRecords.damaged.collect { records ->
+                records.filterKeys { told.add(it) }.values.firstOrNull()?.let { name ->
+                    val label = name.ifBlank { AppLocalization.tr("من غير اسم", "no name") }
+                    emitMessage(
+                        AppLocalization.tr(
+                            "«$label» فيه بيانات تالفة في السحابة. باقي بياناتك سليمة. افتحه وراجعه واحفظه من جديد",
+                            "“$label” has damaged data in the cloud. Everything else is fine. Open it, check it and save it again"
+                        )
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             repository.lateWriteFailures.collect { err ->
                 emitMessage(
