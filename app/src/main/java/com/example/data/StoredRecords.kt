@@ -3,6 +3,7 @@ package com.example.data
 import android.util.Log
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.QuerySnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Reads what the cloud holds, one record at a time.
@@ -24,6 +26,42 @@ internal object StoredRecords {
 
     /** Record path to the client's name (or title) of everything that could not be read as it should. */
     val damaged: StateFlow<Map<String, String>> = _damaged.asStateFlow()
+
+    /** What the cloud holds for each damaged record, exactly as it is, to know which values need repair. */
+    private val storedFields = ConcurrentHashMap<String, Map<String, Any?>>()
+
+    /**
+     * The values to send so a damaged order can be read again, taken from [clean] and [cleanSessions].
+     * Only values of the wrong kind: the rest may have changed on another phone, a payment for example.
+     */
+    fun repairs(path: String, clean: Map<String, Any>, cleanSessions: Map<String, Any>): Map<String, Any> =
+        storedFields[path]?.let { repairsOf(it, clean, cleanSessions) }.orEmpty()
+
+    fun repairsOf(stored: Map<String, Any?>, clean: Map<String, Any>, cleanSessions: Map<String, Any>): Map<String, Any> {
+        val repairs = clean.filterTo(mutableMapOf()) { (key, value) -> !sameKind(stored[key], value) }
+        val sessions = stored["locationSessions"] ?: return repairs
+        if (sessions !is Map<*, *> || sessions.keys.any { it !is String || !PLAIN_KEY.matches(it) }) {
+            repairs["locationSessions"] = cleanSessions
+            return repairs
+        }
+        sessions.forEach { (key, value) ->
+            val session = cleanSessions[key]
+            if (value !is Map<*, *> || session == null || !sameKind(value, session)) {
+                repairs["locationSessions.$key"] = session ?: FieldValue.delete()
+            }
+        }
+        return repairs
+    }
+
+    private fun sameKind(stored: Any?, clean: Any): Boolean = when {
+        stored == null -> true
+        clean is Number -> stored is Number && stored.toDouble().isFinite()
+        clean is Map<*, *> -> stored is Map<*, *> && stored.all { (key, value) -> clean[key]?.let { sameKind(value, it) } ?: true }
+        clean is List<*> -> stored is List<*> && stored.all { it is String }
+        else -> stored::class == clean::class
+    }
+
+    private val PLAIN_KEY = Regex("[A-Za-z0-9_-]+")
 
     fun bookings(snapshot: QuerySnapshot): List<Booking> = snapshot.documents.mapNotNull(::booking)
 
@@ -54,13 +92,18 @@ internal object StoredRecords {
         val path = doc.reference.path
         val failure = try {
             val value = doc.toObject(T::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            if (path in _damaged.value) _damaged.update { it - path }
+            if (path in _damaged.value) {
+                _damaged.update { it - path }
+                storedFields.remove(path)
+            }
             return value
         } catch (e: RuntimeException) {
             e
         }
         Log.w(TAG, "A stored record has a value of the wrong kind: $path", failure)
-        val rescued = runCatching { rescue(doc.id, doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()) }.getOrNull()
+        val fields = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+        storedFields[path] = fields
+        val rescued = runCatching { rescue(doc.id, fields) }.getOrNull()
         val label = rescued?.let(name).orEmpty()
         if (_damaged.value[path] != label) _damaged.update { it + (path to label) }
         return rescued

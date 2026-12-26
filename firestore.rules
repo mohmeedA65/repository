@@ -484,6 +484,10 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['locationSessions', 'updatedAt']) &&
                          incoming().locationSessions is map &&
                          incoming().locationSessions.size() <= 25 &&
+                         // One person's check-in at a time, and nobody else's is removed.
+                         (!(existing().get('locationSessions', {}) is map) ||
+                          (incoming().locationSessions.diff(existing().get('locationSessions', {})).affectedKeys().size() <= 1 &&
+                           incoming().locationSessions.diff(existing().get('locationSessions', {})).removedKeys().size() == 0)) &&
                          incoming().updatedAt is timestamp &&
                          incoming().updatedAt <= request.time)
                        );

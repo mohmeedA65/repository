@@ -46,6 +46,28 @@ class StoredRecordsTest {
     }
 
     @Test
+    fun `a repair sends only the broken values, never a payment that another phone may have changed`() {
+        val session = mapOf("memberName" to "كريم", "checkInMillis" to 5L, "isOnSite" to true)
+        val clean = mapOf(
+            "clientName" to "منى", "totalAmount" to 5000.5, "depositAmount" to 1000.0, "paymentHistory" to "", "status" to "PENDING",
+            "crewFees" to mapOf("k@x.com" to 300.0), "assignedEmails" to listOf("k@x.com"), "hasExplicitTime" to true
+        )
+        val stored = mapOf(
+            "clientName" to "منى", "totalAmount" to "5000.5", "depositAmount" to 1000L, "paymentHistory" to "", "status" to "CONFIRMED",
+            "crewFees" to mapOf("k@x.com" to 300L), "assignedEmails" to listOf("k@x.com"), "hasExplicitTime" to null,
+            "locationSessions" to mapOf("good" to session, "broken" to "x", "half-1" to session + ("checkInMillis" to "5"))
+        )
+        val sessions = mapOf("good" to session, "half-1" to session)
+        val repairs = StoredRecords.repairsOf(stored, clean, sessions)
+        assertEquals(setOf("totalAmount", "locationSessions.broken", "locationSessions.half-1"), repairs.keys)
+        assertEquals(5000.5, repairs["totalAmount"])
+        assertEquals(session, repairs["locationSessions.half-1"])
+
+        assertEquals(mapOf("locationSessions" to sessions), StoredRecords.repairsOf(mapOf("locationSessions" to "x"), clean, sessions))
+        assertTrue("an order that can be read needs nothing", StoredRecords.repairs("users/o/bookings/b1", clean, sessions).isEmpty())
+    }
+
+    @Test
     fun `a photographer's copy keeps its own numbers`() {
         val copy = StoredRecords.assignmentFromFields(
             "b1_k",

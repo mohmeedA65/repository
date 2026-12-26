@@ -614,15 +614,17 @@ class StudioRepository(
                 .collection("bookings").document(booking.id)
             docPath = docRef.path
             val updates = editableFields(booking)
-            if (docPath in StoredRecords.damaged.value) {
-                // The person has looked at it: every value goes back in its proper kind.
-                updates["locationSessions"] = booking.locationSessions.entries.take(25).associate { (key, session) ->
-                    LocationSessionEngine.sanitizeMemberKey(key) to session.toFirestoreMap()
-                }
-            } else if (before != null) {
+            // The person has looked at a damaged order: its broken values go back in their proper kind, and only those.
+            val repairs = StoredRecords.repairs(
+                path = docPath,
+                clean = updates.toMap(),
+                cleanSessions = booking.locationSessions.entries.take(25).associate { (key, session) -> key to session.toFirestoreMap() }
+            )
+            if (before != null) {
                 val old = editableFields(before)
                 updates.entries.removeAll { (key, value) -> old[key] == value }
             }
+            updates.putAll(repairs)
             updates["pendingSync"] = booking.pendingSync
             updates["syncedToSheet"] = booking.syncedToSheet
             updates["updatedAt"] = FieldValue.serverTimestamp()

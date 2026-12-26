@@ -1007,6 +1007,15 @@ test("Photographers never read bookings (client price); they see only their own 
       updatedAt: new Date(Date.now() - 500),
     })
   );
+  // One check-in at a time, and she cannot wipe the others
+  await assertFails(
+    bookings.doc("b_assigned").update({
+      "locationSessions.dev_x": { deviceId: "dev_x" },
+      "locationSessions.dev_y": { deviceId: "dev_y" },
+      updatedAt: new Date(Date.now() - 450),
+    })
+  );
+  await assertFails(bookings.doc("b_assigned").update({ locationSessions: {}, updatedAt: new Date(Date.now() - 450) }));
   await assertFails(bookings.doc("b_assigned").update({ totalAmount: 1, updatedAt: new Date(Date.now() - 400) }));
   await assertFails(bookings.doc("b_assigned").update({ assignedEmails: [carol, "x@gmail.com"], updatedAt: new Date(Date.now() - 400) }));
   await assertFails(
