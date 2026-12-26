@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.Booking
+import com.example.data.asSeenByMember
 import com.example.data.BookingStatus
 import com.example.data.CrewAssignment
 import com.example.data.CrewAssignmentOp
@@ -198,6 +199,23 @@ class CrewAssignmentPlannerTest {
         assertEquals(5_000.0, asBooking.depositAmount, 0.0)
         assertEquals(BookingStatus.COMPLETED.name, asBooking.status)
         assertEquals(listOf(ahmed), asBooking.assignedEmails)
-        assertEquals("الزفة والكوشة", asBooking.notes)
+        assertEquals(booking().notes, asBooking.notes)
+        assertEquals("الزفة والكوشة", asBooking.crewNote)
+    }
+
+    @Test
+    fun `a photographer's receipt has the order's real amounts and none of the studio's own`() {
+        val order = Booking(
+            id = "b1", totalAmount = 7000.0, depositAmount = 3000.0, printCost = 400.0, photographerFee = 1000.0,
+            paymentHistory = "1|3000|CASH|", notes = "على الإيصال", crewNote = "صور العيلة", followUpNote = "x",
+            assignedEmails = listOf("k@x.com", "s@x.com"), crewFees = mapOf("k@x.com" to 600.0, "s@x.com" to 400.0)
+        ).asSeenByMember("k@x.com")
+        assertEquals(7000.0, order.totalAmount, 0.0)
+        assertEquals(4000.0, order.remainingAmount(), 0.0)
+        assertEquals(0.0, order.printCost + order.photographerFee, 0.0)
+        assertEquals("", order.paymentHistory + order.followUpNote)
+        assertEquals("على الإيصال", order.notes)
+        assertEquals(listOf("k@x.com"), order.assignedEmails)
+        assertEquals(mapOf("k@x.com" to 600.0), order.crewFees)
     }
 }

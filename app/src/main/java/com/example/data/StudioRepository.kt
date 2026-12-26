@@ -25,12 +25,14 @@ import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -67,6 +69,7 @@ class StudioRepository(
     companion object {
         private const val TAG = "StudioRepository"
         private const val OFFLINE_WRITE_TIMEOUT_MS = 2_500L
+        private const val PAYMENT_TIMEOUT_MS = 8_000L
         private const val IMPORT_BATCH = 400
 
         fun normalizeReceiptKey(receiptNumber: String): String =
@@ -195,6 +198,7 @@ class StudioRepository(
             StoredRecords.bookings(snapshot)
                 .sortedBy { it.sessionDateMillis }
         }
+        .combine(PendingPayments.all) { list, waiting -> PendingPayments.addTo(list, "users/$userId/bookings", waiting) }
         .flowOn(Dispatchers.Default)
 
     fun observeFollowUpTasks(userId: String): Flow<List<FollowUpTask>> = callbackFlow {
@@ -602,6 +606,7 @@ class StudioRepository(
         before: Booking? = null
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
+        var settled = emptyList<PendingPayment>()
         return try {
             val uid = requireUserId()
             require(booking.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
@@ -636,6 +641,7 @@ class StudioRepository(
                 updates["venueLng"] = booking.venueLng!!
                 updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
             }
+            settled = settlePending(docRef, updates)
             val hasExtendedLocationFields = updates.containsKey("venueLat") ||
                 updates.containsKey("venueLng") ||
                 updates.containsKey("venueRadiusMeters") ||
@@ -662,6 +668,7 @@ class StudioRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            PendingPayments.restore(settled)
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
@@ -909,10 +916,8 @@ class StudioRepository(
     }
 
     /**
-     * Atomically applies a payment delta inside a Firestore transaction when online,
-     * preventing concurrent devices from overwriting each other's deposits or payment history.
-     * Falls back to an offline-queued write ONLY when disconnected before starting a transaction,
-     * so a slow in-flight transaction can never race against a fallback update and double-charge.
+     * Records a payment. It is stored on the phone first, then added to the order in a transaction,
+     * so it survives a slow or missing connection: [PendingPayments] sends it later, once only.
      */
     suspend fun recordPaymentAtomic(
         booking: Booking,
@@ -920,94 +925,121 @@ class StudioRepository(
         paymentMethod: PaymentMethod? = null,
         note: String = "",
         markPendingSync: Boolean = true
-    ): Result<Booking> {
+    ): Result<RecordedPayment> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
         return try {
             val uid = requireUserId()
             require(booking.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
-            val docRef = db.collection("users").document(uid)
-                .collection("bookings").document(booking.id)
-            docPath = docRef.path
-
-            fun buildPayload(source: Booking, mutation: AtomicPaymentMutation): Map<String, Any> {
-                val payload = mutableMapOf<String, Any>(
-                    "depositAmount" to mutation.newDepositAmount,
-                    "paymentHistory" to mutation.updatedHistory,
-                    "pendingSync" to markPendingSync,
-                    "syncedToSheet" to false,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (source.statusEnum() != BookingStatus.COMPLETED) {
-                    payload["status"] = mutation.newStatus.name
-                }
-                if (paymentMethod != null) {
-                    payload["paymentMethod"] = paymentMethod.name
-                }
-                return payload
-            }
-
-            if (isNetworkAvailable()) {
-                val txBooking = withTimeout(15_000L) {
-                    db.runTransaction { tx ->
-                        val snap = tx.get(docRef)
-                        val live = StoredRecords.booking(snap) ?: booking
-                        val mutation = PaymentHistoryCodec.applyPaymentDelta(
-                            currentDeposit = live.depositAmount,
-                            totalAmount = live.totalAmount,
-                            currentStatus = live.statusEnum(),
-                            currentPaymentMethod = live.paymentMethod,
-                            currentHistory = live.paymentHistory,
-                            createdAtMillis = live.createdAt?.toDate()?.time ?: 0L,
-                            sessionDateMillis = live.sessionDateMillis,
-                            addedAmount = addedAmount,
-                            paymentMethod = paymentMethod,
-                            note = note
-                        )
-                        tx.update(docRef, buildPayload(live, mutation))
-                        live.copy(
-                            id = live.id.ifBlank { booking.id },
-                            depositAmount = mutation.newDepositAmount,
-                            paymentMethod = mutation.effectiveMethod.name,
-                            paymentHistory = mutation.updatedHistory,
-                            status = if (live.statusEnum() == BookingStatus.COMPLETED) live.status else mutation.newStatus.name,
-                            pendingSync = markPendingSync,
-                            syncedToSheet = false
-                        )
-                    }.await()
-                }
-                return Result.success(txBooking)
-            }
-
-            val fallbackMutation = PaymentHistoryCodec.applyPaymentDelta(
-                currentDeposit = booking.depositAmount,
-                totalAmount = booking.totalAmount,
-                currentStatus = booking.statusEnum(),
-                currentPaymentMethod = booking.paymentMethod,
-                currentHistory = booking.paymentHistory,
-                createdAtMillis = booking.createdAt?.toDate()?.time ?: 0L,
-                sessionDateMillis = booking.sessionDateMillis,
-                addedAmount = addedAmount,
-                paymentMethod = paymentMethod,
-                note = note
+            docPath = "users/$uid/bookings/${booking.id}"
+            val draft = PendingPayment(
+                path = docPath,
+                signedInUid = requireSignedInUserId(),
+                clientName = booking.clientName.take(100),
+                amount = kotlin.math.round(addedAmount * 100.0) / 100.0,
+                method = paymentMethod?.name.orEmpty(),
+                note = note,
+                atMillis = System.currentTimeMillis(),
+                markPendingSync = markPendingSync
             )
-            docRef.update(buildPayload(booking, fallbackMutation))
-                .awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
-            Result.success(
-                booking.copy(
-                    depositAmount = fallbackMutation.newDepositAmount,
-                    paymentMethod = fallbackMutation.effectiveMethod.name,
-                    paymentHistory = fallbackMutation.updatedHistory,
-                    status = if (booking.statusEnum() == BookingStatus.COMPLETED) booking.status else fallbackMutation.newStatus.name,
-                    pendingSync = markPendingSync,
-                    syncedToSheet = false
-                )
-            )
+            // Refuses a wrong amount or a cancelled order before anything is stored.
+            val shown = booking.withPayment(draft) ?: booking
+            val payment = PendingPayments.add(draft)
+            val saved = try {
+                if (isNetworkAvailable()) withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendPayment(payment) } else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PendingPayments.remove(payment)
+                throw e
+            }
+            Result.success(RecordedPayment(saved ?: shown, waitingForInternet = saved == null))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
+    }
+
+    /** Sends what this account recorded without internet. False when some still have to wait. */
+    suspend fun sendPendingPayments(): Boolean {
+        val uid = auth.currentUser?.uid ?: return true
+        return PendingPayments.all.value.filter { it.signedInUid == uid && !it.refused }.map { payment ->
+            try {
+                withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendPayment(payment) } != null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PendingPayments.refuse(payment)
+                handleFirestoreError(e, OperationType.UPDATE, payment.path)
+                true
+            }
+        }.all { it }
+    }
+
+    /**
+     * Adds the payment to the order as the cloud has it now, unless an earlier try already did.
+     * Null when it has to wait for a better connection; throws when the cloud will never take it.
+     */
+    private suspend fun sendPayment(payment: PendingPayment): Booking? {
+        val docRef = db.document(payment.path)
+        return try {
+            // The order itself may have been made without internet and still be on its way.
+            db.waitForPendingWrites().await()
+            val saved = db.runTransaction { tx ->
+                val live = StoredRecords.booking(tx.get(docRef))
+                    ?: throw FirebaseFirestoreException("order deleted", FirebaseFirestoreException.Code.NOT_FOUND)
+                val paid = live.withPayment(payment) ?: return@runTransaction live
+                val payload = paymentFields(paid)
+                if (paid.status != live.status) payload["status"] = paid.status
+                if (payment.method.isNotBlank()) payload["paymentMethod"] = paid.paymentMethod
+                tx.update(docRef, payload)
+                paid
+            }.await()
+            PendingPayments.remove(payment)
+            saved
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
+            val code = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()?.code
+            val never = code == FirebaseFirestoreException.Code.NOT_FOUND ||
+                code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                code == FirebaseFirestoreException.Code.INVALID_ARGUMENT ||
+                causes.any { it is IllegalArgumentException }
+            if (!never) {
+                Log.i(TAG, "Payment waits for a better connection at ${payment.path}", e)
+                return null
+            }
+            throw e
+        }
+    }
+
+    private fun paymentFields(paid: Booking): MutableMap<String, Any> = mutableMapOf(
+        "depositAmount" to paid.depositAmount,
+        "paymentHistory" to paid.paymentHistory,
+        "pendingSync" to paid.pendingSync,
+        "syncedToSheet" to false,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    /**
+     * The payments still waiting for an order that this write settles: one that sets the paid amount
+     * already contains them, and a cancelled order takes none afterwards, so they go up with it.
+     */
+    private suspend fun settlePending(docRef: DocumentReference, updates: MutableMap<String, Any>): List<PendingPayment> {
+        val setsAmount = "depositAmount" in updates || "paymentHistory" in updates
+        if (!setsAmount && updates["status"] != BookingStatus.CANCELLED.name) return emptyList()
+        val waiting = PendingPayments.waiting(docRef.path)
+        if (waiting.isEmpty()) return emptyList()
+        if (!setsAmount) {
+            val live = runCatching { StoredRecords.booking(docRef.get(Source.CACHE).await()) }.getOrNull()
+                ?.takeIf { it.statusEnum() != BookingStatus.CANCELLED } ?: return emptyList()
+            val paid = waiting.fold(live) { order, payment -> order.withPayment(payment) ?: order }
+            updates["depositAmount"] = paid.depositAmount
+            updates["paymentHistory"] = paid.paymentHistory
+        }
+        return PendingPayments.take(docRef.path)
     }
 
     suspend fun updateBookingDelivery(
@@ -1192,6 +1224,7 @@ class StudioRepository(
         markPendingSync: Boolean = true
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/$bookingId"
+        var settled = emptyList<PendingPayment>()
         return try {
             val uid = requireUserId()
             require(bookingId.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
@@ -1208,11 +1241,13 @@ class StudioRepository(
             } else {
                 payload["pendingSync"] = false
             }
+            settled = settlePending(docRef, payload)
             docRef.update(payload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            PendingPayments.restore(settled)
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
@@ -1262,6 +1297,7 @@ class StudioRepository(
                 batch.delete(userDoc.collection("followups").document(taskId))
             }
             batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.DELETE)
+            PendingPayments.take(docPath)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1497,6 +1533,16 @@ class StudioRepository(
                 }.await()
             }
             Result.success(recorded)
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(
+                IllegalStateException(
+                    AppLocalization.tr(
+                        "الإنترنت ضعيف، ومش أكيد إن الفلوس اتسجلت. دوس تاني، ومش هتتسجل مرتين",
+                        "The internet is weak and the cash may not be recorded. Tap again; it is never recorded twice"
+                    ),
+                    e
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

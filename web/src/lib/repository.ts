@@ -43,6 +43,7 @@ import type {
 } from '../types/studio';
 import {
   applyPaymentDelta,
+  hasPaymentAt,
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
   buildEditedFieldsPayload,
@@ -652,6 +653,8 @@ export async function recordBookingPayment(params: {
   addedAmount: number;
   paymentMethod: PaymentMethod;
   note?: string;
+  /** The same for every try of one payment, so a try whose answer got lost is not recorded again. */
+  atMillis: number;
 }): Promise<void> {
   requireInternet();
   const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
@@ -659,6 +662,7 @@ export async function recordBookingPayment(params: {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new StudioError('order-gone', 'Booking not found');
     const cur = mapBooking(snap.id, snap.data());
+    if (hasPaymentAt(cur.paymentHistory, params.atMillis)) return;
     const mutation = applyPaymentDelta({
       currentDeposit: cur.depositAmount,
       totalAmount: cur.totalAmount,
@@ -670,7 +674,7 @@ export async function recordBookingPayment(params: {
       addedAmount: params.addedAmount,
       paymentMethod: params.paymentMethod,
       note: params.note,
-      nowMillis: Date.now(),
+      nowMillis: params.atMillis,
     });
     const updates: Record<string, unknown> = {
       depositAmount: mutation.newDepositAmount,

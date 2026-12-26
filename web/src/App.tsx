@@ -471,13 +471,14 @@ export function App() {
             setSelectedBookingId(null);
             store.showToast(lang === 'en' ? 'Booking deleted' : 'تم حذف الحجز');
           }}
-          onRecordPayment={async (id, amt, method, note) => {
+          onRecordPayment={async (id, amt, method, note, atMillis) => {
             await recordBookingPayment({
               ownerUid: store.workspaceOwnerId,
               bookingId: id,
               addedAmount: amt,
               paymentMethod: method,
               note,
+              atMillis,
             });
             store.showToast(lang === 'en' ? 'Payment recorded ✓' : 'تم تسجيل الدفعة بنجاح ✓');
           }}

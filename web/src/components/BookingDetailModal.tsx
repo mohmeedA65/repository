@@ -1,5 +1,5 @@
 import { CalendarPlus, CheckCircle2, MapPin, MessageCircle, Navigation, Pencil, Phone, Play, Receipt, Square, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { usePermissions } from '../lib/roles';
 import type { CrewAssignment, CrewAssignmentStatus } from '../types/studio';
 import { CrewStatusCard, MyAssignmentCard } from './CrewCards';
@@ -37,7 +37,7 @@ interface BookingDetailModalProps {
   onClose: () => void;
   onEdit: (booking: Booking) => void;
   onDelete: (bookingId: string) => Promise<void>;
-  onRecordPayment: (bookingId: string, amount: number, method: PaymentMethod, note: string) => Promise<void>;
+  onRecordPayment: (bookingId: string, amount: number, method: PaymentMethod, note: string, atMillis: number) => Promise<void>;
   onChangeStatus: (booking: Booking, nextStatus: BookingStatus) => Promise<void>;
   onToggleCheckIn: (booking: Booking) => Promise<void>;
   onSaveDelivery?: (booking: Booking, stage: DeliveryStage, galleryLink: string) => Promise<void>;
@@ -105,15 +105,19 @@ export function BookingDetailModal({
         }).format(new Date(booking.sessionDateMillis))
       : lang === 'en' ? 'Not set yet' : 'لسه ما اتحددش';
 
+  const payTry = useRef<{ amount: number; at: number } | null>(null);
   const handlePaymentSubmit = async () => {
     const amt = parseNumberOrZero(normalizeToLatin(payAmount));
     if (amt <= 0) {
       onToast(lang === 'en' ? 'Enter a valid amount > 0' : 'أدخل مبلغاً صحيحاً أكبر من صفر', 'error');
       return;
     }
+    // Trying again after a failure is the same payment, not a second one.
+    if (payTry.current?.amount !== amt) payTry.current = { amount: amt, at: Date.now() };
     setBusy(true);
     try {
-      await onRecordPayment(booking.id, amt, payMethod, payNote);
+      await onRecordPayment(booking.id, amt, payMethod, payNote, payTry.current.at);
+      payTry.current = null;
       setPayAmount('');
       setPayNote('');
       setShowPaymentBox(false);

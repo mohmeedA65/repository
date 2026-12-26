@@ -178,7 +178,8 @@ export function assignmentToMemberBooking(a: CrewAssignment): Booking {
     paymentMethod: 'CASH',
     status,
     reminderMinutesBefore: a.reminderMinutesBefore,
-    notes: a.crewNote,
+    // The receipt prints this; what the studio asks of the member stays in crewNote.
+    notes: a.clientNotes,
     followUpNote: '',
     followUpDone: false,
     pendingSync: false,

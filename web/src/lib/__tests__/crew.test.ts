@@ -126,7 +126,8 @@ describe('crew assignments', () => {
     expect(asBooking.totalAmount).toBe(20000);
     expect(asBooking.depositAmount).toBe(5000);
     expect(asBooking.status).toBe('COMPLETED');
-    expect(asBooking.notes).toBe('الزفة والكوشة');
+    expect(asBooking.notes).toBe('سعر خاص للعميل');
+    expect(asBooking.crewNote).toBe('الزفة والكوشة');
     const pending = { ...copy, id: 'x', fee: 700, feePaid: false, status: 'ASSIGNED' as const };
     expect(memberEarnings([copy, pending])).toEqual({ unpaid: 700, paid: 1500, newCount: 1 });
   });

@@ -296,6 +296,11 @@ export function appendPaymentHistory(raw: string, record: PaymentRecord): string
   return serializePaymentHistory([...existing, record].slice(-40));
 }
 
+/** Whether this payment is already in the order; the moment it was made tells payments apart. */
+export function hasPaymentAt(raw: string, atMillis: number): boolean {
+  return parsePaymentHistory(raw).some((p) => p.dateMillis === atMillis);
+}
+
 export interface AtomicPaymentMutation {
   newDepositAmount: number;
   newStatus: BookingStatus;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Booking, ConnectedDevice } from '../../types/studio';
 import {
   applyPaymentDelta,
+  hasPaymentAt,
   BOOKING_COMPLETED_ACTION2_KEYS,
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
@@ -109,6 +110,8 @@ describe('Farouk Studio iOS PWA domain logic', () => {
     expect(mut.newStatus).toBe('CONFIRMED');
     expect(mut.effectiveMethod).toBe('VODAFONE_CASH');
     expect(parsePaymentHistory(mut.updatedHistory)).toHaveLength(1);
+    expect(hasPaymentAt(mut.updatedHistory, 300)).toBe(true);
+    expect(hasPaymentAt(mut.updatedHistory, 301)).toBe(false);
   });
 
   it('calculates financials, remaining balance, net profit, and payment status', () => {

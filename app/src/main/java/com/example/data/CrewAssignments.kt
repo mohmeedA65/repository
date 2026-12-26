@@ -86,8 +86,8 @@ data class CrewAssignment(
     fun isCancelled(): Boolean = BookingStatus.fromRaw(bookingStatus) == BookingStatus.CANCELLED
 
     /**
-     * The member's screens are built for bookings, so a member sees each assignment as a booking
-     * that has no client price at all: there is nothing to hide because it was never sent.
+     * The member's screens are built for bookings, so a member sees each assignment as a booking,
+     * with the order's total and paid amounts, for the receipt and what the client still owes.
      */
     fun toMemberBooking(): Booking = Booking(
         id = bookingId,
@@ -113,7 +113,8 @@ data class CrewAssignment(
         // So the photographer's reminder and widget show what the client still owes.
         totalAmount = orderTotal,
         depositAmount = orderPaid,
-        notes = crewNote,
+        // The receipt prints this; what the studio asks of the member stays in crewNote.
+        notes = clientNotes,
         crewNote = crewNote,
         venueLat = venueLat,
         venueLng = venueLng,
@@ -124,6 +125,21 @@ data class CrewAssignment(
         updatedAt = updatedAt
     )
 }
+
+/**
+ * An order as a photographer may see it: its total and what was paid, but not what the studio spends
+ * or plans for itself, nor who else is on it and for how much.
+ */
+fun Booking.asSeenByMember(email: String?): Booking = copy(
+    extrasSummary = "",
+    extrasTotal = 0.0,
+    printCost = 0.0,
+    photographerFee = 0.0,
+    paymentHistory = "",
+    followUpNote = "",
+    assignedEmails = assignedEmails.filter { it == email },
+    crewFees = crewFees.filterKeys { it == email }
+)
 
 /** A write the admin's app makes so every member's copy matches the bookings. */
 sealed class CrewAssignmentOp {

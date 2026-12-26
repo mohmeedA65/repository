@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.BookingEditMerge
 import com.example.data.BookingEditOutcome
+import com.example.data.asSeenByMember
 import com.example.data.inPlainWords
 import com.example.data.Booking
 import com.example.data.CrewAssignment
@@ -48,6 +49,7 @@ import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.PendingDeliveries
+import com.example.data.PendingPayments
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
 import com.example.location.EgyptVenueResolver
@@ -273,30 +275,15 @@ class StudioViewModel(
         ?.takeIf { permissions.seesOnlyAssignedBookings }
 
     /**
-     * Keeps a photographer's copy of the data free of prices, so no screen, widget, reminder or
-     * offline cache can show them. Also drops cached bookings from an earlier, wider role.
+     * Keeps a photographer's copy of the data free of what the studio spends and earns, so no screen,
+     * widget, reminder or offline cache can show it. Also drops cached bookings from a wider role.
      */
     private fun List<Booking>.visibleToRole(): List<Booking> {
         if (permissions.canSeeBookingMoney) return this
         return filter { booking ->
             !permissions.seesOnlyAssignedBookings ||
                 (assignedToEmail != null && assignedToEmail in booking.assignedEmails)
-        }.map { booking ->
-            booking.copy(
-                totalAmount = 0.0,
-                depositAmount = 0.0,
-                extrasSummary = "",
-                extrasTotal = 0.0,
-                printCost = 0.0,
-                photographerFee = 0.0,
-                paymentHistory = "",
-                // Only what concerns this person: not the studio's own notes, nor who else is on it and for how much.
-                notes = booking.crewNote,
-                followUpNote = "",
-                assignedEmails = booking.assignedEmails.filter { it == assignedToEmail },
-                crewFees = booking.crewFees.filterKeys { it == assignedToEmail }
-            )
-        }
+        }.map { it.asSeenByMember(assignedToEmail) }
     }
 
     /** One Excel import, from picking the file to saving it. */
@@ -855,6 +842,21 @@ class StudioViewModel(
                             "“$label” has damaged data in the cloud. Everything else is fine. Open it, check it and save it again"
                         )
                     )
+                }
+            }
+        }
+        viewModelScope.launch { repository.sendPendingPayments() }
+        viewModelScope.launch {
+            PendingPayments.all.collect { payments ->
+                payments.filter { it.refused }.forEach { payment ->
+                    val amount = ReceiptGenerator.formatMoney(payment.amount, studioProfile.value.currency)
+                    emitMessage(
+                        AppLocalization.tr(
+                            "دفعة $amount من «${payment.clientName}» ما اتسجلتش، لأن الأوردر اتمسح أو اتلغى. راجعها",
+                            "The $amount payment from “${payment.clientName}” was not recorded because the order was deleted or cancelled. Check it"
+                        )
+                    )
+                    PendingPayments.remove(payment)
                 }
             }
         }
@@ -2203,13 +2205,22 @@ class StudioViewModel(
                     markPendingSync = hasSheets
                 )
             }
-            result.onSuccess { committed ->
+            result.onSuccess { (committed, waitingForInternet) ->
                 if (committed.id.isNotBlank() && committed.remainingAmount() <= 0.0) {
                     autoCloseLinkedFollowUps(
                         bookingIds = listOf(committed.id),
                         triggerStatus = null,
                         balanceCleared = true
                     )
+                }
+                if (waitingForInternet) {
+                    emitMessage(
+                        AppLocalization.tr(
+                            "الدفعة اتحفظت على الموبايل، وهتتبعت لوحدها أول ما النت يرجع. ماتسجلهاش تاني",
+                            "The payment is saved on this phone and goes up by itself once the internet is back. Don't record it again"
+                        )
+                    )
+                    return@onSuccess
                 }
                 emitMessage(AppLocalization.tr("تم تسجيل الدفعة وتحديث الإيصال ✓", "Payment recorded and receipt updated ✓"))
                 if (hasSheets) {
