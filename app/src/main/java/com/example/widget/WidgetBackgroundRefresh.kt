@@ -52,6 +52,7 @@ import com.example.update.StudioDeviceIdentity
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
@@ -521,7 +522,12 @@ class StudioBackgroundWidgetWorker(
                     // Merge active cloud bookings with cached completed/cancelled history so full local cache stays intact
                     val activeById = cloudBookings.associateBy { it.id }
                     val preservedInactive = finalBookings.filter { it.id !in activeById && !it.statusEnum().isEditable }
-                    finalBookings = (cloudBookings + preservedInactive)
+                    // Open here but no longer open in the cloud: finished or cancelled on another phone, or deleted.
+                    val closedElsewhere = noLongerActive(finalBookings, cloudBookings).map { it.id }.chunked(10).flatMap { ids ->
+                        bookingsCol.whereIn(FieldPath.documentId(), ids).get(Source.SERVER).await()
+                            .toObjects(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    finalBookings = (cloudBookings + closedElsewhere + preservedInactive)
                         .distinctBy { it.id }
                         .sortedBy { it.sessionDateMillis }
                     StudioLocalSnapshotCache.saveBookingsAndProfile(

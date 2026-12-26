@@ -239,4 +239,11 @@ class SheetMergePlannerTest {
         assertTrue(SheetMergePlanner.plan(done, listOf(o), listOf(o), reopenedIds = setOf(o.id)).updates.isEmpty())
         assertFalse(SheetMergePlanner.sameContent(o, o.copy(depositAmount = 2.0)))
     }
+
+    @Test
+    fun `a deletion waits under its own id, the same one the iPhone uses`() {
+        assertEquals("del_fs-1001", StudioRepository.sheetDeletionId("fs-1001"))
+        assertEquals("del__-1_wgzv", StudioRepository.sheetDeletionId("ا-1"))
+        assertTrue(StudioRepository.sheetDeletionId("إيصال 5") != StudioRepository.sheetDeletionId("إيصار 5"))
+    }
 }

@@ -4,11 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.BookingEditMerge
+import com.example.data.BookingEditOutcome
+import com.example.data.inPlainWords
 import com.example.data.Booking
 import com.example.data.CrewAssignment
 import com.example.data.CrewAssignmentPlanner
@@ -87,6 +91,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -98,6 +103,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.conflate
@@ -368,7 +376,43 @@ class StudioViewModel(
 
     /** A failed read stays a failure: read as an empty list, it would look like "no orders" and overwrite the saved ones. */
     private fun <T> Flow<T>.asResults(): Flow<Result<T>> =
-        map { Result.success(it) }.catch { emit(Result.failure(it)) }
+        map { Result.success(it) }.listenAgain { error, _ -> emit(Result.failure(error)) }
+
+    /**
+     * A Firestore listener ends for good after an error, which used to leave the screen as it was until the
+     * app was opened again. This one reports the error and listens again, a little later each time.
+     */
+    private fun <T> Flow<T>.listenAgain(onError: suspend FlowCollector<T>.(error: Throwable, hadData: Boolean) -> Unit): Flow<T> = flow {
+        var failures = 0
+        var hadData = false
+        var startedAt = 0L
+        this@listenAgain
+            .onStart { startedAt = SystemClock.elapsedRealtime() }
+            .onEach { hadData = true }
+            .retryWhen { error, _ ->
+                val firestoreError = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (firestoreError == null) return@retryWhen false
+                Log.w(TAG, "A live list stopped and will start again", firestoreError)
+                val refused = firestoreError.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                onError(firestoreError, hadData && !refused)
+                // Data alone proves nothing: the phone's own copy arrives even when the server is about to refuse.
+                if (SystemClock.elapsedRealtime() - startedAt > LISTENED_WELL_MILLIS) failures = 0
+                delay(listenAgainDelayMillis(failures))
+                failures++
+                true
+            }
+            .collect { emit(it) }
+    }
+
+    /** What is on screen stays there while the list tries again, unless this account may no longer see it. */
+    private fun <T> Flow<UiState<T>>.asLiveState(nameAr: String, nameEn: String): Flow<UiState<T>> =
+        listenAgain { error, keepShown ->
+            if (!keepShown) emit(UiState.Error(error.inPlainWords(nameAr, nameEn)))
+        }.catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, nameEn, error)
+            emit(UiState.Error(error.inPlainWords(nameAr, nameEn)))
+        }
 
     val bookingsState: StateFlow<UiState<List<Booking>>> = combine(
         when {
@@ -382,15 +426,7 @@ class StudioViewModel(
         val merged = LocationTrackingPrefs.applyLocalOverlay(list.visibleToRole(), overlay)
         if (merged.isEmpty()) UiState.Empty else UiState.Success(merged)
     }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing bookings", rootError)
-            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل الحجوزات", "Failed to load bookings")))
-        }
+        .asLiveState("تعذر تحميل الحجوزات", "Failed to load bookings")
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -406,15 +442,7 @@ class StudioViewModel(
         .map<List<FollowUpTask>, UiState<List<FollowUpTask>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
         }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing follow-up tasks", rootError)
-            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل مهام المتابعة", "Failed to load follow-up tasks")))
-        }
+        .asLiveState("تعذر تحميل مهام المتابعة", "Failed to load follow-up tasks")
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -429,15 +457,7 @@ class StudioViewModel(
         .map<List<StudioPackage>, UiState<List<StudioPackage>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
         }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing packages", rootError)
-            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل الباقات", "Failed to load packages")))
-        }
+        .asLiveState("تعذر تحميل الباقات", "Failed to load packages")
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -452,15 +472,7 @@ class StudioViewModel(
         .map<List<StudioExpense>, UiState<List<StudioExpense>>> { list ->
             if (list.isEmpty()) UiState.Empty else UiState.Success(list)
         }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing expenses", rootError)
-            emit(UiState.Error(rootError.message ?: AppLocalization.tr("تعذر تحميل المصروفات", "Failed to load expenses")))
-        }
+        .asLiveState("تعذر تحميل المصروفات", "Failed to load expenses")
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -475,12 +487,10 @@ class StudioViewModel(
         else flowOf(initialSnapshot?.profile?.copy(googleSheetsUrl = "", googleSheetsSecret = "", teamLinkToken = "")
             ?: StudioProfile(userId = currentUserId))
     )
+        .listenAgain { _, keepShown -> if (!keepShown) emit(initialSnapshot?.profile ?: StudioProfile(userId = currentUserId)) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing studio profile", firestoreError ?: error)
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing studio profile", error)
             emit(initialSnapshot?.profile ?: StudioProfile(userId = currentUserId))
         }
         .stateIn(
@@ -810,6 +820,16 @@ class StudioViewModel(
     init {
         loadPersistedReopenedIds()
         startCrewAssignmentSync()
+        viewModelScope.launch {
+            repository.lateWriteFailures.collect { err ->
+                emitMessage(
+                    err.inPlainWords(
+                        "تعديل اتعمل والنت مقطوع ما اتقبلش في السحابة، فالبيانات رجعت زي ما كانت. راجعه واعمله تاني",
+                        "A change made offline was not accepted by the cloud, so it was undone. Check it and make it again"
+                    )
+                )
+            }
+        }
 
         // Restore persisted downloaded APK metadata across Android 11+ permission restarts
         appContext?.let { ctx ->
@@ -1612,8 +1632,7 @@ class StudioViewModel(
                 val reopenedSnapshot = synchronized(manuallyReopenedBookingIds) { manuallyReopenedBookingIds.toSet() }
                 val mergeRes = repository.importSheetBookings(fetchResult.rows, seenList, deleted, reopenedSnapshot)
                 if (mergeRes.isFailure) {
-                    val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
-                        ?: AppLocalization.tr("تعذر حفظ بيانات Google Sheets في السحابة", "Failed to save Google Sheets data to cloud")
+                    val errMsg = mergeRes.exceptionOrNull()!!.inPlainWords("تعذر حفظ بيانات Google Sheets في السحابة", "Failed to save Google Sheets data to cloud")
                     if (manualTrigger) {
                         _sheetsTestResult.value = SheetSyncResult(false, errMsg, fetchResult.httpCode)
                         emitMessage(AppLocalization.tr("تعذر استيراد الحجوزات: $errMsg", "Failed to import bookings: $errMsg"))
@@ -1797,8 +1816,7 @@ class StudioViewModel(
             )
             if (saveRes.isFailure) {
                 skipAutoFetchForConfig = null
-                val errMsg = saveRes.exceptionOrNull()?.localizedMessage
-                    ?: AppLocalization.tr("تعذر حفظ إعدادات Google Sheets", "Failed to save Google Sheets settings")
+                val errMsg = saveRes.exceptionOrNull()!!.inPlainWords("تعذر حفظ إعدادات Google Sheets", "Failed to save Google Sheets settings")
                 _sheetsTestResult.value = SheetSyncResult(false, errMsg)
                 emitMessage(errMsg)
                 return@launch
@@ -1847,8 +1865,7 @@ class StudioViewModel(
                             )
                             mergeRes.onSuccess { _sheetIssues.value = it.issues }
                             if (mergeRes.isFailure) {
-                                val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
-                                    ?: AppLocalization.tr(
+                                val errMsg = mergeRes.exceptionOrNull()!!.inPlainWords(
                                         "تم الاتصال بالشيت، ولكن تعذر حفظ الحجوزات في Firestore",
                                         "Connected to Sheet, but failed to save bookings to Firestore"
                                     )
@@ -2000,7 +2017,7 @@ class StudioViewModel(
                         }
                     }
                 }.onFailure { err ->
-                    emitMessage(err.message ?: AppLocalization.tr("حدث خطأ أثناء حفظ الحجز", "Failed to save booking"))
+                    emitMessage(err.inPlainWords("حدث خطأ أثناء حفظ الحجز", "Failed to save booking"))
                 }
             } finally {
                 creatingBookingGuard.set(false)
@@ -2009,10 +2026,30 @@ class StudioViewModel(
         }
     }
 
-    fun updateBooking(booking: Booking, onUpdated: () -> Unit = {}) {
+    /** The order as it was when its editor opened, to tell the person's changes from another phone's. */
+    private var openedForEdit: Booking? = null
+
+    fun onEditorOpened(booking: Booking) {
+        if (openedForEdit?.id != booking.id) openedForEdit = booking
+    }
+
+    fun onEditorClosed() {
+        openedForEdit = null
+    }
+
+    fun updateBooking(edited: Booking, onUpdated: () -> Unit = {}) {
         viewModelScope.launch {
             val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
-            val existing = (bookingsState.value as? UiState.Success)?.data?.firstOrNull { it.id == booking.id }
+            val existing = (bookingsState.value as? UiState.Success)?.data?.firstOrNull { it.id == edited.id }
+            val opened = openedForEdit?.takeIf { it.id == edited.id }
+            val booking = if (existing == null || opened == null) edited else when (val outcome = BookingEditMerge.merge(opened, edited, existing)) {
+                is BookingEditOutcome.Save -> outcome.booking
+                is BookingEditOutcome.Ask -> {
+                    openedForEdit = BookingEditMerge.afterAsking(opened, existing)
+                    emitMessage(outcome.message)
+                    return@launch
+                }
+            }
             val reconciledHistory = PaymentHistoryCodec.reconcileForDepositChange(
                 existingHistoryRaw = existing?.paymentHistory ?: booking.paymentHistory,
                 previousDeposit = existing?.depositAmount ?: booking.depositAmount,
@@ -2105,7 +2142,7 @@ class StudioViewModel(
                     }
                 }
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث الحجز", "Failed to update booking"))
+                emitMessage(err.inPlainWords("تعذر تحديث الحجز", "Failed to update booking"))
             }
         }
     }
@@ -2143,7 +2180,7 @@ class StudioViewModel(
                     }
                 }
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تسجيل الدفعة", "Failed to record payment"))
+                emitMessage(err.inPlainWords("تعذر تسجيل الدفعة", "Failed to record payment"))
             }
         }
     }
@@ -2163,7 +2200,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث حالة التسليم", "Failed to update delivery status"))
+                emitMessage(err.inPlainWords("تعذر تحديث حالة التسليم", "Failed to update delivery status"))
             }
         }
     }
@@ -2192,7 +2229,7 @@ class StudioViewModel(
                     }
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث حساب المصور", "Failed to update photographer payout"))
+                emitMessage(err.inPlainWords("تعذر تحديث حساب المصور", "Failed to update photographer payout"))
             }
         }
     }
@@ -2210,7 +2247,7 @@ class StudioViewModel(
                 )
                 onSaved()
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ المصروف", "Failed to save expense"))
+                emitMessage(err.inPlainWords("تعذر حفظ المصروف", "Failed to save expense"))
             }
         }
     }
@@ -2231,7 +2268,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف المصروف", "Failed to delete expense"))
+                emitMessage(err.inPlainWords("تعذر حذف المصروف", "Failed to delete expense"))
             }
         }
     }
@@ -2303,7 +2340,7 @@ class StudioViewModel(
                 if (booking.id.isNotBlank() && previousStatus == BookingStatus.COMPLETED && newStatus.isEditable) {
                     markManuallyReopened(booking.id, false)
                 }
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تغيير حالة الحجز", "Failed to change booking status"))
+                emitMessage(err.inPlainWords("تعذر تغيير حالة الحجز", "Failed to change booking status"))
             }
         }
     }
@@ -2329,7 +2366,7 @@ class StudioViewModel(
                     }
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث التنبيه", "Failed to update reminder"))
+                emitMessage(err.inPlainWords("تعذر تحديث التنبيه", "Failed to update reminder"))
             }
         }
     }
@@ -2407,7 +2444,7 @@ class StudioViewModel(
                     emitMessage(AppLocalization.tr("تم حذف الحجز #$receiptNo", "Deleted booking #$receiptNo"))
                 }
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف الحجز", "Failed to delete booking"))
+                emitMessage(err.inPlainWords("تعذر حذف الحجز", "Failed to delete booking"))
             }
         }
     }
@@ -2427,7 +2464,7 @@ class StudioViewModel(
                 )
                 onSaved()
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ مهمة المتابعة", "Failed to save follow-up task"))
+                emitMessage(err.inPlainWords("تعذر حفظ مهمة المتابعة", "Failed to save follow-up task"))
             }
         }
     }
@@ -2452,7 +2489,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تحديث حالة المتابعة", "Failed to update follow-up status"))
+                emitMessage(err.inPlainWords("تعذر تحديث حالة المتابعة", "Failed to update follow-up status"))
             }
         }
     }
@@ -2473,7 +2510,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف المهمة", "Failed to delete task"))
+                emitMessage(err.inPlainWords("تعذر حذف المهمة", "Failed to delete task"))
             }
         }
     }
@@ -2487,7 +2524,7 @@ class StudioViewModel(
                 emitMessage(AppLocalization.tr("تم حفظ باقة \"${pkg.name}\"", "Saved package \"${pkg.name}\""))
                 onSaved()
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ الباقة", "Failed to save package"))
+                emitMessage(err.inPlainWords("تعذر حفظ الباقة", "Failed to save package"))
             }
         }
     }
@@ -2498,7 +2535,7 @@ class StudioViewModel(
             result.onSuccess {
                 emitMessage(AppLocalization.tr("تم حذف الباقة", "Package deleted"))
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حذف الباقة", "Failed to delete package"))
+                emitMessage(err.inPlainWords("تعذر حذف الباقة", "Failed to delete package"))
             }
         }
     }
@@ -2512,7 +2549,7 @@ class StudioViewModel(
                 result.onSuccess {
                     emitMessage(AppLocalization.tr("تم إضافة 4 باقات تصوير افتراضية بنجاح", "Added 4 starter packages ✓"))
                 }.onFailure { err ->
-                    emitMessage(err.message ?: AppLocalization.tr("تعذر إضافة الباقات", "Failed to add packages"))
+                    emitMessage(err.inPlainWords("تعذر إضافة الباقات", "Failed to add packages"))
                 }
             } finally {
                 addingStartersGuard.set(false)
@@ -2523,11 +2560,11 @@ class StudioViewModel(
 
     fun saveStudioProfile(profile: StudioProfile) {
         viewModelScope.launch {
-            val result = withSavingState { repository.saveStudioProfile(profile) }
+            val result = withSavingState { repository.saveStudioProfile(profile, before = studioProfile.value) }
             result.onSuccess {
                 emitMessage(AppLocalization.tr("تم حفظ الإعدادات بنجاح ✓", "Settings saved ✓"))
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر حفظ الإعدادات", "Failed to save settings"))
+                emitMessage(err.inPlainWords("تعذر حفظ الإعدادات", "Failed to save settings"))
             }
         }
     }
@@ -2584,7 +2621,7 @@ class StudioViewModel(
                     onLinked()
                     return@launch
                 } else {
-                    cloudJoinFailureNote = joinRes.exceptionOrNull()?.localizedMessage
+                    cloudJoinFailureNote = joinRes.exceptionOrNull()?.inPlainWords("تعذر الانضمام للاستوديو", "Could not join the studio")
                     if (!hasValidSheetsUrl) {
                         val failMsg = cloudJoinFailureNote ?: AppLocalization.tr(
                             "تعذر ربط الجهاز بمساحة الاستوديو المشتركة",
@@ -2620,10 +2657,9 @@ class StudioViewModel(
                 )
             }
             try {
-                val saveRes = withSavingState { repository.saveStudioProfile(merged) }
+                val saveRes = withSavingState { repository.saveStudioProfile(merged, before = existing) }
                 if (saveRes.isFailure) {
-                    val errMsg = saveRes.exceptionOrNull()?.localizedMessage
-                        ?: AppLocalization.tr("تعذر حفظ إعدادات الربط", "Failed to save connection settings")
+                    val errMsg = saveRes.exceptionOrNull()!!.inPlainWords("تعذر حفظ إعدادات الربط", "Failed to save connection settings")
                     val fullMsg = AppLocalization.tr("تعذر حفظ إعدادات الربط: $errMsg", "Failed to save connection settings: $errMsg")
                     _accessCodeStatus.value = SheetSyncResult(false, fullMsg)
                     emitMessage(fullMsg)
@@ -2724,6 +2760,12 @@ class StudioViewModel(
                 !LocationTrackingPrefs.wasGeocodeRecentlyFailed(ctx, b.location, nowMillis) &&
                 inFlightGeocodeIds.add(b.id)
         }
+            .sortedBy { it.sessionDateMillis }
+            .let { waiting ->
+                // Each one is a web lookup and a save. The nearest sessions go first and the rest wait for the next pass.
+                waiting.drop(VENUE_LOOKUPS_PER_PASS).forEach { inFlightGeocodeIds.remove(it.id) }
+                waiting.take(VENUE_LOOKUPS_PER_PASS)
+            }
 
         if (candidates.isNotEmpty()) {
             withContext(Dispatchers.IO) {
@@ -3041,7 +3083,7 @@ class StudioViewModel(
                 "⚠️ Saved on this device only — publish firestore.rules in Firebase to sync across all connected devices."
             )
         } else {
-            err.message ?: AppLocalization.tr(fallbackAr, fallbackEn)
+            err.inPlainWords(fallbackAr, fallbackEn)
         }
     }
 
@@ -3635,7 +3677,7 @@ class StudioViewModel(
                 )
                 onGranted()
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر منح الصلاحية", "Failed to grant access"))
+                emitMessage(err.inPlainWords("تعذر منح الصلاحية", "Failed to grant access"))
             }
         }
     }
@@ -3797,7 +3839,7 @@ class StudioViewModel(
                         else AppLocalization.tr("اتوقف حساب $cleanEmail ✓ مش هيقدر يشوف أي حاجة لحد ما ترجّعه", "$cleanEmail is suspended ✓")
                     )
                 }
-                .onFailure { err -> emitMessage(err.message ?: AppLocalization.tr("تعذر التنفيذ", "Failed")) }
+                .onFailure { err -> emitMessage(err.inPlainWords("تعذر التنفيذ", "Failed")) }
         }
     }
 
@@ -3813,7 +3855,7 @@ class StudioViewModel(
                     )
                 )
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر تغيير الدور", "Failed to change role"))
+                emitMessage(err.inPlainWords("تعذر تغيير الدور", "Failed to change role"))
             }
         }
     }
@@ -3825,7 +3867,7 @@ class StudioViewModel(
             result.onSuccess {
                 emitMessage(AppLocalization.tr("تم إلغاء صلاحية $cleanEmail", "Revoked access for $cleanEmail"))
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر إلغاء الصلاحية", "Failed to revoke access"))
+                emitMessage(err.inPlainWords("تعذر إلغاء الصلاحية", "Failed to revoke access"))
             }
         }
     }
@@ -3845,7 +3887,7 @@ class StudioViewModel(
                 )
                 onLeft()
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر مغادرة الاستوديو المشترك", "Failed to leave shared studio"))
+                emitMessage(err.inPlainWords("تعذر مغادرة الاستوديو المشترك", "Failed to leave shared studio"))
             }
         }
     }
@@ -3895,7 +3937,7 @@ class StudioViewModel(
                     "Current Firebase rules block connected devices sync — deploy updated firestore.rules."
                 )
             } else {
-                err.localizedMessage ?: AppLocalization.tr(
+                err.inPlainWords(
                     "تعذر تحديث حالة الاتصال اللحظي بالخادم السحابي",
                     "Unable to reach cloud live presence server"
                 )
@@ -3973,7 +4015,7 @@ class StudioViewModel(
                     )
                 } else {
                     emitMessage(
-                        err?.message ?: AppLocalization.tr(
+                        (err ?: IllegalStateException()).inPlainWords(
                             "تعذر إعادة الاتصال بالسحابة حالياً",
                             "Could not reconnect cloud sync right now"
                         )
@@ -4044,7 +4086,7 @@ class StudioViewModel(
             res.onSuccess {
                 emitMessage(AppLocalization.tr("تمت إزالة الجهاز من القائمة", "Device removed from list"))
             }.onFailure { err ->
-                emitMessage(err.message ?: AppLocalization.tr("تعذر إزالة الجهاز", "Failed to remove device"))
+                emitMessage(err.inPlainWords("تعذر إزالة الجهاز", "Failed to remove device"))
             }
         }
     }
@@ -4320,8 +4362,8 @@ class StudioViewModel(
                     isDownloading = false,
                     downloadProgress = 0,
                     statusMessage = AppLocalization.tr(
-                        "تعذر تحميل التحديث: ${err.localizedMessage ?: "تحقق من الإنترنت"}",
-                        "Failed to download update: ${err.localizedMessage ?: "Check connection"}"
+                        "تعذر تحميل التحديث، راجع النت وجرّب تاني",
+                        "Could not download the update. Check the internet and try again"
                     )
                 )
                 emitMessage(
@@ -4483,7 +4525,7 @@ class StudioViewModel(
                 onDone()
             }.onFailure { err ->
                 emitMessage(
-                    err.message ?: AppLocalization.tr(
+                    err.inPlainWords(
                         "تعذر إرسال إشعار التحديث؛ تحقق من اتصال الإنترنت أو قواعد السحابة",
                         "Failed to send update alert; check internet connection or cloud rules"
                     )
@@ -4498,5 +4540,11 @@ class StudioViewModel(
         const val LIVE_HEARTBEAT_INTERVAL_MS = 30_000L
         const val AUTO_SHEET_SYNC_INTERVAL_MS = 15L * 60L * 1000L
         const val AUTO_PROXIMITY_COOLDOWN_MS = 25_000L
+        const val VENUE_LOOKUPS_PER_PASS = 10
+        const val LISTENED_WELL_MILLIS = 2L * 60L * 1000L
+
+        /** 5 s, 15 s, 45 s, then up to 5 minutes. */
+        fun listenAgainDelayMillis(failures: Int): Long =
+            (5_000L * Math.pow(3.0, failures.coerceIn(0, 6).toDouble()).toLong()).coerceAtMost(5L * 60L * 1000L)
     }
 }

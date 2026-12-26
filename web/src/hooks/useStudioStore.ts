@@ -108,6 +108,8 @@ export function useStudioStore(lang: 'ar' | 'en') {
   const localDeviceName = useMemo(() => detectIosDeviceDisplayName(), []);
   const [memberName, setMemberNameState] = useState(() => getLocalMemberName(localDeviceName));
   const toastTimerRef = useRef<number | null>(null);
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   const showToast = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
     setToast({ id: Date.now(), message, tone });
@@ -128,7 +130,13 @@ export function useStudioStore(lang: 'ar' | 'en') {
       const err = event.reason as { code?: string; message?: string } | undefined;
       const code = String(err?.code ?? '');
       let message: string;
-      if (code.endsWith('permission-denied')) {
+      if (code === 'offline') {
+        message = lang === 'en'
+          ? 'No internet, so nothing was recorded. Try again when it is back.'
+          : 'مفيش إنترنت، فما اتسجلش حاجة. جرّب تاني لما النت يرجع.';
+      } else if (code === 'order-gone' || code.endsWith('not-found')) {
+        message = lang === 'en' ? 'This was deleted on another phone.' : 'ده اتمسح من موبايل تاني.';
+      } else if (code.endsWith('permission-denied')) {
         message = lang === 'en' ? 'You do not have permission for this action.' : 'ليس لديك صلاحية لتنفيذ هذا الإجراء.';
       } else if (code.endsWith('unavailable') || code.endsWith('failed-precondition')) {
         message = lang === 'en' ? 'Connection problem. Please try again.' : 'مشكلة في الاتصال، يرجى المحاولة مجدداً.';
@@ -273,6 +281,12 @@ export function useStudioStore(lang: 'ar' | 'en') {
       }
     };
 
+    // The listener tries again by itself; this only says why something may look empty.
+    const loadFailed = (ar: string, en: string) => () => {
+      markSettled();
+      showToast(langRef.current === 'en' ? `Could not load ${en}. Trying again…` : `تعذر تحميل ${ar}. بنحاول تاني…`, 'error');
+    };
+
     // Listen only to what this role may read; the rules refuse the rest.
     const perms = permissionsFor(memberRole);
     setBookingsLoaded(false);
@@ -288,7 +302,8 @@ export function useStudioStore(lang: 'ar' | 'en') {
               setBookings(list.map(assignmentToMemberBooking));
               markSettled();
             },
-            memberEmail || 'none@invalid.local'
+            memberEmail || 'none@invalid.local',
+            loadFailed('أوردراتك', 'your orders')
           )
         : observeBookings(
             workspaceOwnerId,
@@ -297,30 +312,27 @@ export function useStudioStore(lang: 'ar' | 'en') {
               setBookingsLoaded(true);
               markSettled();
             },
-            (err) => {
-              markSettled();
-              showToast(err.message, 'error');
-            }
+            loadFailed('الأوردرات', 'orders')
           ),
       observeConnectedDevices(workspaceOwnerId, setConnectedDevices),
       observeWorkspaceSyncState(workspaceOwnerId, setSyncState),
     ];
-    if (perms.canUseFollowUps) unsubs.push(observeFollowUps(workspaceOwnerId, setFollowUps));
+    if (perms.canUseFollowUps) unsubs.push(observeFollowUps(workspaceOwnerId, setFollowUps, loadFailed('المتابعات', 'follow-ups')));
     else setFollowUps([]);
     if (perms.canSeeBookingMoney) {
-      unsubs.push(observePackages(workspaceOwnerId, setPackages));
+      unsubs.push(observePackages(workspaceOwnerId, setPackages, loadFailed('الباقات', 'packages')));
       unsubs.push(
         observeStudioProfile(workspaceOwnerId, (p) => {
           setProfile(p);
           markSettled();
-        })
+        }, loadFailed('إعدادات الاستوديو', 'studio settings'))
       );
     } else {
       // The studio settings doc holds the Sheets secret and team link token: photographers cannot read it.
       setPackages([]);
       setProfile(defaultStudioProfile(workspaceOwnerId));
     }
-    if (perms.canSeeProfitAndExpenses) unsubs.push(observeExpenses(workspaceOwnerId, setExpenses));
+    if (perms.canSeeProfitAndExpenses) unsubs.push(observeExpenses(workspaceOwnerId, setExpenses, loadFailed('المصاريف', 'expenses')));
     else setExpenses([]);
     unsubs.push(observeStudioMembers(workspaceOwnerId, setStudioMembers, perms.canCreateAndEditBookings));
     if (perms.canCreateAndEditBookings) {

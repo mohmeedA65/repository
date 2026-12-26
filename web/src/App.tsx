@@ -33,7 +33,7 @@ import {
   recordMyClientCollection,
   setStudioMemberActive,
   updateMyCrewAssignmentStatus,
-  updateBooking,
+  changeBookingStatus,
   saveEditedBooking,
   setCrewFee,
   updateBookingDelivery,
@@ -431,7 +431,7 @@ export function App() {
           }}
           onLeaveSharedWorkspace={store.declineOrLeaveShared}
           onSaveProfile={async (nextProfile) => {
-            await saveStudioProfile(store.workspaceOwnerId, nextProfile);
+            await saveStudioProfile(store.workspaceOwnerId, store.profile, nextProfile);
             store.showToast(lang === 'en' ? 'Studio settings saved ✓' : 'تم حفظ إعدادات الاستوديو ✓');
           }}
           onChangeThemeStyle={setThemeStyle}
@@ -464,7 +464,10 @@ export function App() {
             setEditingBooking(b);
           }}
           onDelete={async (id) => {
-            await deleteBooking(store.workspaceOwnerId, id);
+            const target = store.bookings.find((x) => x.id === id);
+            if (!target) return;
+            const tasks = store.followUps.filter((f) => f.bookingId === id).map((f) => f.id);
+            await deleteBooking(store.workspaceOwnerId, target, tasks, store.profile);
             setSelectedBookingId(null);
             store.showToast(lang === 'en' ? 'Booking deleted' : 'تم حذف الحجز');
           }}
@@ -479,7 +482,7 @@ export function App() {
             store.showToast(lang === 'en' ? 'Payment recorded ✓' : 'تم تسجيل الدفعة بنجاح ✓');
           }}
           onChangeStatus={async (b, nextStatus: BookingStatus) => {
-            await updateBooking(store.workspaceOwnerId, b.status, { ...b, status: nextStatus });
+            await changeBookingStatus(store.workspaceOwnerId, b.id, nextStatus);
             store.showToast(lang === 'en' ? 'Status updated ✓' : 'تم تحديث حالة الحجز ✓');
           }}
           onToggleCheckIn={async (b) => {

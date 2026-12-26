@@ -9,6 +9,7 @@ import {
   calculateFinancials,
   CONNECTED_DEVICE_KEYS,
   containsArabicQuery,
+  formatMoney,
   normalizeArabicSearch,
   normalizeToLatin,
   parsePaymentHistory,
@@ -244,5 +245,12 @@ describe('Farouk Studio iOS PWA domain logic', () => {
     expect(Object.keys(completedReopenAction3).sort()).toEqual(
       ['pendingSync', 'status', 'syncedToSheet', 'updatedAt'].sort()
     );
+  });
+
+  it('shows half pounds as the Android app does', () => {
+    expect(formatMoney(8000.5)).toBe('8,000.5 ج.م');
+    expect(formatMoney(1234567)).toBe('1,234,567 ج.م');
+    expect(formatMoney(-0.001)).toBe('0 ج.م');
+    expect(formatMoney(NaN)).toBe('0 ج.م');
   });
 });

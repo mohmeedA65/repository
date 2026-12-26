@@ -506,6 +506,9 @@ object StudioLocalSnapshotCache {
                     put("galleryLink", b.galleryLink)
                     put("paymentHistory", b.paymentHistory)
                     put("photographerPaid", b.photographerPaid)
+                    if (b.assignedEmails.isNotEmpty()) put("assignedEmails", JSONArray(b.assignedEmails))
+                    if (b.crewFees.isNotEmpty()) put("crewFees", JSONObject(b.crewFees))
+                    if (b.crewNote.isNotBlank()) put("crewNote", b.crewNote)
                     if (b.venueLat != null) put("venueLat", b.venueLat)
                     if (b.venueLng != null) put("venueLng", b.venueLng)
                     put("venueRadiusMeters", b.venueRadiusMeters)
@@ -559,6 +562,11 @@ object StudioLocalSnapshotCache {
                     venueLng = if (o.has("venueLng") && !o.isNull("venueLng")) o.optDouble("venueLng").takeIf { !it.isNaN() } else null,
                     venueRadiusMeters = o.optInt("venueRadiusMeters", 250).coerceIn(50, 5000),
                     locationSessions = parseLocationSessions(o.optJSONObject("locationSessions")),
+                    assignedEmails = o.optJSONArray("assignedEmails")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(),
+                    crewFees = o.optJSONObject("crewFees")?.let { fees ->
+                        fees.keys().asSequence().associateWith { fees.optDouble(it, 0.0) }
+                    }.orEmpty(),
+                    crewNote = o.optString("crewNote", ""),
                     createdAt = millisToTimestamp(o.optLong("createdAtMs", 0L)),
                     updatedAt = millisToTimestamp(o.optLong("updatedAtMs", 0L))
                 )

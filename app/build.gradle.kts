@@ -158,8 +158,9 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
-  debugImplementation(libs.leakcanary.android)
+  if (System.getenv("APP_VERSION_CODE") == null) debugImplementation(libs.androidx.compose.ui.tooling)
+  // The published app is this build type too, and must not carry developer screens.
+  if (System.getenv("APP_VERSION_CODE") == null) debugImplementation(libs.leakcanary.android)
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }

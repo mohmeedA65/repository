@@ -1060,6 +1060,33 @@ test("The admin sends orders by name, sets each member's fee and sees who receiv
   );
 });
 
+test("A member writes and removes only their own phone's record", async () => {
+  await seedRoleTeam({ "carol@gmail.com": "PHOTOGRAPHER", "eve@gmail.com": "PHOTOGRAPHER", "mark@gmail.com": "MANAGER" });
+  const phone = (id, email) => ({
+    deviceId: id, deviceName: "Phone", memberName: "", userEmail: email, appVersionName: "2.0", appVersionCode: 80,
+    lastSyncedAtMillis: 1, lastSeenAtMillis: 1, autoTrackingEnabled: true, updatedAt: new Date(Date.now() - 100),
+  });
+  const path = (id) => `users/${ALICE_UID}/devices/${id}`;
+  const carol = memberDb("uid_carol", "carol@gmail.com");
+  const eve = memberDb("uid_eve", "eve@gmail.com");
+  const mark = memberDb("uid_mark", "mark@gmail.com");
+  const owner = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  await assertSucceeds(owner.doc(path("p_owner")).set(phone("p_owner", "alice@gmail.com")));
+  await assertSucceeds(carol.doc(path("p_carol")).set(phone("p_carol", "carol@gmail.com")));
+  // Not in someone else's name, and not someone else's record
+  await assertFails(eve.doc(path("p_fake")).set(phone("p_fake", "carol@gmail.com")));
+  await assertFails(eve.doc(path("p_carol")).update({ memberName: "x", updatedAt: new Date(Date.now() - 50) }));
+  await assertFails(eve.doc(path("p_carol")).delete());
+  await assertFails(eve.doc(path("p_owner")).delete());
+  // A phone that changes hands takes the new person's name
+  await assertSucceeds(eve.doc(path("p_carol")).set(phone("p_carol", "eve@gmail.com")));
+  await assertSucceeds(eve.doc(path("p_carol")).delete());
+  // The admin side tidies the list, and removing a record that is already gone is not an error
+  await assertSucceeds(carol.doc(path("p_carol")).set(phone("p_carol", "carol@gmail.com")));
+  await assertSucceeds(mark.doc(path("p_carol")).delete());
+  await assertSucceeds(eve.doc(path("p_gone")).delete());
+});
+
 test("A suspended member loses access at once and cannot switch themselves back on with the team link", async () => {
   const carol = "carol@gmail.com";
   await seedRoleTeam({ [carol]: "PHOTOGRAPHER" });

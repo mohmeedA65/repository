@@ -122,6 +122,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.StudioOwnership
 import com.example.auth.StudioOwnershipProbe
 import com.example.auth.signOutGoogle
+import com.example.data.inPlainWords
 import com.example.data.clearStudioStateOnDevice
 import com.example.data.StudioAccessLinkCodec
 import com.example.data.SharedWorkspaceAccess
@@ -962,6 +963,7 @@ private fun AuthenticatedStudioShell(
         onConsumeUpdateNotification()
     }
 
+    LaunchedEffect(editingBookingId) { if (editingBookingId == null) viewModel.onEditorClosed() }
     val editingBooking = remember(allBookings, editingBookingId) {
         editingBookingId?.let { id -> allBookings.firstOrNull { it.id == id } }
     }
@@ -1505,7 +1507,7 @@ private fun NotLinkedPhotographerScreen(
                                 }.onFailure { err ->
                                     android.widget.Toast.makeText(
                                         context,
-                                        err.localizedMessage ?: AppLocalization.tr("تعذر الانضمام للفريق", "Could not join the team"),
+                                        err.inPlainWords("تعذر الانضمام للفريق", "Could not join the team"),
                                         android.widget.Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -1937,6 +1939,7 @@ private fun OverlaySubScreenHost(
     when (mode) {
         StudioOverlayMode.EDIT -> if (canEditBookings) {
             editingBooking?.let { bookingToEdit ->
+                LaunchedEffect(bookingToEdit.id) { viewModel.onEditorOpened(bookingToEdit) }
                 BookingEditorScreen(
                     existingBooking = bookingToEdit,
                     existingBookings = allBookings,

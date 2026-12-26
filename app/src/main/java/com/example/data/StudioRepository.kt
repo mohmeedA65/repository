@@ -27,6 +27,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
@@ -76,6 +79,16 @@ class StudioRepository(
             return if (safe.isNotEmpty()) "sheet_${safe}_$hash" else "sheet_$hash"
         }
 
+        /** The iPhone app builds the same id (web/src/lib/writes.ts), so either phone can clear what the other left. */
+        fun sheetDeletionId(receiptKey: String): String {
+            val plain = legacySheetDeletionId(receiptKey)
+            return if (plain == "del_$receiptKey") plain
+            else "${plain}_${(receiptKey.hashCode() and 0x7FFFFFFF).toString(36)}"
+        }
+
+        private fun legacySheetDeletionId(receiptKey: String): String =
+            "del_" + receiptKey.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
+
         fun filterImportableSheetRows(
             sheetBookings: List<Booking>,
             deletedReceiptNumbers: Collection<String>
@@ -104,6 +117,11 @@ class StudioRepository(
         return workspaceOwnerId?.takeIf { it.isNotBlank() } ?: signedInUid
     }
 
+    private val _lateWriteFailures = MutableSharedFlow<Throwable>(extraBufferCapacity = 8)
+
+    /** A change saved on the phone while offline, which the server refused once it got there. The phone then drops it. */
+    val lateWriteFailures: SharedFlow<Throwable> = _lateWriteFailures.asSharedFlow()
+
     private suspend fun Task<Void>.awaitWriteOrLocalQueue(
         docPath: String,
         operation: OperationType,
@@ -113,6 +131,7 @@ class StudioRepository(
             addOnFailureListener { err ->
                 Log.w(TAG, "Deferred offline Firestore write failed at $docPath", err)
                 runCatching { handleFirestoreError(err, operation, docPath) }
+                _lateWriteFailures.tryEmit(err)
             }
             return
         }
@@ -125,6 +144,7 @@ class StudioRepository(
             addOnFailureListener { err ->
                 Log.w(TAG, "Deferred Firestore write failed at $docPath", err)
                 runCatching { handleFirestoreError(err, operation, docPath) }
+                _lateWriteFailures.tryEmit(err)
             }
         }
     }
@@ -1712,38 +1732,33 @@ class StudioRepository(
         }
     }
 
-    suspend fun saveStudioProfile(profile: StudioProfile): Result<Unit> {
+    private fun studioProfileFields(profile: StudioProfile): Map<String, Any> = mapOf(
+        "studioName" to profile.studioName.trim().ifBlank { "استوديو فاروق" }.take(100),
+        "studioEnglishName" to profile.studioEnglishName.trim().take(100),
+        "studioPhone" to profile.studioPhone.trim().take(30),
+        "studioPhone2" to profile.studioPhone2.trim().take(30),
+        "studioAddress" to profile.studioAddress.trim().take(200),
+        "qrUrl" to profile.qrUrl.trim().take(300),
+        "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
+        "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
+        "deletedReceiptNumbers" to profile.deletedReceiptNumbers.map { normalizeReceiptKey(it) }.filter { it.isNotBlank() }.distinct().takeLast(500),
+        "receiptTheme" to ReceiptTheme.fromRaw(profile.receiptTheme).name,
+        "currency" to profile.currency.trim().ifBlank { "ج.م" }.take(15),
+        "receiptTerms" to profile.receiptTerms.trim().take(1000),
+        "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L)
+    )
+
+    /** With [before], only what differs from it is sent, so another phone's settings and deletions stay. */
+    suspend fun saveStudioProfile(profile: StudioProfile, before: StudioProfile? = null): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/studio"
         return try {
             val uid = requireUserId()
-            val cleanName = profile.studioName.trim().ifBlank { "استوديو فاروق" }.take(100)
-            val cleanCurrency = profile.currency.trim().ifBlank { "ج.م" }.take(15)
-            val cleanTheme = ReceiptTheme.fromRaw(profile.receiptTheme).name
-            val cleanDeleted = profile.deletedReceiptNumbers
-                .map { normalizeReceiptKey(it) }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .takeLast(500)
             val docRef = db.collection("users").document(uid)
                 .collection("settings").document("studio")
             docPath = docRef.path
 
-            val updatePayload = mapOf(
-                "studioName" to cleanName,
-                "studioEnglishName" to profile.studioEnglishName.trim().take(100),
-                "studioPhone" to profile.studioPhone.trim().take(30),
-                "studioPhone2" to profile.studioPhone2.trim().take(30),
-                "studioAddress" to profile.studioAddress.trim().take(200),
-                "qrUrl" to profile.qrUrl.trim().take(300),
-                "googleSheetsUrl" to profile.googleSheetsUrl.trim().take(500),
-                "googleSheetsSecret" to profile.googleSheetsSecret.trim().take(200),
-                "deletedReceiptNumbers" to cleanDeleted,
-                "receiptTheme" to cleanTheme,
-                "currency" to cleanCurrency,
-                "receiptTerms" to profile.receiptTerms.trim().take(1000),
-                "defaultReminderMinutes" to profile.defaultReminderMinutes.coerceIn(0L, 43_200L),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+            val fields = studioProfileFields(profile)
+            val updatePayload = fields + ("updatedAt" to FieldValue.serverTimestamp())
             val initialToken = profile.teamLinkToken.trim().take(128).ifBlank {
                 if (auth.currentUser?.uid == uid) UUID.randomUUID().toString().replace("-", "") else ""
             }
@@ -1757,7 +1772,11 @@ class StudioRepository(
 
             val exists = profile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
-                docRef.update(updatePayload).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                val old = before?.takeIf { it.createdAt != null }?.let { studioProfileFields(it) }
+                val changed = if (old == null) fields else fields.filter { (key, value) -> old[key] != value }
+                if (changed.isNotEmpty()) {
+                    docRef.update(changed + ("updatedAt" to FieldValue.serverTimestamp())).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                }
             } else {
                 try {
                     docRef.set(createPayload).awaitWriteOrLocalQueue(docPath, OperationType.CREATE)
@@ -2515,8 +2534,7 @@ class StudioRepository(
         if (normReceipt.isBlank()) return Result.success(Unit)
         return try {
             val uid = requireUserId()
-            val docId = "del_" + normReceipt.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
-            val docRef = db.collection("users").document(uid).collection("sheet_outbox").document(docId)
+            val docRef = db.collection("users").document(uid).collection("sheet_outbox").document(sheetDeletionId(normReceipt))
             docRef.set(
                 mapOf(
                     "receiptNumber" to deletion.receiptNumber.trim().take(40),
@@ -2559,10 +2577,18 @@ class StudioRepository(
         if (normReceipt.isBlank()) return
         runCatching {
             val uid = requireUserId()
-            val docId = "del_" + normReceipt.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
-            db.collection("users").document(uid).collection("sheet_outbox").document(docId)
-                .delete()
+            val outbox = db.collection("users").document(uid).collection("sheet_outbox")
+            val docId = sheetDeletionId(normReceipt)
+            outbox.document(docId).delete()
                 .awaitWriteOrLocalQueue("users/$uid/sheet_outbox/$docId", OperationType.DELETE)
+            // Older versions gave different Arabic receipts one id, so that one goes only if it is this receipt's.
+            val oldId = legacySheetDeletionId(normReceipt)
+            if (oldId != docId) {
+                val old = outbox.document(oldId).get().await()
+                if (normalizeReceiptKey(old.getString("receiptNumber").orEmpty()) == normReceipt) {
+                    old.reference.delete().awaitWriteOrLocalQueue("users/$uid/sheet_outbox/$oldId", OperationType.DELETE)
+                }
+            }
         }
     }
 

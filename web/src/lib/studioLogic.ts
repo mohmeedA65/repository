@@ -816,8 +816,9 @@ export function resolveTeamPresenceStatuses(params: {
 }
 
 export function formatMoney(amount: number, currency = 'ج.م', lang: AppLanguage = 'ar'): string {
-  const safe = Math.round(Number.isFinite(amount) ? amount : 0);
-  const formatted = safe.toLocaleString('en-US');
+  // Half pounds are money too: rounding here showed the client a different total from the Android phone.
+  const safe = Math.round((Number.isFinite(amount) ? amount : 0) * 100) / 100 || 0;
+  const formatted = safe.toLocaleString('en-US', { maximumFractionDigits: 2 });
   const displayCurr = lang === 'en' && currency === 'ج.م' ? 'EGP' : currency || (lang === 'en' ? 'EGP' : 'ج.م');
   return `${formatted} ${displayCurr}`;
 }

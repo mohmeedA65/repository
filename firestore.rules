@@ -660,10 +660,15 @@ service cloud.firestore {
     match /users/{userId}/devices/{deviceId} {
       allow list: if hasStudioAccess(userId);
       allow get: if hasStudioAccess(userId) && isValidId(deviceId);
+      // Everyone writes only their own phone's record. The phone may have been someone else's before.
       allow create, update: if hasStudioAccess(userId) &&
                                isValidId(deviceId) &&
-                               isValidConnectedDevice(incoming(), deviceId);
-      allow delete: if hasStudioAccess(userId) && isValidId(deviceId);
+                               isValidConnectedDevice(incoming(), deviceId) &&
+                               (isOwner(userId) || incoming().userEmail.lower() == signedInEmail());
+      allow delete: if hasStudioAccess(userId) &&
+                       isValidId(deviceId) &&
+                       (canManageBookings(userId) || resource == null ||
+                        existing().userEmail.lower() == signedInEmail());
     }
 
     match /users/{userId}/sync_state/{docId} {

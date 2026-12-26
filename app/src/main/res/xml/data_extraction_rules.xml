@@ -1,23 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Orders, clients and the sign-in stay out of the phone's backup: the cloud already has them. -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="studio_reminders_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_studio_device_identity.xml"/>
-        <exclude domain="sharedpref" path="farouk_studio_instant_cache_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_widget_bg_refresh_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_periodic_sync_prefs.xml"/>
-        <exclude domain="sharedpref" path="studio_reopened_bookings_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_location_tracking_prefs.xml"/>
-        <exclude domain="file" path="."/>
+        <include domain="sharedpref" path="farouk_studio_theme_prefs.xml"/>
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="studio_reminders_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_studio_device_identity.xml"/>
-        <exclude domain="sharedpref" path="farouk_studio_instant_cache_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_widget_bg_refresh_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_periodic_sync_prefs.xml"/>
-        <exclude domain="sharedpref" path="studio_reopened_bookings_prefs.xml"/>
-        <exclude domain="sharedpref" path="farouk_location_tracking_prefs.xml"/>
-        <exclude domain="file" path="."/>
+        <include domain="sharedpref" path="farouk_studio_theme_prefs.xml"/>
     </device-transfer>
 </data-extraction-rules>

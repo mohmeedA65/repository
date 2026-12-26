@@ -1170,6 +1170,12 @@ object StudioCsvExporter {
         }
     }
 
+    /** Excel turns 01012345678 into 1012345678 unless the cell says it is text. */
+    private fun csvPhone(raw: String): String {
+        val phone = StudioDigits.normalizeToLatin(raw).trim()
+        return if (phone.startsWith("0") && phone.all { it.isDigit() }) "\"=\"\"$phone\"\"\"" else csvCell(raw)
+    }
+
     private fun csvNumber(value: Double): String = GoogleSheetsSyncClient.formatNumericString(value)
 
     fun buildCsvContent(
@@ -1192,7 +1198,8 @@ object StudioCsvExporter {
                 "رقم الإيصال", "اسم العميل", "الهاتف", "المناسبة", "الباقة",
                 "تاريخ السيشن", "الحالة", "مرحلة التسليم", "الإجمالي ($currency)",
                 "المدفوع ($currency)", "المتبقي ($currency)", "المصور",
-                "أجر المصور", "تم دفع المصور", "تكلفة الطباعة", "صافي ربح الحجز"
+                "أجر المصور", "تم دفع المصور", "تكلفة الطباعة", "صافي ربح الحجز",
+                "الهاتف 2", "المكان", "الإضافات", "ملاحظات"
             ).joinToString(",") { csvCell(it) }
         )
 
@@ -1202,7 +1209,7 @@ object StudioCsvExporter {
             val row = listOf(
                 csvCell(b.receiptNumber),
                 csvCell(b.clientName),
-                csvCell(b.clientPhone),
+                csvPhone(b.clientPhone),
                 csvCell(b.occasionType),
                 csvCell(b.packageName),
                 csvCell(dateStr),
@@ -1215,7 +1222,11 @@ object StudioCsvExporter {
                 csvNumber(b.crewCost()),
                 csvCell(if (b.photographerPaid) "نعم" else "لا"),
                 csvNumber(b.printCost),
-                csvNumber(b.financials().netProfit)
+                csvNumber(b.financials().netProfit),
+                csvPhone(b.clientPhone2),
+                csvCell(b.location),
+                csvCell(b.extrasList().joinToString(" + ") { "${it.label} ${csvNumber(it.price)}" }),
+                csvCell(b.notes)
             )
             sb.appendLine(row.joinToString(","))
         }

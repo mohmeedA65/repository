@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -45,7 +46,6 @@ import {
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
   buildEditedFieldsPayload,
-  buildUpdateBookingPayload,
   DEFAULT_RECEIPT_TERMS,
   DEFAULT_STUDIO_ENGLISH_NAME,
   DEFAULT_STUDIO_NAME,
@@ -56,11 +56,13 @@ import {
   isBookingEditableStatus,
   normalizeBookingStatus,
   normalizePaymentMethod,
+  normalizeToLatin,
   reconcilePaymentHistory,
   sanitizeLocationSessionsForFirestore,
   sanitizeMemberKey,
   type DeliveryStage,
 } from './studioLogic';
+import { keepListening, normalizeReceiptKey, requireInternet, saved, sheetDeletionId, StudioError } from './writes';
 
 const DEVICE_ID_STORAGE_KEY = 'farouk_studio_ios_device_id';
 const MEMBER_NAME_STORAGE_KEY = 'farouk_studio_member_name';
@@ -257,21 +259,29 @@ function mapAssignment(id: string, d: Record<string, unknown>): CrewAssignment {
 export function observeCrewAssignments(
   ownerUid: string,
   onData: (list: CrewAssignment[]) => void,
-  onlyForEmail?: string
+  onlyForEmail?: string,
+  onError?: (err: Error) => void
 ): Unsubscribe {
   const col = collection(db, 'users', ownerUid, 'assignments');
   const email = (onlyForEmail ?? '').trim().toLowerCase();
-  return onSnapshot(
-    email ? query(col, where('memberEmail', '==', email)) : col,
-    (snap) => {
-      onData(
-        snap.docs
-          .map((docSnap) => mapAssignment(docSnap.id, docSnap.data()))
-          .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis)
-      );
-    },
-    // Rules not published yet, or the member was suspended: show nothing.
-    () => onData([])
+  return keepListening(
+    (failed) =>
+      onSnapshot(
+        email ? query(col, where('memberEmail', '==', email)) : col,
+        (snap) => {
+          onData(
+            snap.docs
+              .map((docSnap) => mapAssignment(docSnap.id, docSnap.data()))
+              .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis)
+          );
+        },
+        (err) => {
+          // Suspended, or no longer on the team: what was on screen goes too.
+          if ((err as { code?: string }).code === 'permission-denied') onData([]);
+          failed(err);
+        }
+      ),
+    onError
   );
 }
 
@@ -330,17 +340,17 @@ export async function updateMyCrewAssignmentStatus(
   const updates: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
   if (status === 'ACCEPTED') updates.acceptedAtMillis = Date.now();
   if (status === 'DONE') updates.doneAtMillis = Date.now();
-  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), updates as UpdateData<DocumentData>);
+  await saved(updateDoc(doc(db, 'users', ownerUid, 'assignments', id), updates as UpdateData<DocumentData>));
 }
 
 /** A team member records what they took from the client for their order (0 clears it). */
 export async function recordMyClientCollection(ownerUid: string, id: string, amount: number): Promise<void> {
   const clean = Math.min(100_000_000, Math.max(0, Number(amount) || 0));
-  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), {
+  await saved(updateDoc(doc(db, 'users', ownerUid, 'assignments', id), {
     collectedAmount: clean,
     collectedAtMillis: clean > 0 ? Date.now() : 0,
     updatedAt: serverTimestamp(),
-  });
+  }));
 }
 
 /** The member changed the amount after the admin saw it; show the new amount and ask again. */
@@ -364,6 +374,7 @@ export async function receiveCrewCash(params: {
   expectedAmount: number;
   note: (memberLabel: string) => string;
 }): Promise<number> {
+  requireInternet();
   const bookingRef = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
   const assignmentRef = doc(db, 'users', params.ownerUid, 'assignments', params.assignmentId);
   return runTransaction(db, async (tx) => {
@@ -393,6 +404,9 @@ export async function receiveCrewCash(params: {
       depositAmount: mutation.newDepositAmount,
       paymentMethod: mutation.effectiveMethod,
       paymentHistory: mutation.updatedHistory,
+      // Tells the Android phone that the Google Sheet is behind, so the sheet cannot undo this payment.
+      pendingSync: false,
+      syncedToSheet: false,
       updatedAt: serverTimestamp(),
     };
     if (isBookingEditableStatus(cur.status) && mutation.newStatus !== cur.status) {
@@ -406,7 +420,7 @@ export async function receiveCrewCash(params: {
 
 /** Admin: a member's fee for one order paid or not. */
 export async function setCrewAssignmentFeePaid(ownerUid: string, id: string, paid: boolean): Promise<void> {
-  await updateDoc(doc(db, 'users', ownerUid, 'assignments', id), { feePaid: paid, updatedAt: serverTimestamp() });
+  await saved(updateDoc(doc(db, 'users', ownerUid, 'assignments', id), { feePaid: paid, updatedAt: serverTimestamp() }));
 }
 
 /** Owner: suspend a member at once (the rules block all their access) or turn them back on. */
@@ -509,15 +523,19 @@ export function observeBookings(
 ): Unsubscribe {
   const col = collection(db, 'users', ownerUid, 'bookings');
   const assigned = (onlyAssignedToEmail ?? '').trim().toLowerCase();
-  return onSnapshot(
-    assigned ? query(col, where('assignedEmails', 'array-contains', assigned)) : col,
-    (snap) => {
-      const list = snap.docs
-        .map((docSnap) => mapBooking(docSnap.id, docSnap.data()))
-        .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis);
-      onData(list);
-    },
-    (err) => onError?.(err)
+  return keepListening(
+    (failed) =>
+      onSnapshot(
+        assigned ? query(col, where('assignedEmails', 'array-contains', assigned)) : col,
+        (snap) => {
+          const list = snap.docs
+            .map((docSnap) => mapBooking(docSnap.id, docSnap.data()))
+            .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis);
+          onData(list);
+        },
+        failed
+      ),
+    onError
   );
 }
 
@@ -526,30 +544,25 @@ export async function createBooking(ownerUid: string, draft: Partial<Booking>): 
   const newRef = doc(colRef);
   const payload = buildCreateBookingPayload(draft, ownerUid, serverTimestamp());
   try {
-    await setDoc(newRef, payload);
+    await saved(setDoc(newRef, payload));
   } catch (err) {
     if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in payload || 'crewNote' in payload)) throw err;
     const { assignedEmails: _dropped, crewFees: _fees, crewNote: _note, ...legacy } = payload;
-    await setDoc(newRef, legacy);
+    await saved(setDoc(newRef, legacy));
   }
   return newRef.id;
 }
 
-export async function updateBooking(
-  ownerUid: string,
-  existingStatus: BookingStatus,
-  updated: Booking
-): Promise<void> {
-  const ref = doc(db, 'users', ownerUid, 'bookings', updated.id);
-  const updates = buildUpdateBookingPayload(existingStatus, updated, serverTimestamp());
-  try {
-    await updateDoc(ref, updates as UpdateData<DocumentData>);
-  } catch (err) {
-    // Rules published before team roles reject the new assignedEmails field: save the rest.
-    if ((err as { code?: string })?.code !== 'permission-denied' || !('assignedEmails' in updates)) throw err;
-    const { assignedEmails: _dropped, crewFees: _fees, crewNote: _note, ...legacy } = updates;
-    await updateDoc(ref, legacy as UpdateData<DocumentData>);
-  }
+/** Moves an order on. Only the status is written, so a payment made on another phone meanwhile stays. */
+export async function changeBookingStatus(ownerUid: string, bookingId: string, status: BookingStatus): Promise<void> {
+  await saved(
+    updateDoc(doc(db, 'users', ownerUid, 'bookings', bookingId), {
+      status,
+      pendingSync: false,
+      syncedToSheet: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
 }
 
 /**
@@ -568,7 +581,7 @@ export async function saveEditedBooking(ownerUid: string, before: Booking, live:
       nowMillis: Date.now(),
     });
   }
-  await updateDoc(ref, updates as UpdateData<DocumentData>);
+  await saved(updateDoc(ref, updates as UpdateData<DocumentData>));
 }
 
 /**
@@ -583,12 +596,12 @@ export async function setCrewFee(ownerUid: string, booking: Booking, memberEmail
   const amount = Math.min(100_000_000, Math.max(0, fee));
   const feePath = new FieldPath('crewFees', email);
   if (booking.status !== 'COMPLETED') {
-    await updateDoc(ref, feePath, amount, 'updatedAt', serverTimestamp());
+    await saved(updateDoc(ref, feePath, amount, 'syncedToSheet', false, 'updatedAt', serverTimestamp()));
     return;
   }
   const reopen = updateDoc(ref, { status: 'IN_PROGRESS', updatedAt: serverTimestamp() });
-  const finish = updateDoc(ref, feePath, amount, 'status', 'COMPLETED', 'updatedAt', serverTimestamp());
-  await Promise.all([reopen, finish]);
+  const finish = updateDoc(ref, feePath, amount, 'status', 'COMPLETED', 'syncedToSheet', false, 'updatedAt', serverTimestamp());
+  await saved(Promise.all([reopen, finish]).then(() => undefined));
 }
 
 /** Where the client's photos are, and the link to them. Allowed on finished orders too. */
@@ -598,15 +611,39 @@ export async function updateBookingDelivery(
   stage: DeliveryStage,
   galleryLink: string
 ): Promise<void> {
-  await updateDoc(doc(db, 'users', ownerUid, 'bookings', bookingId), {
+  await saved(updateDoc(doc(db, 'users', ownerUid, 'bookings', bookingId), {
     deliveryStage: stage,
     galleryLink: galleryLink.trim().slice(0, 500),
     updatedAt: serverTimestamp(),
-  });
+  }));
 }
 
-export async function deleteBooking(ownerUid: string, bookingId: string): Promise<void> {
-  await deleteDoc(doc(db, 'users', ownerUid, 'bookings', bookingId));
+/**
+ * Deletes an order with its follow-ups, all or nothing. The receipt number is remembered too: without it
+ * the next Google Sheets sync on the Android phone would bring the order back from its row.
+ */
+export async function deleteBooking(ownerUid: string, booking: Booking, linkedFollowUpIds: string[], profile: StudioProfile): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'users', ownerUid, 'bookings', booking.id));
+  [...new Set(linkedFollowUpIds)].slice(0, 400).forEach((id) => batch.delete(doc(db, 'users', ownerUid, 'followups', id)));
+  const receipt = normalizeReceiptKey(booking.receiptNumber ?? '', normalizeToLatin);
+  if (receipt && profile.createdAtMillis > 0) {
+    const known = profile.deletedReceiptNumbers;
+    batch.update(doc(db, 'users', ownerUid, 'settings', 'studio'), {
+      deletedReceiptNumbers: known.length >= 490 ? [...new Set([...known, receipt])].slice(-500) : arrayUnion(receipt),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  if (receipt && profile.googleSheetsUrl.trim()) {
+    batch.set(doc(db, 'users', ownerUid, 'sheet_outbox', sheetDeletionId(receipt)), {
+      receiptNumber: booking.receiptNumber.trim().slice(0, 40),
+      clientName: (booking.clientName ?? '').trim().slice(0, 100),
+      occasionType: (booking.occasionType ?? '').trim().slice(0, 80),
+      sessionDateMillis: Math.max(0, Math.trunc(booking.sessionDateMillis || 0)),
+      createdAt: serverTimestamp(),
+    });
+  }
+  await saved(batch.commit());
 }
 
 export async function recordBookingPayment(params: {
@@ -616,12 +653,11 @@ export async function recordBookingPayment(params: {
   paymentMethod: PaymentMethod;
   note?: string;
 }): Promise<void> {
+  requireInternet();
   const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists()) {
-      throw new Error('Booking not found');
-    }
+    if (!snap.exists()) throw new StudioError('order-gone', 'Booking not found');
     const cur = mapBooking(snap.id, snap.data());
     const mutation = applyPaymentDelta({
       currentDeposit: cur.depositAmount,
@@ -640,6 +676,9 @@ export async function recordBookingPayment(params: {
       depositAmount: mutation.newDepositAmount,
       paymentMethod: mutation.effectiveMethod,
       paymentHistory: mutation.updatedHistory,
+      // Tells the Android phone that the Google Sheet is behind, so the sheet cannot undo this payment.
+      pendingSync: false,
+      syncedToSheet: false,
       updatedAt: serverTimestamp(),
     };
     // Only transition status on active (Action 1) bookings; COMPLETED (Action 2) forbids changing status to COMPLETED/etc. unless already in Action 2 keys
@@ -717,10 +756,11 @@ export async function toggleVenueCheckInOut(params: {
     return checkedIn;
   }
 
+  requireInternet();
   let checkedInNow = false;
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists()) throw new Error('Booking not found');
+    if (!snap.exists()) throw new StudioError('order-gone', 'Booking not found');
     const cur = mapBooking(snap.id, snap.data());
     const sessions = { ...cur.locationSessions };
     const { session, checkedIn } = nextVenueSession(sessions[memberKey], params.deviceId, params.memberName, Date.now());
@@ -745,31 +785,35 @@ export function observeFollowUps(
   onData: (list: FollowUpTask[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  return onSnapshot(
-    collection(db, 'users', ownerUid, 'followups'),
-    (snap) => {
-      const list: FollowUpTask[] = snap.docs
-        .map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            userId: String(d.userId ?? ownerUid),
-            bookingId: String(d.bookingId ?? ''),
-            clientName: String(d.clientName ?? ''),
-            clientPhone: String(d.clientPhone ?? ''),
-            dueDateMillis: Number(d.dueDateMillis ?? 0) || 0,
-            stage: (String(d.stage ?? 'BEFORE_EVENT').toUpperCase() as FollowUpTask['stage']) || 'BEFORE_EVENT',
-            priority: (String(d.priority ?? 'MEDIUM').toUpperCase() as FollowUpTask['priority']) || 'MEDIUM',
-            done: Boolean(d.done),
-            note: String(d.note ?? ''),
-            createdAtMillis: toMillis(d.createdAt),
-            updatedAtMillis: toMillis(d.updatedAt),
-          };
-        })
-        .sort((a, b) => Number(a.done) - Number(b.done) || a.dueDateMillis - b.dueDateMillis);
-      onData(list);
-    },
-    (err) => onError?.(err)
+  return keepListening(
+    (failed) =>
+      onSnapshot(
+        collection(db, 'users', ownerUid, 'followups'),
+        (snap) => {
+          const list: FollowUpTask[] = snap.docs
+            .map((docSnap) => {
+              const d = docSnap.data();
+              return {
+                id: docSnap.id,
+                userId: String(d.userId ?? ownerUid),
+                bookingId: String(d.bookingId ?? ''),
+                clientName: String(d.clientName ?? ''),
+                clientPhone: String(d.clientPhone ?? ''),
+                dueDateMillis: Number(d.dueDateMillis ?? 0) || 0,
+                stage: (String(d.stage ?? 'BEFORE_EVENT').toUpperCase() as FollowUpTask['stage']) || 'BEFORE_EVENT',
+                priority: (String(d.priority ?? 'MEDIUM').toUpperCase() as FollowUpTask['priority']) || 'MEDIUM',
+                done: Boolean(d.done),
+                note: String(d.note ?? ''),
+                createdAtMillis: toMillis(d.createdAt),
+                updatedAtMillis: toMillis(d.updatedAt),
+              };
+            })
+            .sort((a, b) => Number(a.done) - Number(b.done) || a.dueDateMillis - b.dueDateMillis);
+          onData(list);
+        },
+        failed
+      ),
+    onError
   );
 }
 
@@ -786,26 +830,26 @@ export async function saveFollowUp(ownerUid: string, task: Partial<FollowUpTask>
     updatedAt: serverTimestamp(),
   };
   if (task.id) {
-    await updateDoc(doc(db, 'users', ownerUid, 'followups', task.id), payload);
+    await saved(updateDoc(doc(db, 'users', ownerUid, 'followups', task.id), payload));
   } else {
     const newRef = doc(collection(db, 'users', ownerUid, 'followups'));
-    await setDoc(newRef, {
+    await saved(setDoc(newRef, {
       ...payload,
       userId: ownerUid,
       createdAt: serverTimestamp(),
-    });
+    }));
   }
 }
 
 export async function toggleFollowUpDone(ownerUid: string, taskId: string, done: boolean): Promise<void> {
-  await updateDoc(doc(db, 'users', ownerUid, 'followups', taskId), {
+  await saved(updateDoc(doc(db, 'users', ownerUid, 'followups', taskId), {
     done,
     updatedAt: serverTimestamp(),
-  });
+  }));
 }
 
 export async function deleteFollowUp(ownerUid: string, taskId: string): Promise<void> {
-  await deleteDoc(doc(db, 'users', ownerUid, 'followups', taskId));
+  await saved(deleteDoc(doc(db, 'users', ownerUid, 'followups', taskId)));
 }
 
 export function observePackages(
@@ -813,30 +857,34 @@ export function observePackages(
   onData: (list: StudioPackage[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  return onSnapshot(
-    collection(db, 'users', ownerUid, 'packages'),
-    (snap) => {
-      const list: StudioPackage[] = snap.docs
-        .map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            userId: String(d.userId ?? ownerUid),
-            name: String(d.name ?? ''),
-            category: String(d.category ?? ''),
-            price: Number(d.price ?? 0) || 0,
-            defaultPrintCost: Number(d.defaultPrintCost ?? 0) || 0,
-            deliveryDays: Number(d.deliveryDays ?? 14) || 0,
-            durationHours: Number(d.durationHours ?? 2) || 0,
-            deliverables: String(d.deliverables ?? ''),
-            createdAtMillis: toMillis(d.createdAt),
-            updatedAtMillis: toMillis(d.updatedAt),
-          };
-        })
-        .sort((a, b) => a.price - b.price);
-      onData(list);
-    },
-    (err) => onError?.(err)
+  return keepListening(
+    (failed) =>
+      onSnapshot(
+        collection(db, 'users', ownerUid, 'packages'),
+        (snap) => {
+          const list: StudioPackage[] = snap.docs
+            .map((docSnap) => {
+              const d = docSnap.data();
+              return {
+                id: docSnap.id,
+                userId: String(d.userId ?? ownerUid),
+                name: String(d.name ?? ''),
+                category: String(d.category ?? ''),
+                price: Number(d.price ?? 0) || 0,
+                defaultPrintCost: Number(d.defaultPrintCost ?? 0) || 0,
+                deliveryDays: Number(d.deliveryDays ?? 14) || 0,
+                durationHours: Number(d.durationHours ?? 2) || 0,
+                deliverables: String(d.deliverables ?? ''),
+                createdAtMillis: toMillis(d.createdAt),
+                updatedAtMillis: toMillis(d.updatedAt),
+              };
+            })
+            .sort((a, b) => a.price - b.price);
+          onData(list);
+        },
+        failed
+      ),
+    onError
   );
 }
 
@@ -852,19 +900,19 @@ export async function savePackage(ownerUid: string, pkg: Partial<StudioPackage>)
     updatedAt: serverTimestamp(),
   };
   if (pkg.id) {
-    await updateDoc(doc(db, 'users', ownerUid, 'packages', pkg.id), payload);
+    await saved(updateDoc(doc(db, 'users', ownerUid, 'packages', pkg.id), payload));
   } else {
     const newRef = doc(collection(db, 'users', ownerUid, 'packages'));
-    await setDoc(newRef, {
+    await saved(setDoc(newRef, {
       ...payload,
       userId: ownerUid,
       createdAt: serverTimestamp(),
-    });
+    }));
   }
 }
 
 export async function deletePackage(ownerUid: string, packageId: string): Promise<void> {
-  await deleteDoc(doc(db, 'users', ownerUid, 'packages', packageId));
+  await saved(deleteDoc(doc(db, 'users', ownerUid, 'packages', packageId)));
 }
 
 export function observeExpenses(
@@ -872,28 +920,32 @@ export function observeExpenses(
   onData: (list: StudioExpense[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  return onSnapshot(
-    collection(db, 'users', ownerUid, 'expenses'),
-    (snap) => {
-      const list: StudioExpense[] = snap.docs
-        .map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            userId: String(d.userId ?? ownerUid),
-            title: String(d.title ?? ''),
-            category: (String(d.category ?? 'OTHER').toUpperCase() as StudioExpense['category']) || 'OTHER',
-            amount: Number(d.amount ?? 0) || 0,
-            dateMillis: Number(d.dateMillis ?? 0) || 0,
-            note: String(d.note ?? ''),
-            createdAtMillis: toMillis(d.createdAt),
-            updatedAtMillis: toMillis(d.updatedAt),
-          };
-        })
-        .sort((a, b) => b.dateMillis - a.dateMillis);
-      onData(list);
-    },
-    (err) => onError?.(err)
+  return keepListening(
+    (failed) =>
+      onSnapshot(
+        collection(db, 'users', ownerUid, 'expenses'),
+        (snap) => {
+          const list: StudioExpense[] = snap.docs
+            .map((docSnap) => {
+              const d = docSnap.data();
+              return {
+                id: docSnap.id,
+                userId: String(d.userId ?? ownerUid),
+                title: String(d.title ?? ''),
+                category: (String(d.category ?? 'OTHER').toUpperCase() as StudioExpense['category']) || 'OTHER',
+                amount: Number(d.amount ?? 0) || 0,
+                dateMillis: Number(d.dateMillis ?? 0) || 0,
+                note: String(d.note ?? ''),
+                createdAtMillis: toMillis(d.createdAt),
+                updatedAtMillis: toMillis(d.updatedAt),
+              };
+            })
+            .sort((a, b) => b.dateMillis - a.dateMillis);
+          onData(list);
+        },
+        failed
+      ),
+    onError
   );
 }
 
@@ -907,19 +959,19 @@ export async function saveExpense(ownerUid: string, expense: Partial<StudioExpen
     updatedAt: serverTimestamp(),
   };
   if (expense.id) {
-    await updateDoc(doc(db, 'users', ownerUid, 'expenses', expense.id), payload);
+    await saved(updateDoc(doc(db, 'users', ownerUid, 'expenses', expense.id), payload));
   } else {
     const newRef = doc(collection(db, 'users', ownerUid, 'expenses'));
-    await setDoc(newRef, {
+    await saved(setDoc(newRef, {
       ...payload,
       userId: ownerUid,
       createdAt: serverTimestamp(),
-    });
+    }));
   }
 }
 
 export async function deleteExpense(ownerUid: string, expenseId: string): Promise<void> {
-  await deleteDoc(doc(db, 'users', ownerUid, 'expenses', expenseId));
+  await saved(deleteDoc(doc(db, 'users', ownerUid, 'expenses', expenseId)));
 }
 
 export function defaultStudioProfile(ownerUid: string): StudioProfile {
@@ -950,46 +1002,45 @@ export function observeStudioProfile(
   onData: (profile: StudioProfile) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  return onSnapshot(
-    doc(db, 'users', ownerUid, 'settings', 'studio'),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(defaultStudioProfile(ownerUid));
-        return;
-      }
-      const d = snap.data();
-      onData({
-        id: snap.id,
-        userId: String(d.userId ?? ownerUid),
-        studioName: String(d.studioName ?? DEFAULT_STUDIO_NAME) || DEFAULT_STUDIO_NAME,
-        studioEnglishName: String(d.studioEnglishName ?? DEFAULT_STUDIO_ENGLISH_NAME),
-        studioPhone: String(d.studioPhone ?? DEFAULT_STUDIO_PHONE_1),
-        studioPhone2: String(d.studioPhone2 ?? ''),
-        studioAddress: String(d.studioAddress ?? ''),
-        qrUrl: String(d.qrUrl ?? DEFAULT_STUDIO_QR_URL),
-        googleSheetsUrl: String(d.googleSheetsUrl ?? ''),
-        googleSheetsSecret: String(d.googleSheetsSecret ?? ''),
-        deletedReceiptNumbers: Array.isArray(d.deletedReceiptNumbers) ? d.deletedReceiptNumbers.map(String) : [],
-        receiptTheme: d.receiptTheme === 'EDITORIAL' ? 'EDITORIAL' : 'CLASSIC',
-        currency: String(d.currency ?? 'ج.م') || 'ج.م',
-        receiptTerms: String(d.receiptTerms ?? DEFAULT_RECEIPT_TERMS),
-        defaultReminderMinutes: Number(d.defaultReminderMinutes ?? 1440) || 0,
-        teamLinkToken: String(d.teamLinkToken ?? ''),
-        createdAtMillis: toMillis(d.createdAt),
-        updatedAtMillis: toMillis(d.updatedAt),
-      });
-    },
-    (err) => {
-      onData(defaultStudioProfile(ownerUid));
-      onError?.(err);
-    }
+  return keepListening(
+    (failed) =>
+      onSnapshot(
+        doc(db, 'users', ownerUid, 'settings', 'studio'),
+        (snap) => {
+          if (!snap.exists()) {
+            onData(defaultStudioProfile(ownerUid));
+            return;
+          }
+          const d = snap.data();
+          onData({
+            id: snap.id,
+            userId: String(d.userId ?? ownerUid),
+            studioName: String(d.studioName ?? DEFAULT_STUDIO_NAME) || DEFAULT_STUDIO_NAME,
+            studioEnglishName: String(d.studioEnglishName ?? DEFAULT_STUDIO_ENGLISH_NAME),
+            studioPhone: String(d.studioPhone ?? DEFAULT_STUDIO_PHONE_1),
+            studioPhone2: String(d.studioPhone2 ?? ''),
+            studioAddress: String(d.studioAddress ?? ''),
+            qrUrl: String(d.qrUrl ?? DEFAULT_STUDIO_QR_URL),
+            googleSheetsUrl: String(d.googleSheetsUrl ?? ''),
+            googleSheetsSecret: String(d.googleSheetsSecret ?? ''),
+            deletedReceiptNumbers: Array.isArray(d.deletedReceiptNumbers) ? d.deletedReceiptNumbers.map(String) : [],
+            receiptTheme: d.receiptTheme === 'EDITORIAL' ? 'EDITORIAL' : 'CLASSIC',
+            currency: String(d.currency ?? 'ج.م') || 'ج.م',
+            receiptTerms: String(d.receiptTerms ?? DEFAULT_RECEIPT_TERMS),
+            defaultReminderMinutes: Number(d.defaultReminderMinutes ?? 1440) || 0,
+            teamLinkToken: String(d.teamLinkToken ?? ''),
+            createdAtMillis: toMillis(d.createdAt),
+            updatedAtMillis: toMillis(d.updatedAt),
+          });
+        },
+        failed
+      ),
+    onError
   );
 }
 
-export async function saveStudioProfile(ownerUid: string, profile: StudioProfile): Promise<void> {
-  const ref = doc(db, 'users', ownerUid, 'settings', 'studio');
-  const existing = await getDoc(ref);
-  const baseUpdates: Record<string, unknown> = {
+function studioProfileFields(profile: StudioProfile): Record<string, unknown> {
+  return {
     studioName: (profile.studioName.trim() || DEFAULT_STUDIO_NAME).slice(0, 100),
     studioEnglishName: profile.studioEnglishName.trim().slice(0, 100),
     studioPhone: profile.studioPhone.trim().slice(0, 30),
@@ -1002,20 +1053,30 @@ export async function saveStudioProfile(ownerUid: string, profile: StudioProfile
     defaultReminderMinutes: Number.isFinite(profile.defaultReminderMinutes)
       ? Math.min(43_200, Math.max(0, Math.trunc(profile.defaultReminderMinutes)))
       : 1440,
-    updatedAt: serverTimestamp(),
   };
+}
 
+/** Saves what the person changed on this screen, and leaves the rest as another phone may have set it. */
+export async function saveStudioProfile(ownerUid: string, before: StudioProfile, profile: StudioProfile): Promise<void> {
+  const ref = doc(db, 'users', ownerUid, 'settings', 'studio');
+  const existing = await getDoc(ref);
+  const fields = studioProfileFields(profile);
   if (existing.exists()) {
-    await updateDoc(ref, baseUpdates as UpdateData<DocumentData>);
+    const old = studioProfileFields(before);
+    const changed = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== old[key]));
+    if (Object.keys(changed).length === 0) return;
+    const baseUpdates = { ...changed, updatedAt: serverTimestamp() };
+    await saved(updateDoc(ref, baseUpdates as UpdateData<DocumentData>));
   } else {
-    await setDoc(ref, {
-      ...baseUpdates,
+    await saved(setDoc(ref, {
+      ...fields,
+      updatedAt: serverTimestamp(),
       userId: ownerUid,
       googleSheetsUrl: profile.googleSheetsUrl.trim().slice(0, 500),
       googleSheetsSecret: profile.googleSheetsSecret.trim().slice(0, 200),
       deletedReceiptNumbers: profile.deletedReceiptNumbers.slice(0, 500),
       createdAt: serverTimestamp(),
-    } as WithFieldValue<DocumentData>);
+    } as WithFieldValue<DocumentData>));
   }
 }
 
@@ -1219,7 +1280,7 @@ export async function upsertDeviceHeartbeat(params: {
 }
 
 export async function removeConnectedDevice(ownerUid: string, deviceId: string): Promise<void> {
-  await deleteDoc(doc(db, 'users', ownerUid, 'devices', deviceId));
+  await saved(deleteDoc(doc(db, 'users', ownerUid, 'devices', deviceId)));
 }
 
 export function observeWorkspaceSyncState(
