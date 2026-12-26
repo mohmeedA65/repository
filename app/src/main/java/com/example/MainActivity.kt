@@ -1746,6 +1746,7 @@ private fun SettingsTabHost(
     val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
     val isRefreshingFromSheet by viewModel.isRefreshingFromSheet.collectAsStateWithLifecycle()
     val sheetsTestResult by viewModel.sheetsTestResult.collectAsStateWithLifecycle()
+    val sheetIssues by viewModel.sheetIssues.collectAsStateWithLifecycle()
     val accessCodeStatus by viewModel.accessCodeStatus.collectAsStateWithLifecycle()
     val studioMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
     val connectedDevices by viewModel.connectedDevices.collectAsStateWithLifecycle()
@@ -1776,6 +1777,7 @@ private fun SettingsTabHost(
         hasNotificationPermission = hasNotificationPermission,
         isSyncingSheets = isSyncingSheets || isRefreshingFromSheet,
         sheetsTestResult = sheetsTestResult,
+        sheetIssues = sheetIssues,
         accessCodeStatus = accessCodeStatus,
         studioMembers = studioMembers,
         connectedDevices = connectedDevices,

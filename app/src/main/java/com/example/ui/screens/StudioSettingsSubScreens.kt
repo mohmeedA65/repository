@@ -81,6 +81,7 @@ import com.example.notifications.SessionReminderScheduler
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
+import com.example.sync.SheetIssue
 import com.example.sync.SheetSyncResult
 import com.example.ui.components.EditorialReceiptCard
 import com.example.ui.components.StudioSectionHeader
@@ -726,6 +727,7 @@ internal fun GoogleSheetsSubScreen(
     pendingSyncCount: Int,
     isSyncingSheets: Boolean,
     sheetsTestResult: SheetSyncResult?,
+    sheetIssues: List<SheetIssue> = emptyList(),
     onSaveAndTest: (String, String) -> Unit,
     onSyncNow: () -> Unit,
     onFeedback: (String) -> Unit = {},
@@ -915,6 +917,8 @@ internal fun GoogleSheetsSubScreen(
             }
         }
 
+        if (sheetIssues.isNotEmpty()) item { SheetIssuesCard(sheetIssues) }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioSectionHeader(title = tr("المزامنة التلقائية", "Background Automation"))
@@ -1021,6 +1025,50 @@ internal fun GoogleSheetsSubScreen(
                         }
                     }
                 }
+                }
+            }
+        }
+    }
+}
+
+/** Rows the last sync could not take as they are, with the row's number and what to fix. */
+@Composable
+private fun SheetIssuesCard(issues: List<SheetIssue>) {
+    val amber = semanticAmberColor()
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val shown = if (showAll) issues else issues.take(4)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StudioSectionHeader(title = tr("صفوف محتاجة مراجعة في الشيت (${issues.size})", "Sheet rows to check (${issues.size})"))
+        Surface(
+            modifier = Modifier.fillMaxWidth().testTag("sheet_issues_card"),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, amber.copy(alpha = 0.45f))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = tr("صلّحها في الشيت وبعدها اضغط «مزامنة الآن». بيانات التطبيق ما اتغيرتش بسببها.", "Fix them in the sheet, then tap “Sync Now”. They changed nothing in the app."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                shown.forEach { issue ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = tr("صف ${issue.rowNumber}", "Row ${issue.rowNumber}") + if (issue.clientName.isBlank()) "" else " · ${issue.clientName}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = tr(issue.text.ar, issue.text.en),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (issues.size > 4) {
+                    TextButton(onClick = { showAll = !showAll }) {
+                        Text(if (showAll) tr("عرض أقل", "Show less") else tr("عرض الكل (${issues.size})", "Show all (${issues.size})"))
+                    }
                 }
             }
         }

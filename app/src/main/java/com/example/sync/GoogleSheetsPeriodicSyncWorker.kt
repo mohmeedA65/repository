@@ -254,7 +254,7 @@ class GoogleSheetsPeriodicSyncWorker(
             )
 
             val summaryText = when {
-                !report.fetchSuccess -> report.fetchMessage
+                !report.fetchSuccess || report.mergeError != null -> report.fetchMessage
                 pushedOk > 0 && pulledCount > 0 -> AppLocalization.tr(
                     "تم رفع $pushedOk وجلب/تحديث $pulledCount حجز",
                     "Pushed $pushedOk and pulled/updated $pulledCount booking(s)"
@@ -265,7 +265,7 @@ class GoogleSheetsPeriodicSyncWorker(
             }
             GoogleSheetsSyncScheduler.recordSyncResult(
                 context = applicationContext,
-                success = report.fetchSuccess,
+                success = report.fetchSuccess && report.mergeError == null,
                 summary = summaryText,
                 nowMillis = nowMillis
             )

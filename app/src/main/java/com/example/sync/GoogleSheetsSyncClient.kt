@@ -9,9 +9,18 @@ import com.example.data.BookingStatus
 import com.example.data.ReceiptExtra
 import com.example.data.ReceiptExtrasCodec
 import com.example.data.ReceiptPricingCalculator
+import com.example.data.StudioArabicSearch
 import com.example.data.StudioDigits
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
+import com.example.importing.CellRead
+import com.example.importing.DateOrder
+import com.example.importing.DateRead
+import com.example.importing.ImportDates
+import com.example.importing.ImportMoney
+import com.example.importing.ImportPhones
+import com.example.importing.ImportText
+import com.example.importing.valueOrNull
 import com.example.ui.i18n.AppLocalization
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,7 +51,9 @@ data class SheetFetchResult(
     val rowCount: Int = 0,
     val nextReceiptId: Long? = null,
     val message: String,
-    val httpCode: Int = 0
+    val httpCode: Int = 0,
+    /** The same rows with what each cell really said; this is what a merge works from. */
+    val rows: List<SheetBookingRow> = emptyList()
 )
 
 class GoogleSheetsSyncClient(
@@ -248,20 +259,24 @@ class GoogleSheetsSyncClient(
 
             return linkedMapOf(
                 "receiptId" to receiptKey,
-                "clientName" to booking.clientName.trim(),
+                "clientName" to asSheetText(booking.clientName.trim()),
                 "phone" to StudioPhoneUtils.formatSheetPhoneColumn(booking.clientPhone, booking.clientPhone2),
-                "occasion" to booking.occasionType.trim().ifBlank { booking.packageName.trim() },
+                "occasion" to asSheetText(booking.occasionType.trim().ifBlank { booking.packageName.trim() }),
                 "eventDate" to if (booking.sessionDateMillis > 0L) formatEventDateDdMmYyyy(booking.sessionDateMillis, nowMillis) else "",
-                "location" to booking.location.trim(),
+                "location" to asSheetText(booking.location.trim()),
                 "totalAmount" to formatNumericString(fin.finalTotal),
                 "deposit" to formatNumericString(fin.depositAmount),
                 "remaining" to formatNumericString(fin.remaining),
-                "photographer" to booking.photographerName.trim(),
+                "photographer" to asSheetText(booking.photographerName.trim()),
                 "printCost" to formatNumericString(fin.printCost),
                 "netProfit" to formatNumericString(fin.netProfit),
-                "offer" to offerText
+                "offer" to asSheetText(offerText)
             )
         }
+
+        /** A sheet runs text that starts like a formula; the quote makes it stay text there. */
+        private fun asSheetText(text: String): String =
+            if (text.isNotEmpty() && text[0] in "=+-@\t\r") "'$text" else text
 
         private fun escapeJsonString(raw: String): String {
             val sb = StringBuilder(raw.length + 16)
@@ -583,13 +598,15 @@ class GoogleSheetsSyncClient(
                 }
             }
 
-            val bookings = rawRows.mapIndexedNotNull { idx, row -> mapLiveRowToBooking(row, userId, idx) }
+            val rows = rawRows.mapIndexedNotNull { idx, row -> readLiveRow(row, userId, idx) }
+            val bookings = rows.map { it.booking }
             val nextSuffix = nextReceiptId?.let {
                 AppLocalization.tr(" (رقم الإيصال التالي: #$it)", " (Next receipt: #$it)")
             }.orEmpty()
             return SheetFetchResult(
                 success = true,
                 bookings = bookings,
+                rows = rows,
                 rowCount = bookings.size,
                 nextReceiptId = nextReceiptId,
                 message = AppLocalization.tr(
@@ -611,7 +628,9 @@ class GoogleSheetsSyncClient(
         }
 
         private fun strField(row: Map<String, Any?>, key: String): String =
-            row[key]?.toString()?.trim().orEmpty()
+            row[key]?.toString()?.trim().orEmpty().let {
+                if (it.length > 1 && it[0] == '\'' && it[1] in "=+-@") it.drop(1) else it
+            }
 
         fun extractPackageNameFromOffer(offer: String, existingPackageName: String = ""): String {
             val trimmedOffer = offer.trim()
@@ -676,6 +695,9 @@ class GoogleSheetsSyncClient(
             }
         }
 
+        private fun hasPlausibleYear(date: Date): Boolean =
+            Calendar.getInstance().apply { time = date }.get(Calendar.YEAR) in 2000..2100
+
         private fun isSheetErrorOrPlaceholder(raw: Any?): Boolean {
             if (raw == null) return true
             val str = raw.toString().trim()
@@ -684,17 +706,26 @@ class GoogleSheetsSyncClient(
             return false
         }
 
-        private fun mapLiveRowToBooking(row: Map<String, Any?>, userId: String, rowIndex: Int = 0): Booking? {
+        private fun readLiveRow(row: Map<String, Any?>, userId: String, rowIndex: Int): SheetBookingRow? {
             val receiptId = StudioDigits.normalizeToLatin(strField(row, "receiptId")).trim().take(40)
             val clientName = strField(row, "clientName").take(100)
 
             // Ignore completely empty rows
             if (receiptId.isBlank() && clientName.isBlank()) return null
 
-            val (phone1, phone2) = StudioPhoneUtils.splitBookingPhones(
-                strField(row, "phone"),
-                strField(row, "phone2").ifBlank { strField(row, "secondaryPhone") }
-            )
+            val provided = LinkedHashSet<SheetField>()
+            val unreadable = LinkedHashMap<SheetField, ImportText>()
+
+            val phoneText = strField(row, "phone")
+            val secondPhoneText = strField(row, "phone2").ifBlank { strField(row, "secondaryPhone") }
+            val phoneCell = listOf(phoneText, secondPhoneText).filter { it.isNotBlank() }.joinToString(" / ")
+            val phoneRead = ImportPhones.parse(phoneCell)
+            when (phoneRead) {
+                is CellRead.Value -> provided += SheetField.PHONE
+                is CellRead.Bad -> unreadable[SheetField.PHONE] = phoneRead.reason
+                CellRead.Blank -> Unit
+            }
+            val phones = phoneRead.valueOrNull().orEmpty()
             val occasion = strField(row, "occasion").take(80)
             val rawOffer = strField(row, "offer")
             val offerPackage = extractPackageNameFromOffer(rawOffer)
@@ -718,23 +749,35 @@ class GoogleSheetsSyncClient(
             val sessionMillis = parseSessionMillis(eventDateRaw, if (parsedTimeHm != null) resolvedTimeRaw else "")
             val hasExplicitTime = hasExplicitTimeInRawDate(eventDateRaw) || parsedTimeHm != null
 
-            val totalRaw = StudioDigits.parseNumberOrZero(row["totalAmount"])
-            val deposit = StudioDigits.parseNumberOrZero(row["deposit"])
-            val remainingRaw = StudioDigits.parseNumberOrZero(row["remaining"])
-            val printCost = StudioDigits.parseNumberOrZero(row["printCost"])
+            when (val date = readSheetDate(eventDateRaw, sessionMillis)) {
+                is CellRead.Value -> provided += SheetField.DATE
+                is CellRead.Bad -> unreadable[SheetField.DATE] = date.reason
+                CellRead.Blank -> Unit
+            }
+
+            fun money(field: SheetField): Double = when (val read = ImportMoney.parse(row[field.key])) {
+                is CellRead.Value -> read.value.also { provided += field }
+                is CellRead.Bad -> 0.0.also { unreadable[field] = read.reason }
+                CellRead.Blank -> 0.0
+            }
+
+            val totalRaw = money(SheetField.TOTAL)
+            val deposit = money(SheetField.DEPOSIT)
+            val printCost = money(SheetField.PRINT_COST)
+            val explicitPhotoFee = money(SheetField.PHOTO_FEE)
+            val remainingRaw = ImportMoney.parse(row["remaining"]).valueOrNull() ?: 0.0
             val netProfitRaw = row["netProfit"]
             val netProfit = StudioDigits.parseNumberOrZero(netProfitRaw)
 
             val totalAmount = when {
                 totalRaw > 0.0 -> totalRaw
-                deposit + remainingRaw > 0.0 -> deposit + remainingRaw
+                SheetField.TOTAL !in unreadable && deposit + remainingRaw > 0.0 -> deposit + remainingRaw
                 else -> 0.0
             }
 
             // Preserve netProfit from Sheet via photographerFee only when netProfit is a real positive
             // number (never fabricating photographer debt from #VALUE!/#REF!/0 unfilled formula cells,
             // and never misinterpreting legacy `remaining - printCost` sheet formulas).
-            val explicitPhotoFee = StudioDigits.parseNumberOrZero(row["photographerFee"])
             val hasValidNetProfit = !isSheetErrorOrPlaceholder(netProfitRaw) && netProfit > 0.0
             val impliedPhotoFee = when {
                 explicitPhotoFee > 0.0 -> explicitPhotoFee
@@ -751,18 +794,36 @@ class GoogleSheetsSyncClient(
 
             val status = parseCalendarOrBookingStatus(statusHint, totalAmount, deposit, sessionMillis)
             val displayPackage = offerPackage.ifBlank { occasion.ifBlank { "جلسة تصوير" } }
+            // Sorting the sheet moves a row without a receipt, so its number comes from what it says, not where it is.
             val finalReceiptId = receiptId.ifBlank {
-                val fingerprint = "$clientName|$eventDateRaw|$phone1|$occasion|$rowIndex"
+                val day = if (sessionMillis > 0L) formatEventDateDdMmYyyy(sessionMillis) else eventDateRaw
+                val phoneKey = phones.firstOrNull()?.let { StudioPhoneUtils.comparisonKey(it) } ?: phoneCell
+                "SH-%09d".format(Locale.US, stableHash("${StudioArabicSearch.normalize(clientName)}|$day|$phoneKey|$occasion") % 1_000_000_000L)
+            }
+            val legacyReceipt = if (receiptId.isNotBlank()) "" else {
+                val oldPhone = StudioPhoneUtils.splitBookingPhones(phoneText, secondPhoneText).first
+                val fingerprint = "$clientName|$eventDateRaw|$oldPhone|$occasion|$rowIndex"
                 "SH-${(fingerprint.hashCode() and 0x7FFFFFFF) % 900000 + 100000}"
             }
 
-            return Booking(
+            if (clientName.isNotBlank()) provided += SheetField.CLIENT
+            if (occasion.isNotBlank()) provided += SheetField.OCCASION
+            if (location.isNotBlank()) provided += SheetField.LOCATION
+            if (photographer.isNotBlank()) provided += SheetField.PHOTOGRAPHER
+            if (rawOffer.isNotBlank()) provided += SheetField.OFFER
+            // Only words that say the order ended count; a past date alone is the app's own business.
+            if (parseCalendarOrBookingStatus(statusHint, 0.0, 0.0, 0L).let { it == BookingStatus.CANCELLED || it == BookingStatus.COMPLETED }) {
+                provided += SheetField.STATUS
+            }
+
+            val booking = Booking(
                 id = "",
                 userId = userId,
                 receiptNumber = finalReceiptId,
                 clientName = clientName.ifBlank { "عميل #$finalReceiptId" },
-                clientPhone = phone1.take(30),
-                clientPhone2 = phone2.take(30),
+                clientPhone = phones.getOrElse(0) { "" }.take(30),
+                clientPhone2 = phones.getOrElse(1) { "" }.take(30),
+                notes = phones.drop(2).takeIf { it.isNotEmpty() }?.joinToString(" / ", prefix = "أرقام تانية: ").orEmpty(),
                 occasionType = occasion,
                 packageName = displayPackage,
                 sessionDateMillis = sessionMillis,
@@ -781,6 +842,35 @@ class GoogleSheetsSyncClient(
                 pendingSync = false,
                 syncedToSheet = true
             )
+            return SheetBookingRow(
+                booking = booking,
+                rowNumber = rowIndex + 2,
+                hasOwnReceipt = receiptId.isNotBlank(),
+                provided = provided,
+                unreadable = unreadable,
+                raw = SheetField.entries.associateWith { strField(row, it.key) } + (SheetField.PHONE to phoneCell),
+                legacyReceipt = legacyReceipt
+            )
+        }
+
+        /** Whether the date cell is empty, understood, or something the person must fix. */
+        private fun readSheetDate(raw: String, millis: Long): CellRead<Long> {
+            if (millis > 0L) return CellRead.Value(millis)
+            return when (val read = ImportDates.parse(raw, DateOrder.DAY_FIRST)) {
+                DateRead.Blank -> CellRead.Blank
+                is DateRead.Bad -> CellRead.Bad(read.reason)
+                else -> CellRead.Bad(ImportText("«$raw» مش تاريخ واضح", "“$raw” is not a clear date"))
+            }
+        }
+
+        /** FNV-1a: the same words give the same number on every phone. */
+        private fun stableHash(text: String): Long {
+            var hash = -0x340d631b7bdddcdbL
+            for (ch in text) {
+                hash = hash xor ch.code.toLong()
+                hash *= 0x100000001b3L
+            }
+            return hash and Long.MAX_VALUE
         }
 
         private val ISO_UTC_MIDNIGHT_REGEX =
@@ -918,13 +1008,19 @@ class GoogleSheetsSyncClient(
                     isLenient = false
                     if (pattern.endsWith("'Z'")) timeZone = TimeZone.getTimeZone("UTC")
                 }
-                parsedDate = runCatching { fmt.parse(cleanDate) }.getOrNull()
+                // "15/08/26" fits dd/MM/yyyy as the year 26, so the year is checked too.
+                parsedDate = runCatching { fmt.parse(cleanDate) }.getOrNull()?.takeIf { hasPlausibleYear(it) }
                 if (parsedDate != null) {
                     matchedPattern = pattern
                     break
                 }
             }
-            if (parsedDate == null) return 0L
+            if (parsedDate == null) {
+                val serial = normalizedRaw.toDoubleOrNull()?.takeIf { ImportDates.isLikelySerial(it) }?.let { ImportDates.fromExcelSerial(it) }
+                val read = serial ?: (ImportDates.parse(cleanDate, DateOrder.DAY_FIRST) as? DateRead.Value)?.date ?: return 0L
+                parsedDate = Date(read.toMillis())
+                if (read.hasTime) return parsedDate.time
+            }
 
             val isUtcMidnightPlaceholder = matchedPattern.endsWith("'Z'") && ISO_UTC_MIDNIGHT_REGEX.matches(cleanDate)
             val cal = if (isUtcMidnightPlaceholder) {

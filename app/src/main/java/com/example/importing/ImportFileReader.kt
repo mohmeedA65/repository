@@ -2,6 +2,8 @@ package com.example.importing
 
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.ext.DefaultHandler2
 import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -231,9 +233,30 @@ internal object XlsxReader {
 
     private fun parse(xml: ByteArray, handler: DefaultHandler) {
         // Spreadsheets never need a DTD; refusing it closes entity-expansion and outside-file tricks.
-        val head = String(xml, 0, minOf(xml.size, 2048), Charsets.ISO_8859_1)
-        if (head.contains("<!DOCTYPE", ignoreCase = true)) throw IllegalArgumentException("DTD in spreadsheet")
-        SAXParserFactory.newInstance().newSAXParser().parse(InputSource(ByteArrayInputStream(xml)), handler)
+        if (declaresDoctype(xml)) throw IllegalArgumentException("DTD in spreadsheet")
+        val parser = SAXParserFactory.newInstance().newSAXParser()
+        // The parser says so itself too, whatever encoding the file claims.
+        parser.setProperty("http://xml.org/sax/properties/lexical-handler", object : DefaultHandler2() {
+            override fun startDTD(name: String?, publicId: String?, systemId: String?) = throw SAXException("DTD in spreadsheet")
+        })
+        parser.parse(InputSource(ByteArrayInputStream(xml)), handler)
+    }
+
+    /** Looks through the whole part, skipping zero bytes so UTF-16 can't hide it. */
+    private fun declaresDoctype(xml: ByteArray): Boolean {
+        val wanted = "<!DOCTYPE"
+        var matched = 0
+        for (byte in xml) {
+            val c = byte.toInt()
+            if (c == 0) continue
+            matched = when {
+                c == wanted[matched].code -> matched + 1
+                c == '<'.code -> 1
+                else -> 0
+            }
+            if (matched == wanted.length) return true
+        }
+        return false
     }
 
     private fun relations(xml: ByteArray): Map<String, String> {

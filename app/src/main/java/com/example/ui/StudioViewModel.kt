@@ -64,6 +64,7 @@ import com.example.notifications.SessionReminderScheduler
 import com.example.importing.BookingImportController
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
+import com.example.sync.SheetIssue
 import com.example.sync.SheetSyncResult
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
@@ -647,6 +648,16 @@ class StudioViewModel(
 
     private val _sheetsTestResult = MutableStateFlow<SheetSyncResult?>(null)
     val sheetsTestResult: StateFlow<SheetSyncResult?> = _sheetsTestResult.asStateFlow()
+
+    /** Rows of the Google Sheet the last sync could not take as they are. */
+    private val _sheetIssues = MutableStateFlow<List<SheetIssue>>(emptyList())
+    val sheetIssues: StateFlow<List<SheetIssue>> = _sheetIssues.asStateFlow()
+
+    private fun withIssueCount(message: String, issues: Int): String = if (issues == 0) message else message + "\n" +
+        AppLocalization.tr(
+            "فيه $issues ملاحظة على صفوف في الشيت. التفاصيل في الإدارة ← مزامنة Google Sheets.",
+            "$issues note(s) about rows in the sheet. See Management → Google Sheets sync."
+        )
 
     private val _accessCodeStatus = MutableStateFlow<SheetSyncResult?>(null)
     val accessCodeStatus: StateFlow<SheetSyncResult?> = _accessCodeStatus.asStateFlow()
@@ -1558,7 +1569,7 @@ class StudioViewModel(
         return syncMutex.withLock {
             val result = sheetsSyncClient.syncBooking(sheetsUrl, booking, profile)
             if (result.success) {
-                repository.updateBookingSyncState(booking.id, pendingSync = false, syncedToSheet = true)
+                repository.markBookingSentToSheet(booking)
             } else {
                 repository.updateBookingSyncState(booking.id, pendingSync = true, syncedToSheet = false)
                 if (notifyError) {
@@ -1590,15 +1601,16 @@ class StudioViewModel(
             _isRefreshingFromSheet.value = true
         }
         return try {
+            // Taken before the sheet is read: an order edited while it is on its way is left alone.
+            val seenList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
             val fetchResult = sheetsSyncClient.fetchAllBookings(endpointUrl, currentUserId, secretToken)
             if (fetchResult.success) {
                 fetchResult.nextReceiptId?.let { nextId ->
                     _nextReceiptIdFromSheet.value = nextId
                 }
-                val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                 val deleted = studioProfile.value.deletedReceiptNumbers
                 val reopenedSnapshot = synchronized(manuallyReopenedBookingIds) { manuallyReopenedBookingIds.toSet() }
-                val mergeRes = repository.importSheetBookings(fetchResult.bookings, currentList, deleted, reopenedSnapshot)
+                val mergeRes = repository.importSheetBookings(fetchResult.rows, seenList, deleted, reopenedSnapshot)
                 if (mergeRes.isFailure) {
                     val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
                         ?: AppLocalization.tr("تعذر حفظ بيانات Google Sheets في السحابة", "Failed to save Google Sheets data to cloud")
@@ -1610,6 +1622,7 @@ class StudioViewModel(
                 }
                 recordSheetSyncNow(endpointUrl)
                 val summary = mergeRes.getOrThrow()
+                _sheetIssues.value = summary.issues
                 val importedCount = summary.importedCount
                 val updatedCount = summary.updatedCount
                 if (manualTrigger) {
@@ -1633,7 +1646,7 @@ class StudioViewModel(
                             "Fully synced with Google Sheets (${fetchResult.rowCount} bookings) ✓"
                         )
                     }
-                    emitMessage(msg)
+                    emitMessage(withIssueCount(msg, summary.issues.size))
                 } else if (importedCount > 0 || updatedCount > 0) {
                     val msg = if (AppLocalization.isEnglish()) {
                         val parts = buildList {
@@ -1717,15 +1730,16 @@ class StudioViewModel(
                 nowMillis = System.currentTimeMillis()
             )
             report.nextReceiptId?.let { _nextReceiptIdFromSheet.value = it }
-            if (report.fetchSuccess) {
+            if (report.fetchSuccess && report.mergeError == null) {
                 lastAutoPullAtMillis = System.currentTimeMillis()
             }
+            report.issues?.let { _sheetIssues.value = it }
             val pushedOk = report.pushedCount
             val deletedOk = report.deletionsDrainedCount
             val pulledNew = report.pulledImportedCount
             val pulledUpdated = report.pulledUpdatedCount
 
-            if (!report.fetchSuccess) {
+            if (!report.fetchSuccess || report.mergeError != null) {
                 val err = report.fetchMessage.ifBlank {
                     AppLocalization.tr("تعذرت المزامنة مع Google Sheets", "Google Sheets sync failed")
                 }
@@ -1759,7 +1773,7 @@ class StudioViewModel(
                 }
                 _sheetsTestResult.value = SheetSyncResult(report.pushedFailedCount == 0, summary, 200)
                 if (manualTrigger || pushedOk > 0 || deletedOk > 0 || pulledNew > 0 || pulledUpdated > 0) {
-                    emitMessage(summary)
+                    emitMessage(if (manualTrigger) withIssueCount(summary, report.issues.orEmpty().size) else summary)
                 }
             }
         } finally {
@@ -1818,18 +1832,20 @@ class StudioViewModel(
             syncMutex.withLock {
                 _isSyncingSheets.value = true
                 try {
+                    val seenList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
                     val fetchRes = sheetsSyncClient.fetchAllBookings(trimmedUrl, currentUserId, trimmedSecret)
                     if (fetchRes.success) {
                         fetchRes.nextReceiptId?.let { nextId ->
                             _nextReceiptIdFromSheet.value = nextId
                         }
-                        if (fetchRes.bookings.isNotEmpty()) {
-                            val currentList = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+                        if (fetchRes.rows.isNotEmpty()) {
                             val mergeRes = repository.importSheetBookings(
-                                sheetBookings = fetchRes.bookings,
-                                existingBookings = currentList,
-                                deletedReceiptNumbers = studioProfile.value.deletedReceiptNumbers
+                                rows = fetchRes.rows,
+                                seenBookings = seenList,
+                                deletedReceiptNumbers = studioProfile.value.deletedReceiptNumbers,
+                                excludedReopenedIds = synchronized(manuallyReopenedBookingIds) { manuallyReopenedBookingIds.toSet() }
                             )
+                            mergeRes.onSuccess { _sheetIssues.value = it.issues }
                             if (mergeRes.isFailure) {
                                 val errMsg = mergeRes.exceptionOrNull()?.localizedMessage
                                     ?: AppLocalization.tr(

@@ -9,6 +9,7 @@ import com.example.data.ReceiptPricingCalculator
 import com.example.data.StudioLocalSnapshotCache
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
+import com.example.ui.i18n.AppLocalization
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -23,6 +24,10 @@ data class WorkspaceSheetSyncReport(
     val fetchMessage: String = "",
     val fetchedRowCount: Int = 0,
     val nextReceiptId: Long? = null,
+    /** Set when the sheet was read but its rows could not be saved. */
+    val mergeError: String? = null,
+    /** Null when the sheet was not compared this time, so an older list still stands. */
+    val issues: List<SheetIssue>? = null,
     val updatedBookings: List<Booking> = emptyList()
 )
 
@@ -142,8 +147,8 @@ object GoogleSheetsSyncCoordinator {
         for (booking in pendingToPush) {
             val pushRes = syncClient.syncBooking(endpointUrl, booking, profile)
             if (pushRes.success) {
-                repository.updateBookingSyncState(booking.id, pendingSync = false, syncedToSheet = true)
-                pushedIds.add(booking.id)
+                // Not marked (offline by now, or edited meanwhile): it simply goes up again next time.
+                if (repository.markBookingSentToSheet(booking).getOrDefault(false)) pushedIds.add(booking.id)
                 pushedOk++
             } else {
                 pushedFailed++
@@ -162,28 +167,35 @@ object GoogleSheetsSyncCoordinator {
             }
         }
 
-        // 4. Pull from Google Sheets and import into Firestore (importSheetBookings refreshes live server state)
+        // 4. Pull from Google Sheets. The list from before the pull goes along, so an order edited meanwhile is left alone.
         val fetchRes = syncClient.fetchAllBookings(endpointUrl, workspaceOwnerId, secretToken)
         var importedCount = 0
         var updatedCount = 0
+        var mergeError: String? = null
+        var issues: List<SheetIssue>? = null
         if (fetchRes.success) {
             val effectiveDeletedReceipts = (profile.deletedReceiptNumbers + mergedDeletions.map { it.receiptNumber }).distinct()
-            val mergeRes = repository.importSheetBookings(
-                sheetBookings = fetchRes.bookings,
-                existingBookings = existingForMerge,
+            repository.importSheetBookings(
+                rows = fetchRes.rows,
+                seenBookings = existingForMerge,
                 deletedReceiptNumbers = effectiveDeletedReceipts,
                 excludedReopenedIds = reopenedIds
-            )
-            mergeRes.onSuccess { summary ->
+            ).onSuccess { summary ->
                 importedCount = summary.importedCount
                 updatedCount = summary.updatedCount
-            }
-            if (context != null) {
-                StudioLocalSnapshotCache.recordSheetSyncMillis(
-                    context = context,
-                    workspaceOwnerId = workspaceOwnerId,
-                    sheetsUrl = endpointUrl,
-                    nowMillis = System.currentTimeMillis()
+                issues = summary.issues
+                if (context != null) {
+                    StudioLocalSnapshotCache.recordSheetSyncMillis(
+                        context = context,
+                        workspaceOwnerId = workspaceOwnerId,
+                        sheetsUrl = endpointUrl,
+                        nowMillis = System.currentTimeMillis()
+                    )
+                }
+            }.onFailure {
+                mergeError = AppLocalization.tr(
+                    "الشيت اتقرا بس الأوردرات ما اتحفظتش. بياناتك زي ما هي، جرّب تاني بعد شوية.",
+                    "The sheet was read but the orders could not be saved. Nothing changed; try again shortly."
                 )
             }
         }
@@ -196,7 +208,9 @@ object GoogleSheetsSyncCoordinator {
             pulledImportedCount = importedCount,
             pulledUpdatedCount = updatedCount,
             fetchSuccess = fetchRes.success,
-            fetchMessage = fetchRes.message,
+            fetchMessage = mergeError ?: fetchRes.message,
+            mergeError = mergeError,
+            issues = issues,
             fetchedRowCount = fetchRes.rowCount,
             nextReceiptId = fetchRes.nextReceiptId,
             updatedBookings = existingForMerge

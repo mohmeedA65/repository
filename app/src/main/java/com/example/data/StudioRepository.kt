@@ -5,6 +5,11 @@ import android.util.Log
 import com.example.R
 import com.example.location.LocationSessionEngine
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.sync.SheetBookingRow
+import com.example.sync.SheetField
+import com.example.sync.SheetIssue
+import com.example.sync.SheetMergePlanner
+import com.example.sync.SheetOrderUpdate
 import com.example.ui.i18n.AppLocalization
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
@@ -38,7 +43,9 @@ import kotlin.random.Random
 
 data class SheetImportSummary(
     val importedCount: Int = 0,
-    val updatedCount: Int = 0
+    val updatedCount: Int = 0,
+    /** What the person should look at in the sheet. */
+    val issues: List<SheetIssue> = emptyList()
 )
 
 class StudioRepository(
@@ -711,244 +718,40 @@ class StudioRepository(
     }
 
     /**
-     * Imports & updates rows pulled from Google Sheets into Firestore using deterministic
-     * document IDs (for new Sheet rows) and WriteBatch, skipping deleted receipts and
-     * never overwriting unsynced local edits (`pendingSync == true`).
+     * Brings the rows of a Google Sheet into the studio's orders. [SheetMergePlanner] decides what may change;
+     * only the fields that really differ are written.
+     *
+     * @param seenBookings the orders as the app knew them before the sheet was read
      */
     suspend fun importSheetBookings(
-        sheetBookings: List<Booking>,
-        existingBookings: List<Booking>,
+        rows: List<SheetBookingRow>,
+        seenBookings: List<Booking>,
         deletedReceiptNumbers: Collection<String> = emptyList(),
         excludedReopenedIds: Set<String> = emptySet()
     ): Result<SheetImportSummary> {
-        if (sheetBookings.isEmpty()) return Result.success(SheetImportSummary())
+        if (rows.isEmpty()) return Result.success(SheetImportSummary())
         return try {
             val uid = requireUserId()
             val colRef = db.collection("users").document(uid).collection("bookings")
-            val freshServerBookings = if (isNetworkAvailable()) {
-                runCatching {
-                    colRef.get(Source.SERVER).await().toObjects(
-                        Booking::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }.getOrNull()
-            } else {
-                null
+            // Without the server's own list a merge would be guessing, so it waits for the next sync.
+            val fresh = colRef.get(Source.SERVER).await().toObjects(
+                Booking::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            val plan = withContext(Dispatchers.Default) {
+                SheetMergePlanner.plan(rows, seenBookings, fresh, deletedReceiptNumbers, excludedReopenedIds)
             }
-            val resolvedExisting = freshServerBookings ?: if (existingBookings.isNotEmpty()) {
-                existingBookings
-            } else {
-                colRef.get().await().toObjects(
-                    Booking::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+            for (part in plan.creates.chunked(IMPORT_BATCH)) {
+                val batch = db.batch()
+                part.forEach { batch.set(colRef.document(deterministicSheetDocId(it.receiptNumber)), newSheetOrderFields(uid, it)) }
+                batch.commit().await()
             }
-            val existingByReceipt = resolvedExisting
-                .filter { it.receiptNumber.isNotBlank() }
-                .associateBy { normalizeReceiptKey(it.receiptNumber) }
-                .toMutableMap()
-            val existingById = resolvedExisting
-                .filter { it.id.isNotBlank() }
-                .associateBy { it.id }
-                .toMutableMap()
-
-            val importable = filterImportableSheetRows(sheetBookings, deletedReceiptNumbers)
-            var importedCount = 0
-            var updatedCount = 0
-
-            var batch = db.batch()
-            var opsInBatch = 0
-
-            suspend fun flushIfNeeded(force: Boolean = false) {
-                if (opsInBatch >= 400 || (force && opsInBatch > 0)) {
-                    batch.commit().await()
-                    batch = db.batch()
-                    opsInBatch = 0
-                }
+            for (part in plan.updates.chunked(IMPORT_BATCH)) {
+                val batch = db.batch()
+                part.forEach { batch.update(colRef.document(it.before.id), sheetChanges(it)) }
+                batch.commit().await()
             }
-
-            val processedReceiptKeys = HashSet<String>(importable.size)
-            for (sheetRow in importable) {
-                val key = normalizeReceiptKey(sheetRow.receiptNumber)
-                if (key.isNotBlank() && !processedReceiptKeys.add(key)) continue
-                val detDocId = deterministicSheetDocId(sheetRow.receiptNumber)
-                val existing = existingByReceipt[key] ?: existingById[detDocId]
-
-                if (existing == null) {
-                    val docRef = colRef.document(detDocId)
-                    val cleanClientName = sheetRow.clientName.trim().ifBlank { "عميل #${sheetRow.receiptNumber}" }.take(100)
-                    val cleanPackageName = GoogleSheetsSyncClient.extractPackageNameFromOffer(sheetRow.packageName)
-                        .ifBlank { "جلسة تصوير" }
-                        .take(120)
-                    val payload = mapOf(
-                        "userId" to uid,
-                        "receiptNumber" to sheetRow.receiptNumber.trim().take(40),
-                        "clientName" to cleanClientName,
-                        "clientPhone" to sheetRow.clientPhone.trim().take(30),
-                        "clientPhone2" to sheetRow.clientPhone2.trim().take(30),
-                        "occasionType" to sheetRow.occasionType.trim().take(80),
-                        "packageName" to cleanPackageName,
-                        "sessionDateMillis" to sheetRow.sessionDateMillis.coerceAtLeast(0L),
-                        "hasExplicitTime" to sheetRow.hasExplicitTime,
-                        "deliveryDate" to sheetRow.deliveryDate.trim().take(40),
-                        "location" to sheetRow.location.trim().take(200),
-                        "totalAmount" to sheetRow.totalAmount.coerceIn(0.0, 100_000_000.0),
-                        "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
-                        "extrasSummary" to sheetRow.extrasSummary.trim().take(1000),
-                        "extrasTotal" to sheetRow.extrasTotal.coerceIn(0.0, 100_000_000.0),
-                        "photographerName" to sheetRow.photographerName.trim().take(100),
-                        "printCost" to sheetRow.printCost.coerceIn(0.0, 100_000_000.0),
-                        "photographerFee" to sheetRow.photographerFee.coerceIn(0.0, 100_000_000.0),
-                        "paymentMethod" to PaymentMethod.fromRaw(sheetRow.paymentMethod).name,
-                        "status" to BookingStatus.fromRaw(sheetRow.status).name,
-                        "reminderMinutesBefore" to sheetRow.reminderMinutesBefore.coerceIn(0L, 43_200L),
-                        "notes" to sheetRow.notes.trim().take(1000),
-                        "followUpNote" to sheetRow.followUpNote.trim().take(500),
-                        "followUpDone" to sheetRow.followUpDone,
-                        "pendingSync" to false,
-                        "syncedToSheet" to true,
-                        "deliveryStage" to DeliveryStage.fromRaw(sheetRow.deliveryStage).name,
-                        "galleryLink" to sheetRow.galleryLink.trim().take(500),
-                        "paymentHistory" to sheetRow.paymentHistory.trim().take(4000),
-                        "photographerPaid" to sheetRow.photographerPaid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    batch.set(docRef, payload)
-                    opsInBatch++
-                    importedCount++
-                    flushIfNeeded()
-                } else if (!existing.pendingSync && existing.statusEnum().isEditable && existing.id.isNotBlank()) {
-                    val sameDay = isSameCalendarDay(existing.sessionDateMillis, sheetRow.sessionDateMillis)
-                    val resolvedSessionMillis = if (sameDay && existing.hasExplicitTime && !sheetRow.hasExplicitTime) {
-                        existing.sessionDateMillis
-                    } else if (sheetRow.sessionDateMillis > 0L) {
-                        sheetRow.sessionDateMillis
-                    } else {
-                        existing.sessionDateMillis
-                    }
-                    val resolvedHasExplicitTime = when {
-                        sheetRow.hasExplicitTime -> true
-                        sameDay && existing.hasExplicitTime -> true
-                        else -> false
-                    }
-                    val dateChanged = sheetRow.sessionDateMillis > 0L && !sameDay
-                    val timeChanged = sheetRow.hasExplicitTime && (
-                        !existing.hasExplicitTime ||
-                            abs(resolvedSessionMillis - existing.sessionDateMillis) >= 60_000L
-                        )
-                    val cleanClientName = sheetRow.clientName.trim().ifBlank { existing.clientName }.take(100)
-                    val cleanPackageName = GoogleSheetsSyncClient.extractPackageNameFromOffer(
-                        offer = sheetRow.packageName,
-                        existingPackageName = existing.packageName
-                    ).ifBlank { existing.packageName }.take(120)
-
-                    val sheetTerminalStatus = sheetRow.statusEnum().let {
-                        if (it == BookingStatus.CANCELLED || (it == BookingStatus.COMPLETED && existing.id !in excludedReopenedIds)) {
-                            it
-                        } else {
-                            null
-                        }
-                    }
-                    val statusChanged = sheetTerminalStatus != null && sheetTerminalStatus != existing.statusEnum()
-                    val depositChanged = abs(sheetRow.depositAmount - existing.depositAmount) > 0.01
-                    // The sheet only knows one total for the team, so it never overrides fees set per member.
-                    val hasMemberFees = existing.crewFees.values.any { it > 0.0 }
-                    val photoFeeChanged = !hasMemberFees && sheetRow.photographerFee > 0.0 &&
-                        abs(sheetRow.photographerFee - existing.photographerFee) > 0.01
-                    val extrasChanged = sheetRow.extrasSummary.isNotBlank() && sheetRow.extrasSummary != existing.extrasSummary
-
-                    val hasDiff = cleanClientName != existing.clientName ||
-                        sheetRow.clientPhone.trim() != existing.clientPhone ||
-                        sheetRow.clientPhone2.trim() != existing.clientPhone2 ||
-                        sheetRow.occasionType.trim() != existing.occasionType ||
-                        cleanPackageName != existing.packageName ||
-                        sheetRow.location.trim() != existing.location ||
-                        abs(sheetRow.totalAmount - existing.totalAmount) > 0.01 ||
-                        depositChanged ||
-                        sheetRow.photographerName.trim() != existing.photographerName ||
-                        abs(sheetRow.printCost - existing.printCost) > 0.01 ||
-                        photoFeeChanged ||
-                        extrasChanged ||
-                        dateChanged ||
-                        timeChanged ||
-                        statusChanged
-
-                    if (hasDiff) {
-                        val docRef = colRef.document(existing.id)
-                        val updates = mutableMapOf<String, Any>(
-                            "clientName" to cleanClientName,
-                            "clientPhone" to sheetRow.clientPhone.trim().take(30),
-                            "clientPhone2" to sheetRow.clientPhone2.trim().take(30),
-                            "occasionType" to sheetRow.occasionType.trim().take(80),
-                            "packageName" to cleanPackageName,
-                            "sessionDateMillis" to resolvedSessionMillis.coerceAtLeast(0L),
-                            "hasExplicitTime" to resolvedHasExplicitTime,
-                            "location" to sheetRow.location.trim().take(200),
-                            "totalAmount" to sheetRow.totalAmount.coerceIn(0.0, 100_000_000.0),
-                            "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
-                            "photographerName" to sheetRow.photographerName.trim().take(100),
-                            "printCost" to sheetRow.printCost.coerceIn(0.0, 100_000_000.0),
-                            "pendingSync" to false,
-                            "syncedToSheet" to true,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        if (photoFeeChanged) {
-                            updates["photographerFee"] = sheetRow.photographerFee.coerceIn(0.0, 100_000_000.0)
-                        }
-                        if (extrasChanged) {
-                            updates["extrasSummary"] = sheetRow.extrasSummary.trim().take(1000)
-                            updates["extrasTotal"] = sheetRow.extrasTotal.coerceIn(0.0, 100_000_000.0)
-                        }
-                        if (depositChanged) {
-                            updates["paymentHistory"] = PaymentHistoryCodec.reconcileForDepositChange(
-                                existingHistoryRaw = existing.paymentHistory,
-                                previousDeposit = existing.depositAmount,
-                                newDeposit = sheetRow.depositAmount,
-                                paymentMethod = existing.paymentMethod,
-                                totalAmount = sheetRow.totalAmount.coerceAtLeast(existing.totalAmount)
-                            ).trim().take(4000)
-                        }
-                        if (sheetRow.location.trim() != existing.location.trim()) {
-                            updates["venueLat"] = FieldValue.delete()
-                            updates["venueLng"] = FieldValue.delete()
-                        }
-                        if (statusChanged) {
-                            updates["status"] = sheetTerminalStatus.name
-                        }
-                        batch.update(docRef, updates)
-                        opsInBatch++
-                        updatedCount++
-                        flushIfNeeded()
-                    }
-                } else if (!existing.pendingSync && existing.statusEnum() == BookingStatus.COMPLETED && existing.id.isNotBlank()) {
-                    if (abs(sheetRow.depositAmount - existing.depositAmount) > 0.01) {
-                        val docRef = colRef.document(existing.id)
-                        val updatedHistory = PaymentHistoryCodec.reconcileForDepositChange(
-                            existingHistoryRaw = existing.paymentHistory,
-                            previousDeposit = existing.depositAmount,
-                            newDeposit = sheetRow.depositAmount,
-                            paymentMethod = existing.paymentMethod,
-                            totalAmount = existing.totalAmount
-                        ).trim().take(4000)
-                        batch.update(
-                            docRef,
-                            mapOf(
-                                "depositAmount" to sheetRow.depositAmount.coerceIn(0.0, 100_000_000.0),
-                                "paymentHistory" to updatedHistory,
-                                "pendingSync" to false,
-                                "syncedToSheet" to true,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        opsInBatch++
-                        updatedCount++
-                        flushIfNeeded()
-                    }
-                }
-            }
-            flushIfNeeded(force = true)
-            Result.success(SheetImportSummary(importedCount = importedCount, updatedCount = updatedCount))
+            Result.success(SheetImportSummary(plan.creates.size, plan.updates.count { !it.sendAgain }, plan.issues))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -961,12 +764,105 @@ class StudioRepository(
         }
     }
 
-    private fun isSameCalendarDay(millisA: Long, millisB: Long): Boolean {
-        if (millisA <= 0L || millisB <= 0L) return millisA == millisB
-        val calA = Calendar.getInstance().apply { timeInMillis = millisA }
-        val calB = Calendar.getInstance().apply { timeInMillis = millisB }
-        return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
-            calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
+    private fun newSheetOrderFields(uid: String, row: Booking): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "receiptNumber" to row.receiptNumber.trim().take(40),
+        "clientName" to row.clientName.trim().ifBlank { "عميل #${row.receiptNumber}" }.take(100),
+        "clientPhone" to row.clientPhone.trim().take(30),
+        "clientPhone2" to row.clientPhone2.trim().take(30),
+        "occasionType" to row.occasionType.trim().take(80),
+        "packageName" to GoogleSheetsSyncClient.extractPackageNameFromOffer(row.packageName).ifBlank { "جلسة تصوير" }.take(120),
+        "sessionDateMillis" to row.sessionDateMillis.coerceAtLeast(0L),
+        "hasExplicitTime" to row.hasExplicitTime,
+        "deliveryDate" to row.deliveryDate.trim().take(40),
+        "location" to row.location.trim().take(200),
+        "totalAmount" to row.totalAmount.coerceIn(0.0, 100_000_000.0),
+        "depositAmount" to row.depositAmount.coerceIn(0.0, 100_000_000.0),
+        "extrasSummary" to row.extrasSummary.trim().take(1000),
+        "extrasTotal" to row.extrasTotal.coerceIn(0.0, 100_000_000.0),
+        "photographerName" to row.photographerName.trim().take(100),
+        "printCost" to row.printCost.coerceIn(0.0, 100_000_000.0),
+        "photographerFee" to row.photographerFee.coerceIn(0.0, 100_000_000.0),
+        "paymentMethod" to PaymentMethod.fromRaw(row.paymentMethod).name,
+        "status" to BookingStatus.fromRaw(row.status).name,
+        "reminderMinutesBefore" to row.reminderMinutesBefore.coerceIn(0L, 43_200L),
+        "notes" to row.notes.trim().take(1000),
+        "followUpNote" to row.followUpNote.trim().take(500),
+        "followUpDone" to row.followUpDone,
+        "pendingSync" to false,
+        "syncedToSheet" to true,
+        "deliveryStage" to DeliveryStage.fromRaw(row.deliveryStage).name,
+        "galleryLink" to row.galleryLink.trim().take(500),
+        "paymentHistory" to row.paymentHistory.trim().take(4000),
+        "photographerPaid" to row.photographerPaid,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    private fun sheetChanges(update: SheetOrderUpdate): Map<String, Any> = buildMap {
+        put("updatedAt", FieldValue.serverTimestamp())
+        put("pendingSync", update.sendAgain)
+        put("syncedToSheet", !update.sendAgain)
+        val b = update.after
+        for (field in update.fields) when (field) {
+            SheetField.CLIENT -> put("clientName", b.clientName.trim().take(100))
+            SheetField.PHONE -> {
+                put("clientPhone", b.clientPhone.trim().take(30))
+                put("clientPhone2", b.clientPhone2.trim().take(30))
+            }
+            SheetField.OCCASION -> put("occasionType", b.occasionType.trim().take(80))
+            SheetField.DATE -> {
+                put("sessionDateMillis", b.sessionDateMillis.coerceAtLeast(0L))
+                put("hasExplicitTime", b.hasExplicitTime)
+            }
+            SheetField.LOCATION -> {
+                put("location", b.location.trim().take(200))
+                put("venueLat", FieldValue.delete())
+                put("venueLng", FieldValue.delete())
+            }
+            SheetField.TOTAL -> put("totalAmount", b.totalAmount.coerceIn(0.0, 100_000_000.0))
+            SheetField.DEPOSIT -> {
+                put("depositAmount", b.depositAmount.coerceIn(0.0, 100_000_000.0))
+                put("paymentHistory", b.paymentHistory.trim().take(4000))
+            }
+            SheetField.PHOTOGRAPHER -> put("photographerName", b.photographerName.trim().take(100))
+            SheetField.PRINT_COST -> put("printCost", b.printCost.coerceIn(0.0, 100_000_000.0))
+            SheetField.PHOTO_FEE -> put("photographerFee", b.photographerFee.coerceIn(0.0, 100_000_000.0))
+            SheetField.OFFER -> {
+                put("packageName", b.packageName.trim().take(120))
+                put("extrasSummary", b.extrasSummary.trim().take(1000))
+                put("extrasTotal", b.extrasTotal.coerceIn(0.0, 100_000_000.0))
+            }
+            SheetField.STATUS -> put("status", b.status)
+        }
+    }
+
+    /**
+     * Marks an order as sent to the sheet, only if it is still the order that was sent. One that was
+     * edited meanwhile stays waiting, so the newer version goes up next.
+     */
+    suspend fun markBookingSentToSheet(sent: Booking): Result<Boolean> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${sent.id}"
+        return try {
+            require(sent.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
+            val docRef = db.collection("users").document(requireUserId()).collection("bookings").document(sent.id)
+            docPath = docRef.path
+            val current = db.runTransaction { tx ->
+                val live = tx.get(docRef).toObject(Booking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: return@runTransaction false
+                val same = SheetMergePlanner.sameContent(sent, live)
+                if (live.pendingSync == same || live.syncedToSheet != same) {
+                    tx.update(docRef, mapOf("pendingSync" to !same, "syncedToSheet" to same, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+                same
+            }.await()
+            Result.success(current)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
     suspend fun updateBookingSyncState(

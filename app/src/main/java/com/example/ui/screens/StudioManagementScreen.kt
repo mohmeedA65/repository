@@ -77,6 +77,7 @@ import com.example.data.WorkspaceSyncState
 import com.example.importing.BookingImportController
 import com.example.location.GeofenceRuntimeSnapshot
 import com.example.receipt.ReceiptGenerator
+import com.example.sync.SheetIssue
 import com.example.sync.SheetSyncResult
 import com.example.ui.StudioKpis
 import com.example.location.DeviceVenuePresenceState
@@ -126,6 +127,7 @@ fun StudioManagementScreen(
     hasNotificationPermission: Boolean,
     isSyncingSheets: Boolean,
     sheetsTestResult: SheetSyncResult?,
+    sheetIssues: List<SheetIssue> = emptyList(),
     accessCodeStatus: SheetSyncResult? = null,
     studioMembers: List<StudioMember> = emptyList(),
     connectedDevices: List<ConnectedDevice> = emptyList(),
@@ -394,6 +396,7 @@ fun StudioManagementScreen(
                     pendingSyncCount = kpis.pendingSheetsSyncCount,
                     isSyncingSheets = isSyncingSheets,
                     sheetsTestResult = sheetsTestResult,
+                    sheetIssues = sheetIssues,
                     onSaveAndTest = onSaveAndTestGoogleSheets,
                     onSyncNow = onSyncPendingNow,
                     onFeedback = onFeedback,
