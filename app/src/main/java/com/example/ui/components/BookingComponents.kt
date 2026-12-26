@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.i18n.receiptLabel
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingStatus
@@ -319,10 +320,10 @@ fun BookingListCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
-                        text = "#${booking.receiptNumber}",
+                        text = receiptLabel(booking.receiptNumber),
                         fontFamily = MoneyFontFamily,
                         fontSize = 11.sp,
-                        color = accent
+                        color = LocalStudioTheme.current.accentText
                     )
                 }
                 BookingStatusBadge(status = status)
@@ -389,7 +390,7 @@ fun BookingListCard(
                         Text(
                             text = booking.location,
                             style = MaterialTheme.typography.labelSmall,
-                            color = accent,
+                            color = LocalStudioTheme.current.accentText,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

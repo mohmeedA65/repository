@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.i18n.receiptLabel
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingCalendarLogic
@@ -350,7 +351,7 @@ private fun CalendarToolbar(
                                 text = tr("المؤكدة", "Confirmed"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (confirmedOnly) FontWeight.Bold else FontWeight.Medium,
-                                color = if (confirmedOnly) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (confirmedOnly) LocalStudioTheme.current.accentText else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -416,7 +417,7 @@ private fun MonthKpisStrip(
                 "${kpis.uniqueBookedDays}/${kpis.totalDaysInMonth} يوم محجوز",
                 "${kpis.uniqueBookedDays}/${kpis.totalDaysInMonth} days booked"
             ),
-            accent = accent,
+            accent = LocalStudioTheme.current.accentText,
             modifier = Modifier.weight(1f)
         )
         CalendarKpiTile(
@@ -522,7 +523,7 @@ private fun MonthlyGridCard(
                         text = dayName,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isWeekend) studioTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isWeekend) LocalStudioTheme.current.accentText else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
@@ -660,7 +661,7 @@ private fun CalendarDayCellTile(
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 8.sp,
                     lineHeight = 10.sp,
-                    color = if (isSelected) onAccent else accent
+                    color = if (isSelected) onAccent else LocalStudioTheme.current.accentText
                 )
             }
         }
@@ -916,7 +917,7 @@ private fun SelectedDayDetailsCard(
                                     text = if (appLanguage.isEnglish) rawSlot else rawSlot.replace("AM", "ص").replace("PM", "م"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = studioTheme.accent,
+                                    color = LocalStudioTheme.current.accentText,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1101,7 +1102,7 @@ private fun CalendarAgendaBookingCard(
                         )
                     }
                     Text(
-                        text = "#${booking.receiptNumber}",
+                        text = receiptLabel(booking.receiptNumber),
                         fontFamily = MoneyFontFamily,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1162,7 +1163,7 @@ private fun CalendarAgendaBookingCard(
                                 Text(
                                     text = booking.location,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = studioTheme.accent,
+                                    color = LocalStudioTheme.current.accentText,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1471,7 +1472,7 @@ private fun YearlyMonthTileCard(
                     tr("لا حجوزات", "None")
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (tile.activeBookingsCount > 0) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (tile.activeBookingsCount > 0) LocalStudioTheme.current.accentText else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (tile.activeBookingsCount > 0) FontWeight.Bold else FontWeight.Normal
             )
 

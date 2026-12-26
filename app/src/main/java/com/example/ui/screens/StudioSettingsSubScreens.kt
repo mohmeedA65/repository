@@ -294,7 +294,7 @@ internal fun PackagesSubScreen(
                                 fontFamily = MoneyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = studioTheme.accent
+                                color = LocalStudioTheme.current.accentText
                             )
                             if (pkg.deliverables.isNotBlank()) {
                                 Text(
@@ -1354,6 +1354,7 @@ internal fun ShootTimeTrackingSubScreen(
                                     )
                                 }
                             }
+                            Spacer(modifier = Modifier.width(10.dp))
                             Switch(
                                 checked = isLocationAutoTrackingEnabled,
                                 onCheckedChange = onToggleLocationAutoTracking,
@@ -1745,7 +1746,7 @@ internal fun NotificationsSubScreen(
                             Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = tr("تجربة تنبيه المكالمة الآن 📞", "Test Call-Style Alert Now 📞"),
+                                text = tr("تجربة تنبيه المكالمة الآن", "Test Call-Style Alert Now"),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false

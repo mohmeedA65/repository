@@ -51,7 +51,7 @@ class UpdateInstallGateTest {
         StudioDeviceIdentity.clearNotifiedUpdateState(context)
         val now = System.currentTimeMillis()
         val day = StudioDeviceIdentity.AUTO_NUDGE_INTERVAL_MILLIS
-        fun mayNotify(code: Int, nonce: Long = 0L, at: Long = now) =
+        fun mayNotify(code: Int, nonce: Long = 0L, at: Long = System.currentTimeMillis()) =
             AppUpdateManager.shouldNotifyForUpdate(context, 80, code, nonce, at)
 
         assertTrue(mayNotify(81))

@@ -603,7 +603,7 @@ fun BookingEditorScreen(
                                 text = tr("إيصال #$effectiveReceiptNumber", "Receipt #$effectiveReceiptNumber"),
                                 fontFamily = MoneyFontFamily,
                                 fontSize = 12.sp,
-                                color = studioTheme.accent
+                                color = LocalStudioTheme.current.accentText
                             )
                         }
                     }
@@ -707,7 +707,7 @@ fun BookingEditorScreen(
                         Text(
                             text = tr("عملاء مسجلون سابقاً (اضغط للتعبئة السريعة):", "Previous clients (tap to autofill):"),
                             style = MaterialTheme.typography.labelSmall,
-                            color = studioTheme.accent
+                            color = LocalStudioTheme.current.accentText
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(clientSuggestions, key = { it.key }) { suggestion ->
@@ -752,7 +752,7 @@ fun BookingEditorScreen(
                                 "Returning client (${matchedExistingClient.bookingCount} previous bookings • Total paid ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})"
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = studioTheme.accent,
+                            color = LocalStudioTheme.current.accentText,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                         )
@@ -825,7 +825,7 @@ fun BookingEditorScreen(
                                     fontFamily = MoneyFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
-                                    color = studioTheme.accent
+                                    color = LocalStudioTheme.current.accentText
                                 )
                             }
                         }

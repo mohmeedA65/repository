@@ -256,7 +256,7 @@ private fun EarningsSummaryCard(owed: Double, paid: Double, upcomingCount: Int, 
             if (newCount > 0) {
                 Text(
                     tr("عندك $newCount أوردر جديد محتاج تأكد إنك استلمته", "$newCount new order(s) to confirm"),
-                    color = accent,
+                    color = LocalStudioTheme.current.accentText,
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -485,7 +485,7 @@ private fun PastOrderRow(order: CrewAssignment, currency: String, accent: Color,
                 Text(
                     if (order.feePaid) tr("اتقبض ✓", "Paid ✓") else tr("لسه ليك", "Owed"),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (order.feePaid) Color(0xFF1E9E6A) else accent,
+                    color = if (order.feePaid) Color(0xFF1E9E6A) else LocalStudioTheme.current.accentText,
                     fontWeight = FontWeight.Bold
                 )
             }

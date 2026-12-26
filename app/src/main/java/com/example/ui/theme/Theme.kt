@@ -13,6 +13,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
@@ -102,7 +104,20 @@ data class StudioThemeExtras(
     val heroEnd: Color,
     val heroAccent: Color,
     val isDark: Boolean
-)
+) {
+    /** The accent for words on a light card, darkened until small text can be read; on dark it is the accent itself. */
+    val accentText: Color = if (isDark) accent else readableOnLight(accent)
+}
+
+/** WCAG AA for small text: at least 4.5 to 1 against the app's light grey background. */
+internal fun readableOnLight(color: Color): Color {
+    var dark = color
+    repeat(20) {
+        if ((0.90f + 0.05f) / (dark.luminance() + 0.05f) >= 4.5f) return dark
+        dark = lerp(dark, Color.Black, 0.08f)
+    }
+    return dark
+}
 
 val LocalStudioTheme = staticCompositionLocalOf {
     StudioThemeExtras(

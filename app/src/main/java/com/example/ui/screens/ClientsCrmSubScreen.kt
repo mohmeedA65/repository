@@ -230,7 +230,7 @@ internal fun ClientsCrmSubScreen(
                             fontFamily = MoneyFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
-                            color = studioTheme.accent
+                            color = LocalStudioTheme.current.accentText
                         )
                     }
                 }

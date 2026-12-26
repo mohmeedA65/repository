@@ -85,6 +85,12 @@ object AppLocalization {
     }
 }
 
+/** Keeps a typed name or number in its own direction, so an Arabic name inside an English line doesn't pull the date apart. */
+fun ownDirection(text: String): String = if (text.isBlank()) text else "\u2068$text\u2069"
+
+/** A receipt number always reads "#FS-260001", also inside an Arabic line. */
+fun receiptLabel(number: String): String = "\u2066#$number\u2069"
+
 val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.ARABIC }
 
 @Composable

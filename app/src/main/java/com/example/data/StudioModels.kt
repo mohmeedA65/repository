@@ -95,7 +95,7 @@ object StudioArabicSearch {
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         val latinDigits = StudioDigits.normalizeToLatin(raw)
-        val noDiacritics = DIACRITICS_REGEX.replace(latinDigits, "")
+        val noDiacritics = if (latinDigits.any { it in '\u0640'..'\u0670' }) DIACRITICS_REGEX.replace(latinDigits, "") else latinDigits
         val unified = buildString(noDiacritics.length) {
             for (ch in noDiacritics) {
                 when (ch) {

@@ -614,7 +614,12 @@ class StudioRepository(
                 .collection("bookings").document(booking.id)
             docPath = docRef.path
             val updates = editableFields(booking)
-            if (before != null) {
+            if (docPath in StoredRecords.damaged.value) {
+                // The person has looked at it: every value goes back in its proper kind.
+                updates["locationSessions"] = booking.locationSessions.entries.take(25).associate { (key, session) ->
+                    LocationSessionEngine.sanitizeMemberKey(key) to session.toFirestoreMap()
+                }
+            } else if (before != null) {
                 val old = editableFields(before)
                 updates.entries.removeAll { (key, value) -> old[key] == value }
             }

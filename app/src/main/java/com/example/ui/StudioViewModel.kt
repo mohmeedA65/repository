@@ -155,13 +155,38 @@ enum class FollowUpFilter(val arabicLabel: String, val englishLabel: String) {
         if (language.isEnglish) englishLabel else arabicLabel
 }
 
+/** Each order's searchable words, prepared once: doing it again for every letter typed is slow with thousands of orders. */
+class BookingSearchIndex(private val bookings: List<Booking>) {
+    private val words by lazy {
+        java.util.IdentityHashMap<Booking, String>(bookings.size * 2).apply {
+            bookings.forEach { put(it, wordsOf(it)) }
+        }
+    }
+
+    fun matches(booking: Booking, normalizedQuery: String): Boolean =
+        normalizedQuery.isEmpty() || (words[booking] ?: wordsOf(booking)).contains(normalizedQuery)
+
+    // A line break between the fields: a normalized query never holds one, so it can't match across two fields.
+    private fun wordsOf(booking: Booking): String = listOf(
+        booking.clientName,
+        booking.clientPhone,
+        booking.clientPhone2,
+        booking.receiptNumber,
+        booking.packageName,
+        booking.occasionType,
+        booking.location,
+        booking.photographerName
+    ).joinToString("\n") { StudioArabicSearch.normalize(it) }
+}
+
 object BookingListLogic {
     fun filterAndSort(
         bookings: List<Booking>,
         searchQuery: String,
         selectedFilter: BookingFilter,
         nowMillis: Long = System.currentTimeMillis(),
-        monthFilter: Pair<Int, Int>? = null
+        monthFilter: Pair<Int, Int>? = null,
+        searchIndex: BookingSearchIndex = BookingSearchIndex(bookings)
     ): List<Booking> {
         val normQuery = StudioArabicSearch.normalize(searchQuery)
         val todayStart = BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
@@ -177,17 +202,7 @@ object BookingListLogic {
                 cal.get(Calendar.YEAR) == monthFilter.first && cal.get(Calendar.MONTH) == monthFilter.second
             }
 
-            val matchesQuery = StudioArabicSearch.containsAny(
-                normQuery,
-                booking.clientName,
-                booking.clientPhone,
-                booking.clientPhone2,
-                booking.receiptNumber,
-                booking.packageName,
-                booking.occasionType,
-                booking.location,
-                booking.photographerName
-            )
+            val matchesQuery = searchIndex.matches(booking, normQuery)
 
             val status = booking.statusEnum()
             val matchesFilter = when (selectedFilter) {
@@ -382,7 +397,10 @@ class StudioViewModel(
 
     /** A failed read stays a failure: read as an empty list, it would look like "no orders" and overwrite the saved ones. */
     private fun <T> Flow<T>.asResults(): Flow<Result<T>> =
-        map { Result.success(it) }.listenAgain { error, _ -> emit(Result.failure(error)) }
+        map { Result.success(it) }
+            .listenAgain { error, _ -> emit(Result.failure(error)) }
+            // Signing out also ends the list, with an error that isn't Firestore's. Nothing above may crash the app.
+            .catch { error -> emit(Result.failure(error)) }
 
     /**
      * A Firestore listener ends for good after an error, which used to leave the screen as it was until the

@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.example.ui.i18n.ownDirection
 import com.example.data.BookingStatus
 import com.example.data.DayScheduleText
 import com.example.data.PendingDeliveries
@@ -243,7 +244,7 @@ fun HomeDashboardScreen(
                             fontFamily = PlayfairDisplayFontFamily,
                             fontSize = 11.sp,
                             letterSpacing = 1.8.sp,
-                            color = studioTheme.accent
+                            color = LocalStudioTheme.current.accentText
                         )
                     }
                     Row(
@@ -709,12 +710,13 @@ private fun CompactUpcomingSessionRow(
     val amber = semanticAmberColor()
     val countdown = remember(booking.sessionDateMillis, booking.hasExplicitTime, nowMillis, appLanguage) {
         formatCountdownArabic(booking.sessionDateMillis, nowMillis, booking.hasExplicitTime)
+            .substringBefore(" • ") // the time is already written on the line above
     }
     val timeText = remember(booking.sessionDateMillis, booking.hasExplicitTime, appLanguage) {
         if (booking.hasExplicitTime) formatArabicCompactTime(booking.sessionDateMillis) else AppLocalization.tr("طوال اليوم", "All Day")
     }
     val subtitleText = remember(booking.packageName, booking.sessionDateMillis, appLanguage) {
-        "${booking.packageName} • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}"
+        "${ownDirection(booking.packageName)} • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}"
     }
     val remaining = booking.remainingAmount()
     val remainingText = remember(remaining, currency, appLanguage) {

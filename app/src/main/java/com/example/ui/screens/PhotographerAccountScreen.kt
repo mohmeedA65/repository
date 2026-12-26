@@ -77,7 +77,7 @@ fun PhotographerAccountScreen(
             AccountSection(Icons.Outlined.AccountCircle, accent, tr("حسابي", "My account")) {
                 Text(displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                 Text(email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(tr("مصور في $studioName", "Photographer at $studioName"), style = MaterialTheme.typography.bodyMedium, color = accent, fontWeight = FontWeight.SemiBold)
+                Text(tr("مصور في $studioName", "Photographer at $studioName"), style = MaterialTheme.typography.bodyMedium, color = LocalStudioTheme.current.accentText, fontWeight = FontWeight.SemiBold)
             }
         }
         item {

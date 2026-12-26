@@ -45,6 +45,8 @@ import com.example.data.CrewAssignmentStatus
 import com.example.data.StudioDigits
 import com.example.receipt.ReceiptGenerator
 import com.example.ui.i18n.AppLocalization.tr
+import com.example.ui.theme.LocalStudioTheme
+import com.example.ui.theme.readableOnLight
 
 private fun statusColor(status: CrewAssignmentStatus, accent: Color): Color = when (status) {
     CrewAssignmentStatus.ASSIGNED -> Color(0xFFE0A800)
@@ -65,7 +67,7 @@ internal fun StatusPill(status: CrewAssignmentStatus, accent: Color, label: Stri
     ) {
         Text(
             text = label,
-            color = color,
+            color = if (LocalStudioTheme.current.isDark) color else readableOnLight(color),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -273,7 +275,7 @@ fun CrewStatusCard(
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = accent,
+                                color = LocalStudioTheme.current.accentText,
                                 modifier = Modifier.weight(1f)
                             )
                             if (onReceiveCash != null) {

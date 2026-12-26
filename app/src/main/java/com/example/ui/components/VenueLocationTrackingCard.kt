@@ -805,7 +805,7 @@ fun VenueLocationTrackingCard(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = studioTheme.accent,
+                                                    color = LocalStudioTheme.current.accentText,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }

@@ -81,6 +81,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.i18n.ownDirection
+import com.example.ui.i18n.receiptLabel
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingStatus
@@ -626,7 +628,7 @@ private fun PriorityBookingFollowUpCard(
                                     text = countdownText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = studioTheme.accent,
+                                    color = LocalStudioTheme.current.accentText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -661,7 +663,7 @@ private fun PriorityBookingFollowUpCard(
                     }
                 }
                 Text(
-                    text = "#${booking.receiptNumber}",
+                    text = receiptLabel(booking.receiptNumber),
                     fontFamily = MoneyFontFamily,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -680,7 +682,7 @@ private fun PriorityBookingFollowUpCard(
                 )
                 Text(
                     text = buildString {
-                        append(booking.packageName)
+                        append(ownDirection(booking.packageName))
                         if (booking.sessionDateMillis > 0L) {
                             append(" • ")
                             append(ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis))
@@ -695,7 +697,7 @@ private fun PriorityBookingFollowUpCard(
                     Text(
                         text = smartReasonLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = studioTheme.accent,
+                        color = LocalStudioTheme.current.accentText,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -740,7 +742,7 @@ private fun PriorityBookingFollowUpCard(
                 QuickActionPill(
                     icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                     label = receiptButtonLabel,
-                    tint = studioTheme.accent,
+                    tint = studioTheme.accentText,
                     onClick = onOpenReceipt,
                     tag = "prio_receipt_${booking.id}",
                     modifier = Modifier.weight(1f)

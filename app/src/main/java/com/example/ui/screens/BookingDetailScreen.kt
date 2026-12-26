@@ -86,6 +86,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.i18n.ownDirection
+import com.example.ui.i18n.receiptLabel
 import com.example.contacts.SaveToContactsButton
 import com.example.data.CrewAssignment
 import com.example.data.CrewAssignmentStatus
@@ -357,8 +359,8 @@ fun BookingDetailScreen(
                     ) {
                         Text(
                             text = buildString {
-                                append("#${booking.receiptNumber}")
-                                if (booking.packageName.isNotBlank()) append(" • ${booking.packageName}")
+                                append(receiptLabel(booking.receiptNumber))
+                                if (booking.packageName.isNotBlank()) append(" • ${ownDirection(booking.packageName)}")
                                 if (booking.sessionDateMillis > 0L) {
                                     append(" • ${ReceiptGenerator.formatSessionShortDate(booking.sessionDateMillis)}")
                                 }
@@ -1090,7 +1092,7 @@ fun BookingDetailScreen(
                                             ) {
                                                 Icon(Icons.Filled.Replay, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(18.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
-                                                Text(tr("إعادة فتح الحجز (جاري التنفيذ)", "Reopen Booking (In Progress)"), color = studioTheme.accent, fontWeight = FontWeight.Bold)
+                                                Text(tr("إعادة فتح الحجز (جاري التنفيذ)", "Reopen Booking (In Progress)"), color = LocalStudioTheme.current.accentText, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }

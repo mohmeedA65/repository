@@ -59,6 +59,7 @@ import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.ui.BookingFilter
 import com.example.ui.BookingListLogic
+import com.example.ui.BookingSearchIndex
 import com.example.ui.components.BookingListCard
 import com.example.ui.components.CalendarZoomMode
 import com.example.ui.components.StudioEmptyStateCard
@@ -229,6 +230,7 @@ fun BookingsClientsScreen(
             null
         }
     }
+    val searchIndex = remember(bookings) { BookingSearchIndex(bookings) }
     val filteredBookings = remember(bookings, viewMode, searchQuery, selectedFilter, filterListByCalendarMonth, displayedYear, displayedMonth, todayStartMillis) {
         if (viewMode != BookingsViewMode.LIST) {
             emptyList()
@@ -239,7 +241,8 @@ fun BookingsClientsScreen(
                 searchQuery = searchQuery,
                 selectedFilter = selectedFilter,
                 nowMillis = clockMillis,
-                monthFilter = monthPair
+                monthFilter = monthPair,
+                searchIndex = searchIndex
             )
         }
     }
