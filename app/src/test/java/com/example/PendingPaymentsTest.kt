@@ -81,4 +81,13 @@ class PendingPaymentsTest {
         assertThrows(IllegalArgumentException::class.java) { order.copy(status = "CANCELLED").withPayment(payment(200)) }
         assertTrue(PendingPayments.decode("broken").isEmpty())
     }
+
+    @Test
+    fun `a refused payment is only told to the account that recorded it`() {
+        val mine = PendingPayments.add(payment(200))
+        PendingPayments.refuse(mine)
+        assertTrue(PendingPayments.refusedFor("someone else").isEmpty())
+        assertTrue(PendingPayments.refusedFor("").isEmpty())
+        assertEquals(listOf(mine.copy(refused = true)), PendingPayments.refusedFor("me"))
+    }
 }

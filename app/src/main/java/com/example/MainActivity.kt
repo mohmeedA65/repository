@@ -122,6 +122,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.StudioOwnership
 import com.example.auth.StudioOwnershipProbe
 import com.example.auth.signOutGoogle
+import com.example.data.StoredRecords
 import com.example.data.inPlainWords
 import com.example.data.clearStudioStateOnDevice
 import com.example.data.StudioAccessLinkCodec
@@ -362,6 +363,7 @@ fun AppContent(
             val nextUser = auth.currentUser
             if (nextUser?.uid != currentUser?.uid) {
                 sessionEpoch += 1
+                StoredRecords.forget()
             }
             // Tag crash reports with the Firebase uid (an opaque id, never the email) so a
             // crash can be matched to the account that hit it.

@@ -103,6 +103,10 @@ object PendingPayments {
     fun refuse(payment: PendingPayment) =
         change { list -> list.map { if (it.atMillis == payment.atMillis) it.copy(refused = true) else it } }
 
+    /** Only for the account that recorded them: another one on the same phone must not see the client's name or amount. */
+    fun refusedFor(signedInUid: String, payments: List<PendingPayment> = _all.value): List<PendingPayment> =
+        payments.filter { it.refused && it.signedInUid == signedInUid }
+
     fun waiting(path: String): List<PendingPayment> = _all.value.filter { it.path == path && !it.refused }
 
     /** Hands over the payments waiting for one order, for a write that already contains them. */
@@ -158,7 +162,7 @@ object PendingPayments {
         _all.value = next
     }
 
-    private fun sendWhenOnline() {
+    fun sendWhenOnline() {
         val context = appContext ?: return
         val request = OneTimeWorkRequestBuilder<PendingPaymentsWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

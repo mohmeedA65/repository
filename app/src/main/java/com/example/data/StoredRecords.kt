@@ -30,6 +30,12 @@ internal object StoredRecords {
     /** What the cloud holds for each damaged record, exactly as it is, to know which values need repair. */
     private val storedFields = ConcurrentHashMap<String, Map<String, Any?>>()
 
+    /** When the account on this phone changes: the next one must not see names only the last one could read. */
+    fun forget() {
+        _damaged.value = emptyMap()
+        storedFields.clear()
+    }
+
     /**
      * The values to send so a damaged order can be read again, taken from [clean] and [cleanSessions].
      * Only values of the wrong kind: the rest may have changed on another phone, a payment for example.

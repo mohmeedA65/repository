@@ -982,6 +982,7 @@ class StudioRepository(
      * Null when it has to wait for a better connection; throws when the cloud will never take it.
      */
     private suspend fun sendPayment(payment: PendingPayment): Booking? {
+        if (auth.currentUser?.uid != payment.signedInUid) return null
         val docRef = db.document(payment.path)
         return try {
             // The order itself may have been made without internet and still be on its way.
@@ -1007,8 +1008,9 @@ class StudioRepository(
                 code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
                 code == FirebaseFirestoreException.Code.INVALID_ARGUMENT ||
                 causes.any { it is IllegalArgumentException }
-            if (!never) {
-                Log.i(TAG, "Payment waits for a better connection at ${payment.path}", e)
+            // Refused because another account signed in meanwhile says nothing about the payment.
+            if (!never || auth.currentUser?.uid != payment.signedInUid) {
+                Log.i(TAG, "Payment waits for a better connection, or its own account, at ${payment.path}", e)
                 return null
             }
             throw e

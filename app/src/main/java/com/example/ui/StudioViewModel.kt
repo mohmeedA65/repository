@@ -845,10 +845,13 @@ class StudioViewModel(
                 }
             }
         }
-        viewModelScope.launch { repository.sendPendingPayments() }
+        viewModelScope.launch { if (!repository.sendPendingPayments()) PendingPayments.sendWhenOnline() }
+        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
         viewModelScope.launch {
             PendingPayments.all.collect { payments ->
-                payments.filter { it.refused }.forEach { payment ->
+                PendingPayments.refusedFor(signedInUid, payments).forEach { payment ->
+                    // Forgotten only once somebody can read it: this may be a session that was signed out of.
+                    _snackbarEvents.subscriptionCount.first { it > 0 }
                     val amount = ReceiptGenerator.formatMoney(payment.amount, studioProfile.value.currency)
                     emitMessage(
                         AppLocalization.tr(
