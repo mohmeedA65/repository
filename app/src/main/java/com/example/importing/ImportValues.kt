@@ -314,12 +314,13 @@ object ImportDates {
             add(Calendar.DAY_OF_YEAR, (minutesTotal / 1440L).toInt())
         }
         val minuteOfDay = (minutesTotal % 1440L).toInt()
+        val hasTime = minuteOfDay != 0 || (days1900 - Math.floor(days1900)) in 5e-6..3e-4
         return ReadDate(
             year = cal.get(Calendar.YEAR),
             month = cal.get(Calendar.MONTH) + 1,
             day = cal.get(Calendar.DAY_OF_MONTH),
-            hour = if (minuteOfDay == 0) null else minuteOfDay / 60,
-            minute = if (minuteOfDay == 0) null else minuteOfDay % 60
+            hour = if (!hasTime) null else minuteOfDay / 60,
+            minute = if (!hasTime) null else minuteOfDay % 60
         )
     }
 

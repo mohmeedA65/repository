@@ -16,7 +16,9 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type CollectionReference,
   type DocumentData,
+  type Transaction,
   type Unsubscribe,
   type UpdateData,
   type WithFieldValue,
@@ -33,6 +35,7 @@ import type {
   FollowUpTask,
   LocationSession,
   MemberRole,
+  PaymentEntry,
   PaymentMethod,
   SharedWorkspaceAccess,
   StudioExpense,
@@ -43,7 +46,7 @@ import type {
 } from '../types/studio';
 import {
   applyPaymentDelta,
-  hasPaymentAt,
+  hasPayment,
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
   buildEditedFieldsPayload,
@@ -378,7 +381,9 @@ export async function receiveCrewCash(params: {
   requireInternet();
   const bookingRef = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
   const assignmentRef = doc(db, 'users', params.ownerUid, 'assignments', params.assignmentId);
-  return runTransaction(db, async (tx) => {
+  const entryId = newPaymentId();
+  const atMillis = Date.now();
+  return withLedger(params.ownerUid, async (tx, ledger) => {
     const aSnap = await tx.get(assignmentRef);
     const bSnap = await tx.get(bookingRef);
     if (!aSnap.exists() || !bSnap.exists()) throw new Error('Order not found');
@@ -399,8 +404,17 @@ export async function receiveCrewCash(params: {
       addedAmount: amount,
       paymentMethod: 'CASH',
       note: params.note(a.memberName || a.memberEmail),
-      nowMillis: Date.now(),
+      nowMillis: atMillis,
+      paymentId: entryId,
     });
+    if (ledger) {
+      tx.set(doc(ledger, entryId), ledgerFields(cur, mutation.newDepositAmount, {
+        kind: 'CREW_CASH',
+        method: 'CASH',
+        note: params.note(a.memberName || a.memberEmail),
+        atMillis,
+      }));
+    }
     const updates: Record<string, unknown> = {
       depositAmount: mutation.newDepositAmount,
       paymentMethod: mutation.effectiveMethod,
@@ -551,6 +565,14 @@ export async function createBooking(ownerUid: string, draft: Partial<Booking>): 
     const { assignedEmails: _dropped, crewFees: _fees, crewNote: _note, ...legacy } = payload;
     await saved(setDoc(newRef, legacy));
   }
+  const order = mapBooking(newRef.id, payload);
+  if (order.depositAmount > 0 && ledgerKnown) {
+    // The order is already saved, so nothing waits for this.
+    void setDoc(
+      doc(db, 'users', ownerUid, 'payments', `open_${newRef.id}`),
+      ledgerFields({ ...order, depositAmount: 0 }, order.depositAmount, { kind: 'OPENING', method: order.paymentMethod, note: '', atMillis: Date.now() })
+    ).catch(() => undefined);
+  }
   return newRef.id;
 }
 
@@ -566,23 +588,99 @@ export async function changeBookingStatus(ownerUid: string, bookingId: string, s
   );
 }
 
+export const newPaymentId = () =>
+  `p_${Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')}`;
+
+/** The same record PaymentLedger writes on Android. The rules let nobody change or delete it afterwards. */
+function ledgerFields(order: Booking, after: number, entry: Pick<PaymentEntry, 'kind' | 'method' | 'note' | 'atMillis'>) {
+  const before = order.depositAmount;
+  return {
+    bookingId: order.id,
+    receiptNumber: order.receiptNumber.trim().slice(0, 40),
+    clientName: order.clientName.trim().slice(0, 100),
+    ...entry,
+    note: entry.note.trim().slice(0, 200),
+    amount: Math.round((after - before) * 100) / 100,
+    before,
+    after,
+    source: 'IPHONE',
+    device: /iPhone|iPad|Android|Windows|Macintosh/.exec(navigator.userAgent)?.[0] ?? '',
+    byUid: auth.currentUser?.uid ?? '',
+    byEmail: (auth.currentUser?.email ?? '').slice(0, 160),
+    createdAt: serverTimestamp(),
+  };
+}
+
 /**
- * Saves the editor: only the fields that changed. A typed-over paid amount also corrects the
- * payment log, from the order as it is on the server now.
+ * Runs a money transaction with the payment ledger next to the orders. A database whose rules do not know
+ * the ledger yet refuses the whole step, so it is then done without one: the payment itself always counts.
  */
-export async function saveEditedBooking(ownerUid: string, before: Booking, live: Booking, after: Booking): Promise<void> {
+let ledgerKnown = true;
+async function withLedger<T>(ownerUid: string, run: (tx: Transaction, ledger: CollectionReference | null) => Promise<T>): Promise<T> {
+  if (ledgerKnown) {
+    try {
+      return await runTransaction(db, (tx) => run(tx, collection(db, 'users', ownerUid, 'payments')));
+    } catch (err) {
+      if ((err as { code?: string })?.code !== 'permission-denied') throw err;
+    }
+  }
+  const result = await runTransaction(db, (tx) => run(tx, null));
+  ledgerKnown = false;
+  return result;
+}
+
+/** Every recorded change to what this order's client paid, newest first; empty while there is no ledger. */
+export function observePaymentEntries(ownerUid: string, bookingId: string, onData: (list: PaymentEntry[]) => void): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'users', ownerUid, 'payments'), where('bookingId', '==', bookingId)),
+    (snap) =>
+      onData(
+        snap.docs
+          .map((d) => ({ ...(d.data() as PaymentEntry), id: d.id }))
+          .sort((a, b) => b.atMillis - a.atMillis)
+      ),
+    () => onData([])
+  );
+}
+
+/**
+ * Saves the editor: only the fields that changed. A typed-over paid amount is saved only if the order still
+ * says what the person saw; otherwise nothing is saved and they are asked, so no payment is covered up.
+ */
+export async function saveEditedBooking(ownerUid: string, before: Booking, after: Booking): Promise<void> {
   const ref = doc(db, 'users', ownerUid, 'bookings', before.id);
-  const updates = buildEditedFieldsPayload(before, after, serverTimestamp());
-  if ('depositAmount' in updates) {
-    updates.paymentHistory = reconcilePaymentHistory({
+  const { paymentHistory: _log, ...updates } = buildEditedFieldsPayload(before, after, serverTimestamp());
+  if (!('depositAmount' in updates)) {
+    await saved(updateDoc(ref, updates as UpdateData<DocumentData>));
+    return;
+  }
+  requireInternet();
+  const { depositAmount, ...others } = updates;
+  const wanted = Number(depositAmount) || 0;
+  const entryId = newPaymentId();
+  const atMillis = Date.now();
+  await withLedger(ownerUid, async (tx, ledger) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new StudioError('order-gone', 'Booking not found');
+    const live = mapBooking(snap.id, snap.data());
+    // Already there: an earlier try whose answer got lost.
+    if (Math.abs(live.depositAmount - wanted) < 0.005) {
+      tx.update(ref, others as UpdateData<DocumentData>);
+      return;
+    }
+    if (Math.abs(live.depositAmount - before.depositAmount) >= 0.005) {
+      throw new StudioError('paid-changed', 'The paid amount changed on another phone', live.depositAmount);
+    }
+    const paymentHistory = reconcilePaymentHistory({
       history: live.paymentHistory,
-      newDeposit: Number(updates.depositAmount) || 0,
+      newDeposit: wanted,
       method: after.paymentMethod,
       totalAmount: after.totalAmount,
-      nowMillis: Date.now(),
+      nowMillis: atMillis,
     });
-  }
-  await saved(updateDoc(ref, updates as UpdateData<DocumentData>));
+    tx.update(ref, { ...others, depositAmount: wanted, paymentHistory } as UpdateData<DocumentData>);
+    if (ledger) tx.set(doc(ledger, entryId), ledgerFields(live, wanted, { kind: 'CORRECTION', method: after.paymentMethod, note: '', atMillis }));
+  });
 }
 
 /**
@@ -655,14 +753,17 @@ export async function recordBookingPayment(params: {
   note?: string;
   /** The same for every try of one payment, so a try whose answer got lost is not recorded again. */
   atMillis: number;
+  paymentId: string;
 }): Promise<void> {
   requireInternet();
   const ref = doc(db, 'users', params.ownerUid, 'bookings', params.bookingId);
-  await runTransaction(db, async (tx) => {
+  await withLedger(params.ownerUid, async (tx, ledger) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new StudioError('order-gone', 'Booking not found');
     const cur = mapBooking(snap.id, snap.data());
-    if (hasPaymentAt(cur.paymentHistory, params.atMillis)) return;
+    const entryRef = ledger && doc(ledger, params.paymentId);
+    if (hasPayment(cur.paymentHistory, params.paymentId, params.atMillis)) return;
+    if (entryRef && (await tx.get(entryRef)).exists()) return;
     const mutation = applyPaymentDelta({
       currentDeposit: cur.depositAmount,
       totalAmount: cur.totalAmount,
@@ -675,7 +776,16 @@ export async function recordBookingPayment(params: {
       paymentMethod: params.paymentMethod,
       note: params.note,
       nowMillis: params.atMillis,
+      paymentId: params.paymentId,
     });
+    if (entryRef) {
+      tx.set(entryRef, ledgerFields(cur, mutation.newDepositAmount, {
+        kind: 'PAYMENT',
+        method: mutation.effectiveMethod,
+        note: params.note ?? '',
+        atMillis: params.atMillis,
+      }));
+    }
     const updates: Record<string, unknown> = {
       depositAmount: mutation.newDepositAmount,
       paymentMethod: mutation.effectiveMethod,
@@ -989,13 +1099,11 @@ export function defaultStudioProfile(ownerUid: string): StudioProfile {
     studioAddress: '',
     qrUrl: DEFAULT_STUDIO_QR_URL,
     googleSheetsUrl: '',
-    googleSheetsSecret: '',
     deletedReceiptNumbers: [],
     receiptTheme: 'CLASSIC',
     currency: 'ج.م',
     receiptTerms: DEFAULT_RECEIPT_TERMS,
     defaultReminderMinutes: 1440,
-    teamLinkToken: '',
     createdAtMillis: 0,
     updatedAtMillis: 0,
   };
@@ -1026,13 +1134,11 @@ export function observeStudioProfile(
             studioAddress: String(d.studioAddress ?? ''),
             qrUrl: String(d.qrUrl ?? DEFAULT_STUDIO_QR_URL),
             googleSheetsUrl: String(d.googleSheetsUrl ?? ''),
-            googleSheetsSecret: String(d.googleSheetsSecret ?? ''),
             deletedReceiptNumbers: Array.isArray(d.deletedReceiptNumbers) ? d.deletedReceiptNumbers.map(String) : [],
             receiptTheme: d.receiptTheme === 'EDITORIAL' ? 'EDITORIAL' : 'CLASSIC',
             currency: String(d.currency ?? 'ج.م') || 'ج.م',
             receiptTerms: String(d.receiptTerms ?? DEFAULT_RECEIPT_TERMS),
             defaultReminderMinutes: Number(d.defaultReminderMinutes ?? 1440) || 0,
-            teamLinkToken: String(d.teamLinkToken ?? ''),
             createdAtMillis: toMillis(d.createdAt),
             updatedAtMillis: toMillis(d.updatedAt),
           });
@@ -1077,7 +1183,6 @@ export async function saveStudioProfile(ownerUid: string, before: StudioProfile,
       updatedAt: serverTimestamp(),
       userId: ownerUid,
       googleSheetsUrl: profile.googleSheetsUrl.trim().slice(0, 500),
-      googleSheetsSecret: profile.googleSheetsSecret.trim().slice(0, 200),
       deletedReceiptNumbers: profile.deletedReceiptNumbers.slice(0, 500),
       createdAt: serverTimestamp(),
     } as WithFieldValue<DocumentData>));
@@ -1216,7 +1321,8 @@ export async function revokeStudioMemberAccess(memberEmailRaw: string): Promise<
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     const newToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    await updateDoc(doc(db, 'users', user.uid, 'settings', 'studio'), {
+    const secrets = await getDoc(doc(db, 'users', user.uid, 'settings', 'private')).catch(() => null);
+    await updateDoc(doc(db, 'users', user.uid, 'settings', secrets?.exists() ? 'private' : 'studio'), {
       teamLinkToken: newToken,
       updatedAt: serverTimestamp(),
     });

@@ -163,14 +163,7 @@ internal fun ClientsCrmSubScreen(
         if (normQuery.isEmpty()) {
             allClients
         } else {
-            allClients.filter { c ->
-                StudioArabicSearch.containsAny(
-                    normQuery,
-                    c.name,
-                    StudioDigits.normalizeToLatin(c.phone),
-                    StudioDigits.normalizeToLatin(c.phone2)
-                )
-            }
+            allClients.filter { normQuery in it.searchWords }
         }
     }
     val vipCount = remember(allClients) { allClients.count { it.isVip } }
@@ -347,6 +340,7 @@ internal fun ClientsCrmSubScreen(
                                 val displayPhones = remember(client.phone, client.phone2) {
                                     StudioPhoneUtils.formatDisplayPhones(client.phone, client.phone2)
                                 }
+                                ClientHints(client, amber)
                                 if (displayPhones.isNotBlank()) {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
@@ -420,6 +414,26 @@ internal fun ClientsCrmSubScreen(
 }
 
 @Composable
+private fun ClientHints(client: ClientProfileSummary, tint: Color) {
+    if (client.maybeRepeated) Text(
+        text = tr(
+            "في أوردرين في نفس اليوم بنفس السعر. لو واحد منهم مكرر، امسحه.",
+            "Two orders on the same day at the same price. If one is a repeat, delete it."
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = tint
+    )
+    if (client.maybeSeveralPeople) Text(
+        text = tr(
+            "نفس الاسم من غير تليفون: ممكن يكونوا أكتر من شخص. اكتب التليفون في الأوردر وهيتفصلوا.",
+            "Same name with no phone: may be different people. Add the phone to the order and they will separate."
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = tint
+    )
+}
+
+@Composable
 private fun ClientDetailView(
     client: ClientProfileSummary,
     currency: String,
@@ -468,6 +482,7 @@ private fun ClientDetailView(
                             val detailPhones = remember(client.phone, client.phone2) {
                                 StudioPhoneUtils.extractPhones(client.phone, client.phone2)
                             }
+                            ClientHints(client, studioTheme.heroAccent)
                             if (detailPhones.isNotEmpty()) {
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(

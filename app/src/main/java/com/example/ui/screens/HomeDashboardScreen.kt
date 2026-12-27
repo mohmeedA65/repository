@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TaskAlt
@@ -64,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -83,6 +85,7 @@ import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
+import com.example.data.PendingPayment
 import com.example.data.StudioProfile
 import com.example.data.UiState
 import com.example.receipt.ReceiptGenerator
@@ -93,9 +96,11 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.components.BookingStatusBadge
 import com.example.ui.components.LiveOnSiteBadge
+import com.example.ui.components.StudioInlineStatusBanner
 import com.example.ui.components.StudioLoadingSkeleton
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.semanticAmberColor
+import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
 import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
@@ -132,6 +137,8 @@ fun HomeDashboardScreen(
     onOpenTeamDevices: () -> Unit = {},
     /** Team members' names by lowercase email, for the day's schedule text. */
     memberNames: Map<String, String> = emptyMap(),
+    /** Paid amounts two phones changed at once; each waits for a choice inside its order. */
+    paidAmountsToReview: List<PendingPayment> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val permissions = LocalStudioPermissions.current
@@ -465,6 +472,15 @@ fun HomeDashboardScreen(
                 }
 
                 is UiState.Empty, is UiState.Success -> {
+                    items(paidAmountsToReview, key = { "review_${it.id}" }) { review ->
+                        val order = allBookings.firstOrNull { review.path.endsWith("/bookings/${it.id}") }
+                        StudioInlineStatusBanner(
+                            icon = Icons.Outlined.ErrorOutline,
+                            message = tr("المدفوع في أوردر «${review.clientName}» محتاج مراجعة", "Check the paid amount of “${review.clientName}”"),
+                            tint = semanticCrimsonColor(),
+                            action = order?.let { { TextButton(onClick = { onOpenBooking(it) }) { Text(tr("راجعه", "Check")) } } }
+                        )
+                    }
                     item(key = "home_next_spotlight", contentType = "spotlight") {
                         HomeHeroCard(
                             nextSession = upcomingBookings.firstOrNull(),

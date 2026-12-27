@@ -138,6 +138,7 @@ import com.example.notifications.SessionReminderScheduler
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncScheduler
 import com.example.ui.BookingFilter
+import com.example.ui.BookingListLogic
 import com.example.ui.StudioViewModel
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLocalization
@@ -1580,6 +1581,7 @@ private fun HomeTabHost(
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val teamMembers by viewModel.studioMembers.collectAsStateWithLifecycle()
 
+    val paidAmountsToReview by viewModel.paidAmountsToReview.collectAsStateWithLifecycle()
     HomeDashboardScreen(
         bookingsState = bookingsState,
         profile = studioProfile,
@@ -1604,6 +1606,7 @@ private fun HomeTabHost(
         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallAppUpdate() },
         onOpenTeamDevices = { onOpenSettingsSection(SettingsSection.TEAM_ACCESS, false) },
         memberNames = teamMembers.associate { it.memberEmail.trim().lowercase() to it.label.trim() },
+        paidAmountsToReview = paidAmountsToReview,
         modifier = modifier
     )
 }
@@ -1992,6 +1995,9 @@ private fun OverlaySubScreenHost(
                     val linkedTasks = remember(allTasks, detailBooking.id) {
                         allTasks.filter { it.bookingId == detailBooking.id }
                     }
+                    val paidAmountsToReview by viewModel.paidAmountsToReview.collectAsStateWithLifecycle()
+                    val paymentEntries by remember(detailBooking.id) { viewModel.paymentEntries(detailBooking.id) }
+                        .collectAsStateWithLifecycle(emptyList())
                     BookingDetailScreen(
                         booking = detailBooking,
                         linkedTasks = linkedTasks,
@@ -2014,6 +2020,11 @@ private fun OverlaySubScreenHost(
                         onRecordPayment = { booking, added, method ->
                             viewModel.recordPayment(booking, added, method)
                         },
+                        paidAmountToReview = paidAmountsToReview.lastOrNull { it.path.endsWith("/bookings/${detailBooking.id}") },
+                        onAnswerPaidAmount = viewModel::answerPaidAmount,
+                        paymentEntries = paymentEntries,
+                        sameReceipt = remember(allBookings, detailBooking) { BookingListLogic.sameReceipt(detailBooking, allBookings) },
+                        onGiveNewReceipt = { viewModel.giveNewReceiptNumber(detailBooking) },
                         onReopenBooking = { booking ->
                             viewModel.reopenCompletedBooking(booking)
                         },

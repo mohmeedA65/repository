@@ -23,6 +23,7 @@ import type {
 } from '../types/studio';
 import { usePermissions } from '../lib/roles';
 import { formatMoney } from '../lib/studioLogic';
+import { StudioError } from '../lib/writes';
 import { SaveContactButton } from './SaveContactButton';
 import { Sheet, useConfirm } from './ui';
 
@@ -214,48 +215,59 @@ export function BookingEditorModal({
     }
     const [phone1, phone2] = splitBookingPhones(clientPhone, '');
     setSaving(true);
+    const draft: Partial<Booking> = {
+      id: initialBooking?.id,
+      receiptNumber: receiptNumber.trim() || defaultReceipt,
+      clientName: clientName.trim(),
+      clientPhone: phone1,
+      clientPhone2: phone2,
+      occasionType: occasionType.trim(),
+      packageName: packageName.trim(),
+      sessionDateMillis,
+      hasExplicitTime,
+      location: location.trim(),
+      photographerName: photographerName.trim(),
+      assignedEmails,
+      crewFees: Object.fromEntries(
+        assignedEmails
+          .map((email) => [email, parseNumberOrZero(normalizeToLatin(crewFeeTexts[email] ?? ''))] as const)
+          .filter(([, fee]) => fee > 0)
+      ),
+      crewNote: crewNote.trim().slice(0, 1000),
+      totalAmount,
+      depositAmount,
+      extrasSummary: serializeExtras(extras),
+      extrasTotal,
+      printCost: parseNumberOrZero(normalizeToLatin(printCostText)),
+      photographerFee: parseNumberOrZero(normalizeToLatin(photographerFeeText)),
+      paymentMethod,
+      status:
+        !isEditing && depositAmount <= 0 && status === 'CONFIRMED'
+          ? 'PENDING'
+          : initialBooking?.status === 'PENDING' && status === 'PENDING' && depositAmount > 0 && initialBooking.depositAmount <= 0
+            ? 'CONFIRMED'
+            : status,
+      notes: notes.trim(),
+      // Keep the booking's own reminder when editing; new bookings take the studio default (0 = no reminder is valid).
+      reminderMinutesBefore: initialBooking
+        ? initialBooking.reminderMinutesBefore
+        : profile.defaultReminderMinutes ?? 1440,
+    };
     try {
-      await onSave(
-        {
-          id: initialBooking?.id,
-          receiptNumber: receiptNumber.trim() || defaultReceipt,
-          clientName: clientName.trim(),
-          clientPhone: phone1,
-          clientPhone2: phone2,
-          occasionType: occasionType.trim(),
-          packageName: packageName.trim(),
-          sessionDateMillis,
-          hasExplicitTime,
-          location: location.trim(),
-          photographerName: photographerName.trim(),
-          assignedEmails,
-          crewFees: Object.fromEntries(
-            assignedEmails
-              .map((email) => [email, parseNumberOrZero(normalizeToLatin(crewFeeTexts[email] ?? ''))] as const)
-              .filter(([, fee]) => fee > 0)
-          ),
-          crewNote: crewNote.trim().slice(0, 1000),
-          totalAmount,
-          depositAmount,
-          extrasSummary: serializeExtras(extras),
-          extrasTotal,
-          printCost: parseNumberOrZero(normalizeToLatin(printCostText)),
-          photographerFee: parseNumberOrZero(normalizeToLatin(photographerFeeText)),
-          paymentMethod,
-          status:
-            !isEditing && depositAmount <= 0 && status === 'CONFIRMED'
-              ? 'PENDING'
-              : initialBooking?.status === 'PENDING' && status === 'PENDING' && depositAmount > 0 && initialBooking.depositAmount <= 0
-                ? 'CONFIRMED'
-                : status,
-          notes: notes.trim(),
-          // Keep the booking's own reminder when editing; new bookings take the studio default (0 = no reminder is valid).
-          reminderMinutesBefore: initialBooking
-            ? initialBooking.reminderMinutesBefore
-            : profile.defaultReminderMinutes ?? 1440,
-        },
-        initialBooking
-      );
+      await onSave(draft, initialBooking);
+    } catch (err) {
+      if (!(err instanceof StudioError) || err.code !== 'paid-changed' || !initialBooking) throw err;
+      // Another phone changed the paid amount while this form was open. Nothing was saved; the person decides.
+      const money = (value: number) => formatMoney(value, profile.currency || 'ج.م', lang);
+      const keepMine = await confirm({
+        title: lang === 'en' ? 'Check the paid amount' : 'المدفوع محتاج مراجعة',
+        message:
+          lang === 'en'
+            ? `It was ${money(initialBooking.depositAmount)}. You typed ${money(depositAmount)}, and meanwhile another phone made it ${money(err.amount)}. To keep that one, close this and type ${err.amount} in the deposit.`
+            : `كان ${money(initialBooking.depositAmount)}. انت كتبت ${money(depositAmount)}، وفي نفس الوقت بقى ${money(err.amount)} من موبايل تاني. لو الصح هو ده، اقفل الرسالة واكتب ${err.amount} في العربون.`,
+        action: lang === 'en' ? `Make it ${money(depositAmount)}` : `خليه ${money(depositAmount)}`,
+      });
+      if (keepMine) await onSave(draft, { ...initialBooking, depositAmount: err.amount });
     } finally {
       setSaving(false);
     }

@@ -49,6 +49,8 @@ import com.example.data.StudioPackage
 import com.example.data.StudioProfile
 import com.example.data.StudioRepository
 import com.example.data.PendingDeliveries
+import com.example.data.PaymentEntry
+import com.example.data.PendingPayment
 import com.example.data.PendingPayments
 import com.example.data.UiState
 import com.example.data.WorkspaceSyncState
@@ -182,6 +184,14 @@ class BookingSearchIndex(private val bookings: List<Booking>) {
 }
 
 object BookingListLogic {
+    /** Other orders that carry this order's receipt number. */
+    fun sameReceipt(booking: Booking, bookings: List<Booking>): List<Booking> {
+        val key = StudioRepository.normalizeReceiptKey(booking.receiptNumber)
+        return if (key.isBlank()) emptyList() else bookings.filter {
+            it.id != booking.id && StudioRepository.normalizeReceiptKey(it.receiptNumber) == key
+        }
+    }
+
     fun filterAndSort(
         bookings: List<Booking>,
         searchQuery: String,
@@ -845,16 +855,29 @@ class StudioViewModel(
                 }
             }
         }
+        val toldAboutReview = HashSet<String>()
         viewModelScope.launch { if (!repository.sendPendingPayments()) PendingPayments.sendWhenOnline() }
         val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
         viewModelScope.launch {
             PendingPayments.all.collect { payments ->
+                PendingPayments.toReview(signedInUid, payments).filter { toldAboutReview.add(it.id) }.forEach { payment ->
+                    _snackbarEvents.subscriptionCount.first { it > 0 }
+                    emitMessage(
+                        AppLocalization.tr(
+                            "المدفوع في أوردر «${payment.clientName}» اتغيّر من موبايل تاني قبل ما تعديلك يوصل. افتح الأوردر واختار الرقم الصح",
+                            "The paid amount of “${payment.clientName}” changed on another phone before your change arrived. Open the order and choose the right one"
+                        )
+                    )
+                }
                 PendingPayments.refusedFor(signedInUid, payments).forEach { payment ->
                     // Forgotten only once somebody can read it: this may be a session that was signed out of.
                     _snackbarEvents.subscriptionCount.first { it > 0 }
                     val amount = ReceiptGenerator.formatMoney(payment.amount, studioProfile.value.currency)
                     emitMessage(
-                        AppLocalization.tr(
+                        if (payment.isCorrection) AppLocalization.tr(
+                            "تعديل المدفوع لـ $amount في أوردر «${payment.clientName}» ما اتحفظش، لأن الأوردر اتمسح أو اتلغى",
+                            "Changing the paid amount of “${payment.clientName}” to $amount was not saved because the order was deleted or cancelled"
+                        ) else AppLocalization.tr(
                             "دفعة $amount من «${payment.clientName}» ما اتسجلتش، لأن الأوردر اتمسح أو اتلغى. راجعها",
                             "The $amount payment from “${payment.clientName}” was not recorded because the order was deleted or cancelled. Check it"
                         )
@@ -1167,10 +1190,11 @@ class StudioViewModel(
                 studioProfile.collect { profile ->
                     if (Firebase.auth.currentUser?.uid == currentUserId &&
                         profile.createdAt != null &&
-                        profile.teamLinkToken.trim().length < 16 &&
                         autoEnsureTeamTokenChecked.compareAndSet(false, true)
                     ) {
-                        repository.ensureTeamLinkToken(profile)
+                        if (!repository.moveSecretsToPrivate() && profile.teamLinkToken.trim().length < 16) {
+                            repository.ensureTeamLinkToken(profile)
+                        }
                     }
                 }
             }
@@ -1523,6 +1547,21 @@ class StudioViewModel(
         _followUpFilter.value = filter
     }
 
+    /** Two phones without internet gave two orders one number: this order gets its own. */
+    fun giveNewReceiptNumber(booking: Booking) {
+        viewModelScope.launch {
+            val all = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+            val number = repository.unusedReceiptNumber(generateReceiptNumber())
+            val shared = BookingListLogic.sameReceipt(booking, all).map { it.id }
+            repository.changeReceiptNumber(booking.id, number, shared).fold(
+                onSuccess = { emitMessage(AppLocalization.tr("رقم الإيصال بقى #$number ✓", "The receipt number is now #$number ✓")) },
+                onFailure = {
+                    emitMessage(it.inPlainWords("رقم الإيصال ما اتغيرش. لو الأوردر مكتمل، غيّر رقم الأوردر التاني", "The receipt number did not change. If this order is completed, change the other one"))
+                }
+            )
+        }
+    }
+
     fun generateReceiptNumber(): String {
         val currentBookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
         val existingSet = currentBookings
@@ -1603,6 +1642,9 @@ class StudioViewModel(
             pendingSheetsSyncCount = pendingSyncCount
         )
     }
+
+    private fun paidAmountWaits(bookingId: String) =
+        PendingPayments.all.value.any { !it.refused && it.path == "users/$currentUserId/bookings/$bookingId" }
 
     private suspend fun syncBookingToSheetIfConfigured(
         booking: Booking,
@@ -1932,7 +1974,7 @@ class StudioViewModel(
     }
 
     fun createBooking(
-        booking: Booking,
+        draft: Booking,
         autoCreateFollowUp: Boolean = true,
         onCreated: (String) -> Unit = {}
     ) {
@@ -1940,6 +1982,7 @@ class StudioViewModel(
         _isSaving.value = true
         viewModelScope.launch {
             try {
+                val booking = draft.copy(receiptNumber = repository.unusedReceiptNumber(draft.receiptNumber))
                 val hasSheets = studioProfile.value.googleSheetsUrl.isNotBlank()
                 val initialHistory = if (booking.depositAmount > 0.0 && booking.paymentHistory.isBlank()) {
                     PaymentHistoryCodec.serialize(
@@ -2137,7 +2180,7 @@ class StudioViewModel(
                 }
                 res
             }
-            result.onSuccess {
+            result.onSuccess { saved ->
                 appContext?.let { ctx ->
                     if (shouldClearCoords) {
                         LocationTrackingPrefs.clearLocalVenuePin(ctx, currentUserId, pendingBooking.id)
@@ -2169,7 +2212,7 @@ class StudioViewModel(
                 onUpdated()
                 if (hasSheets) {
                     viewModelScope.launch {
-                        val syncRes = syncBookingToSheetIfConfigured(pendingBooking)
+                        val syncRes = if (paidAmountWaits(saved.id)) null else syncBookingToSheetIfConfigured(saved)
                         if (syncRes != null) {
                             emitMessage(
                                 if (syncRes.success) {
@@ -2187,6 +2230,21 @@ class StudioViewModel(
             }.onFailure { err ->
                 emitMessage(err.inPlainWords("تعذر تحديث الحجز", "Failed to update booking"))
             }
+        }
+    }
+
+    /** The paid amounts this account typed that another phone changed meanwhile. */
+    val paidAmountsToReview: StateFlow<List<PendingPayment>> = PendingPayments.all
+        .map { PendingPayments.toReview(Firebase.auth.currentUser?.uid.orEmpty(), it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    fun paymentEntries(bookingId: String): Flow<List<PaymentEntry>> =
+        if (permissions.canCreateAndEditBookings) repository.observePaymentEntries(bookingId) else flowOf(emptyList())
+
+    fun answerPaidAmount(payment: PendingPayment, keepMine: Boolean) {
+        viewModelScope.launch {
+            repository.answerPaidAmount(payment, keepMine)
+            emitMessage(AppLocalization.tr("تمام، اتحفظ اختيارك ✓", "Your choice is saved ✓"))
         }
     }
 

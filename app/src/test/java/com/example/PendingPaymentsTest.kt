@@ -3,6 +3,7 @@ package com.example
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.Booking
 import com.example.data.BookingStatus
+import com.example.data.PaidAmountChangedException
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PendingPayment
@@ -28,7 +29,70 @@ class PendingPaymentsTest {
     private val path = "users/o/bookings/b1"
 
     private fun payment(at: Long, amount: Double = 500.0) =
-        PendingPayment(path, "me", "منى", amount, PaymentMethod.INSTAPAY.name, "", at, markPendingSync = true)
+        PendingPayment(path, "me", "منى", amount, PaymentMethod.INSTAPAY.name, "", at, markPendingSync = true, id = "p$at-$amount")
+
+    private fun correction(at: Long, seen: Double, wanted: Double, id: String = "c$at") =
+        PendingPayment(path, "me", "منى", wanted, PaymentMethod.CASH.name, "", at, markPendingSync = true, id = id, seenDeposit = seen)
+
+    @Test
+    fun `two phones paying in the same millisecond are two payments`() {
+        val first = order.withPayment(payment(200))!!
+        val both = first.withPayment(payment(200, 70.0))!!
+        assertEquals(1570.0, both.depositAmount, 0.0)
+        assertNull(both.withPayment(payment(200)))
+        assertNull(both.withPayment(payment(200, 70.0)))
+    }
+
+    @Test
+    fun `a payment sent by an older app version is still recognised`() {
+        val withoutId = order.copy(depositAmount = 1500.0, paymentHistory = order.paymentHistory + ";200|500|INSTAPAY|دفعة")
+        assertNull(withoutId.withPayment(payment(200)))
+    }
+
+    @Test
+    fun `an amount typed offline is used only if nobody changed it meanwhile`() {
+        val typed = correction(200, seen = 1000.0, wanted = 1500.0)
+        val saved = order.withPayment(typed)!!
+        assertEquals(1500.0, saved.depositAmount, 0.0)
+        assertTrue(saved.paymentHistory, "كان 1000" in saved.paymentHistory)
+        assertNull("a second try changes nothing", saved.withPayment(typed))
+        val otherPhone = order.withPayment(payment(150, 300.0))!!
+        val asked = assertThrows(PaidAmountChangedException::class.java) { otherPhone.withPayment(typed) }
+        assertEquals(1300.0, asked.cloudDeposit, 0.0)
+        assertEquals(listOf(otherPhone), PendingPayments.addTo(listOf(otherPhone), "users/o/bookings", listOf(typed)))
+    }
+
+    @Test
+    fun `an amount that needs a choice survives closing the app, and belongs to one account`() {
+        val typed = PendingPayments.add(correction(200, 1000.0, 0.0))
+        PendingPayments.askAbout(typed, 1300.0)
+        PendingPayments.load(ApplicationProvider.getApplicationContext())
+        val review = PendingPayments.toReview("me").single()
+        assertEquals(1300.0, review.cloudDeposit!!, 0.0)
+        assertEquals(0.0, review.amount, 0.0)
+        assertEquals(emptyList<PendingPayment>(), PendingPayments.toReview("someone else"))
+        assertEquals(emptyList<PendingPayment>(), PendingPayments.waiting(path))
+        PendingPayments.add(correction(400, 1300.0, 1200.0))
+        assertEquals("typing a new amount answers the question", emptyList<PendingPayment>(), PendingPayments.toReview("me"))
+    }
+
+    @Test
+    fun `typing twice without internet is one change from what the cloud had`() {
+        PendingPayments.add(correction(200, 1000.0, 1500.0))
+        PendingPayments.add(correction(300, 1500.0, 1200.0))
+        val only = PendingPayments.waiting(path).single()
+        assertEquals(1000.0, only.seenDeposit!!, 0.0)
+        assertEquals(1200.0, order.withPayment(only)!!.depositAmount, 0.0)
+    }
+
+    @Test
+    fun `a very long list of payments still adds up`() {
+        val paid = (1..90).fold(order.copy(totalAmount = 100_000.0)) { b, i -> b.withPayment(payment(1000L + i, 10.5).copy(note = "ملاحظة طويلة ".repeat(6)))!! }
+        val records = PaymentHistoryCodec.parse(paid.paymentHistory)
+        assertEquals(1000 + 90 * 10.5, paid.depositAmount, 0.001)
+        assertEquals(paid.depositAmount, records.sumOf { it.amount }, 0.001)
+        assertTrue(records.size <= 40 && paid.paymentHistory.length <= 4000)
+    }
 
     @Before
     fun start() = PendingPayments.load(ApplicationProvider.getApplicationContext())

@@ -432,7 +432,7 @@ class StudioBackgroundWidgetWorker(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
                 if (storedProfile != null) {
-                    effectiveProfile = storedProfile
+                    effectiveProfile = repository.withSecrets(storedProfile)
                 }
 
                 val endpointUrl = effectiveProfile.googleSheetsUrl.trim()

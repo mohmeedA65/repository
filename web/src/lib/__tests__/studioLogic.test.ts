@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Booking, ConnectedDevice } from '../../types/studio';
 import {
   applyPaymentDelta,
-  hasPaymentAt,
+  hasPayment,
   BOOKING_COMPLETED_ACTION2_KEYS,
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
@@ -110,8 +110,8 @@ describe('Farouk Studio iOS PWA domain logic', () => {
     expect(mut.newStatus).toBe('CONFIRMED');
     expect(mut.effectiveMethod).toBe('VODAFONE_CASH');
     expect(parsePaymentHistory(mut.updatedHistory)).toHaveLength(1);
-    expect(hasPaymentAt(mut.updatedHistory, 300)).toBe(true);
-    expect(hasPaymentAt(mut.updatedHistory, 301)).toBe(false);
+    expect(hasPayment(mut.updatedHistory, '', 300)).toBe(true);
+    expect(hasPayment(mut.updatedHistory, '', 301)).toBe(false);
   });
 
   it('calculates financials, remaining balance, net profit, and payment status', () => {
@@ -255,5 +255,31 @@ describe('Farouk Studio iOS PWA domain logic', () => {
     expect(formatMoney(1234567)).toBe('1,234,567 ج.م');
     expect(formatMoney(-0.001)).toBe('0 ج.م');
     expect(formatMoney(NaN)).toBe('0 ج.م');
+  });
+});
+
+describe('payments', () => {
+  const pay = (history: string, id: string, at: number, amount = 10.5) =>
+    applyPaymentDelta({
+      currentDeposit: parsePaymentHistory(history).reduce((s, p) => s + p.amount, 0),
+      totalAmount: 100_000, currentStatus: 'CONFIRMED', currentPaymentMethod: 'CASH', currentHistory: history,
+      createdAtMillis: 1, sessionDateMillis: 2, addedAmount: amount, paymentMethod: 'CASH', nowMillis: at, paymentId: id,
+      note: 'ملاحظة طويلة '.repeat(6),
+    }).updatedHistory;
+
+  it('tells two payments of the same moment apart by their id, and an old one by its moment', () => {
+    const history = pay('', 'p_a', 5);
+    expect(hasPayment(history, 'p_a', 5)).toBe(true);
+    expect(hasPayment(history, 'p_b', 5)).toBe(false);
+    expect(hasPayment('5|100|CASH|x', 'p_b', 5)).toBe(true);
+  });
+
+  it('still adds up after more payments than the order can list', () => {
+    let history = '';
+    for (let i = 1; i <= 90; i += 1) history = pay(history, `p_${i}`, i);
+    const records = parsePaymentHistory(history);
+    expect(records.reduce((s, p) => s + p.amount, 0)).toBeCloseTo(90 * 10.5);
+    expect(records.length).toBeLessThanOrEqual(40);
+    expect(history.length).toBeLessThanOrEqual(4000);
   });
 });

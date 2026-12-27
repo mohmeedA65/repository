@@ -263,42 +263,45 @@ export function parsePaymentHistory(raw: string): PaymentRecord[] {
       if (amount <= 0) return null;
       const method = normalizePaymentMethod(parts[2]);
       const note = (parts[3] ?? '').trim();
-      return { amount, method, dateMillis, note };
+      const id = (parts[4] ?? '').trim();
+      return id ? { amount, method, dateMillis, note, id } : { amount, method, dateMillis, note };
     })
     .filter((rec): rec is PaymentRecord => rec !== null);
 }
 
-export function serializePaymentHistory(records: PaymentRecord[]): string {
-  const entries = records
-    .filter((rec) => rec.amount > 0)
-    .map((rec) => {
-      const safeAmt = Number.isInteger(rec.amount) ? String(rec.amount) : String(rec.amount);
-      const safeNote = rec.note.replace(/[;|]/g, ' ').trim().slice(0, 80);
-      const safeMethod = normalizePaymentMethod(rec.method);
-      return `${rec.dateMillis}|${safeAmt}|${safeMethod}|${safeNote}`;
-    });
+const MAX_PAYMENTS = 40;
+const MAX_HISTORY = 4000;
+const cents = (value: number) => Math.round(value * 100) / 100;
 
-  const keptReversed: string[] = [];
-  let totalLen = 0;
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i];
-    const added = keptReversed.length === 0 ? entry.length : entry.length + 1;
-    if (totalLen + added > 4000) break;
-    keptReversed.push(entry);
-    totalLen += added;
+export function serializePaymentHistory(records: PaymentRecord[]): string {
+  const clean = (text: string) => text.replace(/[;|]/g, ' ').trim();
+  const write = (rec: PaymentRecord) =>
+    [rec.dateMillis, rec.amount, normalizePaymentMethod(rec.method), clean(rec.note).slice(0, 80), ...(rec.id ? [clean(rec.id)] : [])].join('|');
+  let kept = records.filter((rec) => rec.amount > 0);
+  let text = kept.map(write).join(';');
+  // Too long for the order: the two oldest become one, so the list still adds up to what was paid.
+  while (kept.length > 1 && (kept.length > MAX_PAYMENTS || text.length > MAX_HISTORY)) {
+    const [oldest, next, ...rest] = kept;
+    kept = [{ ...oldest, amount: cents(oldest.amount + next.amount), note: 'دفعات قديمة مجمّعة', id: undefined }, ...rest];
+    text = kept.map(write).join(';');
   }
-  return keptReversed.reverse().join(';');
+  return text;
 }
 
 export function appendPaymentHistory(raw: string, record: PaymentRecord): string {
-  if (record.amount <= 0) return raw.slice(0, 4000);
-  const existing = parsePaymentHistory(raw);
-  return serializePaymentHistory([...existing, record].slice(-40));
+  if (record.amount <= 0) return raw;
+  return serializePaymentHistory([...parsePaymentHistory(raw), record]);
 }
 
-/** Whether this payment is already in the order; the moment it was made tells payments apart. */
-export function hasPaymentAt(raw: string, atMillis: number): boolean {
-  return parsePaymentHistory(raw).some((p) => p.dateMillis === atMillis);
+/** Whether this payment is already in the order. An older app version may have dropped the id, so its moment counts too. */
+export function hasPayment(raw: string, id: string, atMillis: number): boolean {
+  return parsePaymentHistory(raw).some((p) => (p.id && id ? p.id === id : p.dateMillis === atMillis));
+}
+
+/** The amount a payment had before it was corrected by hand, so the change is not silent. */
+function correctedNote(rec: PaymentRecord): string {
+  const first = / \(كان ([\d.]+)\)/.exec(rec.note)?.[1] ?? String(rec.amount);
+  return `${(rec.note.split(' (كان ')[0] || 'دفعة').slice(0, 50)} (كان ${first})`;
 }
 
 export interface AtomicPaymentMutation {
@@ -320,6 +323,7 @@ export function applyPaymentDelta(params: {
   paymentMethod?: PaymentMethod;
   note?: string;
   nowMillis?: number;
+  paymentId?: string;
   lang?: AppLanguage;
 }): AtomicPaymentMutation {
   const { addedAmount, currentStatus, totalAmount, currentHistory } = params;
@@ -363,9 +367,8 @@ export function applyPaymentDelta(params: {
     method: effectiveMethod,
     dateMillis: nowMillis,
     note,
-  })
-    .trim()
-    .slice(0, 4000);
+    id: params.paymentId,
+  });
 
   return {
     newDepositAmount: updatedDeposit,
@@ -403,7 +406,7 @@ export function reconcilePaymentHistory(params: {
   if (Math.abs(delta) < 0.005) return params.history;
   if (records.length === 1) {
     return serializePaymentHistory([
-      { ...records[0], amount: target, method: params.method, dateMillis: records[0].dateMillis || params.nowMillis },
+      { ...records[0], amount: target, method: params.method, dateMillis: records[0].dateMillis || params.nowMillis, note: correctedNote(records[0]) },
     ]);
   }
   if (delta > 0) {
@@ -423,7 +426,7 @@ export function reconcilePaymentHistory(params: {
       toDeduct -= last.amount;
       kept.pop();
     } else {
-      kept[kept.length - 1] = { ...last, amount: Math.round((last.amount - toDeduct) * 100) / 100 };
+      kept[kept.length - 1] = { ...last, amount: cents(last.amount - toDeduct), note: correctedNote(last) };
       toDeduct = 0;
     }
   }

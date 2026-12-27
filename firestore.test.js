@@ -1271,10 +1271,8 @@ test("Team link joins come in as photographer and nobody but the owner can chang
   await assertSucceeds(eveDb.collection(`users/${ALICE_UID}/bookings`).get());
 });
 
-test("Members can still edit a booking that carries every optional field (rules expression budget)", async () => {
-  const sam = "sam@gmail.com";
-  const mona = "mona@gmail.com";
-  await seedRoleTeam({ [sam]: "FULL_ACCESS", [mona]: "MANAGER" });
+/** An order with every optional field, the most the rules ever have to check. */
+async function seedFullBooking() {
   const sessions = {};
   for (let i = 0; i < 6; i++) {
     sessions[`dev_${i}`] = {
@@ -1304,6 +1302,13 @@ test("Members can still edit a booking that carries every optional field (rules 
       })
     );
   });
+}
+
+test("Members can still edit a booking that carries every optional field (rules expression budget)", async () => {
+  const sam = "sam@gmail.com";
+  const mona = "mona@gmail.com";
+  await seedRoleTeam({ [sam]: "FULL_ACCESS", [mona]: "MANAGER" });
+  await seedFullBooking();
   for (const [uid, email] of [["uid_sam", sam], ["uid_mona", mona]]) {
     await assertSucceeds(
       memberDb(uid, email).doc(`users/${ALICE_UID}/bookings/b_full`).update({
@@ -1425,4 +1430,147 @@ test("Members can finish the paperwork of a completed booking that carries every
     await assertSucceeds(doc.update({ status: "IN_PROGRESS", updatedAt: at() }));
     await assertSucceeds(doc.update({ status: "COMPLETED", updatedAt: at() }));
   }
+});
+
+function validPaymentEntry(uid, email, overrides = {}) {
+  return {
+    bookingId: "b_assigned", receiptNumber: "FS-26001", clientName: "أحمد محمود", kind: "PAYMENT",
+    amount: 500, before: 4000, after: 4500, method: "CASH", note: "", atMillis: Date.now(),
+    source: "ANDROID", device: "Pixel", byUid: uid, byEmail: email, createdAt: serverTime(),
+    ...overrides,
+  };
+}
+const serverTime = () => require("firebase/compat/app").default.firestore.FieldValue.serverTimestamp();
+const removeField = () => require("firebase/compat/app").default.firestore.FieldValue.delete();
+
+const TEAM = { "mark@gmail.com": "MANAGER", "frank@gmail.com": "FULL_ACCESS", "carol@gmail.com": "PHOTOGRAPHER", "dave@gmail.com": "PHOTOGRAPHER" };
+const aliceDb = () => testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+
+test("The payment ledger is added to by whoever runs the orders, in their own name, and never edited or deleted", async () => {
+  await seedRoleTeam(TEAM);
+  const entry = (id) => `users/${ALICE_UID}/payments/${id}`;
+  const owner = aliceDb();
+  const mark = memberDb("uid_mark", "mark@gmail.com");
+  const carol = memberDb("uid_carol", "carol@gmail.com");
+  await assertSucceeds(owner.doc(entry("p1")).set(validPaymentEntry(ALICE_UID, "alice@gmail.com")));
+  await assertSucceeds(mark.doc(entry("p2")).set(validPaymentEntry("uid_mark", "mark@gmail.com", { kind: "CORRECTION", amount: -200, after: 3800 })));
+  await assertSucceeds(mark.collection(`users/${ALICE_UID}/payments`).where("bookingId", "==", "b_assigned").get());
+  // Not in someone else's name, not with a made-up time or field
+  await assertFails(mark.doc(entry("p3")).set(validPaymentEntry(ALICE_UID, "alice@gmail.com")));
+  await assertFails(mark.doc(entry("p3")).set(validPaymentEntry("uid_mark", "alice@gmail.com")));
+  await assertFails(mark.doc(entry("p3")).set(validPaymentEntry("uid_mark", "mark@gmail.com", { createdAt: new Date(0) })));
+  await assertFails(mark.doc(entry("p3")).set(validPaymentEntry("uid_mark", "mark@gmail.com", { amount: "500" })));
+  await assertFails(mark.doc(entry("p3")).set(validPaymentEntry("uid_mark", "mark@gmail.com", { extra: 1 })));
+  // Nobody rewrites history, not even the owner
+  for (const db of [owner, mark]) {
+    await assertFails(db.doc(entry("p1")).update({ amount: 1 }));
+    await assertFails(db.doc(entry("p1")).set(validPaymentEntry(ALICE_UID, "alice@gmail.com", { amount: 1 })));
+    await assertFails(db.doc(entry("p1")).delete());
+  }
+  // A photographer and a stranger neither read nor write it
+  const eve = memberDb("uid_eve", "eve@gmail.com");
+  for (const [db, uid, email] of [[carol, "uid_carol", "carol@gmail.com"], [eve, "uid_eve", "eve@gmail.com"]]) {
+    await assertFails(db.doc(entry("p1")).get());
+    await assertFails(db.collection(`users/${ALICE_UID}/payments`).get());
+    await assertFails(db.doc(entry("p4")).set(validPaymentEntry(uid, email)));
+  }
+});
+
+test("A payment and its ledger entry go through together on an order that carries every field (rules expression budget)", async () => {
+  await seedRoleTeam(TEAM);
+  await seedFullBooking();
+  for (const [db, uid, email] of [[aliceDb(), ALICE_UID, "alice@gmail.com"], [memberDb("uid_mark", "mark@gmail.com"), "uid_mark", "mark@gmail.com"]]) {
+    await assertSucceeds(db.runTransaction(async (tx) => {
+      const order = db.doc(`users/${ALICE_UID}/bookings/b_full`);
+      const entry = db.doc(`users/${ALICE_UID}/payments/pay_${uid}`);
+      await tx.get(order);
+      await tx.get(entry);
+      tx.set(entry, validPaymentEntry(uid, email, { bookingId: "b_full" }));
+      tx.update(order, {
+        depositAmount: 7000, paymentMethod: "CASH", paymentHistory: `${Date.now()}|500|CASH|x|pay_${uid}`,
+        status: "CONFIRMED", pendingSync: false, syncedToSheet: false, updatedAt: serverTime(),
+      });
+    }));
+  }
+});
+
+test("The sheet password and the join token in settings/private are for the owner and full access only", async () => {
+  await seedRoleTeam(TEAM);
+  const path = `users/${ALICE_UID}/settings/private`;
+  const studio = `users/${ALICE_UID}/settings/studio`;
+  const secrets = () => ({ googleSheetsSecret: "s3cret", teamLinkToken: "abcdef0123456789abcdef0123456789", updatedAt: serverTime() });
+  const owner = aliceDb();
+  const mark = memberDb("uid_mark", "mark@gmail.com");
+  const frank = memberDb("uid_frank", "frank@gmail.com");
+  const carol = memberDb("uid_carol", "carol@gmail.com");
+  // Only the owner moves them there, taking them out of the settings everyone in the office reads
+  await assertFails(frank.doc(path).set(secrets()));
+  await assertFails(mark.doc(path).set(secrets()));
+  const move = owner.batch();
+  move.set(owner.doc(path), secrets());
+  move.update(owner.doc(studio), { googleSheetsSecret: "", teamLinkToken: "", secretsPrivate: true, updatedAt: serverTime() });
+  await assertSucceeds(move.commit());
+  await assertSucceeds(frank.doc(path).get());
+  for (const db of [mark, carol, memberDb("uid_eve", "eve@gmail.com")]) {
+    await assertFails(db.doc(path).get());
+    await assertFails(db.collection(`users/${ALICE_UID}/settings`).get());
+    await assertFails(db.doc(path).update({ googleSheetsSecret: "x", updatedAt: serverTime() }));
+  }
+  await assertSucceeds(mark.doc(studio).get());
+  // Full access keeps the sheet password up to date but does not choose the join token
+  await assertSucceeds(frank.doc(path).update({ googleSheetsSecret: "new", updatedAt: serverTime() }));
+  await assertFails(frank.doc(path).update({ teamLinkToken: "0000000000000000", updatedAt: serverTime() }));
+  await assertFails(frank.doc(studio).update({ secretsPrivate: false, updatedAt: serverTime() }));
+  await assertFails(frank.doc(path).delete());
+  await assertSucceeds(frank.doc(studio).update({ studioPhone: "0100", updatedAt: serverTime() }));
+  // Joining now goes by the private token; the old one stopped working
+  const join = async (uid, email, token) => {
+    const db = memberDb(uid, email);
+    const batch = db.batch();
+    batch.set(db.doc(`users/${ALICE_UID}/members/${email}`), {
+      ownerUid: ALICE_UID, ownerEmail: "alice@gmail.com", memberEmail: email, label: "x", role: "PHOTOGRAPHER",
+      active: true, linkToken: token, createdAt: serverTime(), updatedAt: serverTime(),
+    });
+    return batch.commit();
+  };
+  await assertFails(join("uid_new", "new@gmail.com", "0123456789abcdef0123456789abcdef"));
+  await assertSucceeds(join("uid_new", "new@gmail.com", "abcdef0123456789abcdef0123456789"));
+  // Then the member's own app takes the token off the record that managers can read, and nothing else
+  const fresh = memberDb("uid_new", "new@gmail.com");
+  const record = `users/${ALICE_UID}/members/new@gmail.com`;
+  await assertFails(fresh.doc(record).update({ linkToken: removeField(), role: "MANAGER", updatedAt: serverTime() }));
+  await assertFails(carol.doc(record).update({ linkToken: removeField(), updatedAt: serverTime() }));
+  await assertSucceeds(fresh.doc(record).update({ linkToken: removeField(), updatedAt: serverTime() }));
+});
+
+test("A photographer cannot reach another photographer's work, any price, or a higher role", async () => {
+  await seedRoleTeam(TEAM);
+  await seedAssignments();
+  const carol = memberDb("uid_carol", "carol@gmail.com");
+  const u = `users/${ALICE_UID}`;
+  const later = () => ({ updatedAt: serverTime() });
+  // Another member's order
+  await assertFails(carol.doc(`${u}/assignments/b_other__dave`).get());
+  await assertFails(carol.collection(`${u}/assignments`).get());
+  await assertFails(carol.doc(`${u}/assignments/b_other__dave`).update({ status: "DONE", ...later() }));
+  // Amounts
+  await assertFails(carol.doc(`${u}/bookings/b_assigned`).get());
+  await assertFails(carol.doc(`${u}/bookings/b_assigned`).update({ depositAmount: 0, ...later() }));
+  await assertFails(carol.doc(`${u}/bookings/b_assigned`).update({ totalAmount: 1, ...later() }));
+  await assertFails(carol.doc(`${u}/assignments/b_assigned__carol`).update({ fee: 9999, ...later() }));
+  await assertFails(carol.doc(`${u}/assignments/b_assigned__carol`).update({ feePaid: true, ...later() }));
+  await assertFails(carol.doc(`${u}/expenses/e1`).get());
+  await assertFails(carol.doc(`${u}/packages/p1`).update({ price: 1, ...later() }));
+  // Team secrets
+  await assertFails(carol.doc(`${u}/settings/studio`).get());
+  await assertFails(carol.doc(`${u}/settings/private`).get());
+  // A higher role, for themselves or a friend
+  for (const role of ["MANAGER", "FULL_ACCESS"]) {
+    await assertFails(carol.doc(`${u}/members/carol@gmail.com`).update({ role, ...later() }));
+    await assertFails(carol.doc(`studio_access/carol@gmail.com`).set({ ownerUid: ALICE_UID, ownerEmail: "alice@gmail.com", memberEmail: "carol@gmail.com", studioName: "x", role, active: true, createdAt: serverTime(), updatedAt: serverTime() }));
+  }
+  const mark = memberDb("uid_mark", "mark@gmail.com");
+  await assertFails(mark.doc(`${u}/members/mark@gmail.com`).update({ role: "FULL_ACCESS", ...later() }));
+  await assertFails(mark.doc(`${u}/members/carol@gmail.com`).update({ role: "MANAGER", ...later() }));
+  await assertFails(mark.doc(`${u}/packages/p1`).update({ price: 1, ...later() }));
 });

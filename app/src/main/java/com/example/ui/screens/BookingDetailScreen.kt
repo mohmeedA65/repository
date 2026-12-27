@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Payments
@@ -101,7 +102,9 @@ import com.example.data.ConnectedDevice
 import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
+import com.example.data.PaymentEntry
 import com.example.data.PaymentMethod
+import com.example.data.PendingPayment
 import com.example.data.ReminderOption
 import com.example.data.StudioDigits
 import com.example.data.StudioProfile
@@ -111,7 +114,9 @@ import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.ui.components.BookingStatusBadge
 import com.example.ui.components.EditorialReceiptCard
+import com.example.ui.components.PaidAmountReviewCard
 import com.example.ui.components.PaymentHistoryCard
+import com.example.ui.components.PaymentLedgerCard
 import com.example.ui.components.PhoneActionPickerDialog
 import com.example.ui.components.PhonePickerRequest
 import com.example.ui.components.StudioDesignTokens
@@ -161,6 +166,12 @@ fun BookingDetailScreen(
     onEditBooking: (Booking) -> Unit,
     onDuplicateBooking: ((Booking) -> Unit)? = null,
     onRecordPayment: (Booking, Double, PaymentMethod?) -> Unit,
+    paidAmountToReview: PendingPayment? = null,
+    onAnswerPaidAmount: (PendingPayment, Boolean) -> Unit = { _, _ -> },
+    paymentEntries: List<PaymentEntry> = emptyList(),
+    /** Other orders with this receipt number, made on two phones without internet. */
+    sameReceipt: List<Booking> = emptyList(),
+    onGiveNewReceipt: () -> Unit = {},
     onReopenBooking: (Booking) -> Unit,
     onAddFollowUpTask: (FollowUpTask) -> Unit,
     onToggleFollowUpTask: (FollowUpTask, Boolean) -> Unit,
@@ -455,6 +466,22 @@ fun BookingDetailScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (paidAmountToReview != null) item(key = "detail_paid_review", contentType = "paid_review") {
+                    PaidAmountReviewCard(paidAmountToReview, currency, onAnswer = { onAnswerPaidAmount(paidAmountToReview, it) })
+                }
+                if (sameReceipt.isNotEmpty() && permissions.canCreateAndEditBookings) {
+                    item(key = "detail_same_receipt", contentType = "status_banner") {
+                        StudioInlineStatusBanner(
+                            icon = Icons.Outlined.ErrorOutline,
+                            message = tr(
+                                "رقم الإيصال ده موجود كمان في أوردر «${sameReceipt.first().clientName}»",
+                                "This receipt number is also on the order of “${sameReceipt.first().clientName}”"
+                            ),
+                            tint = semanticCrimsonColor(),
+                            action = { TextButton(onClick = onGiveNewReceipt) { Text(tr("رقم جديد", "New number")) } }
+                        )
+                    }
+                }
                 when (currentTab) {
                     BookingDetailTab.RECEIPT -> {
                         if (myAssignment != null) item(key = "detail_my_assignment", contentType = "crew_card") {
@@ -787,6 +814,9 @@ fun BookingDetailScreen(
 
                         item(key = "detail_payment_history", contentType = "payment_history") {
                             PaymentHistoryCard(booking = booking, currency = currency)
+                        }
+                        item(key = "detail_payment_ledger", contentType = "payment_ledger") {
+                            PaymentLedgerCard(paymentEntries, booking.depositAmount, currency)
                         }
                     }
 

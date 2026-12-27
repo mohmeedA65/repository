@@ -6,6 +6,8 @@ import { CrewStatusCard, MyAssignmentCard } from './CrewCards';
 import { SaveContactButton } from './SaveContactButton';
 import { ClientMessageSheet } from './ClientMessageSheet';
 import { DeliveryCard } from './DeliveryCard';
+import { PaymentLedger } from './PaymentLedger';
+import { newPaymentId } from '../lib/repository';
 import { mapsLink } from './HomeTab';
 import { Sheet, useConfirm } from './ui';
 import { addToPhoneCalendar } from '../lib/calendarFile';
@@ -37,7 +39,7 @@ interface BookingDetailModalProps {
   onClose: () => void;
   onEdit: (booking: Booking) => void;
   onDelete: (bookingId: string) => Promise<void>;
-  onRecordPayment: (bookingId: string, amount: number, method: PaymentMethod, note: string, atMillis: number) => Promise<void>;
+  onRecordPayment: (bookingId: string, amount: number, method: PaymentMethod, note: string, atMillis: number, paymentId: string) => Promise<void>;
   onChangeStatus: (booking: Booking, nextStatus: BookingStatus) => Promise<void>;
   onToggleCheckIn: (booking: Booking) => Promise<void>;
   onSaveDelivery?: (booking: Booking, stage: DeliveryStage, galleryLink: string) => Promise<void>;
@@ -105,7 +107,7 @@ export function BookingDetailModal({
         }).format(new Date(booking.sessionDateMillis))
       : lang === 'en' ? 'Not set yet' : 'لسه ما اتحددش';
 
-  const payTry = useRef<{ amount: number; at: number } | null>(null);
+  const payTry = useRef<{ amount: number; at: number; id: string } | null>(null);
   const handlePaymentSubmit = async () => {
     const amt = parseNumberOrZero(normalizeToLatin(payAmount));
     if (amt <= 0) {
@@ -113,10 +115,10 @@ export function BookingDetailModal({
       return;
     }
     // Trying again after a failure is the same payment, not a second one.
-    if (payTry.current?.amount !== amt) payTry.current = { amount: amt, at: Date.now() };
+    if (payTry.current?.amount !== amt) payTry.current = { amount: amt, at: Date.now(), id: newPaymentId() };
     setBusy(true);
     try {
-      await onRecordPayment(booking.id, amt, payMethod, payNote, payTry.current.at);
+      await onRecordPayment(booking.id, amt, payMethod, payNote, payTry.current.at, payTry.current.id);
       payTry.current = null;
       setPayAmount('');
       setPayNote('');
@@ -394,6 +396,7 @@ export function BookingDetailModal({
                 ))}
               </div>
             )}
+            <PaymentLedger booking={booking} currency={currency} lang={lang} />
           </div>
           )}
 

@@ -459,9 +459,8 @@ object BookingImportPlanner {
         val isPast = millis in 1 until BookingAutoLifecycleLogic.startOfTodayMillis(nowMillis)
         val written = readStatus(text)
         return when {
-            written == BookingStatus.CANCELLED || written == BookingStatus.COMPLETED -> written
-            isPast -> BookingStatus.COMPLETED
             written != null -> written
+            isPast -> BookingStatus.COMPLETED
             deposit > 0.0 -> BookingStatus.CONFIRMED
             else -> BookingStatus.PENDING
         }
@@ -534,8 +533,9 @@ object BookingImportPlanner {
     /** The same checks between the rows of the file itself. */
     private class SeenInFile {
         private val receipts = HashMap<String, Pair<Int, String>>()
-        private val phoneDays = HashMap<String, Pair<Int, String>>()
-        private val nameDays = HashMap<String, Triple<Int, String, Boolean>>()
+        private class First(val row: Int, val sheet: String, val receipt: String, val hasPhone: Boolean)
+        private val phoneDays = HashMap<String, First>()
+        private val nameDays = HashMap<String, First>()
 
         fun findAndAdd(row: Int, sheet: String, receipt: String, nameKey: String, phones: List<String>, day: Int): Seen? {
             var found: Seen? = null
@@ -544,17 +544,20 @@ object BookingImportPlanner {
                 receipts[k]?.let { found = Seen(it.first, it.second, ImportText("نفس رقم الإيصال ($receipt)", "Same receipt number ($receipt)")) }
                 receipts.putIfAbsent(k, row to sheet)
             }
+            // Two receipt numbers in one file are two orders, even on one day for one client.
+            fun mayRepeat(first: First) = receipt.isEmpty() || first.receipt.isEmpty()
+            val here = First(row, sheet, receipt, phones.isNotEmpty())
             if (day != 0) {
                 for (p in phones) {
                     val k = "$day|${StudioPhoneUtils.comparisonKey(p)}"
-                    if (found == null) phoneDays[k]?.let { found = Seen(it.first, it.second, ImportText("نفس التليفون ونفس اليوم", "Same phone and day")) }
-                    phoneDays.putIfAbsent(k, row to sheet)
+                    if (found == null) phoneDays[k]?.takeIf(::mayRepeat)?.let { found = Seen(it.row, it.sheet, ImportText("نفس التليفون ونفس اليوم", "Same phone and day")) }
+                    phoneDays.putIfAbsent(k, here)
                 }
                 val k = "$day|$nameKey"
-                if (found == null) nameDays[k]?.takeIf { !it.third || phones.isEmpty() }?.let {
-                    found = Seen(it.first, it.second, ImportText("نفس الاسم ونفس اليوم", "Same name and day"))
+                if (found == null) nameDays[k]?.takeIf { mayRepeat(it) && (!it.hasPhone || phones.isEmpty()) }?.let {
+                    found = Seen(it.row, it.sheet, ImportText("نفس الاسم ونفس اليوم", "Same name and day"))
                 }
-                nameDays.putIfAbsent(k, Triple(row, sheet, phones.isNotEmpty()))
+                nameDays.putIfAbsent(k, here)
             }
             return found
         }

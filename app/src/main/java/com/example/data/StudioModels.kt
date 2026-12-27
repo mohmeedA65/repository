@@ -89,26 +89,24 @@ object StudioDigits {
  * and photographer name matching (unifies أ/إ/آ -> ا, ة -> ه, ى -> ي, strips tashkeel).
  */
 object StudioArabicSearch {
-    private val DIACRITICS_REGEX = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
-    private val WHITESPACE_REGEX = Regex("\\s+")
-
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
+        // One pass without patterns: this runs for every word of every order.
         val latinDigits = StudioDigits.normalizeToLatin(raw)
-        val noDiacritics = if (latinDigits.any { it in '\u0640'..'\u0670' }) DIACRITICS_REGEX.replace(latinDigits, "") else latinDigits
-        val unified = buildString(noDiacritics.length) {
-            for (ch in noDiacritics) {
-                when (ch) {
-                    'أ', 'إ', 'آ', 'ٱ' -> append('ا')
-                    'ة' -> append('ه')
-                    'ى' -> append('ي')
-                    'ؤ' -> append('و')
-                    'ئ' -> append('ي')
-                    else -> append(ch)
-                }
+        val unified = StringBuilder(latinDigits.length)
+        for (ch in latinDigits) {
+            when {
+                ch.isWhitespace() -> if (unified.isNotEmpty() && unified.last() != ' ') unified.append(' ')
+                ch in '\u064B'..'\u065F' || ch == '\u0670' || ch == '\u0640' -> Unit
+                ch == 'أ' || ch == 'إ' || ch == 'آ' || ch == 'ٱ' -> unified.append('ا')
+                ch == 'ة' -> unified.append('ه')
+                ch == 'ى' || ch == 'ئ' -> unified.append('ي')
+                ch == 'ؤ' -> unified.append('و')
+                else -> unified.append(ch)
             }
         }
-        return WHITESPACE_REGEX.replace(unified.trim(), " ").lowercase(Locale.getDefault())
+        if (unified.isNotEmpty() && unified.last() == ' ') unified.setLength(unified.length - 1)
+        return unified.toString().lowercase(Locale.getDefault())
     }
 
     fun containsQuery(haystack: String?, normalizedQuery: String): Boolean {
@@ -500,7 +498,9 @@ data class PaymentRecord(
     val amount: Double,
     val method: String = PaymentMethod.CASH.name,
     val dateMillis: Long = 0L,
-    val note: String = ""
+    val note: String = "",
+    /** Tells this payment apart from any other; blank on payments from before ids existed. */
+    val id: String = ""
 ) {
     fun methodEnum(): PaymentMethod = PaymentMethod.fromRaw(method)
 }
@@ -516,6 +516,8 @@ data class AtomicPaymentMutation(
 object PaymentHistoryCodec {
     private const val RECORD_SEP = ";"
     private const val FIELD_SEP = "|"
+    private const val MAX_RECORDS = 40
+    private const val MAX_LENGTH = 4000
 
     fun parse(raw: String): List<PaymentRecord> {
         if (raw.isBlank()) return emptyList()
@@ -533,39 +535,51 @@ object PaymentHistoryCodec {
                 amount = amount,
                 method = PaymentMethod.fromRaw(method).name,
                 dateMillis = dateMillis,
-                note = note
+                note = note,
+                id = parts.getOrNull(4)?.trim().orEmpty()
             )
         }
     }
 
+    /** An older app version may have dropped the id, so the moment of the payment counts too. */
+    fun contains(raw: String, id: String, atMillis: Long): Boolean = parse(raw).any {
+        if (it.id.isNotEmpty() && id.isNotEmpty()) it.id == id else it.dateMillis == atMillis
+    }
+
     fun serialize(records: List<PaymentRecord>): String {
-        val serializedEntries = records
-            .filter { it.amount > 0.0 }
-            .map { rec ->
-                val safeAmt = if (rec.amount % 1.0 == 0.0) rec.amount.toLong().toString() else rec.amount.toString()
-                val safeNote = rec.note.replace(RECORD_SEP, " ").replace(FIELD_SEP, " ").trim().take(80)
-                val safeMethod = PaymentMethod.fromRaw(rec.method).name
-                "${rec.dateMillis}$FIELD_SEP$safeAmt$FIELD_SEP$safeMethod$FIELD_SEP$safeNote"
-            }
-        // Keep the newest complete entries within the 4000-char Firestore limit without chopping mid-record
-        val keptReversed = ArrayList<String>(serializedEntries.size)
-        var totalLen = 0
-        for (i in serializedEntries.lastIndex downTo 0) {
-            val entry = serializedEntries[i]
-            val addedLen = if (keptReversed.isEmpty()) entry.length else entry.length + RECORD_SEP.length
-            if (totalLen + addedLen > 4000) break
-            keptReversed.add(entry)
-            totalLen += addedLen
+        var kept = records.filter { it.amount > 0.0 }
+        var entries = kept.map(::write)
+        // Too long for the order: the two oldest become one, so the list still adds up to what was paid.
+        while (kept.size > 1 && (kept.size > MAX_RECORDS || entries.sumOf { it.length + 1 } - 1 > MAX_LENGTH)) {
+            val oldest = kept[0]
+            val merged = oldest.copy(amount = cents(oldest.amount + kept[1].amount), note = "دفعات قديمة مجمّعة", id = "")
+            kept = listOf(merged) + kept.drop(2)
+            entries = listOf(write(merged)) + entries.drop(2)
         }
-        keptReversed.reverse()
-        return keptReversed.joinToString(RECORD_SEP)
+        return entries.joinToString(RECORD_SEP)
+    }
+
+    private fun write(rec: PaymentRecord): String {
+        fun clean(text: String) = text.replace(RECORD_SEP, " ").replace(FIELD_SEP, " ").trim()
+        val amount = if (rec.amount % 1.0 == 0.0) rec.amount.toLong().toString() else rec.amount.toString()
+        val fields = listOf(rec.dateMillis.toString(), amount, PaymentMethod.fromRaw(rec.method).name, clean(rec.note).take(80))
+        return (if (rec.id.isEmpty()) fields else fields + clean(rec.id)).joinToString(FIELD_SEP)
+    }
+
+    private fun cents(value: Double) = kotlin.math.round(value * 100.0) / 100.0
+
+    /** The amount a payment had before it was corrected by hand, so the change is not silent. */
+    private fun correctedNote(rec: PaymentRecord): String {
+        val base = rec.note.substringBefore(" (كان ").ifBlank { "دفعة" }
+        val first = Regex(""" \(كان ([\d.]+)\)""").find(rec.note)?.groupValues?.get(1)
+            ?: if (rec.amount % 1.0 == 0.0) rec.amount.toLong().toString() else rec.amount.toString()
+        return "${base.take(50)} (كان $first)"
     }
 
     fun append(raw: String, record: PaymentRecord): String {
-        if (record.amount <= 0.0) return raw.take(4000)
+        if (record.amount <= 0.0) return raw
         val existing = parse(raw)
-        val updated = (existing + record).takeLast(40)
-        return serialize(updated)
+        return serialize(existing + record)
     }
 
     fun reconcileForDepositChange(
@@ -616,7 +630,8 @@ object PaymentHistoryCodec {
                     only.copy(
                         amount = safeNew,
                         method = resolvedMethod,
-                        dateMillis = if (only.dateMillis > 0L) only.dateMillis else nowMillis
+                        dateMillis = if (only.dateMillis > 0L) only.dateMillis else nowMillis,
+                        note = if (kotlin.math.abs(only.amount - safeNew) < 0.005) only.note else correctedNote(only)
                     )
                 )
             )
@@ -649,7 +664,7 @@ object PaymentHistoryCodec {
                     val remainingAmt = kotlin.math.round((rec.amount - toDeduct) * 100.0) / 100.0
                     mutable[i] = rec.copy(
                         amount = remainingAmt,
-                        note = if (rec.note.contains("معدّلة")) rec.note else "${rec.note.ifBlank { "دفعة" }} (معدّلة)"
+                        note = correctedNote(rec)
                     )
                     toDeduct = 0.0
                 }
@@ -674,7 +689,8 @@ object PaymentHistoryCodec {
         addedAmount: Double,
         paymentMethod: PaymentMethod? = null,
         note: String = "",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        paymentId: String = ""
     ): AtomicPaymentMutation {
         require(addedAmount > 0.0 && !addedAmount.isNaN() && !addedAmount.isInfinite()) {
             AppLocalization.tr("مبلغ الدفعة يجب أن يكون أكبر من صفر", "Payment amount must be greater than zero")
@@ -719,9 +735,10 @@ object PaymentHistoryCodec {
                 amount = roundedAdded,
                 method = effectiveMethod.name,
                 dateMillis = nowMillis,
-                note = entryNote
+                note = entryNote,
+                id = paymentId
             )
-        ).trim().take(4000)
+        )
 
         return AtomicPaymentMutation(
             newDepositAmount = updatedDeposit,
@@ -925,6 +942,8 @@ data class StudioProfile(
     val receiptTerms: String = DEFAULT_RECEIPT_TERMS,
     val defaultReminderMinutes: Long = 1440L,
     val teamLinkToken: String = "",
+    /** The sheet password and [teamLinkToken] are in settings/private, which a MANAGER cannot read. */
+    val secretsPrivate: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

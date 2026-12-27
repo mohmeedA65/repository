@@ -183,10 +183,12 @@ class GoogleSheetsPeriodicSyncWorker(
                 .get()
                 .await()
             val storedProfile = if (profileSnap.exists()) {
-                profileSnap.toObject(
-                    StudioProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: StudioProfile(userId = workspaceOwnerId)
+                repository.withSecrets(
+                    profileSnap.toObject(
+                        StudioProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: StudioProfile(userId = workspaceOwnerId)
+                )
             } else {
                 StudioProfile(
                     userId = workspaceOwnerId,

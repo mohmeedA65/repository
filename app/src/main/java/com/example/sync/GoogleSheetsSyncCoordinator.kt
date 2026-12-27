@@ -128,18 +128,25 @@ object GoogleSheetsSyncCoordinator {
 
         // 3. Push unsynced bookings (unified pendingSync || !syncedToSheet rule)
         // Also clear stuck pendingSync on zero-amount complimentary bookings so badges don't stick forever.
-        val zeroAmountPending = workingBookings.filter { b ->
+        // The older script refuses them; the newer one keeps them like any other order.
+        val takesZero = syncClient.isNewScript(endpointUrl, secretToken) == true
+        val zeroAmountPending = if (takesZero) emptyList() else workingBookings.filter { b ->
             b.id.isNotBlank() && b.pendingSync && ReceiptPricingCalculator.calculate(b).finalTotal <= 0.0
         }
         for (z in zeroAmountPending) {
             repository.updateBookingSyncState(z.id, pendingSync = false, syncedToSheet = false)
         }
 
+        // One receipt is one row in the sheet, so two orders sharing it would take turns erasing each other there.
+        // The order's screen asks to give one of them a new number.
+        val shared = workingBookings.groupingBy { StudioRepository.normalizeReceiptKey(it.receiptNumber) }.eachCount()
+            .filterValues { it > 1 }.keys - ""
         val pendingToPush = workingBookings.filter { b ->
             b.id.isNotBlank() &&
+                StudioRepository.normalizeReceiptKey(b.receiptNumber) !in shared &&
                 (b.pendingSync || !b.syncedToSheet) &&
                 b.clientName.isNotBlank() &&
-                ReceiptPricingCalculator.calculate(b).finalTotal > 0.0
+                (takesZero || ReceiptPricingCalculator.calculate(b).finalTotal > 0.0)
         }
         var pushedOk = 0
         var pushedFailed = 0

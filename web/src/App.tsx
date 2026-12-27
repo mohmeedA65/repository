@@ -471,7 +471,7 @@ export function App() {
             setSelectedBookingId(null);
             store.showToast(lang === 'en' ? 'Booking deleted' : 'تم حذف الحجز');
           }}
-          onRecordPayment={async (id, amt, method, note, atMillis) => {
+          onRecordPayment={async (id, amt, method, note, atMillis, paymentId) => {
             await recordBookingPayment({
               ownerUid: store.workspaceOwnerId,
               bookingId: id,
@@ -479,6 +479,7 @@ export function App() {
               paymentMethod: method,
               note,
               atMillis,
+              paymentId,
             });
             store.showToast(lang === 'en' ? 'Payment recorded ✓' : 'تم تسجيل الدفعة بنجاح ✓');
           }}
@@ -590,8 +591,7 @@ export function App() {
           onClose={() => setEditingBooking(undefined)}
           onSave={async (draft, existing) => {
             if (existing) {
-              const live = store.bookings.find((x) => x.id === existing.id) ?? existing;
-              await saveEditedBooking(store.workspaceOwnerId, existing, live, { ...existing, ...draft });
+              await saveEditedBooking(store.workspaceOwnerId, existing, { ...existing, ...draft });
               store.showToast(lang === 'en' ? 'Booking updated ✓' : 'تم تحديث الحجز بنجاح ✓');
             } else {
               await createBooking(store.workspaceOwnerId, draft);

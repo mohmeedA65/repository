@@ -318,8 +318,9 @@ service cloud.firestore {
           'userId', 'studioName', 'studioEnglishName', 'studioPhone', 'studioPhone2',
           'studioAddress', 'qrUrl', 'googleSheetsUrl', 'googleSheetsSecret',
           'deletedReceiptNumbers', 'receiptTheme', 'currency', 'receiptTerms',
-          'defaultReminderMinutes', 'teamLinkToken', 'createdAt', 'updatedAt'
+          'defaultReminderMinutes', 'teamLinkToken', 'secretsPrivate', 'createdAt', 'updatedAt'
         ]) &&
+        (!('secretsPrivate' in data) || data.secretsPrivate is bool) &&
         data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
         data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100 &&
         data.studioEnglishName is string && data.studioEnglishName.size() <= 100 &&
@@ -357,13 +358,51 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // The team join token lives in settings/private once the owner's app has moved it there, and in
+    // settings/studio before that.
+    function teamLinkToken(userId) {
+      let secrets = /databases/$(database)/documents/users/$(userId)/settings/private;
+      let studio = /databases/$(database)/documents/users/$(userId)/settings/studio;
+      return exists(secrets)
+        ? get(secrets).data.get('teamLinkToken', '')
+        : (exists(studio) ? get(studio).data.get('teamLinkToken', '') : '');
+    }
+
     function hasValidTeamLinkToken(userId, token) {
       return token is string &&
         token.size() >= 16 &&
         token.size() <= 128 &&
-        exists(/databases/$(database)/documents/users/$(userId)/settings/studio) &&
-        get(/databases/$(database)/documents/users/$(userId)/settings/studio).data.teamLinkToken is string &&
-        get(/databases/$(database)/documents/users/$(userId)/settings/studio).data.teamLinkToken == token;
+        teamLinkToken(userId) == token;
+    }
+
+    function isValidStudioSecrets(data) {
+      return data.keys().hasOnly(['googleSheetsSecret', 'teamLinkToken', 'updatedAt']) &&
+        data.get('googleSheetsSecret', '') is string && data.get('googleSheetsSecret', '').size() <= 200 &&
+        data.get('teamLinkToken', '') is string && data.get('teamLinkToken', '').size() <= 128 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // One change to what a client paid. Signed by the account that made it, and never changed afterwards.
+    function isValidPaymentEntry(data) {
+      return data.keys().hasOnly([
+          'bookingId', 'receiptNumber', 'clientName', 'kind', 'amount', 'before', 'after', 'method',
+          'note', 'atMillis', 'source', 'device', 'byUid', 'byEmail', 'createdAt'
+        ]) &&
+        isValidId(data.bookingId) &&
+        data.receiptNumber is string && data.receiptNumber.size() <= 40 &&
+        data.clientName is string && data.clientName.size() <= 100 &&
+        data.kind in ['OPENING', 'PAYMENT', 'CREW_CASH', 'CORRECTION', 'SHEET', 'IMPORT'] &&
+        isValidNumber(data.amount) && data.amount >= -100000000 && data.amount <= 100000000 &&
+        isValidNumber(data.before) && data.before >= 0 && data.before <= 100000000 &&
+        isValidNumber(data.after) && data.after >= 0 && data.after <= 100000000 &&
+        data.method in ['CASH', 'INSTAPAY', 'VODAFONE_CASH', 'BANK_TRANSFER', 'CARD'] &&
+        data.note is string && data.note.size() <= 200 &&
+        data.atMillis is int && data.atMillis > 0 &&
+        data.source in ['ANDROID', 'IPHONE'] &&
+        data.device is string && data.device.size() <= 80 &&
+        data.byUid == request.auth.uid &&
+        data.byEmail is string && data.byEmail.lower() == request.auth.token.get('email', '').lower() &&
+        data.createdAt == request.time;
     }
 
     function isValidStudioAccess(data, memberEmail) {
@@ -536,6 +575,15 @@ service cloud.firestore {
       allow delete: if canManageBookings(userId) && isValidId(assignmentId);
     }
 
+    // The payment ledger: added to, never edited and never deleted, not even by the owner.
+    match /users/{userId}/payments/{paymentId} {
+      allow read: if canManageBookings(userId);
+      allow create: if canManageBookings(userId) &&
+                       isValidId(paymentId) &&
+                       isValidPaymentEntry(incoming());
+      allow update, delete: if false;
+    }
+
     match /users/{userId}/expenses/{expenseId} {
       allow list: if hasFullStudioAccess(userId);
       allow get: if hasFullStudioAccess(userId) && isValidId(expenseId);
@@ -599,27 +647,40 @@ service cloud.firestore {
     }
 
     match /users/{userId}/settings/{settingId} {
-      allow list: if canManageBookings(userId);
-      allow get: if canManageBookings(userId) && isValidId(settingId);
+      // settings/private holds the Google Sheets password and the team join token, so a MANAGER never reads it.
+      allow list: if hasFullStudioAccess(userId);
+      allow get: if isValidId(settingId) &&
+                    (settingId == 'private' ? hasFullStudioAccess(userId) : canManageBookings(userId));
+
+      // Only the owner chooses the join token; a FULL_ACCESS member may only change the sheet password.
+      allow create: if settingId == 'private' && isOwner(userId) && isValidStudioSecrets(incoming());
+      allow update: if settingId == 'private' &&
+                       isValidStudioSecrets(incoming()) &&
+                       (isOwner(userId) ||
+                        (hasFullStudioAccess(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['googleSheetsSecret', 'updatedAt'])));
 
       // A member must never be able to choose the team join token: otherwise they could
       // delete + recreate this doc with a token they know and re-join after being revoked.
-      allow create: if hasFullStudioAccess(userId) &&
+      allow create: if settingId != 'private' &&
+                       hasFullStudioAccess(userId) &&
                        isValidId(settingId) &&
                        isValidStudioProfile(incoming(), userId) &&
                        (isOwner(userId) || incoming().get('teamLinkToken', '') == '');
 
-      allow update: if hasFullStudioAccess(userId) &&
+      allow update: if settingId != 'private' &&
+                       hasFullStudioAccess(userId) &&
                        isValidId(settingId) &&
                        isValidStudioProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       (isOwner(userId) || !('teamLinkToken' in incoming().diff(existing()).affectedKeys())) &&
+                       (isOwner(userId) ||
+                        !incoming().diff(existing()).affectedKeys().hasAny(['teamLinkToken', 'secretsPrivate'])) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'studioName', 'studioEnglishName', 'studioPhone', 'studioPhone2',
                          'studioAddress', 'qrUrl', 'googleSheetsUrl', 'googleSheetsSecret',
                          'deletedReceiptNumbers', 'receiptTheme', 'currency', 'receiptTerms',
-                         'defaultReminderMinutes', 'teamLinkToken', 'updatedAt'
+                         'defaultReminderMinutes', 'teamLinkToken', 'secretsPrivate', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(settingId);
@@ -653,6 +714,14 @@ service cloud.firestore {
                           'linkToken' in incoming() &&
                           hasValidTeamLinkToken(userId, incoming().linkToken))
                        );
+
+      // Once joined, the member's app takes the join token off the record, because managers read this list.
+      allow update: if isValidMemberEmail(memberEmail) &&
+                       signedInEmail() == memberEmail &&
+                       existing().active == true &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['linkToken', 'updatedAt']) &&
+                       !('linkToken' in incoming()) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       // A member may leave, but a suspended member may not delete the record and rejoin with the
       // team link: the suspension only goes away when the owner turns it off.

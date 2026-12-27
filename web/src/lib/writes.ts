@@ -3,8 +3,10 @@ import type { Unsubscribe } from 'firebase/firestore';
 /** Something the person should be told in plain words; [code] picks the words. */
 export class StudioError extends Error {
   constructor(
-    readonly code: 'offline' | 'order-gone',
-    message: string
+    readonly code: 'offline' | 'order-gone' | 'paid-changed',
+    message: string,
+    /** With 'paid-changed': what the order says was paid now. */
+    readonly amount = 0
   ) {
     super(message);
   }

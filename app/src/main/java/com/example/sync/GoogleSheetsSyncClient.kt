@@ -81,6 +81,9 @@ class GoogleSheetsSyncClient(
             "offer"
         )
 
+        /** Which links lead to the newer script, for as long as the app runs. */
+        internal val newScripts = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
@@ -1061,13 +1064,51 @@ class GoogleSheetsSyncClient(
         }
     }
 
+    /**
+     * Whether the studio's script is the newer one (google-sheet/Code.gs): it takes the password inside the
+     * request, never in the link, and accepts orders with a zero total. Asked once per link. A script that
+     * does not know the question answers with an error and changes nothing. Null when it could not be reached:
+     * the password must not go into a link only because the internet dropped.
+     */
+    suspend fun isNewScript(endpointUrl: String, secretToken: String): Boolean? = withContext(Dispatchers.IO) {
+        val url = buildPostBaseUrl(endpointUrl)
+        newScripts[url]?.let { return@withContext it }
+        runCatching {
+            httpClient.newCall(sheetPost(url, """{"action":"hello"}""", secretToken.trim(), newScript = true)).execute().use { response ->
+                val answer = response.body?.string().orEmpty().trim()
+                val api = runCatching { (MinimalJsonParser(answer).parseValue() as? Map<*, *>)?.get("api") }.getOrNull()
+                val isNew = (api as? Number)?.let { it.toInt() >= 2 } == true
+                // An error page says nothing about the script, so it is asked again next time.
+                if (response.isSuccessful) newScripts[url] = isNew
+                isNew
+            }
+        }.getOrNull()
+    }
+
+    private fun unreachable() = AppLocalization.tr(
+        "Error: تعذر الاتصال بـ Google Sheets — راجع النت وجرّب تاني",
+        "Error: Could not reach Google Sheets — check the internet and try again"
+    )
+
+    /** [payloadJson] with the password added inside it for the newer script, in the link for the older one. */
+    private fun sheetPost(endpointUrl: String, payloadJson: String, secret: String, newScript: Boolean): Request {
+        val body = if (newScript) payloadJson.dropLast(1) + ",\"token\":${escapeJsonString(secret)}}" else payloadJson
+        return Request.Builder()
+            .url(buildPostBaseUrl(endpointUrl, if (newScript) "" else secret))
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Charset", "utf-8")
+            .apply { if (secret.isNotEmpty() && !newScript) header("X-Studio-Token", secret) }
+            .post(body.toRequestBody(JSON_UTF8_MEDIA_TYPE))
+            .build()
+    }
+
     suspend fun syncBooking(
         endpointUrl: String,
         booking: Booking,
         profile: StudioProfile = StudioProfile()
     ): SheetSyncResult = withContext(Dispatchers.IO) {
         val secret = profile.googleSheetsSecret.trim()
-        val cleanUrl = buildPostBaseUrl(endpointUrl, secret)
+        val cleanUrl = buildPostBaseUrl(endpointUrl)
         if (!isValidAppsScriptUrl(cleanUrl)) {
             return@withContext SheetSyncResult(
                 success = false,
@@ -1087,7 +1128,8 @@ class GoogleSheetsSyncClient(
             )
         }
         val fin = ReceiptPricingCalculator.calculate(booking)
-        if (fin.finalTotal <= 0.0) {
+        val newScript = isNewScript(cleanUrl, secret) ?: return@withContext SheetSyncResult(false, unreachable())
+        if (fin.finalTotal <= 0.0 && !newScript) {
             return@withContext SheetSyncResult(
                 success = false,
                 message = AppLocalization.tr(
@@ -1098,16 +1140,7 @@ class GoogleSheetsSyncClient(
         }
 
         val payloadJson = buildBookingPayloadJson(booking)
-        val requestBody = payloadJson.toRequestBody(JSON_UTF8_MEDIA_TYPE)
-        val reqBuilder = Request.Builder()
-            .url(cleanUrl)
-            .header("Accept", "text/plain, application/json, */*")
-            .header("Accept-Charset", "utf-8")
-            .post(requestBody)
-        if (secret.isNotEmpty()) {
-            reqBuilder.header("X-Studio-Token", secret)
-        }
-        val request = reqBuilder.build()
+        val request = sheetPost(cleanUrl, payloadJson, secret, newScript)
 
         runCatching {
             httpClient.newCall(request).execute().use { response ->
@@ -1128,10 +1161,7 @@ class GoogleSheetsSyncClient(
         }.getOrElse { ex ->
             SheetSyncResult(
                 success = false,
-                message = AppLocalization.tr(
-                    "Error: تعذر الاتصال بـ Google Sheets — راجع النت وجرّب تاني",
-                    "Error: Could not reach Google Sheets — check the internet and try again"
-                )
+                message = unreachable()
             )
         }
     }
@@ -1149,7 +1179,7 @@ class GoogleSheetsSyncClient(
         profile: StudioProfile = StudioProfile()
     ): SheetSyncResult = withContext(Dispatchers.IO) {
         val secret = profile.googleSheetsSecret.trim()
-        val cleanUrl = buildPostBaseUrl(endpointUrl, secret)
+        val cleanUrl = buildPostBaseUrl(endpointUrl)
         if (!isValidAppsScriptUrl(cleanUrl)) {
             return@withContext SheetSyncResult(
                 success = false,
@@ -1170,22 +1200,14 @@ class GoogleSheetsSyncClient(
             )
         }
 
+        val newScript = isNewScript(cleanUrl, secret) ?: return@withContext SheetSyncResult(false, unreachable())
         val payloadJson = buildDeletePayloadJson(
             receiptNumber = cleanReceiptId,
             clientName = clientName,
             occasionType = occasionType,
             sessionDateMillis = sessionDateMillis
         )
-        val requestBody = payloadJson.toRequestBody(JSON_UTF8_MEDIA_TYPE)
-        val reqBuilder = Request.Builder()
-            .url(cleanUrl)
-            .header("Accept", "text/plain, application/json, */*")
-            .header("Accept-Charset", "utf-8")
-            .post(requestBody)
-        if (secret.isNotEmpty()) {
-            reqBuilder.header("X-Studio-Token", secret)
-        }
-        val request = reqBuilder.build()
+        val request = sheetPost(cleanUrl, payloadJson, secret, newScript)
 
         runCatching {
             httpClient.newCall(request).execute().use { response ->
@@ -1235,16 +1257,18 @@ class GoogleSheetsSyncClient(
         }
 
         val secret = secretToken.trim()
-        val fetchUrl = buildFetchAllUrl(cleanBase, secret)
-        val reqBuilder = Request.Builder()
-            .url(fetchUrl)
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Accept-Charset", "utf-8")
-            .get()
-        if (secret.isNotEmpty()) {
-            reqBuilder.header("X-Studio-Token", secret)
+        val newScript = isNewScript(cleanBase, secret) ?: return@withContext SheetFetchResult(false, message = unreachable())
+        val request = if (newScript) {
+            sheetPost(cleanBase, """{"action":"all"}""", secret, newScript = true)
+        } else {
+            Request.Builder()
+                .url(buildFetchAllUrl(cleanBase, secret))
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Accept-Charset", "utf-8")
+                .apply { if (secret.isNotEmpty()) header("X-Studio-Token", secret) }
+                .get()
+                .build()
         }
-        val request = reqBuilder.build()
 
         runCatching {
             httpClient.newCall(request).execute().use { response ->

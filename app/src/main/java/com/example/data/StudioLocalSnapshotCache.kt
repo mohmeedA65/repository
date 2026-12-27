@@ -714,6 +714,7 @@ object StudioLocalSnapshotCache {
         put("receiptTerms", p.receiptTerms)
         put("defaultReminderMinutes", p.defaultReminderMinutes)
         put("teamLinkToken", p.teamLinkToken)
+        put("secretsPrivate", p.secretsPrivate)
         put("createdAtMs", timestampToMillis(p.createdAt))
         put("updatedAtMs", timestampToMillis(p.updatedAt))
     }
@@ -745,6 +746,7 @@ object StudioLocalSnapshotCache {
             receiptTerms = o.optString("receiptTerms", DEFAULT_RECEIPT_TERMS),
             defaultReminderMinutes = o.optLong("defaultReminderMinutes", 1440L),
             teamLinkToken = o.optString("teamLinkToken", ""),
+            secretsPrivate = o.optBoolean("secretsPrivate", false),
             createdAt = millisToTimestamp(o.optLong("createdAtMs", 0L)),
             updatedAt = millisToTimestamp(o.optLong("updatedAtMs", 0L))
         )

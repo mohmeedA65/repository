@@ -1628,7 +1628,7 @@ class StudioCoreUnitTest {
         val nov20 = BookingCalendarLogic.startOfDayMillis(2026, Calendar.NOVEMBER, 20, 12)
 
         val bookings = listOf(
-            // Duplicate #1048 / #1049 on exact same day -> must collapse to 1 booking (NOT VIP)
+            // Duplicate #1048 / #1049 on exact same day -> both receipts stay, with a note (NOT VIP)
             Booking(
                 id = "b_1048",
                 receiptNumber = "1048",
@@ -1649,7 +1649,7 @@ class StudioCoreUnitTest {
                 depositAmount = 2000.0,
                 status = BookingStatus.CONFIRMED.name
             ),
-            // Duplicate #1085 / #1086 edited location on same day -> must collapse to 1 booking (NOT VIP)
+            // Duplicate #1085 / #1086 edited location on same day -> both receipts stay, with a note (NOT VIP)
             Booking(
                 id = "b_1085",
                 receiptNumber = "1085",
@@ -1673,7 +1673,7 @@ class StudioCoreUnitTest {
                 depositAmount = 5000.0,
                 status = BookingStatus.CONFIRMED.name
             ),
-            // Same phone with swapped primary/secondary on same day -> must merge & collapse (NOT VIP)
+            // Same phone with swapped primary/secondary on same day -> one client, both receipts stay (NOT VIP)
             Booking(
                 id = "b_1092",
                 receiptNumber = "1092",
@@ -1731,12 +1731,14 @@ class StudioCoreUnitTest {
         assertEquals(3, nonVips.size)
         for (client in nonVips) {
             assertFalse("Duplicate same-day booking must not mark ${client.name} as VIP", client.isVip)
-            assertEquals(1, client.bookingCount)
-            assertEquals(1, client.bookings.size)
         }
-        assertEquals(8000.0, nonVips.first { it.name == "احمد كرامة" }.totalAmount, 0.001)
-        assertEquals(12000.0, nonVips.first { it.name == "محمد هشام" }.totalAmount, 0.001)
-        assertEquals(5000.0, nonVips.first { it.bookings.first().receiptNumber in setOf("1092", "1093") }.totalAmount, 0.001)
+        assertEquals(16000.0, nonVips.first { it.name == "احمد كرامة" }.totalAmount, 0.001)
+        assertEquals(24000.0, nonVips.first { it.name == "محمد هشام" }.totalAmount, 0.001)
+        assertTrue(nonVips.all { it.maybeRepeated })
+        // Two real receipts: both are shown and counted, with a note that one may be a repeat.
+        val twoReceipts = nonVips.first { it.bookings.first().receiptNumber in setOf("1092", "1093") }
+        assertEquals(10000.0, twoReceipts.totalAmount, 0.001)
+        assertTrue(twoReceipts.maybeRepeated)
     }
 
     @Test

@@ -385,10 +385,21 @@ data class ClientProfileSummary(
     val totalRemaining: Double,
     val isVip: Boolean,
     val lastSessionMillis: Long,
-    val bookings: List<Booking>
-)
+    val bookings: List<Booking>,
+    /** Two orders on one day with one package and price: both are real receipts, but one may be typed twice. */
+    val maybeRepeated: Boolean = false
+) {
+    /** Orders put together by name alone, with no phone to tell two people of the same name apart. */
+    val maybeSeveralPeople: Boolean get() = key.startsWith("n:") && bookings.size > 1
+
+    val searchWords: String by lazy {
+        listOf(name, phone, phone2).joinToString("\n") { StudioArabicSearch.normalize(it) }
+    }
+}
 
 object ClientCrmAggregator {
+    private const val GENERATED_RECEIPT = "sh-"
+
     fun normalizePhoneKey(phone: String): String {
         val primary = StudioPhoneUtils.extractPhones(phone).firstOrNull().orEmpty()
         val digits = primary.filter { it.isDigit() }
@@ -412,7 +423,7 @@ object ClientCrmAggregator {
      * number or duplicate bookings on the exact same real calendar day in the same active/cancelled state)
      * so repeated exports/rows do not inflate session counts or create false VIP entries.
      */
-    private fun deduplicateClientBookings(clientBookings: List<Booking>): List<Booking> {
+    private fun deduplicateClientBookings(clientBookings: List<Booking>, trustReceipts: Boolean): List<Booking> {
         if (clientBookings.size <= 1) return clientBookings
         val prioritized = clientBookings.sortedWith(
             compareByDescending<Booking> { it.statusEnum() != BookingStatus.CANCELLED }
@@ -434,12 +445,15 @@ object ClientCrmAggregator {
                 kept.any { existing ->
                     val existingReceipt = StudioDigits.normalizeToLatin(existing.receiptNumber).trim().lowercase(Locale.US)
                     val distinctReceipts = receiptKey.isNotBlank() && existingReceipt.isNotBlank() && receiptKey != existingReceipt
+                    // Two real receipts are two orders. Only a number the app made up for a sheet row that has none can repeat one.
+                    val twoRealReceipts = trustReceipts && distinctReceipts &&
+                        !receiptKey.startsWith(GENERATED_RECEIPT) && !existingReceipt.startsWith(GENERATED_RECEIPT)
                     val distinctExplicitTimes = candidate.hasExplicitTime && existing.hasExplicitTime &&
                         kotlin.math.abs(candidate.sessionDateMillis - existing.sessionDateMillis) >= 60_000L
                     val distinctPackagesOrTotals =
                         !candidate.packageName.trim().equals(existing.packageName.trim(), ignoreCase = true) ||
                             kotlin.math.abs(candidate.totalAmount - existing.totalAmount) > 0.01
-                    if (distinctReceipts && (distinctExplicitTimes || distinctPackagesOrTotals)) {
+                    if (twoRealReceipts || (distinctReceipts && (distinctExplicitTimes || distinctPackagesOrTotals))) {
                         false
                     } else {
                         existing.sessionDateMillis >= 86_400_000L &&
@@ -494,7 +508,9 @@ object ClientCrmAggregator {
         }
 
         return grouped.map { (key, list) ->
-            val sorted = deduplicateClientBookings(list).sortedByDescending { it.sessionDateMillis }
+            val sorted = deduplicateClientBookings(list, trustReceipts = true).sortedByDescending { it.sessionDateMillis }
+            // Counted once per day here, so an order typed twice does not make someone a regular client.
+            val visits = deduplicateClientBookings(list, trustReceipts = false)
             val active = sorted.filter { it.statusEnum() != BookingStatus.CANCELLED }
             val latest = sorted.first()
             val allPhones = sorted.flatMap { it.resolvedPhones() }
@@ -514,7 +530,8 @@ object ClientCrmAggregator {
                 totalAmount = totalAmt,
                 totalPaid = totalPaid,
                 totalRemaining = totalRem,
-                isVip = active.size > 1,
+                isVip = visits.count { it.statusEnum() != BookingStatus.CANCELLED } > 1,
+                maybeRepeated = visits.size < sorted.size,
                 lastSessionMillis = sorted.maxOfOrNull { it.sessionDateMillis } ?: 0L,
                 bookings = sorted
             )

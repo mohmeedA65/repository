@@ -15,12 +15,14 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
@@ -71,6 +73,11 @@ class StudioRepository(
         private const val OFFLINE_WRITE_TIMEOUT_MS = 2_500L
         private const val PAYMENT_TIMEOUT_MS = 8_000L
         private const val IMPORT_BATCH = 400
+        private const val MONEY_BATCH = 50
+
+        /** Whether the database's rules know the payment ledger; null until the first try. */
+        @Volatile
+        private var ledgerKnown: Boolean? = null
 
         fun normalizeReceiptKey(receiptNumber: String): String =
             StudioDigits.normalizeToLatin(receiptNumber).trim().lowercase(Locale.US)
@@ -265,6 +272,15 @@ class StudioRepository(
         val uid = requireUserId()
         check(uid == userId) { AppLocalization.tr("عدم تطابق هوية المستخدم.", "User identity mismatch.") }
         val path = "users/$uid/settings/studio"
+        var profile: StudioProfile? = null
+        var secrets: DocumentSnapshot? = null
+        var secretsListener: ListenerRegistration? = null
+        fun show() {
+            val shown = profile ?: return
+            if (!shown.secretsPrivate) trySend(shown)
+            else if (secretsListener != null) secrets?.let { trySend(shown.withSecrets(it)) } ?: Unit
+            else trySend(shown.withSecrets(null))
+        }
         val registration = db.collection("users").document(uid)
             .collection("settings").document("studio")
             .addSnapshotListener { snapshot, error ->
@@ -275,7 +291,7 @@ class StudioRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val profile = if (snapshot != null && snapshot.exists()) {
+                val loaded = if (snapshot != null && snapshot.exists()) {
                     snapshot.toObject(
                         StudioProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -283,10 +299,103 @@ class StudioRepository(
                 } else {
                     StudioProfile(userId = uid)
                 }
-                trySend(profile)
+                profile = loaded
+                if (loaded.secretsPrivate && secretsListener == null) {
+                    secretsListener = privateSettings(uid).addSnapshotListener { snapshot, refused ->
+                        if (refused != null) secretsListener = null
+                        secrets = snapshot
+                        show()
+                    }
+                }
+                show()
             }
-        awaitClose { registration.remove() }
+        awaitClose {
+            registration.remove()
+            secretsListener?.remove()
+        }
     }
+
+    /** The sheet password and the team join token, kept apart because a MANAGER reads settings/studio. */
+    private fun privateSettings(ownerUid: String) =
+        db.collection("users").document(ownerUid).collection("settings").document("private")
+
+    /**
+     * Without the secrets this phone cannot talk to the sheet, so the sheet counts as not connected here and
+     * orders wait for a phone that can send them.
+     */
+    private fun StudioProfile.withSecrets(secrets: DocumentSnapshot?): StudioProfile =
+        if (secrets == null || !secrets.exists()) {
+            copy(googleSheetsUrl = "", googleSheetsSecret = "", teamLinkToken = "")
+        } else {
+            copy(
+                googleSheetsSecret = secrets.getString("googleSheetsSecret").orEmpty(),
+                teamLinkToken = secrets.getString("teamLinkToken").orEmpty()
+            )
+        }
+
+    /** For background work that reads the settings once. */
+    suspend fun withSecrets(profile: StudioProfile): StudioProfile {
+        if (!profile.secretsPrivate) return profile
+        val secrets = try {
+            privateSettings(requireUserId()).get().await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+            null
+        }
+        return profile.withSecrets(secrets)
+    }
+
+    /**
+     * The owner's phone takes the sheet password and the join token out of the settings managers read, with a
+     * new token because they could read the old one. Rules that do not know settings/private refuse it, and
+     * everything stays where it was.
+     */
+    suspend fun moveSecretsToPrivate(): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        if (requireUserId() != uid) return false
+        val owner = db.collection("users").document(uid)
+        val studio = owner.collection("settings").document("studio")
+        return try {
+            db.runTransaction { tx ->
+                val open = tx.get(studio)
+                val hidden = tx.get(privateSettings(uid))
+                val openSecret = open.getString("googleSheetsSecret").orEmpty()
+                val openToken = open.getString("teamLinkToken").orEmpty()
+                val moved = open.getBoolean("secretsPrivate") == true && hidden.exists()
+                if (!open.exists() || (moved && openSecret.isBlank() && openToken.isBlank())) return@runTransaction
+                tx.set(
+                    privateSettings(uid),
+                    mapOf(
+                        // An older app version may have saved a new password in the old place.
+                        "googleSheetsSecret" to openSecret.ifBlank { hidden.getString("googleSheetsSecret").orEmpty() },
+                        "teamLinkToken" to hidden.getString("teamLinkToken").orEmpty().ifBlank { newTeamLinkToken() },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    studio,
+                    mapOf(
+                        "googleSheetsSecret" to "",
+                        "teamLinkToken" to "",
+                        "secretsPrivate" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            owner.collection("members").whereGreaterThan("linkToken", "").get().await().documents.forEach {
+                it.reference.update(withoutLinkToken()).await()
+            }
+            true
+        } catch (e: FirebaseFirestoreException) {
+            Log.w(TAG, "Sheet password and join token stay in the studio settings: ${e.code}")
+            false
+        }
+    }
+
+    private fun withoutLinkToken() =
+        mapOf("linkToken" to FieldValue.delete(), "updatedAt" to FieldValue.serverTimestamp())
+
+    private fun newTeamLinkToken() = UUID.randomUUID().toString().replace("-", "")
 
     fun generateReceiptNumber(existingReceiptNumbers: Collection<String> = emptyList()): String {
         val yearShort = Calendar.getInstance().get(Calendar.YEAR) % 100
@@ -338,6 +447,7 @@ class StudioRepository(
                     throw e
                 }
             }
+            writeOpeningEntry(docRef, booking.copy(receiptNumber = payload["receiptNumber"].toString()))
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -345,6 +455,46 @@ class StudioRepository(
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
+    }
+
+    /**
+     * [wanted] if no order on the server has it, else the next free one. Two phones can pick the same number
+     * when neither has seen the other's order yet. Without internet the wanted number stays, and
+     * [BookingListLogic]'s check for repeated receipts shows it later.
+     */
+    suspend fun unusedReceiptNumber(wanted: String): String {
+        val bookings = db.collection("users").document(requireUserId()).collection("bookings")
+        var candidate = wanted.trim()
+        if (candidate.isBlank()) return wanted
+        val free = withTimeoutOrNull(4_000L) {
+            repeat(20) {
+                val taken = try {
+                    !bookings.whereEqualTo("receiptNumber", candidate).limit(1).get(Source.SERVER).await().isEmpty
+                } catch (e: FirebaseFirestoreException) {
+                    return@withTimeoutOrNull null
+                }
+                if (!taken) return@withTimeoutOrNull candidate
+                candidate = StudioDigits.normalizeToLatin(candidate).toLongOrNull()?.let { (it + 1).toString() }
+                    ?: generateReceiptNumber()
+            }
+            null
+        }
+        return free ?: wanted
+    }
+
+    /** Gives an order a number of its own. Both orders go to the sheet again: they were sharing one row. */
+    suspend fun changeReceiptNumber(bookingId: String, newReceipt: String, sharedWith: List<String>): Result<Unit> = try {
+        val bookings = db.collection("users").document(requireUserId()).collection("bookings")
+        val again = mapOf("syncedToSheet" to false, "updatedAt" to FieldValue.serverTimestamp())
+        db.batch().apply {
+            update(bookings.document(bookingId), again + ("receiptNumber" to newReceipt.trim().take(40)))
+            sharedWith.forEach { update(bookings.document(it), again) }
+        }.commit().awaitWriteOrLocalQueue("bookings/$bookingId", OperationType.UPDATE)
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     /** Every field of a new order, cleaned the way the rules expect. */
@@ -455,7 +605,8 @@ class StudioRepository(
             val writes: List<ImportWrite> = creates.map { b ->
                 require(b.clientName.isNotBlank() && b.packageName.isNotBlank()) { "Imported order without a name" }
                 ImportWrite(col.document(), newBookingFields(b, uid), undo = null)
-            } + updates.map { (before, after) ->
+            }
+            val changes = updates.map { (before, after) ->
                 val old = editableFields(before)
                 val changed = editableFields(after).filterTo(mutableMapOf()) { (key, value) -> old[key] != value }
                 val undo = changed.keys.associateWith { old.getValue(it) } +
@@ -468,18 +619,32 @@ class StudioRepository(
                 changed["syncedToSheet"] = after.syncedToSheet
                 changed["updatedAt"] = FieldValue.serverTimestamp()
                 val pin = if (before.hasResolvedVenueCoordinates()) mapOf("venueLat" to before.venueLat!!, "venueLng" to before.venueLng!!) else emptyMap()
-                ImportWrite(col.document(before.id), changed, undo = undo + pin)
+                PaidChange(before, after, changed) to ImportWrite(col.document(before.id), changed, undo = undo + pin)
+            }
+            val (money, others) = changes.partition { (change, _) -> "depositAmount" in change.fields }
+            val saved = ArrayList<ImportWrite>()
+            var refused: Exception? = null
+            // Paid amounts first, and only where no payment came in since the file was checked.
+            for (part in money.chunked(MONEY_BATCH)) {
+                if (refused != null) break
+                try {
+                    val done = changePaidAmounts(col, part.map { it.first }, PaymentEntryKind.IMPORT).mapTo(HashSet()) { it.before.id }
+                    part.filter { (change, _) -> change.before.id in done }.mapTo(saved) { it.second }
+                    if (done.size < part.size) refused = IllegalStateException("a paid amount changed during the import")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    refused = e
+                }
             }
             // All of them are handed over at once: if the internet drops or the app is closed half
             // way, the phone keeps the rest and sends it later instead of leaving half a file.
-            val chunks = writes.chunked(IMPORT_BATCH)
+            val chunks = if (refused == null) (writes + others.map { it.second }).chunked(IMPORT_BATCH) else emptyList()
             val commits = chunks.map { chunk ->
                 val batch = db.batch()
                 chunk.forEach { w -> if (w.undo == null) batch.set(w.ref, w.fields) else batch.update(w.ref, w.fields) }
                 batch.commit()
             }
-            val saved = ArrayList<ImportWrite>()
-            var refused: Exception? = null
             commits.forEachIndexed { i, commit ->
                 try {
                     commit.await()
@@ -604,9 +769,8 @@ class StudioRepository(
         booking: Booking,
         clearVenueCoordinates: Boolean = false,
         before: Booking? = null
-    ): Result<Unit> {
+    ): Result<Booking> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings/${booking.id}"
-        var settled = emptyList<PendingPayment>()
         return try {
             val uid = requireUserId()
             require(booking.id.isNotBlank()) { AppLocalization.tr("معرف الحجز غير صالح", "Invalid booking ID") }
@@ -629,6 +793,24 @@ class StudioRepository(
                 val old = editableFields(before)
                 updates.entries.removeAll { (key, value) -> old[key] == value }
             }
+            // The paid amount never goes up as a plain number that could cover another phone's payment.
+            val correction = before?.takeIf {
+                abs(it.depositAmount - booking.depositAmount) >= 0.005 && "depositAmount" !in repairs && "paymentHistory" !in repairs
+            }?.let {
+                updates.remove("depositAmount")
+                updates.remove("paymentHistory")
+                PendingPayment(
+                    path = docPath,
+                    signedInUid = requireSignedInUserId(),
+                    clientName = booking.clientName.take(100),
+                    amount = kotlin.math.round(booking.depositAmount.coerceIn(0.0, 100_000_000.0) * 100.0) / 100.0,
+                    method = PaymentMethod.fromRaw(booking.paymentMethod).name,
+                    note = "",
+                    atMillis = System.currentTimeMillis(),
+                    markPendingSync = booking.pendingSync,
+                    seenDeposit = it.depositAmount
+                )
+            }
             updates.putAll(repairs)
             updates["pendingSync"] = booking.pendingSync
             updates["syncedToSheet"] = booking.syncedToSheet
@@ -641,7 +823,9 @@ class StudioRepository(
                 updates["venueLng"] = booking.venueLng!!
                 updates["venueRadiusMeters"] = booking.venueRadiusMeters.coerceIn(50, 5000)
             }
-            settled = settlePending(docRef, updates)
+            // Kept on the phone first, so closing the app now loses nothing.
+            val waiting = correction?.let(PendingPayments::add)
+            val settled = settlePending(docRef, updates)
             val hasExtendedLocationFields = updates.containsKey("venueLat") ||
                 updates.containsKey("venueLng") ||
                 updates.containsKey("venueRadiusMeters") ||
@@ -661,14 +845,26 @@ class StudioRepository(
                     }
                     docRef.update(compatUpdates).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 } else {
+                    PendingPayments.restore(settled)
+                    waiting?.let(PendingPayments::remove)
                     throw e
                 }
             }
-            Result.success(Unit)
+            val paid = waiting?.let {
+                try {
+                    if (isNetworkAvailable()) withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendInOrder(it) } else null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The rest of the edit is saved; the person is told about the amount alone.
+                    PendingPayments.refuse(it)
+                    null
+                }
+            }
+            Result.success(if (paid == null) booking else booking.copy(depositAmount = paid.depositAmount, paymentHistory = paid.paymentHistory))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            PendingPayments.restore(settled)
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
@@ -768,10 +964,15 @@ class StudioRepository(
                 part.forEach { batch.set(colRef.document(deterministicSheetDocId(it.receiptNumber)), newSheetOrderFields(uid, it)) }
                 batch.commit().await()
             }
-            for (part in plan.updates.chunked(IMPORT_BATCH)) {
+            val (money, others) = plan.updates.partition { SheetField.DEPOSIT in it.fields }
+            for (part in others.chunked(IMPORT_BATCH)) {
                 val batch = db.batch()
                 part.forEach { batch.update(colRef.document(it.before.id), sheetChanges(it)) }
                 batch.commit().await()
+            }
+            for (part in money.chunked(MONEY_BATCH)) {
+                // A payment recorded since the orders were read stays; that order waits for the next sync.
+                changePaidAmounts(colRef, part.map { PaidChange(it.before, it.after, sheetChanges(it)) }, PaymentEntryKind.SHEET)
             }
             Result.success(SheetImportSummary(plan.creates.size, plan.updates.count { !it.sendAgain }, plan.issues))
         } catch (e: CancellationException) {
@@ -783,6 +984,29 @@ class StudioRepository(
                 "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookings"
             )
             Result.failure(e)
+        }
+    }
+
+    private class PaidChange(val before: Booking, val after: Booking, val fields: Map<String, Any>)
+
+    /** Changes orders whose paid amount is still the one [PaidChange.before] says, each with its ledger entry. Returns those changed. */
+    private suspend fun changePaidAmounts(colRef: CollectionReference, changes: List<PaidChange>, kind: PaymentEntryKind): List<PaidChange> {
+        if (changes.isEmpty()) return emptyList()
+        return withLedger(colRef.document(changes.first().before.id)) { ledger ->
+            db.runTransaction { tx ->
+                val now = System.currentTimeMillis()
+                val still = changes.filter { change ->
+                    val live = StoredRecords.booking(tx.get(colRef.document(change.before.id)))
+                    live != null && abs(live.depositAmount - change.before.depositAmount) < 0.005 && live.paymentHistory == change.before.paymentHistory
+                }
+                still.forEach { change ->
+                    tx.update(colRef.document(change.before.id), change.fields)
+                    ledger?.document("p_" + UUID.randomUUID().toString().replace("-", ""))?.let { ref ->
+                        tx.set(ref, ledgerFields(PaymentLedger.entryFor(change.before, change.after, ref.id, kind, "", now)))
+                    }
+                }
+                still
+            }.await()
         }
     }
 
@@ -945,7 +1169,7 @@ class StudioRepository(
             val shown = booking.withPayment(draft) ?: booking
             val payment = PendingPayments.add(draft)
             val saved = try {
-                if (isNetworkAvailable()) withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendPayment(payment) } else null
+                if (isNetworkAvailable()) withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendInOrder(payment) } else null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -964,22 +1188,72 @@ class StudioRepository(
     /** Sends what this account recorded without internet. False when some still have to wait. */
     suspend fun sendPendingPayments(): Boolean {
         val uid = auth.currentUser?.uid ?: return true
-        return PendingPayments.all.value.filter { it.signedInUid == uid && !it.refused }.map { payment ->
+        val stuck = HashSet<String>()
+        for (payment in PendingPayments.all.value.filter { it.signedInUid == uid && it.waits }) {
+            // An order's changes go up in the order they were made.
+            if (payment.path in stuck) continue
             try {
-                withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendPayment(payment) } != null
+                if (withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendPayment(payment) } == null) stuck += payment.path
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: PaidAmountChangedException) {
+                PendingPayments.askAbout(payment, e.cloudDeposit)
             } catch (e: Exception) {
                 PendingPayments.refuse(payment)
                 handleFirestoreError(e, OperationType.UPDATE, payment.path)
-                true
             }
-        }.all { it }
+        }
+        return stuck.isEmpty()
+    }
+
+    /** Sends [payment] after anything older that still waits for the same order. Null when it has to wait. */
+    private suspend fun sendInOrder(payment: PendingPayment): Booking? {
+        val uid = payment.signedInUid
+        for (older in PendingPayments.waiting(payment.path).takeWhile { it.id != payment.id }.filter { it.signedInUid == uid }) {
+            try {
+                sendPayment(older) ?: return null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PaidAmountChangedException) {
+                PendingPayments.askAbout(older, e.cloudDeposit)
+            } catch (_: Exception) {
+                PendingPayments.refuse(older)
+            }
+        }
+        return try {
+            sendPayment(payment)
+        } catch (e: PaidAmountChangedException) {
+            PendingPayments.askAbout(payment, e.cloudDeposit)
+            null
+        }
+    }
+
+    /** The person looked at both numbers: [keepMine] puts theirs on the order, otherwise the cloud's stays. */
+    suspend fun answerPaidAmount(payment: PendingPayment, keepMine: Boolean) {
+        val cloud = payment.cloudDeposit ?: return
+        PendingPayments.remove(payment)
+        if (!keepMine) return
+        val again = PendingPayments.add(
+            payment.copy(
+                id = "p_" + UUID.randomUUID().toString().replace("-", ""),
+                atMillis = System.currentTimeMillis(),
+                seenDeposit = cloud,
+                cloudDeposit = null
+            )
+        )
+        try {
+            if (isNetworkAvailable()) withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { sendInOrder(again) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PendingPayments.refuse(again)
+        }
     }
 
     /**
-     * Adds the payment to the order as the cloud has it now, unless an earlier try already did.
-     * Null when it has to wait for a better connection; throws when the cloud will never take it.
+     * Adds the payment to the order as the cloud has it now, unless an earlier try already did, and writes
+     * it in the payment ledger in the same step. Null when it has to wait for a better connection; throws
+     * when the cloud will never take it.
      */
     private suspend fun sendPayment(payment: PendingPayment): Booking? {
         if (auth.currentUser?.uid != payment.signedInUid) return null
@@ -987,19 +1261,34 @@ class StudioRepository(
         return try {
             // The order itself may have been made without internet and still be on its way.
             db.waitForPendingWrites().await()
-            val saved = db.runTransaction { tx ->
-                val live = StoredRecords.booking(tx.get(docRef))
-                    ?: throw FirebaseFirestoreException("order deleted", FirebaseFirestoreException.Code.NOT_FOUND)
-                val paid = live.withPayment(payment) ?: return@runTransaction live
-                val payload = paymentFields(paid)
-                if (paid.status != live.status) payload["status"] = paid.status
-                if (payment.method.isNotBlank()) payload["paymentMethod"] = paid.paymentMethod
-                tx.update(docRef, payload)
-                paid
-            }.await()
+            val saved = withLedger(docRef) { ledger ->
+                db.runTransaction { tx ->
+                    val live = StoredRecords.booking(tx.get(docRef))
+                        ?: throw FirebaseFirestoreException("order deleted", FirebaseFirestoreException.Code.NOT_FOUND)
+                    val entryRef = ledger?.document(payment.id)
+                    if (entryRef != null && tx.get(entryRef).exists()) return@runTransaction Sent(live)
+                    val paid = try {
+                        live.withPayment(payment) ?: return@runTransaction Sent(live)
+                    } catch (e: PaidAmountChangedException) {
+                        return@runTransaction Sent(live, changedTo = e.cloudDeposit)
+                    }
+                    val payload = paymentFields(paid)
+                    if (paid.status != live.status) payload["status"] = paid.status
+                    if (payment.method.isNotBlank() && !payment.isCorrection) payload["paymentMethod"] = paid.paymentMethod
+                    tx.update(docRef, payload)
+                    if (entryRef != null) {
+                        val kind = if (payment.isCorrection) PaymentEntryKind.CORRECTION else PaymentEntryKind.PAYMENT
+                        tx.set(entryRef, ledgerFields(PaymentLedger.entryFor(live, paid, payment.id, kind, payment.note, payment.atMillis)))
+                    }
+                    Sent(paid)
+                }.await()
+            }
+            saved.changedTo?.let { throw PaidAmountChangedException(it) }
             PendingPayments.remove(payment)
-            saved
+            saved.order
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: PaidAmountChangedException) {
             throw e
         } catch (e: Exception) {
             val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
@@ -1017,6 +1306,48 @@ class StudioRepository(
         }
     }
 
+    private class Sent(val order: Booking, val changedTo: Double? = null)
+
+    // --- PAYMENT LEDGER ---
+
+    private fun ledgerFields(entry: PaymentEntry) =
+        PaymentLedger.fields(entry, auth.currentUser?.uid.orEmpty(), auth.currentUser?.email.orEmpty())
+
+    /**
+     * Runs a money transaction with the ledger next to the orders. A database whose rules do not know the
+     * ledger yet refuses the whole step, so it is then done without one: the payment itself always counts.
+     */
+    private suspend fun <T> withLedger(orderRef: DocumentReference, run: suspend (CollectionReference?) -> T): T {
+        val ledger = orderRef.parent.parent?.collection(PaymentLedger.COLLECTION)?.takeIf { ledgerKnown != false }
+            ?: return run(null)
+        return try {
+            run(ledger).also { ledgerKnown = true }
+        } catch (e: Exception) {
+            if (e is CancellationException || !e.isFirestorePermissionDenied()) throw e
+            run(null).also { ledgerKnown = false }
+        }
+    }
+
+    /** The first deposit of a new order. The order is already saved, so nothing waits for this. */
+    private fun writeOpeningEntry(orderRef: DocumentReference, order: Booking) {
+        if (order.depositAmount <= 0.0 || ledgerKnown == false) return
+        val now = System.currentTimeMillis()
+        val saved = order.copy(id = orderRef.id)
+        val entry = PaymentLedger.entryFor(saved.copy(depositAmount = 0.0), saved, "open_${orderRef.id}", PaymentEntryKind.OPENING, "", now)
+        orderRef.parent.parent?.collection(PaymentLedger.COLLECTION)?.document(entry.id)?.set(ledgerFields(entry))
+            ?.addOnFailureListener { Log.i(TAG, "The payment ledger is not available yet", it) }
+    }
+
+    /** Every recorded change to what this order's client paid, newest first. Empty while the ledger is not available. */
+    fun observePaymentEntries(bookingId: String): Flow<List<PaymentEntry>> = callbackFlow {
+        val registration = db.collection("users").document(requireUserId()).collection(PaymentLedger.COLLECTION)
+            .whereEqualTo("bookingId", bookingId)
+            .addSnapshotListener { snapshot, _ ->
+                trySend(snapshot?.documents.orEmpty().map(PaymentLedger::read).sortedByDescending { it.atMillis })
+            }
+        awaitClose { registration.remove() }
+    }
+
     private fun paymentFields(paid: Booking): MutableMap<String, Any> = mutableMapOf(
         "depositAmount" to paid.depositAmount,
         "paymentHistory" to paid.paymentHistory,
@@ -1026,21 +1357,23 @@ class StudioRepository(
     )
 
     /**
-     * The payments still waiting for an order that this write settles: one that sets the paid amount
-     * already contains them, and a cancelled order takes none afterwards, so they go up with it.
+     * A cancelled order takes no payment afterwards, so the ones still waiting go up with the cancelling.
+     * They are added to the paid amount wherever it stands by then, never written over it.
      */
     private suspend fun settlePending(docRef: DocumentReference, updates: MutableMap<String, Any>): List<PendingPayment> {
-        val setsAmount = "depositAmount" in updates || "paymentHistory" in updates
-        if (!setsAmount && updates["status"] != BookingStatus.CANCELLED.name) return emptyList()
+        if (updates["status"] != BookingStatus.CANCELLED.name || PendingPayments.waiting(docRef.path).isEmpty()) return emptyList()
+        if (isNetworkAvailable()) sendPendingPayments()
         val waiting = PendingPayments.waiting(docRef.path)
         if (waiting.isEmpty()) return emptyList()
-        if (!setsAmount) {
-            val live = runCatching { StoredRecords.booking(docRef.get(Source.CACHE).await()) }.getOrNull()
-                ?.takeIf { it.statusEnum() != BookingStatus.CANCELLED } ?: return emptyList()
-            val paid = waiting.fold(live) { order, payment -> order.withPayment(payment) ?: order }
-            updates["depositAmount"] = paid.depositAmount
-            updates["paymentHistory"] = paid.paymentHistory
+        val live = runCatching { StoredRecords.booking(docRef.get(Source.CACHE).await()) }.getOrNull()
+            ?.takeIf { it.statusEnum() != BookingStatus.CANCELLED } ?: return emptyList()
+        val paid = try {
+            waiting.fold(live) { order, payment -> order.withPayment(payment) ?: order }
+        } catch (_: PaidAmountChangedException) {
+            return emptyList()
         }
+        updates["depositAmount"] = FieldValue.increment(paid.depositAmount - live.depositAmount)
+        updates["paymentHistory"] = paid.paymentHistory
         return PendingPayments.take(docRef.path)
     }
 
@@ -1497,7 +1830,7 @@ class StudioRepository(
             val bookingRef = db.collection("users").document(uid).collection("bookings").document(bookingId)
             val assignmentRef = db.collection("users").document(uid).collection("assignments").document(assignmentId)
             docPath = assignmentRef.path
-            val recorded = withTimeout(15_000L) {
+            val recorded = withTimeout(15_000L) { withLedger(bookingRef) { ledger ->
                 db.runTransaction { tx ->
                     val assignment = StoredRecords.assignment(tx.get(assignmentRef))
                         ?: throw IllegalStateException("assignment missing")
@@ -1520,6 +1853,11 @@ class StudioRepository(
                         paymentMethod = PaymentMethod.CASH,
                         note = note(assignment.memberName.ifBlank { assignment.memberEmail })
                     )
+                    ledger?.document("p_" + UUID.randomUUID().toString().replace("-", ""))?.let { ref ->
+                        val paid = live.copy(depositAmount = mutation.newDepositAmount, paymentMethod = PaymentMethod.CASH.name)
+                        val who = note(assignment.memberName.ifBlank { assignment.memberEmail })
+                        tx.set(ref, ledgerFields(PaymentLedger.entryFor(live, paid, ref.id, PaymentEntryKind.CREW_CASH, who, System.currentTimeMillis())))
+                    }
                     val payload = mutableMapOf<String, Any>(
                         "depositAmount" to mutation.newDepositAmount,
                         "paymentHistory" to mutation.updatedHistory,
@@ -1533,7 +1871,7 @@ class StudioRepository(
                     tx.update(assignmentRef, mapOf("cashHandedOver" to true, "updatedAt" to FieldValue.serverTimestamp()))
                     amount
                 }.await()
-            }
+            } }
             Result.success(recorded)
         } catch (e: TimeoutCancellationException) {
             Result.failure(
@@ -1803,7 +2141,7 @@ class StudioRepository(
             val fields = studioProfileFields(profile)
             val updatePayload = fields + ("updatedAt" to FieldValue.serverTimestamp())
             val initialToken = profile.teamLinkToken.trim().take(128).ifBlank {
-                if (auth.currentUser?.uid == uid) UUID.randomUUID().toString().replace("-", "") else ""
+                if (auth.currentUser?.uid == uid) newTeamLinkToken() else ""
             }
             val createPayload = updatePayload + buildMap {
                 put("userId", uid)
@@ -1817,8 +2155,14 @@ class StudioRepository(
             if (exists) {
                 val old = before?.takeIf { it.createdAt != null }?.let { studioProfileFields(it) }
                 val changed = if (old == null) fields else fields.filter { (key, value) -> old[key] != value }
-                if (changed.isNotEmpty()) {
-                    docRef.update(changed + ("updatedAt" to FieldValue.serverTimestamp())).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                val secret = changed["googleSheetsSecret"]
+                if (profile.secretsPrivate && secret != null) {
+                    privateSettings(uid).update(mapOf("googleSheetsSecret" to secret, "updatedAt" to FieldValue.serverTimestamp()))
+                        .awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                }
+                val open = if (profile.secretsPrivate) changed - "googleSheetsSecret" else changed
+                if (open.isNotEmpty()) {
+                    docRef.update(open + ("updatedAt" to FieldValue.serverTimestamp())).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 }
             } else {
                 try {
@@ -1861,12 +2205,17 @@ class StudioRepository(
             if (!forceRotate && existingToken.length >= 16) {
                 return Result.success(existingToken)
             }
-            val newToken = UUID.randomUUID().toString().replace("-", "")
+            val newToken = newTeamLinkToken()
             val docRef = db.collection("users").document(uid)
-                .collection("settings").document("studio")
+                .collection("settings").document(if (profile.secretsPrivate) "private" else "studio")
             docPath = docRef.path
             val exists = profile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
+                if (profile.secretsPrivate && !forceRotate) {
+                    // The profile on screen may not have them yet; a new token would cancel invitations already sent.
+                    val current = docRef.get().await().getString("teamLinkToken").orEmpty()
+                    if (current.length >= 16) return Result.success(current)
+                }
                 docRef.update(
                     mapOf(
                         "teamLinkToken" to newToken,
@@ -1905,13 +2254,16 @@ class StudioRepository(
             val cleanSecret = secret.trim().take(200)
             val exists = fallbackProfile.createdAt != null || documentExistsOfflineSafe(docRef)
             if (exists) {
-                docRef.update(
-                    mapOf(
-                        "googleSheetsUrl" to cleanUrl,
-                        "googleSheetsSecret" to cleanSecret,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
+                val secret = mapOf("googleSheetsSecret" to cleanSecret)
+                val url = mapOf("googleSheetsUrl" to cleanUrl, "updatedAt" to FieldValue.serverTimestamp())
+                db.batch().apply {
+                    if (fallbackProfile.secretsPrivate) {
+                        update(privateSettings(uid), secret + ("updatedAt" to FieldValue.serverTimestamp()))
+                        update(docRef, url)
+                    } else {
+                        update(docRef, url + secret)
+                    }
+                }.commit().awaitWriteOrLocalQueue(docPath, OperationType.UPDATE)
                 Result.success(Unit)
             } else {
                 saveStudioProfile(
@@ -2369,11 +2721,13 @@ class StudioRepository(
             // and could otherwise re-join on their own straight away. Members already in the
             // team are unaffected; only not-yet-used link codes stop working.
             runCatching {
-                db.collection("users").document(ownerUid)
-                    .collection("settings").document("studio")
+                val hidden = privateSettings(ownerUid).get().await()
+                val holder = if (hidden.exists()) hidden.reference
+                    else db.collection("users").document(ownerUid).collection("settings").document("studio")
+                holder
                     .update(
                         mapOf(
-                            "teamLinkToken" to UUID.randomUUID().toString().replace("-", ""),
+                            "teamLinkToken" to newTeamLinkToken(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -2486,6 +2840,8 @@ class StudioRepository(
                     throw e
                 }
             }
+            // Managers read the team list, so the join token does not stay on it. Older rules refuse this.
+            runCatching { memberRef.update(withoutLinkToken()).await() }
 
             Result.success(
                 SharedWorkspaceAccess(

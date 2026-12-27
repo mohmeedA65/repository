@@ -49,6 +49,24 @@ export interface PaymentRecord {
   method: PaymentMethod;
   dateMillis: number;
   note: string;
+  /** Tells this payment apart from any other; missing on payments from before ids existed. */
+  id?: string;
+}
+
+/** One change to what a client paid, kept for good. Same record as PaymentEntry on Android. */
+export interface PaymentEntry {
+  id: string;
+  bookingId: string;
+  kind: 'OPENING' | 'PAYMENT' | 'CREW_CASH' | 'CORRECTION' | 'SHEET' | 'IMPORT';
+  amount: number;
+  before: number;
+  after: number;
+  method: PaymentMethod;
+  note: string;
+  atMillis: number;
+  source: string;
+  device: string;
+  byEmail: string;
 }
 
 export interface LocationSession {
@@ -209,13 +227,11 @@ export interface StudioProfile {
   studioAddress: string;
   qrUrl: string;
   googleSheetsUrl: string;
-  googleSheetsSecret: string;
   deletedReceiptNumbers: string[];
   receiptTheme: 'CLASSIC' | 'EDITORIAL';
   currency: string;
   receiptTerms: string;
   defaultReminderMinutes: number;
-  teamLinkToken: string;
   createdAtMillis: number;
   updatedAtMillis: number;
 }

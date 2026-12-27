@@ -1,12 +1,11 @@
 import { MessageCircle, Phone, Search } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { MonthCalendar } from './MonthCalendar';
 import { DateBadge, EmptyState, Segments } from './ui';
 import { usePermissions } from '../lib/roles';
 import {
   aggregateClients,
   calculateFinancials,
-  containsArabicQuery,
   extractPhones,
   formatMoney,
   getBookingStatusLabel,
@@ -17,6 +16,28 @@ import {
 import type { AppLanguage, Booking, StudioProfile } from '../types/studio';
 
 export type BookingFilter = 'ALL' | 'UPCOMING' | 'PENDING' | 'BALANCE_DUE' | 'TO_DELIVER' | 'COMPLETED' | 'CANCELLED';
+
+const PAGE = 60;
+
+/** Draws a long list a page at a time as the person scrolls; the search and the counts still cover all of it. */
+function usePaged<T>(items: T[], resetKey: string) {
+  const [shown, setShown] = useState({ key: resetKey, count: PAGE });
+  const count = shown.key === resetKey ? shown.count : PAGE;
+  const more = items.length > count;
+  const showMore = () => setShown({ key: resetKey, count: count + PAGE });
+  const end = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const el = end.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    const watcher = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && showMore(), { rootMargin: '900px' });
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  });
+  return { visible: more ? items.slice(0, count) : items, left: Math.max(0, items.length - count), showMore, end };
+}
+
+/** A line break between the fields: a query never holds one, so it can't match across two of them. */
+const searchWords = (fields: Array<string | undefined>) => fields.map((f) => normalizeArabicSearch(f)).join('\n');
 
 interface BookingsTabProps {
   bookings: Booking[];
@@ -44,7 +65,17 @@ export function BookingsTab({
   const today = new Date(nowMillis).setHours(0, 0, 0, 0);
   const currency = profile.currency || 'ج.م';
 
-  const normalizedQuery = useMemo(() => normalizeArabicSearch(query), [query]);
+  const normalizedQuery = useDeferredValue(useMemo(() => normalizeArabicSearch(query), [query]));
+  const words = useMemo(
+    () =>
+      new Map(
+        bookings.map((b) => [
+          b.id,
+          searchWords([b.clientName, b.receiptNumber, b.clientPhone, b.clientPhone2, b.packageName, b.location, b.photographerName]),
+        ])
+      ),
+    [bookings]
+  );
 
   const filteredBookings = useMemo(() => {
     const toDeliver = new Set(filter === 'TO_DELIVER' ? pendingDeliveries(bookings, today).map((b) => b.id) : []);
@@ -58,26 +89,41 @@ export function BookingsTab({
       if (filter === 'TO_DELIVER' && !toDeliver.has(b.id)) return false;
       if (filter === 'UPCOMING' && !isAhead(b)) return false;
       if (!normalizedQuery) return true;
-      return [b.clientName, b.receiptNumber, b.clientPhone, b.clientPhone2, b.packageName, b.location, b.photographerName].some((v) =>
-        containsArabicQuery(v, normalizedQuery)
-      );
+      return (words.get(b.id) ?? '').includes(normalizedQuery);
     });
     // What comes next is read nearest first (a booking with no date goes last); history newest first.
     const nearestFirst = filter === 'UPCOMING' || filter === 'PENDING' || filter === 'TO_DELIVER';
     const key = (b: Booking) => b.sessionDateMillis || (nearestFirst ? Number.MAX_SAFE_INTEGER : 0);
     return list.sort((a, b) => (nearestFirst ? key(a) - key(b) : key(b) - key(a)));
-  }, [bookings, filter, normalizedQuery, today]);
+  }, [bookings, words, filter, normalizedQuery, today]);
 
-  const clients = useMemo(() => {
-    const all = aggregateClients(bookings);
-    if (!normalizedQuery) return all;
-    return all.filter(
-      (c) =>
-        containsArabicQuery(c.name, normalizedQuery) ||
-        containsArabicQuery(c.primaryPhone, normalizedQuery) ||
-        containsArabicQuery(c.secondaryPhone, normalizedQuery)
+  const showClients = viewMode === 'CLIENTS';
+  const allClients = useMemo(
+    () =>
+      showClients
+        ? aggregateClients(bookings).map((client) => ({ client, words: searchWords([client.name, client.primaryPhone, client.secondaryPhone]) }))
+        : [],
+    [bookings, showClients]
+  );
+  const clients = useMemo(
+    () => allClients.filter((c) => c.words.includes(normalizedQuery)).map((c) => c.client),
+    [allClients, normalizedQuery]
+  );
+  const bookingPages = usePaged(filteredBookings, `${filter}|${normalizedQuery}`);
+  const clientPages = usePaged(clients, normalizedQuery);
+  const dayFormats = useMemo(() => {
+    const locale = lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn';
+    return {
+      day: new Intl.DateTimeFormat(locale, { weekday: 'long' }),
+      time: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit' }),
+    };
+  }, [lang]);
+  const moreButton = (pages: { left: number; showMore: () => void; end: React.RefObject<HTMLButtonElement | null> }) =>
+    pages.left > 0 && (
+      <button ref={pages.end} type="button" className="btn btn-soft" data-testid="show-more" onClick={pages.showMore}>
+        {lang === 'en' ? `Show more (${pages.left} left)` : `اعرض أكتر (باقي ${pages.left})`}
+      </button>
     );
-  }, [bookings, normalizedQuery]);
 
   const filterChips: Array<{ id: BookingFilter; ar: string; en: string }> = [
     { id: 'UPCOMING', ar: 'الجاي', en: 'Upcoming' },
@@ -181,14 +227,11 @@ export function BookingsTab({
               }
             />
           ) : (
-            filteredBookings.map((b) => {
+            bookingPages.visible.map((b) => {
               const fin = calculateFinancials(b);
               const pct = fin.finalTotal > 0 ? Math.min(100, Math.round((fin.depositAmount / fin.finalTotal) * 100)) : 0;
               const when = b.sessionDateMillis
-                ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn', {
-                    weekday: 'long',
-                    ...(b.hasExplicitTime ? { hour: 'numeric', minute: '2-digit' } : {}),
-                  }).format(b.sessionDateMillis)
+                ? (b.hasExplicitTime ? dayFormats.time : dayFormats.day).format(b.sessionDateMillis)
                 : '';
               const onSite = Object.values(b.locationSessions || {}).some((s) => s.isOnSite);
               return (
@@ -234,6 +277,7 @@ export function BookingsTab({
               );
             })
           )}
+          {moreButton(bookingPages)}
         </>
       )}
 
@@ -243,7 +287,7 @@ export function BookingsTab({
           {clients.length === 0 ? (
             <EmptyState title={lang === 'en' ? 'No clients here' : 'مفيش عملاء هنا'} />
           ) : (
-            clients.map((c) => {
+            clientPages.visible.map((c) => {
               const phone = extractPhones(c.primaryPhone, c.secondaryPhone)[0] ?? '';
               const wa = toWhatsAppDigits(phone);
               return (
@@ -288,6 +332,7 @@ export function BookingsTab({
               );
             })
           )}
+          {moreButton(clientPages)}
         </>
       )}
     </div>

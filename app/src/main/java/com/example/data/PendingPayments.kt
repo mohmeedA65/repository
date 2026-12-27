@@ -16,9 +16,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** A payment recorded on this phone that the cloud has not confirmed. [atMillis] also tells it apart from any other. */
+/**
+ * A payment recorded on this phone that the cloud has not confirmed, or a paid amount somebody typed over
+ * in the editor ([seenDeposit] is set and [amount] is the new total paid).
+ */
 data class PendingPayment(
     val path: String,
     val signedInUid: String,
@@ -30,15 +34,34 @@ data class PendingPayment(
     val atMillis: Long,
     val markPendingSync: Boolean,
     /** The cloud will never take it (the order is gone or cancelled); kept until the person is told. */
-    val refused: Boolean = false
-)
+    val refused: Boolean = false,
+    /** The same on every try, so the cloud takes the payment once only. */
+    val id: String = "p_" + UUID.randomUUID().toString().replace("-", ""),
+    /** What the person saw as paid when they typed a new amount; null for a payment. */
+    val seenDeposit: Double? = null,
+    /** Another phone changed the paid amount meanwhile, to this. Nobody guesses: it waits for the person to choose. */
+    val cloudDeposit: Double? = null
+) {
+    val isCorrection: Boolean get() = seenDeposit != null
+    val needsReview: Boolean get() = cloudDeposit != null
+    val waits: Boolean get() = !refused && !needsReview
+}
+
+/** The paid amount on the order is neither what the person saw nor what they typed. */
+class PaidAmountChangedException(val cloudDeposit: Double) : Exception("The paid amount changed on another phone")
+
+private fun sameMoney(a: Double, b: Double) = kotlin.math.abs(a - b) < 0.005
 
 /** What [StudioRepository.recordPaymentAtomic] did: [waitingForInternet] when the payment is only on this phone so far. */
 data class RecordedPayment(val booking: Booking, val waitingForInternet: Boolean)
 
-/** The order with [payment] added, or null when it is already in there. */
+/**
+ * The order with [payment] in it, or null when it already is.
+ * @throws PaidAmountChangedException for a correction that no longer fits what the order says
+ */
 fun Booking.withPayment(payment: PendingPayment): Booking? {
-    if (PaymentHistoryCodec.parse(paymentHistory).any { it.dateMillis == payment.atMillis }) return null
+    if (payment.seenDeposit != null) return withCorrection(payment, payment.seenDeposit)
+    if (PaymentHistoryCodec.contains(paymentHistory, payment.id, payment.atMillis)) return null
     val mutation = PaymentHistoryCodec.applyPaymentDelta(
         currentDeposit = depositAmount,
         totalAmount = totalAmount,
@@ -50,13 +73,36 @@ fun Booking.withPayment(payment: PendingPayment): Booking? {
         addedAmount = payment.amount,
         paymentMethod = payment.method.takeIf { it.isNotBlank() }?.let(PaymentMethod::fromRaw),
         note = payment.note,
-        nowMillis = payment.atMillis
+        nowMillis = payment.atMillis,
+        paymentId = payment.id
     )
     return copy(
         depositAmount = mutation.newDepositAmount,
         paymentMethod = mutation.effectiveMethod.name,
         paymentHistory = mutation.updatedHistory,
         status = mutation.newStatus.name,
+        pendingSync = payment.markPendingSync,
+        syncedToSheet = false
+    )
+}
+
+private fun Booking.withCorrection(payment: PendingPayment, seen: Double): Booking? {
+    if (sameMoney(depositAmount, payment.amount)) return null
+    if (!sameMoney(depositAmount, seen)) throw PaidAmountChangedException(depositAmount)
+    require(statusEnum() != BookingStatus.CANCELLED) {
+        AppLocalization.tr("لا يمكن تعديل المدفوع في حجز ملغي", "The paid amount of a cancelled booking cannot change")
+    }
+    return copy(
+        depositAmount = payment.amount,
+        paymentHistory = PaymentHistoryCodec.reconcileForDepositChange(
+            existingHistoryRaw = paymentHistory,
+            previousDeposit = depositAmount,
+            newDeposit = payment.amount,
+            paymentMethod = payment.method.ifBlank { paymentMethod },
+            totalAmount = totalAmount,
+            nowMillis = payment.atMillis
+        ),
+        status = if (statusEnum() == BookingStatus.PENDING && payment.amount > 0.0) BookingStatus.CONFIRMED.name else status,
         pendingSync = payment.markPendingSync,
         syncedToSheet = false
     )
@@ -86,7 +132,16 @@ object PendingPayments {
         var added = payment
         change { list ->
             while (list.any { it.atMillis == added.atMillis }) added = added.copy(atMillis = added.atMillis + 1)
-            list + added
+            // A newly typed amount answers an open question about the same order.
+            val kept = if (added.isCorrection) list.filterNot { it.path == added.path && it.needsReview } else list
+            val last = kept.lastOrNull { it.path == added.path }
+            if (added.isCorrection && last != null && last.isCorrection && last.waits && last.signedInUid == added.signedInUid) {
+                // Typed twice without internet: one change, from what the cloud last had.
+                added = added.copy(seenDeposit = last.seenDeposit)
+                kept - last + added
+            } else {
+                kept + added
+            }
         }
         sendWhenOnline()
         return added
@@ -94,31 +149,42 @@ object PendingPayments {
 
     fun restore(payments: List<PendingPayment>) {
         if (payments.isEmpty()) return
-        change { list -> list + payments.filter { p -> list.none { it.atMillis == p.atMillis } } }
+        change { list -> list + payments.filter { p -> list.none { it.id == p.id } } }
         sendWhenOnline()
     }
 
-    fun remove(payment: PendingPayment) = change { list -> list.filterNot { it.atMillis == payment.atMillis } }
+    fun remove(payment: PendingPayment) = change { list -> list.filterNot { it.id == payment.id } }
 
     fun refuse(payment: PendingPayment) =
-        change { list -> list.map { if (it.atMillis == payment.atMillis) it.copy(refused = true) else it } }
+        change { list -> list.map { if (it.id == payment.id) it.copy(refused = true) else it } }
+
+    fun askAbout(payment: PendingPayment, cloudDeposit: Double) =
+        change { list -> list.map { if (it.id == payment.id) it.copy(cloudDeposit = cloudDeposit) else it } }
+
+    /** The amounts this account typed that another phone changed meanwhile. */
+    fun toReview(signedInUid: String, payments: List<PendingPayment> = _all.value): List<PendingPayment> =
+        payments.filter { it.needsReview && !it.refused && it.signedInUid == signedInUid }
 
     /** Only for the account that recorded them: another one on the same phone must not see the client's name or amount. */
     fun refusedFor(signedInUid: String, payments: List<PendingPayment> = _all.value): List<PendingPayment> =
         payments.filter { it.refused && it.signedInUid == signedInUid }
 
-    fun waiting(path: String): List<PendingPayment> = _all.value.filter { it.path == path && !it.refused }
+    fun waiting(path: String): List<PendingPayment> = _all.value.filter { it.path == path && it.waits }
 
     /** Hands over the payments waiting for one order, for a write that already contains them. */
     fun take(path: String): List<PendingPayment> = waiting(path).onEach(::remove)
 
     /** The orders as the person should see them, with what they recorded and the cloud does not show yet. */
     fun addTo(bookings: List<Booking>, bookingsPath: String, payments: List<PendingPayment>): List<Booking> {
-        val byPath = payments.filterNot { it.refused }.groupBy { it.path }
+        val byPath = payments.filter { it.waits }.groupBy { it.path }
         if (byPath.isEmpty()) return bookings
         return bookings.map { booking ->
             byPath["$bookingsPath/${booking.id}"].orEmpty().fold(booking) { shown, payment ->
-                if (shown.statusEnum() == BookingStatus.CANCELLED) shown else shown.withPayment(payment) ?: shown
+                if (shown.statusEnum() == BookingStatus.CANCELLED) shown else try {
+                    shown.withPayment(payment) ?: shown
+                } catch (_: PaidAmountChangedException) {
+                    shown
+                }
             }
         }
     }
@@ -129,7 +195,8 @@ object PendingPayments {
                 JSONObject()
                     .put("path", p.path).put("uid", p.signedInUid).put("name", p.clientName)
                     .put("amount", p.amount).put("method", p.method).put("note", p.note)
-                    .put("at", p.atMillis).put("sheet", p.markPendingSync).put("refused", p.refused)
+                    .put("at", p.atMillis).put("sheet", p.markPendingSync).put("refused", p.refused).put("id", p.id)
+                    .putOpt("seen", p.seenDeposit).putOpt("cloud", p.cloudDeposit)
             )
         }
     }.toString()
@@ -147,8 +214,11 @@ object PendingPayments {
                 note = o.optString("note"),
                 atMillis = o.optLong("at"),
                 markPendingSync = o.optBoolean("sheet"),
-                refused = o.optBoolean("refused")
-            ).takeIf { it.path.isNotBlank() && it.amount > 0.0 && it.atMillis > 0L }
+                refused = o.optBoolean("refused"),
+                id = o.optString("id").ifBlank { "p_${o.optLong("at")}" },
+                seenDeposit = if (o.has("seen")) o.optDouble("seen", 0.0) else null,
+                cloudDeposit = if (o.has("cloud")) o.optDouble("cloud", 0.0) else null
+            ).takeIf { it.path.isNotBlank() && (it.amount > 0.0 || it.isCorrection) && it.atMillis > 0L }
         }
     }
 

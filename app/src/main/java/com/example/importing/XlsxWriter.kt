@@ -104,7 +104,8 @@ object XlsxWriter {
         }
         val days = Math.floorDiv(day.timeInMillis, 86_400_000L) + 25_569L
         val minutes = if (cell.withTime) local.get(Calendar.HOUR_OF_DAY) * 60 + local.get(Calendar.MINUTE) else 0
-        return days + minutes / 1440.0
+        // Excel writes midnight and "no time" the same way, so a shoot at midnight goes in one second later.
+        return if (cell.withTime && minutes == 0) days + 1 / 86_400.0 else days + minutes / 1440.0
     }
 
     private fun plain(value: Double): String = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
