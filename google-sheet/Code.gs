@@ -40,9 +40,11 @@ function doPost(e) {
   } catch (err) {
     return text_('Error: Bad request');
   }
+  // Answered before the password is checked: it says only which script this is, so that an app with a
+  // wrong password never takes it for the older script and puts the password in a link.
+  if (data.action === 'hello') return json_({ api: API });
   var inUrl = e.parameter && e.parameter.token;
   if (!allowed_(data.token) && !(oldApps_() && allowed_(inUrl))) return text_('Error: Unauthorized');
-  if (data.action === 'hello') return json_({ api: API });
 
   // Two phones writing at once wait for each other, so a row is never added twice.
   var lock = LockService.getScriptLock();

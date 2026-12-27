@@ -2710,27 +2710,26 @@ class StudioRepository(
                 .collection("members").document(cleanEmail)
             val accessRef = db.collection("studio_access").document(cleanEmail)
 
-            memberRef.delete().await()
+            // The member and the join token go together or not at all: a removed member still holds the old
+            // Team Link Code and could otherwise re-join on their own straight away. Members already in the
+            // team are unaffected; only not-yet-used link codes stop working.
+            val studio = db.collection("users").document(ownerUid).collection("settings").document("studio")
+            db.runTransaction { tx ->
+                val hidden = tx.get(privateSettings(ownerUid))
+                val holder = if (hidden.exists()) hidden else tx.get(studio)
+                if (holder.exists()) {
+                    tx.update(
+                        holder.reference,
+                        mapOf("teamLinkToken" to newTeamLinkToken(), "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+                tx.delete(memberRef)
+            }.await()
             runCatching {
                 val accessSnap = accessRef.get().await()
                 if (accessSnap.exists() && accessSnap.getString("ownerUid") == ownerUid) {
                     accessRef.delete().await()
                 }
-            }
-            // Rotate the team join token: a removed member still holds the old Team Link Code
-            // and could otherwise re-join on their own straight away. Members already in the
-            // team are unaffected; only not-yet-used link codes stop working.
-            runCatching {
-                val hidden = privateSettings(ownerUid).get().await()
-                val holder = if (hidden.exists()) hidden.reference
-                    else db.collection("users").document(ownerUid).collection("settings").document("studio")
-                holder
-                    .update(
-                        mapOf(
-                            "teamLinkToken" to newTeamLinkToken(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

@@ -1307,7 +1307,15 @@ export async function revokeStudioMemberAccess(memberEmailRaw: string): Promise<
   const user = auth.currentUser;
   if (!user) throw new Error('يجب تسجيل الدخول أولاً');
   const cleanEmail = memberEmailRaw.trim().toLowerCase();
-  await deleteDoc(doc(db, 'users', user.uid, 'members', cleanEmail));
+  const newToken = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  // The member and the join token go together or not at all, so a removed member cannot re-join with the old Team Link Code.
+  await runTransaction(db, async (tx) => {
+    const hidden = await tx.get(doc(db, 'users', user.uid, 'settings', 'private'));
+    const holder = hidden.exists() ? hidden : await tx.get(doc(db, 'users', user.uid, 'settings', 'studio'));
+    // No studio profile yet means there is no token to change.
+    if (holder.exists()) tx.update(holder.ref, { teamLinkToken: newToken, updatedAt: serverTimestamp() });
+    tx.delete(doc(db, 'users', user.uid, 'members', cleanEmail));
+  });
   try {
     const accessSnap = await getDoc(doc(db, 'studio_access', cleanEmail));
     if (accessSnap.exists() && accessSnap.data()?.ownerUid === user.uid) {
@@ -1315,19 +1323,6 @@ export async function revokeStudioMemberAccess(memberEmailRaw: string): Promise<
     }
   } catch {
     // Ignore if already absent
-  }
-  // Rotate the team join token so a removed member cannot re-join with the old Team Link Code.
-  try {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    const newToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    const secrets = await getDoc(doc(db, 'users', user.uid, 'settings', 'private')).catch(() => null);
-    await updateDoc(doc(db, 'users', user.uid, 'settings', secrets?.exists() ? 'private' : 'studio'), {
-      teamLinkToken: newToken,
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // No studio profile yet means there is no token to rotate
   }
 }
 

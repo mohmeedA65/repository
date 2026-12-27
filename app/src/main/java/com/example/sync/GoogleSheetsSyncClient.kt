@@ -81,8 +81,9 @@ class GoogleSheetsSyncClient(
             "offer"
         )
 
-        /** Which links lead to the newer script, for as long as the app runs. */
-        internal val newScripts = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        /** Which script each link leads to: whether it is the newer one, and until when that is believed. */
+        internal val newScripts = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+        private const val OLD_SCRIPT_BELIEVED_MS = 10 * 60_000L
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
@@ -1067,19 +1068,21 @@ class GoogleSheetsSyncClient(
     /**
      * Whether the studio's script is the newer one (google-sheet/Code.gs): it takes the password inside the
      * request, never in the link, and accepts orders with a zero total. Asked once per link. A script that
-     * does not know the question answers with an error and changes nothing. Null when it could not be reached:
-     * the password must not go into a link only because the internet dropped.
+     * does not know the question answers with an error and changes nothing. Null when it could not be reached or
+     * the answer is not a script's (a web page, a server error): the password must not go into a link only
+     * because something went wrong. The newer script answers this whatever the password, so a wrong one is
+     * never mistaken for the older script. The older one is asked again after a while, in case it was replaced.
      */
     suspend fun isNewScript(endpointUrl: String, secretToken: String): Boolean? = withContext(Dispatchers.IO) {
         val url = buildPostBaseUrl(endpointUrl)
-        newScripts[url]?.let { return@withContext it }
+        newScripts[url]?.let { (isNew, until) -> if (System.currentTimeMillis() < until) return@withContext isNew }
         runCatching {
             httpClient.newCall(sheetPost(url, """{"action":"hello"}""", secretToken.trim(), newScript = true)).execute().use { response ->
                 val answer = response.body?.string().orEmpty().trim()
                 val api = runCatching { (MinimalJsonParser(answer).parseValue() as? Map<*, *>)?.get("api") }.getOrNull()
                 val isNew = (api as? Number)?.let { it.toInt() >= 2 } == true
-                // An error page says nothing about the script, so it is asked again next time.
-                if (response.isSuccessful) newScripts[url] = isNew
+                if (!response.isSuccessful || (!isNew && (answer.isEmpty() || answer.startsWith("<")))) return@use null
+                newScripts[url] = isNew to if (isNew) Long.MAX_VALUE else System.currentTimeMillis() + OLD_SCRIPT_BELIEVED_MS
                 isNew
             }
         }.getOrNull()

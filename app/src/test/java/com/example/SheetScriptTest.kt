@@ -71,6 +71,18 @@ class SheetScriptTest {
     }
 
     @Test
+    fun `a wrong password or a web page never puts the password in a link`() = runBlocking {
+        val wrong = client { if ("\"hello\"" in body(it)) """{"api":2}""" else "Error: Unauthorized" }
+        assertFalse(wrong.fetchAllBookings(url, "u", "wrong").success)
+        assertFalse(wrong.syncBooking(url, free.copy(totalAmount = 5.0), studio).success)
+        GoogleSheetsSyncClient.newScripts.clear()
+        val page = client { "<html>Sign in</html>" }
+        assertFalse(page.fetchAllBookings(url, "u", "pass").success)
+        assertTrue(GoogleSheetsSyncClient.newScripts.isEmpty())
+        assertTrue(sent.all { it.url.toString() == url && it.header("X-Studio-Token") == null })
+    }
+
+    @Test
     fun `no internet never puts the password in a link`() = runBlocking {
         val client = client { throw IOException("offline") }
         assertFalse(client.fetchAllBookings(url, "u", "pass").success)

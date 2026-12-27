@@ -60,7 +60,7 @@ test("sending an order again updates its row, with Arabic digits too", () => {
 test("without the password nothing is read or written, and the link never carries it", () => {
   const s = studio([["FS-1", "منى", "", "", 5, 1, 4, ""]]);
   for (const token of [undefined, "", "wrong"]) {
-    for (const action of [undefined, "hello", "all", "delete"]) {
+    for (const action of [undefined, "all", "delete"]) {
       assert.equal(s.post(order({ token, action })), "Error: Unauthorized");
     }
     assert.equal(s.post(order({ token }), { token: "pass" }), "Error: Unauthorized");
