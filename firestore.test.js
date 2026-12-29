@@ -1476,6 +1476,30 @@ test("The payment ledger is added to by whoever runs the orders, in their own na
   }
 });
 
+test("Whoever runs the orders records where a client came from; photographers and strangers never see it", async () => {
+  await seedRoleTeam(TEAM);
+  const at = (id) => `users/${ALICE_UID}/order_sources/${id}`;
+  const source = (overrides = {}) => ({ userId: ALICE_UID, kind: "AD", campaign: "أفراح الشتا", updatedAt: serverTime(), ...overrides });
+  const owner = aliceDb();
+  const mark = memberDb("uid_mark", "mark@gmail.com");
+  await assertSucceeds(owner.doc(at("b1")).set(source()));
+  await assertSucceeds(mark.doc(at("b1")).set(source({ kind: "REFERRAL", campaign: "" })));
+  await assertSucceeds(memberDb("uid_frank", "frank@gmail.com").doc(at("sheet_FS-1")).set(source({ kind: "RETURNING", campaign: "" })));
+  await assertSucceeds(mark.collection(`users/${ALICE_UID}/order_sources`).get());
+  await assertFails(owner.doc(at("b2")).set(source({ kind: "TV" })));
+  await assertFails(owner.doc(at("b2")).set(source({ campaign: "x".repeat(161) })));
+  await assertFails(owner.doc(at("b2")).set(source({ clientName: "منى" })));
+  await assertFails(owner.doc(at("b2")).set(source({ userId: "uid_mark" })));
+  await assertFails(owner.doc(at("b2")).set(source({ updatedAt: new Date(0) })));
+  for (const db of [memberDb("uid_carol", "carol@gmail.com"), memberDb("uid_eve", "eve@gmail.com")]) {
+    await assertFails(db.doc(at("b1")).get());
+    await assertFails(db.collection(`users/${ALICE_UID}/order_sources`).get());
+    await assertFails(db.doc(at("b3")).set(source()));
+    await assertFails(db.doc(at("b1")).delete());
+  }
+  await assertSucceeds(mark.doc(at("b1")).delete());
+});
+
 test("A payment and its ledger entry go through together on an order that carries every field (rules expression budget)", async () => {
   await seedRoleTeam(TEAM);
   await seedFullBooking();

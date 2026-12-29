@@ -386,6 +386,15 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // Where an order's client came from, so the studio knows what each ad really brought. No client data.
+    function isValidOrderSource(data, userId) {
+      return data.keys().hasOnly(['userId', 'kind', 'campaign', 'updatedAt']) &&
+        data.userId == userId &&
+        data.kind in ['AD', 'REFERRAL', 'RETURNING', 'PAGE', 'OTHER'] &&
+        data.campaign is string && data.campaign.size() <= 160 &&
+        data.updatedAt == request.time;
+    }
+
     function isValidStudioAccess(data, memberEmail) {
       return data.keys().hasAll([
           'ownerUid', 'ownerEmail', 'memberEmail', 'studioName', 'role', 'active', 'createdAt', 'updatedAt'
@@ -550,6 +559,14 @@ service cloud.firestore {
                       );
 
       allow delete: if canManageBookings(userId) && isValidId(assignmentId);
+    }
+
+    match /users/{userId}/order_sources/{bookingId} {
+      allow read: if canManageBookings(userId);
+      allow create, update: if canManageBookings(userId) &&
+                               isValidId(bookingId) &&
+                               isValidOrderSource(incoming(), userId);
+      allow delete: if canManageBookings(userId);
     }
 
     match /users/{userId}/expenses/{expenseId} {
