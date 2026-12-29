@@ -60,6 +60,11 @@ export async function generateReceiptPngBlob(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas unavailable');
+  // A canvas outside the page writes left to right, which puts an Arabic full stop and currency on the wrong side.
+  const write = (text: string, x: number, y: number) => {
+    ctx.direction = /[\u0600-\u06ff]/.test(text) ? 'rtl' : 'ltr';
+    ctx.fillText(text, x, y);
+  };
 
   const isEditorial = profile.receiptTheme === 'EDITORIAL';
   const bg = isEditorial ? '#FAF6EE' : '#FFFFFF';
@@ -95,16 +100,16 @@ export async function generateReceiptPngBlob(
   ctx.textAlign = 'center';
   ctx.fillStyle = gold;
   ctx.font = '700 46px "Playfair Display", Georgia, serif';
-  ctx.fillText(profile.studioEnglishName || 'Photography', width / 2, 108);
+  write(profile.studioEnglishName || 'Photography', width / 2, 108);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 44px "Tajawal", sans-serif';
-  ctx.fillText(profile.studioName || 'استوديو فاروق', width / 2, 174);
+  write(profile.studioName || 'استوديو فاروق', width / 2, 174);
 
   const badgeText = `${lang === 'en' ? 'RECEIPT #' : 'إيصال رقم '} ${booking.receiptNumber || '—'}`;
   ctx.fillStyle = '#F6EDD9';
   ctx.font = '700 24px "Tajawal", sans-serif';
-  ctx.fillText(badgeText, width / 2, 232);
+  write(badgeText, width / 2, 232);
 
   let y = 345;
   const padX = 72;
@@ -117,7 +122,7 @@ export async function generateReceiptPngBlob(
     ctx.fillStyle = muted;
     ctx.font = '600 25px "Tajawal", sans-serif';
     ctx.textAlign = isRtl ? 'right' : 'left';
-    ctx.fillText(label, isRtl ? width - padX : padX, y);
+    write(label, isRtl ? width - padX : padX, y);
     const room = contentW - ctx.measureText(label).width - 28;
 
     ctx.fillStyle = highlightColor || ink;
@@ -126,7 +131,7 @@ export async function generateReceiptPngBlob(
     do ctx.font = `700 ${size}px "Tajawal", sans-serif`;
     while (ctx.measureText(value || '—').width > room && --size > 14);
     ctx.textAlign = isRtl ? 'left' : 'right';
-    ctx.fillText(value || '—', isRtl ? padX : width - padX, y);
+    write(value || '—', isRtl ? padX : width - padX, y);
 
     y += 22;
     ctx.strokeStyle = '#EFECE4';
@@ -171,7 +176,7 @@ export async function generateReceiptPngBlob(
     ctx.fillStyle = goldDark;
     ctx.font = '700 26px "Tajawal", sans-serif';
     ctx.textAlign = isRtl ? 'right' : 'left';
-    ctx.fillText(lang === 'en' ? 'Extras' : 'الإضافات المختارة', isRtl ? width - padX : padX, y);
+    write(lang === 'en' ? 'Extras' : 'الإضافات المختارة', isRtl ? width - padX : padX, y);
     y += 40;
     for (const ex of extras) {
       drawRow(`• ${ex.label}`, formatMoney(ex.price, currency, lang));
@@ -191,12 +196,12 @@ export async function generateReceiptPngBlob(
     ctx.fillStyle = ink;
     ctx.font = `${bold ? 700 : 600} 26px "Tajawal", sans-serif`;
     ctx.textAlign = isRtl ? 'right' : 'left';
-    ctx.fillText(label, isRtl ? width - padX - 24 : padX + 24, y);
+    write(label, isRtl ? width - padX - 24 : padX + 24, y);
 
     ctx.fillStyle = valColor;
     ctx.font = '700 28px "Tajawal", sans-serif';
     ctx.textAlign = isRtl ? 'left' : 'right';
-    ctx.fillText(val, isRtl ? padX + 24 : width - padX - 24, y);
+    write(val, isRtl ? padX + 24 : width - padX - 24, y);
     y += 54;
   };
 
@@ -241,7 +246,7 @@ export async function generateReceiptPngBlob(
   const termsLines = wrapLines(ctx, profile.receiptTerms || DEFAULT_RECEIPT_TERMS, termsMaxW).slice(0, 8);
   let termY = y + 22;
   for (const line of termsLines) {
-    ctx.fillText(line, termsX, termY);
+    write(line, termsX, termY);
     termY += 32;
   }
 
@@ -251,7 +256,7 @@ export async function generateReceiptPngBlob(
   ctx.fillStyle = goldDark;
   ctx.font = '700 22px "Tajawal", sans-serif';
   const contactParts = [profile.studioPhone, profile.studioPhone2, profile.studioAddress].filter(Boolean);
-  ctx.fillText(contactParts.join('  •  '), width / 2, footerY);
+  write(contactParts.join('  •  '), width / 2, footerY);
 
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
