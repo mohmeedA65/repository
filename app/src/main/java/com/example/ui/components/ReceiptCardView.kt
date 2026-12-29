@@ -409,7 +409,7 @@ fun EditorialReceiptCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ReceiptDottedRow("المناسبة:", booking.occasionType.ifBlank { "جلسة تصوير" }, s)
+                        ReceiptDottedRow("المناسبة:", booking.occasionType.ifBlank { "جلسة تصوير" }, s, maxLines = 3)
                         ReceiptDottedRow("تاريخ المناسبة:", eventCombined, s, isLtrMono = true)
                         ReceiptDottedRow(
                             "المبلغ الكلي:",

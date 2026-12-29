@@ -1409,11 +1409,13 @@ object ReceiptGenerator {
                 } else {
                     fieldValuePaint
                 }
-                val topOffset = if (fittedRtl.textSize < 19f) rowTop + 10f else rowTop + 6f
+                // Too long even at the smallest size: two small lines in the same row, so nothing is cut.
+                val twoLines = maxLines == 1 && fittedRtl.measureText(cleanVal) > valWidth - 4f
+                val topOffset = if (twoLines) rowTop - 4f else if (fittedRtl.textSize < 19f) rowTop + 10f else rowTop + 6f
                 if (cleanVal.isNotEmpty()) {
                     drawnHeight = maxOf(
                         34f,
-                        drawRtlText(cleanVal, valLeft, topOffset, valWidth, fittedRtl, Layout.Alignment.ALIGN_NORMAL, maxLines)
+                        drawRtlText(cleanVal, valLeft, topOffset, valWidth, fittedRtl, Layout.Alignment.ALIGN_NORMAL, if (twoLines) 2 else maxLines)
                     )
                 }
             }

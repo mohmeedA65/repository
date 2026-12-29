@@ -134,6 +134,11 @@
       "name": "فرح محمد", "phones": ["01000000003"], "date": "2027-02-15", "package": "سيشن خطوبة", "occasion": "خطوبة", "notes": ["محتاجين درون"]
     },
     {
+      "title": "an occasion he names himself stays in his words",
+      "text": "منى حسن\n01000000003\n15/2/2027\nالمناسبة: فرح وحنة بنت خالتي",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "occasion": "فرح وحنة بنت خالتي"
+    },
+    {
       "title": "English",
       "text": "Mona Hassan\n01000000003\nFeb 15 2027 5pm\nLocation: Garden City\nPackage: Full Day",
       "name": "Mona Hassan", "phones": ["01000000003"], "date": "2027-02-15", "time": "17:00", "location": "Garden City", "package": "Full Day"

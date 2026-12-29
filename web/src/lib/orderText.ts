@@ -405,7 +405,7 @@ export function readOrderText(raw: string, packageNames: string[] = [], now: Dat
       openPlace = place;
     } else if (kind === 'PACKAGE') choosePackage(text, owner);
     else if (kind === 'OCCASION') {
-      if (!occasion) occasion = occasionOf(text) || text;
+      if (!occasion) occasion = text;
       else notes.push(`${said}: ${text}`);
     } else if (kind === 'NOTE') notes.push(text);
     else plain(text, owner, null);
@@ -546,7 +546,7 @@ export function readOrderText(raw: string, packageNames: string[] = [], now: Dat
     time: got.time,
     packageName: (saved ?? packageText).slice(0, 120),
     packageIsSaved: saved !== null,
-    occasion: occasion.slice(0, 60),
+    occasion: occasion.slice(0, 80),
     location: (main?.text ?? links[0] ?? '').slice(0, 200),
     total: got.total,
     deposit: got.deposit,

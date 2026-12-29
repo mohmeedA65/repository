@@ -94,6 +94,7 @@ export function BookingEditorModal({
     [initialBooking?.clientPhone, initialBooking?.clientPhone2].filter(Boolean).join(' / ')
   );
   const [occasionType, setOccasionType] = useState(initialBooking?.occasionType ?? '');
+  const [presetOccasion, setPresetOccasion] = useState('');
   const [packageName, setPackageName] = useState(initialBooking?.packageName ?? '');
   // An order whose date is not set yet opens with an empty date, not with a made-up one.
   const [dateStr, setDateStr] = useState(() =>
@@ -197,8 +198,10 @@ export function BookingEditorModal({
     const found = packages.find((p) => p.id === pkgId);
     if (!found) return;
     setPackageName(found.name);
-    if (found.category && !occasionType.trim()) {
+    // Only a value the last package put there is replaced; what the person wrote stays.
+    if (found.category && (!occasionType.trim() || occasionType === presetOccasion)) {
       setOccasionType(found.category);
+      setPresetOccasion(found.category);
     }
     setBaseAmountText(String(found.price));
     if (found.defaultPrintCost > 0) {
@@ -384,7 +387,14 @@ export function BookingEditorModal({
             </div>
             <div className="field-group">
               <label className="field-label">{lang === 'en' ? 'Occasion' : 'المناسبة'}</label>
-              <input className="field-input" value={occasionType} onChange={(e) => setOccasionType(e.target.value)} placeholder="زفاف / خطوبة" />
+              <input
+                className="field-input"
+                data-testid="occasion-input"
+                maxLength={80}
+                value={occasionType}
+                onChange={(e) => setOccasionType(e.target.value)}
+                placeholder={lang === 'en' ? 'Write any occasion' : 'اكتب المناسبة زي ما تحب'}
+              />
             </div>
           </div>
 

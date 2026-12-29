@@ -398,6 +398,14 @@ fun BookingDetailScreen(
                             )
                         }
                     }
+                    if (booking.occasionType.isNotBlank()) {
+                        Text(
+                            text = tr("المناسبة: ${ownDirection(booking.occasionType)}", "Occasion: ${ownDirection(booking.occasionType)}"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("detail_occasion")
+                        )
+                    }
                 }
             }
 

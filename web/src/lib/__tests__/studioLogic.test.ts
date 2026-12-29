@@ -4,6 +4,7 @@ import {
   applyPaymentDelta,
   hasPayment,
   BOOKING_COMPLETED_ACTION2_KEYS,
+  bookingSearchWords,
   buildConnectedDevicePayload,
   buildCreateBookingPayload,
   buildUpdateBookingPayload,
@@ -67,6 +68,15 @@ function makeSampleBooking(overrides: Partial<Booking> = {}): Booking {
 }
 
 describe('Farouk Studio iOS PWA domain logic', () => {
+  it('saves any occasion as written and finds the order by it', () => {
+    const own = 'حنة + Henna night في البيت';
+    const booking = makeSampleBooking({ occasionType: own });
+    expect(buildCreateBookingPayload(booking, 'owner_1', 0).occasionType).toBe(own);
+    expect(bookingSearchWords(booking)).toContain(normalizeArabicSearch('henna night في البيت'));
+    expect(bookingSearchWords(booking)).toContain(normalizeArabicSearch('حنه'));
+    expect(bookingSearchWords(booking)).not.toContain('فاروق حنه');
+  });
+
   it('normalizes Arabic text, diacritics, and Indic digits for forgiving search', () => {
     expect(normalizeToLatin('٠١١١٣١٦٢٠٥٣')).toBe('01113162053');
     expect(normalizeArabicSearch('أَحْمَد إِبْرَاهِيم')).toBe('احمد ابراهيم');

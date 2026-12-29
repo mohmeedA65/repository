@@ -31,7 +31,7 @@ class ExcelRoundTripTest {
             clientName = names[i % names.size],
             clientPhone = if (i % 11 == 0) "" else "010%08d".format(i),
             clientPhone2 = if (i % 6 == 0 && i % 11 != 0) "+20115%07d".format(i) else "",
-            occasionType = listOf("زفاف", "خطوبة", "", "Birthday")[i % 4],
+            occasionType = listOf("زفاف", "حنة + Henna night في البيت", "", "Birthday")[i % 4],
             packageName = packs[i % packs.size],
             sessionDateMillis = if (i % 13 == 0) 0L else at(2025 + i % 3, 1 + i % 12, 1 + i % 28, if (time) i % 24 else 12, if (time) 5 * (i % 12) else 0),
             hasExplicitTime = time && i % 13 != 0,

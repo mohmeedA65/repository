@@ -5,12 +5,14 @@ import { DateBadge, EmptyState, Segments } from './ui';
 import { usePermissions } from '../lib/roles';
 import {
   aggregateClients,
+  bookingSearchWords,
   calculateFinancials,
   extractPhones,
   formatMoney,
   getBookingStatusLabel,
   normalizeArabicSearch,
   pendingDeliveries,
+  searchWords,
   toWhatsAppDigits,
 } from '../lib/studioLogic';
 import type { AppLanguage, Booking, StudioProfile } from '../types/studio';
@@ -35,9 +37,6 @@ function usePaged<T>(items: T[], resetKey: string) {
   });
   return { visible: more ? items.slice(0, count) : items, left: Math.max(0, items.length - count), showMore, end };
 }
-
-/** A line break between the fields: a query never holds one, so it can't match across two of them. */
-const searchWords = (fields: Array<string | undefined>) => fields.map((f) => normalizeArabicSearch(f)).join('\n');
 
 interface BookingsTabProps {
   bookings: Booking[];
@@ -66,16 +65,7 @@ export function BookingsTab({
   const currency = profile.currency || 'ج.م';
 
   const normalizedQuery = useDeferredValue(useMemo(() => normalizeArabicSearch(query), [query]));
-  const words = useMemo(
-    () =>
-      new Map(
-        bookings.map((b) => [
-          b.id,
-          searchWords([b.clientName, b.receiptNumber, b.clientPhone, b.clientPhone2, b.packageName, b.location, b.photographerName]),
-        ])
-      ),
-    [bookings]
-  );
+  const words = useMemo(() => new Map(bookings.map((b) => [b.id, bookingSearchWords(b)])), [bookings]);
 
   const filteredBookings = useMemo(() => {
     const toDeliver = new Set(filter === 'TO_DELIVER' ? pendingDeliveries(bookings, today).map((b) => b.id) : []);

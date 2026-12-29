@@ -118,9 +118,13 @@ export async function generateReceiptPngBlob(
     ctx.font = '600 25px "Tajawal", sans-serif';
     ctx.textAlign = isRtl ? 'right' : 'left';
     ctx.fillText(label, isRtl ? width - padX : padX, y);
+    const room = contentW - ctx.measureText(label).width - 28;
 
     ctx.fillStyle = highlightColor || ink;
-    ctx.font = '700 27px "Tajawal", sans-serif';
+    // A long value is set smaller instead of running over its label.
+    let size = 27;
+    do ctx.font = `700 ${size}px "Tajawal", sans-serif`;
+    while (ctx.measureText(value || '—').width > room && --size > 14);
     ctx.textAlign = isRtl ? 'left' : 'right';
     ctx.fillText(value || '—', isRtl ? padX : width - padX, y);
 

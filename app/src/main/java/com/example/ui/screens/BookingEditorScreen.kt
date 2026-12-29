@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Celebration
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.LocationOn
@@ -124,8 +125,8 @@ import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 import java.util.TimeZone
 
-private val OCCASION_PRESETS_AR = listOf("زفاف", "خطوبة", "كتب كتاب", "تخرج", "بورتريه", "منتجات")
-private val OCCASION_PRESETS_EN = listOf("Wedding", "Engagement", "Katb Ketab", "Graduation", "Portrait", "Products")
+/** The most the database takes for an occasion. */
+private const val MAX_OCCASION = 80
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -218,6 +219,7 @@ fun BookingEditorScreen(
     var deliveryDate by rememberSaveable(editorKey) { mutableStateOf(existingBooking?.deliveryDate ?: "") }
     var selectedPackageDeliveryDays by rememberSaveable(editorKey) { mutableIntStateOf(0) }
     var lastPresetPrintCost by rememberSaveable(editorKey) { mutableStateOf("") }
+    var lastPresetOccasion by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastPresetNotes by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastSortedNotes by rememberSaveable(editorKey) { mutableStateOf("") }
 
@@ -404,11 +406,14 @@ fun BookingEditorScreen(
     val isOverpaid = financials.finalTotal > 0.0 && parsedDeposit > financials.finalTotal
     val currency = profile.currency.ifBlank { "ج.م" }
     val displayCurrency = localizedCurrency(currency)
-    val occasionPresets = if (appLanguage.isEnglish) OCCASION_PRESETS_EN else OCCASION_PRESETS_AR
 
     fun applyPackage(pkg: StudioPackage, sessionMillis: Long) {
         packageName = pkg.name
-        if (pkg.category.isNotBlank()) occasionType = pkg.category
+        // Only a value the last package put there is replaced; what the person wrote stays.
+        if (pkg.category.isNotBlank() && (occasionType.isBlank() || occasionType == lastPresetOccasion)) {
+            occasionType = pkg.category.take(MAX_OCCASION)
+            lastPresetOccasion = occasionType
+        }
         if (pkg.price > 0.0) {
             baseAmountText = GoogleSheetsSyncClient.formatNumericString(pkg.price)
         }
@@ -496,10 +501,7 @@ fun BookingEditorScreen(
         if (lastSortedNotes.isNotEmpty()) notes = notes.replace(lastSortedNotes, "").trim()
         val saved = if (read.packageIsSaved) packages.firstOrNull { it.name == read.packageName } else null
         if (saved != null) applyPackage(saved, sessionMillis) else if (read.packageName.isNotEmpty()) packageName = read.packageName
-        if (read.occasion.isNotEmpty()) {
-            val preset = OCCASION_PRESETS_AR.indexOf(read.occasion)
-            occasionType = if (preset >= 0) occasionPresets[preset] else read.occasion
-        }
+        if (read.occasion.isNotEmpty()) occasionType = read.occasion
         if (read.location.isNotEmpty()) setLocation(read.location)
         read.total?.let { baseAmountText = GoogleSheetsSyncClient.formatNumericString(it) }
         read.deposit?.let { depositText = GoogleSheetsSyncClient.formatNumericString(it) }
@@ -921,6 +923,17 @@ fun BookingEditorScreen(
                     }
                 }
             }
+
+            OutlinedTextField(
+                value = occasionType,
+                onValueChange = { occasionType = it.take(MAX_OCCASION) },
+                label = { Text(tr("المناسبة", "Occasion")) },
+                placeholder = { Text(tr("اكتب المناسبة زي ما تحب", "Write any occasion")) },
+                leadingIcon = { Icon(Icons.Outlined.Celebration, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().testTag("occasion_input")
+            )
 
             OutlinedTextField(
                 value = packageName,
@@ -1415,20 +1428,6 @@ fun BookingEditorScreen(
                             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(occasionPresets) { preset ->
-                                FilterChip(
-                                    selected = occasionType == preset,
-                                    onClick = { occasionType = preset },
-                                    label = { Text(preset) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = studioTheme.accent,
-                                        selectedLabelColor = studioTheme.onAccent
-                                    )
-                                )
-                            }
-                        }
-
                         // Delivery Date Picker Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),

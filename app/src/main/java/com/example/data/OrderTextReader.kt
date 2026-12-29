@@ -338,7 +338,7 @@ class OrderTextReader private constructor(private val savedPackages: List<String
                 openPlace = place
             }
             Kind.PACKAGE -> choosePackage(raw, owner)
-            Kind.OCCASION -> if (occasion.isEmpty()) occasion = occasionOf(raw) ?: raw else notes += "$said: $raw"
+            Kind.OCCASION -> if (occasion.isEmpty()) occasion = raw else notes += "$said: $raw"
             Kind.NOTE -> notes += raw
             Kind.DATE, Kind.PHONE -> plain(raw, owner, null)
         }
@@ -452,7 +452,7 @@ class OrderTextReader private constructor(private val savedPackages: List<String
             hour = time?.first, minute = time?.second,
             packageName = (saved ?: packageText).take(120),
             packageIsSaved = saved != null,
-            occasion = occasion.take(60),
+            occasion = occasion.take(80),
             location = location.take(200),
             total = total, deposit = deposit,
             notes = placeNotes + phoneNotes + linkNotes + notes,

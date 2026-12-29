@@ -66,6 +66,13 @@ export function parseNumberOrZero(raw: unknown): number {
 
 const DIACRITICS_REGEX = /[\u064B-\u065F\u0670\u0640]/g;
 
+/** A line break between the fields: a query never holds one, so it can't match across two of them. */
+export const searchWords = (fields: Array<string | undefined>) => fields.map((f) => normalizeArabicSearch(f)).join('\n');
+
+/** Everything a booking can be found by. The Android app looks in the same fields (BookingSearchIndex). */
+export const bookingSearchWords = (b: Booking) =>
+  searchWords([b.clientName, b.clientPhone, b.clientPhone2, b.receiptNumber, b.packageName, b.occasionType, b.location, b.photographerName]);
+
 export function normalizeArabicSearch(raw: string | null | undefined): string {
   if (!raw || !raw.trim()) return '';
   const latin = normalizeToLatin(raw);
