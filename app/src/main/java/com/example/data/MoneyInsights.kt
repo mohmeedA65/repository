@@ -97,7 +97,7 @@ object MoneyInsights {
 
     fun missingRecurringExpenses(expenses: List<StudioExpense>, nowMillis: Long): List<RecurringExpense> {
         val thisMonth = monthIndex(nowMillis)
-        val byKey = expenses.filter { it.dateMillis > 0L && it.amount > 0.0 }
+        val byKey = expenses.filter { it.dateMillis > 0L && it.amount > 0.0 && !AdRecords.isAdRecord(it) }
             .groupBy(::billKey)
         return byKey.values.mapNotNull { list ->
             val months = list.groupBy { monthIndex(it.dateMillis) }
