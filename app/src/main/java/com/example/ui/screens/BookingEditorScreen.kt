@@ -86,6 +86,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.contacts.SaveToContactsButton
+import com.example.data.OrderTextResult
+import com.example.ui.components.OrderTextCard
 import com.example.data.LocalStudioPermissions
 import com.example.data.StudioMember
 import com.example.data.Booking
@@ -217,6 +219,7 @@ fun BookingEditorScreen(
     var selectedPackageDeliveryDays by rememberSaveable(editorKey) { mutableIntStateOf(0) }
     var lastPresetPrintCost by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastPresetNotes by rememberSaveable(editorKey) { mutableStateOf("") }
+    var lastSortedNotes by rememberSaveable(editorKey) { mutableStateOf("") }
 
     var extrasRaw by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.extrasSummary ?: "")
@@ -402,6 +405,110 @@ fun BookingEditorScreen(
     val currency = profile.currency.ifBlank { "ج.م" }
     val displayCurrency = localizedCurrency(currency)
     val occasionPresets = if (appLanguage.isEnglish) OCCASION_PRESETS_EN else OCCASION_PRESETS_AR
+
+    fun applyPackage(pkg: StudioPackage, sessionMillis: Long) {
+        packageName = pkg.name
+        if (pkg.category.isNotBlank()) occasionType = pkg.category
+        if (pkg.price > 0.0) {
+            baseAmountText = GoogleSheetsSyncClient.formatNumericString(pkg.price)
+        }
+        val newPresetPrint = if (pkg.defaultPrintCost > 0.0) {
+            GoogleSheetsSyncClient.formatNumericString(pkg.defaultPrintCost)
+        } else {
+            ""
+        }
+        if (printCostText.isBlank() || printCostText == lastPresetPrintCost) {
+            printCostText = newPresetPrint
+        }
+        lastPresetPrintCost = newPresetPrint
+
+        selectedPackageDeliveryDays = pkg.deliveryDays
+        if (pkg.deliveryDays > 0) {
+            deliveryDate = ReceiptPricingCalculator.computeDeliveryDateIso(
+                sessionMillis,
+                pkg.deliveryDays
+            )
+        }
+        if (notes.isBlank() || notes == lastPresetNotes) {
+            notes = pkg.deliverables
+        }
+        lastPresetNotes = pkg.deliverables
+    }
+
+    fun setLocation(raw: String) {
+        val parsed = if (raw.length > 200 || EgyptVenueResolver.extractGoogleMapsUrl(raw) != null) {
+            EgyptVenueResolver.parseGoogleMapsUrlOrCoords(raw)
+        } else {
+            null
+        }
+        if (parsed != null) {
+            pastedVenueLat = parsed.lat
+            pastedVenueLng = parsed.lng
+            pastedVenueRadius = parsed.radiusMeters
+            location = if (raw.length > 200) {
+                EgyptVenueResolver.extractPlaceNameFromMapsUrl(raw)?.take(200)
+                    ?: "${parsed.lat}, ${parsed.lng}"
+            } else {
+                raw.take(200)
+            }
+        } else {
+            pastedVenueLat = null
+            pastedVenueLng = null
+            pastedVenueRadius = null
+            location = raw.take(200)
+        }
+    }
+
+    /** Puts what the client's message says into the fields. What it does not say stays as it was. */
+    fun fillFrom(read: OrderTextResult) {
+        validationError = null
+        if (read.clientName.isNotEmpty()) clientName = read.clientName
+        if (read.phones.isNotEmpty()) {
+            clientPhone = read.phones[0]
+            clientPhone2 = read.phones.getOrElse(1) { "" }
+        }
+        if (read.hasDate) {
+            selectedDateMillis = Calendar.getInstance().apply {
+                clear()
+                set(read.year, read.month - 1, read.day, 12, 0, 0)
+            }.timeInMillis
+            dateChosen = true
+        }
+        val hour = read.hour
+        if (hour != null) {
+            selectedHour = hour
+            selectedMinute = read.minute ?: 0
+            hasExplicitTime = true
+        } else if (read.hasDate) {
+            // No made-up hour: a day without one sits at noon, as in the rest of the app.
+            selectedHour = 12
+            selectedMinute = 0
+            hasExplicitTime = false
+        }
+        val sessionMillis = if (!dateChosen) 0L else Calendar.getInstance().apply {
+            timeInMillis = selectedDateMillis
+            set(Calendar.HOUR_OF_DAY, selectedHour)
+            set(Calendar.MINUTE, selectedMinute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        // Sorting the same text again replaces its notes instead of adding them twice.
+        if (lastSortedNotes.isNotEmpty()) notes = notes.replace(lastSortedNotes, "").trim()
+        val saved = if (read.packageIsSaved) packages.firstOrNull { it.name == read.packageName } else null
+        if (saved != null) applyPackage(saved, sessionMillis) else if (read.packageName.isNotEmpty()) packageName = read.packageName
+        if (read.occasion.isNotEmpty()) {
+            val preset = OCCASION_PRESETS_AR.indexOf(read.occasion)
+            occasionType = if (preset >= 0) occasionPresets[preset] else read.occasion
+        }
+        if (read.location.isNotEmpty()) setLocation(read.location)
+        read.total?.let { baseAmountText = GoogleSheetsSyncClient.formatNumericString(it) }
+        read.deposit?.let { depositText = GoogleSheetsSyncClient.formatNumericString(it) }
+        lastSortedNotes = read.notes.joinToString("\n")
+        if (lastSortedNotes.isNotEmpty()) {
+            notes = listOf(notes.trim(), lastSortedNotes).filter { it.isNotEmpty() }.joinToString("\n").take(1000)
+            showAdvancedOptions = true
+        }
+    }
 
     fun buildBookingForSave(): Booking {
         val pendingLabel = newExtraLabel.trim()
@@ -639,6 +746,13 @@ fun BookingEditorScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
 
+        // New orders only: an order that already has payments is edited field by field.
+        if (!isEdit) {
+            item(key = "editor_section_text", contentType = "form_section") {
+                OrderTextCard(packages = packages, stateKey = editorKey, onSorted = { fillFrom(it) })
+            }
+        }
+
         // SECTION 1: بيانات العميل
         item(key = "editor_section_client", contentType = "form_section") {
         SectionFormCard(title = tr("1. بيانات العميل", "1. Client Details")) {
@@ -782,32 +896,7 @@ fun BookingEditorScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
-                                    packageName = pkg.name
-                                    if (pkg.category.isNotBlank()) occasionType = pkg.category
-                                    if (pkg.price > 0.0) {
-                                        baseAmountText = GoogleSheetsSyncClient.formatNumericString(pkg.price)
-                                    }
-                                    val newPresetPrint = if (pkg.defaultPrintCost > 0.0) {
-                                        GoogleSheetsSyncClient.formatNumericString(pkg.defaultPrintCost)
-                                    } else {
-                                        ""
-                                    }
-                                    if (printCostText.isBlank() || printCostText == lastPresetPrintCost) {
-                                        printCostText = newPresetPrint
-                                    }
-                                    lastPresetPrintCost = newPresetPrint
-
-                                    selectedPackageDeliveryDays = pkg.deliveryDays
-                                    if (pkg.deliveryDays > 0) {
-                                        deliveryDate = ReceiptPricingCalculator.computeDeliveryDateIso(
-                                            combinedSessionMillis,
-                                            pkg.deliveryDays
-                                        )
-                                    }
-                                    if (notes.isBlank() || notes == lastPresetNotes) {
-                                        notes = pkg.deliverables
-                                    }
-                                    lastPresetNotes = pkg.deliverables
+                                    applyPackage(pkg, combinedSessionMillis)
                                 }
                                 .testTag("preset_package_${pkg.id}")
                         ) {
@@ -1021,29 +1110,7 @@ fun BookingEditorScreen(
 
             OutlinedTextField(
                 value = location,
-                onValueChange = { raw ->
-                    val parsed = if (raw.length > 200 || EgyptVenueResolver.extractGoogleMapsUrl(raw) != null) {
-                        EgyptVenueResolver.parseGoogleMapsUrlOrCoords(raw)
-                    } else {
-                        null
-                    }
-                    if (parsed != null) {
-                        pastedVenueLat = parsed.lat
-                        pastedVenueLng = parsed.lng
-                        pastedVenueRadius = parsed.radiusMeters
-                        location = if (raw.length > 200) {
-                            EgyptVenueResolver.extractPlaceNameFromMapsUrl(raw)?.take(200)
-                                ?: "${parsed.lat}, ${parsed.lng}"
-                        } else {
-                            raw.take(200)
-                        }
-                    } else {
-                        pastedVenueLat = null
-                        pastedVenueLng = null
-                        pastedVenueRadius = null
-                        location = raw.take(200)
-                    }
-                },
+                onValueChange = { setLocation(it) },
                 label = { Text(tr("مكان التصوير / القاعة", "Location / Venue")) },
                 leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
                 singleLine = true,

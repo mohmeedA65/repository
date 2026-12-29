@@ -24,6 +24,8 @@ import type {
 import { usePermissions } from '../lib/roles';
 import { formatMoney } from '../lib/studioLogic';
 import { StudioError } from '../lib/writes';
+import type { OrderTextResult } from '../lib/orderText';
+import { OrderTextCard } from './OrderTextCard';
 import { SaveContactButton } from './SaveContactButton';
 import { Sheet, useConfirm } from './ui';
 
@@ -139,6 +141,7 @@ export function BookingEditorModal({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialBooking?.paymentMethod ?? 'CASH');
   const [status, setStatus] = useState<BookingStatus>(initialBooking?.status ?? 'CONFIRMED');
   const [notes, setNotes] = useState(initialBooking?.notes ?? '');
+  const [sortedNotes, setSortedNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
   const confirm = useConfirm();
@@ -201,6 +204,35 @@ export function BookingEditorModal({
     if (found.defaultPrintCost > 0) {
       setPrintCostText(String(found.defaultPrintCost));
     }
+  };
+
+  /** Puts what the client's message says into the fields. What it does not say stays as it was. */
+  const fillFrom = (read: OrderTextResult) => {
+    setTouched(true);
+    if (read.clientName) setClientName(read.clientName);
+    if (read.phones.length > 0) setClientPhone(read.phones.join(' / '));
+    if (read.date) {
+      const { year, month, day } = read.date;
+      setDateStr(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+      // No made-up hour for a day that came without one.
+      setHasExplicitTime(read.time !== null);
+    }
+    if (read.time) {
+      setTimeStr(`${String(read.time.hour).padStart(2, '0')}:${String(read.time.minute).padStart(2, '0')}`);
+      setHasExplicitTime(true);
+    }
+    const saved = read.packageIsSaved ? packages.find((p) => p.name === read.packageName) : undefined;
+    if (saved) applyPackageTemplate(saved.id);
+    else if (read.packageName) setPackageName(read.packageName);
+    if (read.occasion) setOccasionType(read.occasion);
+    if (read.location) setLocation(read.location);
+    if (read.total !== null) setBaseAmountText(String(read.total));
+    if (read.deposit !== null) setDepositText(String(read.deposit));
+    // Sorting the same text again replaces its notes instead of adding them twice.
+    const mine = read.notes.join('\n');
+    const others = (sortedNotes ? notes.replace(sortedNotes, '') : notes).trim();
+    setNotes([others, mine].filter(Boolean).join('\n').slice(0, 1000));
+    setSortedNotes(mine);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -301,6 +333,9 @@ export function BookingEditorModal({
               </div>
             </div>
           )}
+
+          {/* New orders only: an order that already has payments is edited field by field. */}
+          {!isEditing && <OrderTextCard packages={packages} lang={lang} onSorted={fillFrom} />}
 
           {packages.length > 0 && (
             <div className="field-group">

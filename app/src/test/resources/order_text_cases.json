@@ -1,0 +1,142 @@
+{
+  "today": [2026, 12, 29],
+  "cases": [
+    {
+      "title": "the owner's example",
+      "text": "سارة أحمد علي\n01000000001\n01000000002 كريم\n11/1/2027التاريخ\nمكان التصوير قصر الامير طاز\nهحجز half day\nمكان القاعه فندق اكوا هاوس خليفه المأمون الحي التامن مدينه نصر",
+      "name": "سارة أحمد علي", "phones": ["01000000001", "01000000002"], "date": "2027-01-11", "package": "half day",
+      "location": "قصر الامير طاز",
+      "notes": ["القاعة: فندق اكوا هاوس خليفه المأمون الحي التامن مدينه نصر", "كريم: 01000000002"]
+    },
+    {
+      "title": "the same details in another order",
+      "text": "مكان القاعه فندق اكوا هاوس\nهحجز half day\n01000000002 كريم\nالتاريخ 11/1/2027\n01000000001\nمكان التصوير قصر الامير طاز\nسارة أحمد علي",
+      "name": "سارة أحمد علي", "phones": ["01000000001", "01000000002"], "date": "2027-01-11", "package": "half day",
+      "location": "قصر الامير طاز", "notes": ["القاعة: فندق اكوا هاوس", "كريم: 01000000002"]
+    },
+    {
+      "title": "everything on one line",
+      "text": "سارة أحمد 01000000001 يوم 11/1/2027 الساعة 5 م مكان التصوير قصر الامير طاز هحجز half day مكان القاعة فندق النيل",
+      "name": "سارة أحمد", "phones": ["01000000001"], "date": "2027-01-11", "time": "17:00", "package": "half day",
+      "location": "قصر الامير طاز", "notes": ["القاعة: فندق النيل"]
+    },
+    {
+      "title": "Arabic digits, labels with colons, a value on the next line",
+      "text": "الاسم: منى حسن\nالموبايل: ٠١٠٠٠٠٠٠٠٠٣\nالتاريخ: الجمعة ٢٠٢٧/٢/٥\nالساعة: ٦:٣٠ مساءً\nمكان التصوير:\nحديقة الأزهر\nالمناسبة: خطوبة",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-05", "time": "18:30", "location": "حديقة الأزهر", "occasion": "خطوبة"
+    },
+    {
+      "title": "one saved package matches a half day said in Arabic",
+      "text": "منى حسن\n01000000003\n15 فبراير 2027\nعايزة احجز نص يوم",
+      "packages": ["Half Day", "Full Day"],
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "package": "Half Day", "saved": true
+    },
+    {
+      "title": "several saved packages match, so none is chosen",
+      "text": "منى حسن\n01000000003\n15/2/2027\nهحجز half day",
+      "packages": ["Half Day Gold", "Half Day Silver"],
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "package": "half day", "warnings": ["SEVERAL_PACKAGES"]
+    },
+    {
+      "title": "money",
+      "text": "منى حسن\n01000000003\n15/2/2027\nالسعر 5,000 جنيه\nدفعت عربون 1500",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1500
+    },
+    {
+      "title": "money on one line, thousands in words, deposit label after the number",
+      "text": "منى حسن 01000000003 - 15/2/2027\nالاتفاق 6 الاف و 1000 عربون",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 6000, "deposit": 1000
+    },
+    {
+      "title": "a plain number is never taken for money",
+      "text": "منى حسن\n01000000003\n15/2/2027\n5000",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "notes": ["5000"]
+    },
+    {
+      "title": "no year is the next one coming",
+      "text": "منى حسن\n01000000003\nالفرح يوم 20/3",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-03-20", "occasion": "زفاف", "warnings": ["YEAR_GUESSED"]
+    },
+    {
+      "title": "day and month number in words",
+      "text": "منى حسن\n01000000003\n30 شهر 12",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2026-12-30", "warnings": ["YEAR_GUESSED"]
+    },
+    {
+      "title": "weekday that does not fit the date, and a date gone by",
+      "text": "منى حسن\n01000000003\nالخميس 11/1/2026",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2026-01-11", "warnings": ["PAST_DATE", "WEEKDAY_MISMATCH"]
+    },
+    {
+      "title": "an hour that could be morning or evening is not guessed",
+      "text": "منى حسن\n01000000003\n15/2/2027 الساعة 6",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "notes": ["الوقت: الساعة 6"], "warnings": ["TIME_UNCLEAR"]
+    },
+    {
+      "title": "from and to",
+      "text": "منى حسن\n01000000003\n15/2/2027 من 5 ل 10 م",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "time": "17:00", "notes": ["الوقت: من 5 ل 10 م"]
+    },
+    {
+      "title": "a phone with a digit missing stays visible",
+      "text": "منى حسن\n0100000000\n15/2/2027",
+      "name": "منى حسن", "date": "2027-02-15", "notes": ["0100000000"], "warnings": ["NO_PHONE", "BAD_PHONE"]
+    },
+    {
+      "title": "country codes, spaces, the same number twice and a landline",
+      "text": "منى حسن\n+20 100 000 0003\n01000000003\n0225550000\n15/2/2027",
+      "name": "منى حسن", "phones": ["+201000000003", "0225550000"], "date": "2027-02-15"
+    },
+    {
+      "title": "names written before their numbers",
+      "text": "منى 01000000003 كريم 01000000004\n15/2/2027",
+      "name": "منى", "phones": ["01000000003", "01000000004"], "date": "2027-02-15", "notes": ["كريم: 01000000004"]
+    },
+    {
+      "title": "labels for bride and groom",
+      "text": "العروسة منى حسن\nالعريس كريم علي\nرقم العريس 01000000004\nرقم العروسة 01000000003\n15/2/2027",
+      "name": "منى حسن", "phones": ["01000000004", "01000000003"], "date": "2027-02-15",
+      "notes": ["العريس: 01000000004", "العروسة: 01000000003", "العريس: كريم علي"]
+    },
+    {
+      "title": "messages copied from a chat: their own dates and phones are not the client's",
+      "text": "[1/2, 4:33 PM] Client: منى حسن\n[1/2, 4:34 PM] Client: 01000000003\n[1/2, 4:35 PM] Client: 15/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15"
+    },
+    {
+      "title": "a greeting is not a name",
+      "text": "السلام عليكم\nمساء الخير\nمنى حسن\n01000000003\n15/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "notes": ["السلام عليكم", "مساء الخير"]
+    },
+    {
+      "title": "only a hall, with its address on the next line",
+      "text": "منى حسن\n01000000003\n15/2/2027\nمكان القاعة دار الاوبرا\nشارع التحرير",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "location": "دار الاوبرا شارع التحرير"
+    },
+    {
+      "title": "a map link, with digits that are not a phone",
+      "text": "منى حسن\n01000000003\n15/2/2027\nاللوكيشن https://maps.app.goo.gl/a01012345678",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "location": "https://maps.app.goo.gl/a01012345678"
+    },
+    {
+      "title": "two dates: the first is used and the other is kept",
+      "text": "منى حسن\n01000000003\nالفرح 15/2/2027\nكتب الكتاب 12/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "occasion": "زفاف", "notes": ["كتب الكتاب 12/2/2027"], "warnings": ["SECOND_DATE"]
+    },
+    {
+      "title": "a date that does not exist",
+      "text": "منى حسن\n01000000003\n31/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "notes": ["31/2/2027"], "warnings": ["NO_DATE", "BAD_DATE"]
+    },
+    {
+      "title": "Farah is a name here, not a wedding",
+      "text": "فرح محمد\n01000000003\n15/2/2027\nسيشن خطوبة\nملاحظات: محتاجين درون",
+      "name": "فرح محمد", "phones": ["01000000003"], "date": "2027-02-15", "package": "سيشن خطوبة", "occasion": "خطوبة", "notes": ["محتاجين درون"]
+    },
+    {
+      "title": "English",
+      "text": "Mona Hassan\n01000000003\nFeb 15 2027 5pm\nLocation: Garden City\nPackage: Full Day",
+      "name": "Mona Hassan", "phones": ["01000000003"], "date": "2027-02-15", "time": "17:00", "location": "Garden City", "package": "Full Day"
+    }
+  ]
+}
