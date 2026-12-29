@@ -3,6 +3,8 @@
 // that can be read two ways stops the import instead of putting a wrong number in the profit.
 import { cents, campaignKey, adRecordId, daysInMonth, daysMask, sumMessages, type AdRecord, type AdSlot } from './adRecords';
 import { normalizeArabicSearch, normalizeToLatin } from './studioLogic';
+import { dayOf } from './business';
+import type { BusinessWords } from './businessWords';
 
 export type AdColumn =
   | 'CAMPAIGN' | 'AD_SET' | 'DAY' | 'FROM' | 'TO' | 'HOUR' | 'SPEND' | 'MESSAGES' | 'RESULTS' | 'RESULT_KIND' | 'BUDGET' | 'BUDGET_KIND';
@@ -31,6 +33,46 @@ export interface AdReport {
   byDay: boolean;
   byHour: boolean;
   problems: AdProblem[];
+}
+
+/** "2026-12-01" as the number of its day. */
+export function isoDay(iso: string): number {
+  const [year, month, day] = iso.split('-').map(Number);
+  return dayOf(new Date(year, month - 1, day, 12).getTime());
+}
+
+/** What stopped the import and what to do about it. */
+export function adProblemText(p: AdProblem, words: BusinessWords): string {
+  const t = (ar: string, en: string) => words.say(ar, en);
+  switch (p.code) {
+    case 'NO_CAMPAIGN':
+      return t('مش لاقي عمود اسم الحملة. اختاره تحت.', 'The campaign name column was not found. Choose it below.');
+    case 'NO_SPEND':
+      return t('مش لاقي عمود المبلغ اللي اتصرف (Amount spent). اختاره تحت.', 'The amount spent column was not found. Choose it below.');
+    case 'NO_DATES':
+      return t('مش لاقي تاريخ في الملف. اختار عمود اليوم تحت، أو صدّر التقرير تاني مقسوم بالأيام.', 'The file has no dates. Choose the day column below, or export the report again split by day.');
+    case 'NO_ROWS':
+      return t('مفيش حملات صرفت فلوس في الملف ده.', 'No campaign in this file spent anything.');
+    case 'MANY_MONTHS':
+      return t(
+        `الملف ده فيه مجموع أكتر من شهر (${words.period({ from: isoDay(p.from), to: isoDay(p.to) })})، فمش هعرف كل شهر صرف كام. صدّره تاني مقسوم بالأيام.`,
+        `This file adds up more than one month (${words.period({ from: isoDay(p.from), to: isoDay(p.to) })}), so the cost of each month is not known. Export it again split by day.`
+      );
+    case 'BAD_DATE':
+      return t(`صف ${p.row}: مش قادر أقرا التاريخ «${p.text}».`, `Row ${p.row}: the date "${p.text}" can't be read.`);
+    case 'BAD_AMOUNT':
+      return t(`صف ${p.row}: مش قادر أقرا الرقم «${p.text}».`, `Row ${p.row}: the number "${p.text}" can't be read.`);
+    default:
+      return t(`حملة «${p.campaign}» متكررة على نفس الأيام جوه الملف. صدّره تاني مقسوم بالأيام.`, `"${p.campaign}" appears twice for the same days in the file. Export it again split by day.`);
+  }
+}
+
+/** The code of the studio's own currency: "ج.م" is EGP. Empty when it is written in a way that does not say. */
+export function currencyCode(currency: string): string {
+  const text = currency.trim().toUpperCase();
+  if (/^[A-Z]{3}$/.test(text)) return text;
+  const names: Record<string, string> = { 'ج.م': 'EGP', 'جم': 'EGP', 'جنيه': 'EGP', 'ر.س': 'SAR', 'ريال': 'SAR', 'د.إ': 'AED', 'درهم': 'AED', 'د.ك': 'KWD', 'ر.ق': 'QAR', $: 'USD', '€': 'EUR' };
+  return names[text] ?? names[text.replace(/\.$/, '')] ?? '';
 }
 
 const headingKey = (raw: string): string =>

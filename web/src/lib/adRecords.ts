@@ -189,6 +189,16 @@ export function expenseNoteText(e: StudioExpense, lang: AppLanguage): string {
   return parts.join(en ? ', ' : '، ');
 }
 
+/** Campaign names to pick from, the newest first. */
+export function campaignNames(expenses: StudioExpense[]): string[] {
+  const newest = new Map<string, AdRecord>();
+  for (const r of adRecords(expenses)) {
+    const kept = newest.get(campaignKey(r.campaign));
+    if (!kept || r.month > kept.month) newest.set(campaignKey(r.campaign), r);
+  }
+  return [...newest.values()].sort((a, b) => b.month - a.month || b.spend - a.spend).map((r) => r.campaign);
+}
+
 // --- A newer report over an older one ---
 
 const sumSpend = (slots: AdSlot[]) => cents(slots.reduce((total, s) => total + s.spend, 0));
@@ -255,6 +265,52 @@ export function mergeAdRecord(old: AdRecord | null, fresh: AdRecord): AdRecord |
     return { ...kept, covered, days, spend: sumSpend(days), messages: sumMessages(days), hours, hoursCovered };
   }
   // A shorter report inside a longer one says nothing new about the total.
-  if (freshOnly === 0) return { ...old, interested: kept.interested, budget: kept.budget, budgetKind: kept.budgetKind, hours, hoursCovered };
+  if (freshOnly === 0) return { ...old, interested: kept.interested, budget: kept.budget, budgetKind: kept.budgetKind, hours, hoursCovered, recordedByHand: fresh.recordedByHand };
   return null;
+}
+
+// --- Never counting the same ads twice ---
+
+const isTypedAd = (e: StudioExpense) => e.category === 'ADS' && !isAdRecord(e) && e.dateMillis > 0 && e.amount > 0;
+
+/** Ads the studio wrote down itself in these months: a report may hold the same money. */
+export function adsTypedByHand(months: ReadonlySet<number>, expenses: StudioExpense[]): StudioExpense[] {
+  return expenses.filter((e) => isTypedAd(e) && months.has(monthOf(e.dateMillis)));
+}
+
+/** What the reports already count as ads in the month of this day. */
+export function reportedAdsCost(dateMillis: number, expenses: StudioExpense[]): number {
+  return cents(expenses.filter((e) => isAdRecord(e) && monthOf(e.dateMillis) === monthOf(dateMillis)).reduce((total, e) => total + e.amount, 0));
+}
+
+export interface AdImport {
+  /** What to keep, each joined with what an older report said. */
+  records: AdRecord[];
+  /** Campaigns that share some days with an older report in a way nobody can take apart. */
+  conflicts: string[];
+  /** How many were there before. */
+  updated: number;
+}
+
+/** [sameAds]: the ads typed by hand in these months are this report's campaigns, so only those are counted as cost. */
+export function planAdImport(fresh: AdRecord[], expenses: StudioExpense[], sameAds: boolean): AdImport {
+  const old = new Map(adRecords(expenses).map((r) => [r.id, r]));
+  const typed = new Set(adsTypedByHand(new Set(fresh.map((r) => r.month)), expenses).map((e) => monthOf(e.dateMillis)));
+  const plan: AdImport = { records: [], conflicts: [], updated: 0 };
+  for (const r of fresh) {
+    const before = old.get(r.id) ?? null;
+    const next = mergeAdRecord(before, { ...r, recordedByHand: sameAds && typed.has(r.month) });
+    if (next) plan.records.push(next);
+    else plan.conflicts.push(r.campaign);
+    if (next && before) plan.updated += 1;
+  }
+  return plan;
+}
+
+/** Campaigns whose cost was written by hand, in months where that expense is gone: their own cost counts again. */
+export function costsToRestore(expenses: StudioExpense[]): AdRecord[] {
+  const typed = new Set(expenses.filter(isTypedAd).map((e) => monthOf(e.dateMillis)));
+  return adRecords(expenses)
+    .filter((r) => r.recordedByHand && !typed.has(r.month))
+    .map((r) => ({ ...r, recordedByHand: false }));
 }

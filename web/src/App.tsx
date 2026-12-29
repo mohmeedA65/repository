@@ -10,6 +10,7 @@ import { HomeTab } from './components/HomeTab';
 import { ManagementTab } from './components/ManagementTab';
 import { PhotographerAccount, PhotographerCalendar, PhotographerHome } from './components/PhotographerApp';
 import { ConfirmProvider } from './components/ui';
+import { useOrderSources } from './hooks/useOrderSources';
 import { useStudioStore } from './hooks/useStudioStore';
 import {
   createBooking,
@@ -21,6 +22,7 @@ import {
   recordBookingPayment,
   removeConnectedDevice,
   revokeStudioMemberAccess,
+  saveAdRecords,
   saveExpense,
   saveFollowUp,
   savePackage,
@@ -39,6 +41,7 @@ import {
   updateBookingDelivery,
   updateStudioMemberRole,
 } from './lib/repository';
+import { campaignNames, costsToRestore, type AdRecord } from './lib/adRecords';
 import { PermissionsContext } from './lib/roles';
 import { assignmentId, assignmentToMemberBooking } from './lib/crew';
 import { shareOrDownloadReceiptPng } from './lib/receiptCanvas';
@@ -69,6 +72,8 @@ export function App() {
   }, [themeStyle, themeMode, lang]);
 
   const store = useStudioStore(lang);
+  const sources = useOrderSources(store.workspaceOwnerId, store.permissions.canCreateAndEditBookings);
+  const saveAds = (records: AdRecord[]) => saveAdRecords(store.workspaceOwnerId, records, new Set(store.expenses.map((e) => e.id)));
   const selectedBooking = useMemo(
     () => (selectedBookingId ? store.bookings.find((b) => b.id === selectedBookingId) ?? null : null),
     [store.bookings, selectedBookingId]
@@ -368,6 +373,15 @@ export function App() {
           onDeleteExpense={async (id) => {
             await deleteExpense(store.workspaceOwnerId, id);
             store.showToast(lang === 'en' ? 'Expense deleted' : 'تم حذف المصروف');
+            // The ads it stood for may also be in a campaigns report: from now on that report's cost counts.
+            const counted = costsToRestore(store.expenses.filter((e) => e.id !== id));
+            if (counted.length > 0) await saveAds(counted);
+          }}
+          sources={sources}
+          onSaveAds={saveAds}
+          onDeleteAds={async (ids) => {
+            await Promise.all(ids.map((id) => deleteExpense(store.workspaceOwnerId, id)));
+            store.showToast(lang === 'en' ? 'Reports deleted' : 'اتمسحت التقارير');
           }}
           onSavePackage={async (pkg) => {
             await savePackage(store.workspaceOwnerId, pkg);
@@ -468,6 +482,7 @@ export function App() {
             if (!target) return;
             const tasks = store.followUps.filter((f) => f.bookingId === id).map((f) => f.id);
             await deleteBooking(store.workspaceOwnerId, target, tasks, store.profile);
+            if (sources.list.some((s) => s.bookingId === id)) sources.set(id, '');
             setSelectedBookingId(null);
             store.showToast(lang === 'en' ? 'Booking deleted' : 'تم حذف الحجز');
           }}
@@ -587,16 +602,21 @@ export function App() {
           packages={store.packages}
           profile={store.profile}
           teamMembers={store.studioMembers}
+          source={sources.list.find((s) => s.bookingId === editingBooking?.id)}
+          campaigns={campaignNames(store.expenses)}
           lang={lang}
           onClose={() => setEditingBooking(undefined)}
-          onSave={async (draft, existing) => {
+          onSave={async (draft, existing, source) => {
+            let id = existing?.id ?? '';
             if (existing) {
               await saveEditedBooking(store.workspaceOwnerId, existing, { ...existing, ...draft });
               store.showToast(lang === 'en' ? 'Booking updated ✓' : 'تم تحديث الحجز بنجاح ✓');
             } else {
-              await createBooking(store.workspaceOwnerId, draft);
+              id = await createBooking(store.workspaceOwnerId, draft);
               store.showToast(lang === 'en' ? 'Booking created ✓' : 'تم إنشاء الحجز والإيصال ✓');
             }
+            const before = sources.list.find((s) => s.bookingId === id);
+            if ((before?.kind ?? '') !== source.kind || (before?.campaign ?? '') !== source.campaign) sources.set(id, source.kind, source.campaign);
             setEditingBooking(undefined);
           }}
           onToast={store.showToast}

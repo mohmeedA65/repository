@@ -1300,3 +1300,336 @@ button.card {
     transition: none;
   }
 }
+
+/* AI Business Intelligence */
+:root {
+  /* What was promised or expected is blue, what really came in is gold. Checked for colour blindness on every theme. */
+  --chart-real: #a8741a;
+  --chart-planned: #2f6fb3;
+}
+
+[data-theme='dark'] {
+  --chart-real: #c08a2d;
+  --chart-planned: #3d8fd1;
+}
+
+.source-line {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.small-text {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* A chart's key, with the numbers of the chosen month beside each name */
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13.5px;
+}
+
+.chart-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-key i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.columns {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.columns-line {
+  position: absolute;
+  inset-inline-end: 0;
+  height: 0;
+  border-top: 1px solid var(--border);
+  pointer-events: none;
+}
+
+.columns-line[data-zero='true'] {
+  border-color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.columns-line > span {
+  position: absolute;
+  inset-inline-end: 100%;
+  top: 0;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.2;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.columns button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  padding: 0 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.columns button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.columns-plot {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  gap: 1px;
+  padding-inline: 2px;
+}
+
+.columns-plot > span {
+  position: relative;
+  flex: 0 1 18px;
+}
+
+.columns-plot i {
+  position: absolute;
+  inset-inline: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+.columns-plot i[data-below='true'] {
+  border-radius: 0 0 4px 4px;
+}
+
+.columns-name {
+  padding-top: 5px;
+  overflow: hidden;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* One line for every part: its name, its amount, and how much of the whole it takes */
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 15px;
+}
+
+.part .progress-fill {
+  background: color-mix(in srgb, var(--muted) 62%, var(--surface-2));
+}
+
+.versus {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.versus th,
+.versus td {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: end;
+  font-weight: 700;
+  vertical-align: baseline;
+}
+
+.versus thead th {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.versus tbody th {
+  color: var(--muted);
+  font-weight: 400;
+  text-align: start;
+}
+
+.versus tr:last-child > * {
+  border-bottom: 0;
+}
+
+.versus tr[data-strong='true'] > * {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.alert-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+/* Small number under its name, two or three in a row */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 10px;
+}
+
+.figures > div {
+  min-width: 0;
+}
+
+.figures strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+
+/* Out of all the messages, how many were interested and how many paid a deposit */
+.funnel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.funnel-bar {
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+  background: var(--chart-planned);
+}
+
+[dir='rtl'] .funnel-bar {
+  border-radius: 4px 0 0 4px;
+}
+
+.funnel-bar[data-real='true'] {
+  background: var(--chart-real);
+}
+
+/* The likely range of a month, what is already booked in it, and a usual month */
+.range-track {
+  position: relative;
+  height: 16px;
+  margin-block: 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.range-track > * {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+}
+
+.range-track [data-part='range'] {
+  background: color-mix(in srgb, var(--chart-planned) 45%, var(--surface-2));
+}
+
+.range-track [data-part='booked'] {
+  background: var(--chart-real);
+}
+
+.range-track [data-part='usual'] {
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.numbered {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 22px;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.answer-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+/* The next seven days, each with how well ads usually do on it */
+.week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.week-strip > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 0;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.week-strip strong {
+  color: var(--ink);
+  font-size: 17px;
+}
+
+.week-strip [data-verdict='GOOD'] {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.week-strip [data-verdict='WEAK'] {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.week-strip [data-verdict='GOOD'] strong {
+  color: var(--emerald);
+}
+
+.week-strip [data-verdict='WEAK'] strong {
+  color: var(--amber);
+}
+
+.campaign:not(:last-child) {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ask-input {
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}

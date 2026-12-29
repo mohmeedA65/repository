@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adsSummary, bookingDays, businessAlerts, campaignResults, compareMonths, compareYears, expensesByCategory, forecastNextMonth,
+  adsSummary, adWeekdays, bookingDays, businessAlerts, campaignResults, compareMonths, compareYears, expensesByCategory, forecastNextMonth,
   groupProfits, hourReport, monthOfDay, monthResults, occasionOf, profitReport, seasonReport, sourceMix, usualLeadDays, weekdayReport, type DayRange,
 } from '../business';
 import { bookingsTrend, budgetAdvice, chattyCampaigns, dataGaps, profitSteps, testBudget } from '../businessAdvice';
@@ -59,6 +59,7 @@ for (const s of studios) {
       same(dated(weekdayReport(data)), e.weekdays);
       same(dated(hourReport(data)), e.hours);
       same(dated(bookingDays(data)), e.bookingDays);
+      same(adWeekdays(data), e.adWeekdays);
     });
     it('seasons and next month', () => {
       const kinds = ['ALL', 'WEDDING', 'ENGAGEMENT'] as const;

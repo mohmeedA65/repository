@@ -10,6 +10,7 @@ export function Sheet({
   onClose,
   lang,
   onTop = false,
+  tall = false,
   children,
 }: {
   title: ReactNode;
@@ -19,11 +20,13 @@ export function Sheet({
   lang: AppLanguage;
   /** Opened from inside another sheet. */
   onTop?: boolean;
+  /** Always the full height, for a sheet whose tabs differ in length. */
+  tall?: boolean;
   children: ReactNode;
 }) {
   return (
     <div className={`sheet-backdrop${onTop ? ' sheet-backdrop-top' : ''}`} onClick={onClose}>
-      <div className="sheet-panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div className="sheet-panel" style={tall ? { height: '93dvh' } : undefined} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-header">
           <div style={{ minWidth: 0 }}>
             <div className="sheet-title">{title}</div>
@@ -69,6 +72,22 @@ export function Segments<T extends string>({
   );
 }
 
+/** The first few items, and a button for the rest. */
+export function Expandable<T>({ items, first, lang, children }: { items: T[]; first: number; lang: AppLanguage; children: (item: T) => ReactNode }) {
+  const [all, setAll] = useState(false);
+  const en = lang === 'en';
+  return (
+    <>
+      {(all ? items : items.slice(0, first)).map(children)}
+      {items.length > first && (
+        <button type="button" className="btn btn-sm btn-soft" onClick={() => setAll(!all)}>
+          {all ? (en ? 'Show less' : 'اعرض أقل') : en ? `Show all (${items.length})` : `اعرض الكل (${items.length})`}
+        </button>
+      )}
+    </>
+  );
+}
+
 export function EmptyState({ icon, title, hint, children }: { icon?: ReactNode; title: string; hint?: string; children?: ReactNode }) {
   return (
     <div className="card empty-state">
@@ -85,6 +104,8 @@ interface ConfirmRequest {
   message?: string;
   /** The button says what it does: "Delete the expense", never "OK". */
   action: string;
+  /** Saying yes adds something and deletes nothing, so the button is not red. */
+  safe?: boolean;
 }
 
 const ConfirmContext = createContext<(request: ConfirmRequest) => Promise<boolean>>(async () => false);
@@ -119,7 +140,7 @@ export function ConfirmProvider({ lang, children }: { lang: AppLanguage; childre
       {children}
       {request && (
         <Sheet title={request.title} subtitle={request.message} lang={lang} onTop onClose={() => close(false)}>
-          <button type="button" className="btn btn-danger" data-testid="confirm-yes" onClick={() => close(true)}>
+          <button type="button" className={`btn ${request.safe ? 'btn-primary' : 'btn-danger'}`} data-testid="confirm-yes" onClick={() => close(true)}>
             {request.action}
           </button>
           <button type="button" className="btn btn-soft" onClick={() => close(false)}>

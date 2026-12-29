@@ -277,14 +277,21 @@ export class BusinessAdvisor {
     };
   }
 
+  /** What one booking leaves after its own costs. */
+  private leaves(profit: number): string {
+    const { t } = this;
+    return profit < 0
+      ? t.say(`الحجز بيخسّرك ${t.money(-profit)} بعد المصور والطباعة.`, `A booking loses ${t.money(-profit)} after the team and printing.`)
+      : t.say(`الحجز بيسيبلك ${t.money(profit)} بعد المصور والطباعة.`, `A booking leaves ${t.money(profit)} after the team and printing.`);
+  }
+
   budget(): Answer {
     const { t } = this;
     const b = budgetAdvice(this.data);
     const source = t.source(b.range, 'ORDERS', 'EXPENSES', 'ADS');
     const cost = t.money(b.cost ?? 0);
-    const left = t.money(b.orderProfit);
     const spent = t.money(b.spend);
-    const leaves = t.say(`الحجز بيسيبلك ${left} بعد المصور والطباعة.`, `A booking leaves ${left} after the team and printing.`);
+    const leaves = this.leaves(b.orderProfit);
     switch (b.verdict) {
       case 'NO_ADS':
         return {
@@ -297,7 +304,7 @@ export class BusinessAdvisor {
           title: t.say('البيانات غير كافية عشان أحكم على الميزانية', 'Not enough data to judge the budget'),
           lines: [
             t.say(
-              `صرفت ${spent} وجالك ${t.bookings(b.bookings)}${b.onlyAds ? ' من الإعلانات' : ''}، ومحتاج 10 على الأقل.`,
+              `صرفت ${spent} و${b.bookings === 0 ? 'ماجالكش' : 'جالك'} ${t.bookings(b.bookings)}${b.onlyAds ? ' من الإعلانات' : ''}، ومحتاج 10 على الأقل.`,
               `You spent ${spent} and got ${t.bookings(b.bookings)}${b.onlyAds ? ' from ads' : ''}; I need at least 10.`
             ),
             t.say('خلّي الميزانية زي ما هي دلوقتي.', 'Keep the budget as it is for now.'),
@@ -385,7 +392,7 @@ export class BusinessAdvisor {
         ];
     const each = costPerMessage({ spend: s.messagesSpend, messages: s.messages });
     if (each !== null) lines.push(t.say(`الرسالة بـ ${t.money(each)} (${t.messages(s.messages!)}).`, `A message costs ${t.money(each)} (${t.messages(s.messages!)}).`));
-    lines.push(t.say(`الحجز بيسيبلك ${t.money(b.orderProfit)} بعد المصور والطباعة.`, `A booking leaves ${t.money(b.orderProfit)} after the team and printing.`));
+    if (b.sold > 0) lines.push(this.leaves(b.orderProfit));
     return {
       title: b.cost === null ? t.say('مفيش ولا عميل مكتوب إنه جه من الإعلانات', 'No client is marked as coming from an ad') : b.onlyAds ? t.say(`العميل الجديد من الإعلانات بيكلفك ${cost}`, `A new client from ads costs you ${cost}`) : t.say(`العميل الجديد بيكلفك ${cost} على الأقل`, `A new client costs you at least ${cost}`),
       lines,
@@ -405,18 +412,23 @@ export class BusinessAdvisor {
     }
     const source = t.source(range, 'ADS', 'CAME_FROM');
     const s = adsSummary(this.data, range);
+    const known = sourcesKnown(s);
     const line = (c: (typeof all)[number]) => {
       const each = costPerMessage(c);
       const none = c.messages === 0 ? t.say('من غير ولا رسالة', 'no messages') : t.say('رسايلها مش في التقرير', 'its messages are not in the report');
       const told = each === null ? none : t.say(`${t.messages(c.messages!)} بـ ${t.money(each)} للواحدة`, `${t.messages(c.messages!)} at ${t.money(each)} each`);
-      const booked = c.bookings === 0 ? t.say('وما جابتش ولا حجز', 'no bookings') : t.say(`و${t.bookings(c.bookings)}`, t.bookings(c.bookings));
-      return t.say(`«${c.name}»: صرفت ${t.money(c.spend)}، ${told}، ${booked}.`, `"${c.name}": spent ${t.money(c.spend)}, ${told}, ${booked}.`);
+      // Nobody can say that it brought none while most orders do not say where they came from.
+      const nobody = known ? t.say('، وما جابتش ولا حجز', ', no bookings') : '';
+      const booked = c.bookings === 0 ? nobody : t.say(`، و${t.bookings(c.bookings)}`, `, ${t.bookings(c.bookings)}`);
+      return t.say(`«${c.name}»: صرفت ${t.money(c.spend)}، ${told}${booked}.`, `"${c.name}": spent ${t.money(c.spend)}, ${told}${booked}.`);
     };
-    if (!sourcesKnown(s)) {
+    if (!known) {
       return {
         title: t.say('لسه مقدرش أربط الحملات بالحجوزات', "I can't link campaigns to bookings yet"),
         lines: [
-          t.say(`${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب فيهم العميل جه منين.`, `${s.bookings - s.withSource} of ${t.bookings(s.bookings)} do not say how the client found you.`),
+          s.bookings === 0
+            ? t.say('مفيش حجوزات مدفوع عربونها في الفترة دي.', 'No bookings with a deposit in this period.')
+            : t.say(`${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب فيهم العميل جه منين.`, `${s.bookings - s.withSource} of ${t.bookings(s.bookings)} do not say how the client found you.`),
           ...all.slice(0, 3).map(line),
         ],
         source,
@@ -449,6 +461,8 @@ export class BusinessAdvisor {
         const [spent, returned] = [t.money(100), t.money(back * 100)];
         lines.push(t.say(`كل ${spent} صرفتهم رجعوا حجوزات بـ ${returned} (ROAS ${t.number(back)}).`, `Every ${spent} spent came back as ${returned} of bookings (ROAS ${t.number(back)}).`));
       }
+    } else if (s.bookings === 0) {
+      lines.push(t.say('مفيش حجوزات مدفوع عربونها في الفترة دي.', 'No bookings with a deposit in this period.'));
     } else {
       lines.push(t.say(`${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب مصدرهم، فمقدرش أحسب العائد.`, `${s.bookings - s.withSource} of ${t.bookings(s.bookings)} have no source, so the return is not known.`));
     }
@@ -480,7 +494,7 @@ export class BusinessAdvisor {
     const { t, data } = this;
     const sold = soldIn(data, range);
     const { orders } = profitReport(data, range);
-    const lines = [t.say(`التصوير في نفس الفترة: ${t.orders(orders)}.`, `Shoots in the same period: ${t.orders(orders)}.`)];
+    const lines = [orders === 0 ? t.say('ومفيش تصوير في نفس الفترة.', 'There are no shoots in the same period either.') : t.say(`التصوير في نفس الفترة: ${t.orders(orders)}.`, `Shoots in the same period: ${t.orders(orders)}.`)];
     if (sold.length > 0) lines.unshift(t.say(`قيمتهم ${t.money(sum(sold, (o) => o.price))}، والعميل فيهم دافع عربون.`, `They are worth ${t.money(sum(sold, (o) => o.price))}, each with a deposit paid.`));
     const trend = bookingsTrend(data);
     if (trend.change !== 'FEW') lines.push(t.say(`آخر 30 يوم: ${t.bookings(trend.now)}، والمعتاد حوالي ${Math.round(trend.usual)}.`, `Last 30 days: ${t.bookings(trend.now)}; about ${Math.round(trend.usual)} is usual.`));
@@ -501,7 +515,7 @@ export class BusinessAdvisor {
       return {
         title: t.say('البيانات غير كافية عشان أقارن الحجوزات', 'Not enough data to compare bookings'),
         lines: [
-          t.say(`عندي ${t.bookings(trend.now)} في آخر 30 يوم.`, `I have ${t.bookings(trend.now)} in the last 30 days.`),
+          t.say(`${trend.now === 0 ? 'ماجالكش' : 'جالك'} ${t.bookings(trend.now)} في آخر 30 يوم.`, `You got ${t.bookings(trend.now)} in the last 30 days.`),
           t.say('محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى.', 'I need 4 months with at least 3 bookings each, and the day each was booked.'),
         ],
         source,
@@ -520,7 +534,7 @@ export class BusinessAdvisor {
     const { t } = this;
     const r = profitReport(this.data, range);
     const source = t.source(range, 'ORDERS');
-    if (r.cancelled === 0) return { title: t.say('مفيش أوردرات اتلغت في الفترة دي', 'No orders were cancelled in this period'), lines: [t.say(`عندك ${t.orders(r.orders)} شغالين.`, `You have ${t.orders(r.orders)} going ahead.`)], source };
+    if (r.cancelled === 0) return { title: t.say('مفيش أوردرات اتلغت في الفترة دي', 'No orders were cancelled in this period'), lines: r.orders === 0 ? [] : [t.say(`عندك ${t.orders(r.orders)} شغالين.`, `You have ${t.orders(r.orders)} going ahead.`)], source };
     const all = r.orders + r.cancelled;
     const lines = [t.say(`ده ${t.percent((r.cancelled / all) * 100)} من ${t.orders(all)}.`, `That is ${t.percent((r.cancelled / all) * 100)} of ${t.orders(all)}.`)];
     if (r.cancelledPaid > 0) lines.push(t.say(`كان مدفوع فيهم ${t.money(r.cancelledPaid)}، ومش محسوبين في الأرباح.`, `${t.money(r.cancelledPaid)} had been paid on them; it is not counted in the profit.`));
@@ -575,16 +589,27 @@ export class BusinessAdvisor {
     const { t } = this;
     const r = profitReport(this.data, range);
     const source = t.source(range, 'ORDERS', 'EXPENSES');
-    const lines = [
-      t.say(
-        `حجوزات بـ ${t.money(r.booked)}، ناقص أجور ${t.money(r.crew)} وطباعة ${t.money(r.printing)} وإعلانات ${t.money(r.ads)} ومصاريف ${t.money(r.otherExpenses)}.`,
-        `${t.money(r.booked)} booked, less ${t.money(r.crew)} for the team, ${t.money(r.printing)} printing, ${t.money(r.ads)} ads and ${t.money(r.otherExpenses)} expenses.`
-      ),
-      r.remaining > 0
-        ? t.say(`اتحصّل منها فعلاً ${t.money(r.collected)}، والباقي عند العملاء ${t.money(r.remaining)}.`, `${t.money(r.collected)} of it is collected; clients still owe ${t.money(r.remaining)}.`)
-        : t.say(`اتحصّل منها فعلاً ${t.money(r.collected)}، ومفيش باقي عند العملاء.`, `${t.money(r.collected)} of it is collected; nothing is left to pay.`),
-      ...this.versus(range),
-    ];
+    const costs = t.list(
+      [
+        r.crew > 0 && t.say(`أجور ${t.money(r.crew)}`, `${t.money(r.crew)} for the team`),
+        r.printing > 0 && t.say(`طباعة ${t.money(r.printing)}`, `${t.money(r.printing)} printing`),
+        r.ads > 0 && t.say(`إعلانات ${t.money(r.ads)}`, `${t.money(r.ads)} ads`),
+        r.otherExpenses > 0 && t.say(`مصاريف ${t.money(r.otherExpenses)}`, `${t.money(r.otherExpenses)} expenses`),
+      ].filter((c): c is string => typeof c === 'string')
+    );
+    const lines: string[] = [];
+    if (r.booked > 0) {
+      lines.push(t.say(`حجوزات بـ ${t.money(r.booked)}${costs && `، ناقص ${costs}`}.`, `${t.money(r.booked)} booked${costs && `, less ${costs}`}.`));
+      lines.push(
+        r.remaining > 0
+          ? t.say(`اتحصّل منها فعلاً ${t.money(r.collected)}، والباقي عند العملاء ${t.money(r.remaining)}.`, `${t.money(r.collected)} of it is collected; clients still owe ${t.money(r.remaining)}.`)
+          : t.say(`اتحصّل منها فعلاً ${t.money(r.collected)}، ومفيش باقي عند العملاء.`, `${t.money(r.collected)} of it is collected; nothing is left to pay.`)
+      );
+    } else {
+      lines.push(t.say('مفيش أوردرات ليها سعر في الفترة دي.', 'No priced orders in this period.'));
+      if (costs) lines.push(t.say(`المصروف: ${costs}.`, `Spent: ${costs}.`));
+    }
+    lines.push(...this.versus(range));
     if (r.withoutPrice > 0) lines.push(t.say(`${t.orders(r.withoutPrice)} من غير سعر، فالربح الحقيقي أعلى.`, `${t.orders(r.withoutPrice)} have no price, so the real profit is higher.`));
     if (r.withoutCrew > 0) lines.push(t.say(`${t.orders(r.withoutCrew)} من غير أجر مصور، فالربح ممكن يكون أقل.`, `${t.orders(r.withoutCrew)} have no team cost, so the profit may be lower.`));
     return {

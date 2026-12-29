@@ -1,4 +1,5 @@
 import {
+  ChartNoAxesCombined,
   ChevronLeft,
   ChevronRight,
   Globe,
@@ -21,9 +22,14 @@ import {
   parseNumberOrZero,
   resolveTeamPresenceStatuses,
 } from '../lib/studioLogic';
+import type { OrderSources } from '../hooks/useOrderSources';
+import type { AdRecord } from '../lib/adRecords';
+import { businessAlerts, businessFacts } from '../lib/business';
 import { financeReport, periodOf } from '../lib/finance';
+import { arabicCount } from '../lib/moneyInsights';
 import { appInviteText, shareText } from '../lib/share';
 import { buildTeamPeople } from '../lib/teamPeople';
+import { BusinessSheet } from './BusinessSheet';
 import { PersonBadge, TeamPeople } from './TeamPeople';
 import { FinanceSheet } from './FinanceSheet';
 import { Sheet, useConfirm } from './ui';
@@ -43,7 +49,7 @@ import type {
   StudioProfile,
 } from '../types/studio';
 
-type MgmtSheet = null | 'FINANCE' | 'PACKAGES' | 'STUDIO' | 'TEAM' | 'APPEARANCE';
+type MgmtSheet = null | 'FINANCE' | 'BUSINESS' | 'PACKAGES' | 'STUDIO' | 'TEAM' | 'APPEARANCE';
 
 interface ManagementTabProps {
   userEmail: string;
@@ -54,6 +60,7 @@ interface ManagementTabProps {
   packages: StudioPackage[];
   expenses: StudioExpense[];
   crewAssignments: CrewAssignment[];
+  sources: OrderSources;
   profile: StudioProfile;
   studioMembers: StudioMember[];
   connectedDevices: ConnectedDevice[];
@@ -69,6 +76,8 @@ interface ManagementTabProps {
   onRemoveDevice: (deviceId: string) => Promise<void>;
   onSaveExpense: (exp: Partial<StudioExpense>) => Promise<void>;
   onDeleteExpense: (id: string) => Promise<void>;
+  onSaveAds: (records: AdRecord[]) => Promise<void>;
+  onDeleteAds: (ids: string[]) => Promise<void>;
   onSavePackage: (pkg: Partial<StudioPackage>) => Promise<void>;
   onDeletePackage: (id: string) => Promise<void>;
   onGrantMember: (email: string, label: string) => Promise<void>;
@@ -94,6 +103,7 @@ export function ManagementTab({
   packages,
   expenses,
   crewAssignments,
+  sources,
   profile,
   studioMembers,
   connectedDevices,
@@ -109,6 +119,8 @@ export function ManagementTab({
   onRemoveDevice,
   onSaveExpense,
   onDeleteExpense,
+  onSaveAds,
+  onDeleteAds,
   onSavePackage,
   onDeletePackage,
   onGrantMember,
@@ -153,6 +165,12 @@ export function ManagementTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bookings, expenses, periodOf(nowMillis).month]
   );
+  const day = new Date(nowMillis).toDateString();
+  const alertCount = useMemo(
+    () => (perms.canSeeProfitAndExpenses ? businessAlerts(businessFacts(bookings, expenses, crewAssignments, sources.list, nowMillis)).length : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [perms.canSeeProfitAndExpenses, bookings, expenses, crewAssignments, sources.list, day]
+  );
   const confirm = useConfirm();
 
   // Sub-sheet local states
@@ -186,6 +204,19 @@ export function ManagementTab({
           title: en ? 'Money and expenses' : 'الفلوس والمصاريف',
           hint: en ? `Profit this month: ${formatMoney(monthProfit, currency, lang)}` : `ربح الشهر ده: ${formatMoney(monthProfit, currency, lang)}`,
           open: () => setOpenSheet('FINANCE'),
+        },
+        {
+          id: 'BUSINESS',
+          show: perms.canSeeProfitAndExpenses,
+          icon: <ChartNoAxesCombined size={20} />,
+          title: 'AI Business Intelligence',
+          hint:
+            alertCount === 0
+              ? en ? 'Profit, best ad days, forecast, advice' : 'الأرباح وأحسن أيام الإعلان والتوقعات'
+              : en
+                ? alertCount === 1 ? 'One thing needs a look' : `${alertCount} things need a look`
+                : `محتاج تشوف ${arabicCount(alertCount, 'حاجة واحدة', 'حاجتين', 'حاجات')}`,
+          open: () => setOpenSheet('BUSINESS'),
         },
         {
           id: 'PACKAGES',
@@ -298,6 +329,23 @@ export function ManagementTab({
           onOpenBooking={onOpenBooking}
           onSaveExpense={onSaveExpense}
           onDeleteExpense={onDeleteExpense}
+          onToast={onToast}
+          onClose={() => setOpenSheet(null)}
+        />
+      )}
+
+      {openSheet === 'BUSINESS' && perms.canSeeProfitAndExpenses && (
+        <BusinessSheet
+          bookings={bookings}
+          expenses={expenses}
+          assignments={crewAssignments}
+          sources={sources}
+          currency={currency}
+          nowMillis={nowMillis}
+          lang={lang}
+          onOpenBooking={onOpenBooking}
+          onSaveAds={onSaveAds}
+          onDeleteAds={onDeleteAds}
           onToast={onToast}
           onClose={() => setOpenSheet(null)}
         />

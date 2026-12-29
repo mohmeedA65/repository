@@ -561,6 +561,8 @@ const MIN_AD_DAYS = 21;
 const MIN_MESSAGES = 60;
 const MIN_HOUR_MESSAGES = 100;
 const MIN_TRIES = 4;
+/** One month can be an unusual one: no high confidence before about two months of the same weekday. */
+const SURE_TRIES = 8;
 const MIN_EXPECTED = 10;
 
 interface Cell {
@@ -596,7 +598,7 @@ function judge(cells: Cell[], slots: number, enough: boolean): SlotResult[] {
     const ratio = own / t.spend / (rest / restSpend);
     const z = Math.log(ratio) / Math.sqrt(spread * (1 / own + 1 / rest));
     const verdict: Verdict = ratio >= 1.15 && z >= 2.33 ? 'GOOD' : ratio <= 0.87 && z <= -2.33 ? 'WEAK' : 'NORMAL';
-    return { ...t, ratio, verdict, confidence: verdict === 'NORMAL' ? null : Math.abs(z) >= 2.97 ? ('HIGH' as const) : ('MEDIUM' as const) };
+    return { ...t, ratio, verdict, confidence: verdict === 'NORMAL' ? null : Math.abs(z) >= 2.97 && t.times >= SURE_TRIES ? ('HIGH' as const) : ('MEDIUM' as const) };
   });
 }
 
@@ -682,8 +684,23 @@ export function bookingDays(data: Business): BookingDays {
     adCounts: count(fromAds, () => 1), adValues: count(fromAds, (o) => o.price), adTotal: fromAds.length,
   };
 }
-/** Enough bookings from ads to show what each weekday's money brought back. */
-export const enoughAdBookings = (days: BookingDays): boolean => days.adTotal >= MIN_BOOKINGS;
+
+export interface AdWeekday {
+  slot: number;
+  spend: number;
+  bookings: number;
+  value: number;
+}
+/** Bookings from ads needed before the weekdays are compared by what they brought back. */
+export const ENOUGH_AD_BOOKINGS = MIN_BOOKINGS;
+
+/** What each weekday's ads money brought back. Null with too few bookings, or when much of the money is not split by day: its bookings would look free. */
+export function adWeekdays(data: Business): AdWeekday[] | null {
+  const week = weekdayReport(data);
+  const days = bookingDays(data);
+  if (!week || days.adTotal < ENOUGH_AD_BOOKINGS || week.spend < 0.8 * adsSummary(data, week).spend) return null;
+  return week.slots.map(({ slot, spend }) => ({ slot, spend, bookings: days.adCounts[slot], value: days.adValues[slot] }));
+}
 
 // --- Seasons ---
 

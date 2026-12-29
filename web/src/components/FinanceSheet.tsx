@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, MapPin, MessageCircle, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
+import { expenseNoteText, isAdRecord, reportedAdsCost } from '../lib/adRecords';
 import { buildClientMessages, whatsAppUrl } from '../lib/clientMessages';
 import { financeReport, isInPeriod, periodOf, shiftPeriod } from '../lib/finance';
 import {
@@ -25,7 +26,7 @@ import {
 } from '../lib/studioLogic';
 import type { AppLanguage, Booking, CrewAssignment, ExpenseCategory, StudioExpense, StudioProfile } from '../types/studio';
 import { mapsLink } from './HomeTab';
-import { Segments, Sheet, useConfirm } from './ui';
+import { Expandable, Segments, Sheet, useConfirm } from './ui';
 
 const CATEGORIES: ExpenseCategory[] = ['RENT', 'EQUIPMENT', 'ADS', 'PRINTING', 'TRANSPORT', 'OTHER'];
 
@@ -101,6 +102,18 @@ export function FinanceSheet({
     if (!title.trim() || value <= 0) {
       onToast(en ? 'Write what it was for and the amount' : 'اكتب المصروف ده إيه ومبلغه', 'error');
       return;
+    }
+    const reported = category === 'ADS' ? reportedAdsCost(Date.now(), expenses) : 0;
+    if (reported > 0) {
+      const other = await confirm({
+        title: en ? 'Are these other ads?' : 'دي إعلانات تانية؟',
+        message: en
+          ? `The ads reports already count ${money(reported)} this month. Save this only if it was spent on something else.`
+          : `تقارير الحملات محسوب فيها ${money(reported)} إعلانات الشهر ده. سجّل المصروف ده بس لو اتصرف على حاجة غيرها.`,
+        action: en ? 'Yes, save it too' : 'أيوه، سجّله كمان',
+        safe: true,
+      });
+      if (!other) return;
     }
     setBusy(true);
     try {
@@ -305,6 +318,7 @@ export function FinanceSheet({
               {getExpenseCategoryLabel(exp.category, lang)}
               {exp.dateMillis > 0 && `${en ? ', ' : '، '}${new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(exp.dateMillis)}`}
             </div>
+            {isAdRecord(exp) && <div className="muted-text">{expenseNoteText(exp, lang)}</div>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 'none' }}>
             <strong className="mono">{money(exp.amount)}</strong>
@@ -341,22 +355,6 @@ function tipActionLabel(action: MoneyTipAction, en: boolean): string {
   if (action.type === 'BOOKING') return en ? 'Open the booking' : 'افتح الحجز';
   if (action.type === 'EXPENSE') return en ? 'Record it now' : 'سجّله دلوقتي';
   return en ? 'See all places' : 'شوف كل الأماكن';
-}
-
-/** The first few items, and a button for the rest. */
-function Expandable<T>({ items, first, lang, children }: { items: T[]; first: number; lang: AppLanguage; children: (item: T) => ReactNode }) {
-  const [all, setAll] = useState(false);
-  const en = lang === 'en';
-  return (
-    <>
-      {(all ? items : items.slice(0, first)).map(children)}
-      {items.length > first && (
-        <button type="button" className="btn btn-sm btn-soft" onClick={() => setAll(!all)}>
-          {all ? (en ? 'Show less' : 'اعرض أقل') : en ? `Show all (${items.length})` : `اعرض الكل (${items.length})`}
-        </button>
-      )}
-    </>
-  );
 }
 
 /** Booked income per month. Tapping a month shows that month on the page. */

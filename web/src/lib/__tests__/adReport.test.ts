@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import fixture from '../../../../app/src/test/resources/ad_report_cases.json';
 import type { StudioExpense } from '../../types/studio';
-import { adExpense, adNote, adRecordId, daysMask, mergeAdRecord, readAdRecord, type AdRecord, type AdSlot } from '../adRecords';
-import { adCurrency, adSheetOf, guessAdColumns, readAdNumber, readAdReport, type AdColumns } from '../adReport';
+import {
+  adExpense, adNote, adRecordId, adsTypedByHand, campaignNames, costsToRestore, daysMask, mergeAdRecord, planAdImport, readAdRecord, reportedAdsCost, type AdRecord, type AdSlot,
+} from '../adRecords';
+import { adCurrency, adSheetOf, currencyCode, guessAdColumns, readAdNumber, readAdReport, type AdColumns } from '../adReport';
+import { missingRecurringExpenses } from '../moneyInsights';
 
 interface CaseRecord {
   id: string; campaign: string; month: string; spend: number; messages: number | null; interested: number | null; budget: number | null; budgetKind: string;
@@ -51,6 +54,36 @@ describe('ads reports (same cases as Android)', () => {
     const note = adNote(full);
     expect(note.length).toBeLessThanOrEqual(1000);
     expect(readAdRecord({ ...adExpense(full), userId: '', createdAtMillis: 0, updatedAtMillis: 0 })?.days).toEqual(days);
+  });
+  describe('next to the ads already written down', () => {
+    interface ImportCase {
+      title: string; expenses: Array<{ category: string; amount: number; date: string }>; old: CaseRecord[]; fresh: CaseRecord[]; sameAds: boolean;
+      typed: number; records: CaseRecord[]; conflicts: string[]; updated: number; restored: CaseRecord[]; reported: number;
+    }
+    const noon = (date: string) => new Date(`${date}T12:00:00`).getTime();
+    const stored = (r: AdRecord) => ({ ...adExpense(r), userId: '', createdAtMillis: 0, updatedAtMillis: 0 }) as StudioExpense;
+    for (const c of fixture.imports as unknown as ImportCase[]) {
+      it(c.title, () => {
+        const typed = c.expenses.map((e, i) => ({ id: `e${i}`, userId: '', title: 'إعلانات', note: '', createdAtMillis: 0, updatedAtMillis: 0, category: e.category, amount: e.amount, dateMillis: noon(e.date) }) as StudioExpense);
+        const expenses = [...typed, ...c.old.map((r) => stored(record(r)))];
+        const plan = planAdImport(c.fresh.map(record), expenses, c.sameAds);
+        expect(plan).toEqual({ records: c.records.map(record), conflicts: c.conflicts, updated: c.updated });
+        expect(adsTypedByHand(new Set(c.fresh.map((r) => month(r.month))), expenses).reduce((t, e) => t + e.amount, 0)).toBe(c.typed);
+        expect(costsToRestore(expenses)).toEqual(c.restored.map(record));
+        const after = [...typed, ...c.old.map(record).filter((o) => !plan.records.some((r) => r.id === o.id)).map(stored), ...plan.records.map(stored)];
+        expect(reportedAdsCost(noon('2026-12-15'), after)).toBe(c.reported);
+      });
+    }
+  });
+  it('lists the campaigns, the newest first, and never as a monthly bill', () => {
+    const make = (name: string, at: string, spend: number) =>
+      ({ ...adExpense({ ...record((fixture.notes[0] as unknown as { record: CaseRecord }).record), id: adRecordId(month(at), name), campaign: name, month: month(at), spend }), userId: '', createdAtMillis: 0, updatedAtMillis: 0 }) as StudioExpense;
+    const list = [make('خطوبة', '2026-10', 100), make('خطوبه', '2026-11', 100), make('أفراح', '2026-11', 900), make('قديمة', '2026-09', 900)];
+    expect(campaignNames(list)).toEqual(['أفراح', 'خطوبه', 'قديمة']);
+    expect(missingRecurringExpenses(list, new Date(2026, 11, 20).getTime())).toEqual([]);
+  });
+  it('knows the code of a currency', () => {
+    expect(['ج.م', 'جنيه', 'EGP', 'usd', '$', 'ج.م.', 'غيره'].map(currencyCode)).toEqual(['EGP', 'EGP', 'EGP', 'USD', 'USD', 'EGP', '']);
   });
   it('reads numbers', () => {
     for (const [text, value] of fixture.numbers as Array<[string, number | null]>) expect([text, readAdNumber(text)]).toEqual([text, value]);

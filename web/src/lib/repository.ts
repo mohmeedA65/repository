@@ -24,8 +24,10 @@ import {
   type WithFieldValue,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { adExpense, type AdRecord } from './adRecords';
 import { roleFromStored } from './roles';
 import type { CrewAssignmentOp } from './crew';
+import { readOrderSource, type OrderSource, type WaitingSource } from './orderSources';
 import type {
   Booking,
   BookingStatus,
@@ -1086,6 +1088,49 @@ export async function saveExpense(ownerUid: string, expense: Partial<StudioExpen
 
 export async function deleteExpense(ownerUid: string, expenseId: string): Promise<void> {
   await saved(deleteDoc(doc(db, 'users', ownerUid, 'expenses', expenseId)));
+}
+
+/** Keeps campaign reports with the expenses, one for each campaign and month. [known] are the ids already there. */
+export async function saveAdRecords(ownerUid: string, records: AdRecord[], known: ReadonlySet<string>): Promise<void> {
+  for (let i = 0; i < records.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const record of records.slice(i, i + 400)) {
+      const { id, ...fields } = adExpense(record);
+      const ref = doc(db, 'users', ownerUid, 'expenses', id);
+      const payload = { ...fields, updatedAt: serverTimestamp() };
+      if (known.has(id)) batch.update(ref, payload);
+      else batch.set(ref, { ...payload, userId: ownerUid, createdAt: serverTimestamp() });
+    }
+    await saved(batch.commit());
+  }
+}
+
+/**
+ * Where the clients came from. [fromServer] is false while only this phone's own copy is known.
+ * The database refuses this list until its rules know it; then [onRefused] is told once and nothing is asked again.
+ */
+export function observeOrderSources(ownerUid: string, onData: (list: OrderSource[], fromServer: boolean) => void, onRefused: () => void): Unsubscribe {
+  return keepListening((failed) =>
+    onSnapshot(
+      collection(db, 'users', ownerUid, 'order_sources'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        const list = snap.docs.map((d) => {
+          const data = d.data({ serverTimestamps: 'estimate' });
+          return readOrderSource(d.id, { ...data, updatedAtMillis: toMillis(data.updatedAt) });
+        });
+        onData(list.filter((s): s is OrderSource => s !== null), !snap.metadata.fromCache);
+      },
+      (err) => (err.code === 'permission-denied' ? onRefused() : failed(err))
+    )
+  );
+}
+
+/** An empty kind takes the answer away. The rules accept exactly these four fields. */
+export async function saveOrderSource(ownerUid: string, source: WaitingSource): Promise<void> {
+  const ref = doc(db, 'users', ownerUid, 'order_sources', source.bookingId);
+  if (source.kind === '') await deleteDoc(ref);
+  else await setDoc(ref, { userId: ownerUid, kind: source.kind, campaign: source.campaign, updatedAt: serverTimestamp() });
 }
 
 export function defaultStudioProfile(ownerUid: string): StudioProfile {

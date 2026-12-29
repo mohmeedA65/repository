@@ -23,7 +23,9 @@ import type {
 } from '../types/studio';
 import { usePermissions } from '../lib/roles';
 import { formatMoney } from '../lib/studioLogic';
+import type { OrderSource, SourceKind } from '../lib/orderSources';
 import { StudioError } from '../lib/writes';
+import { ClientSourceField } from './ClientSourceField';
 import type { OrderTextResult } from '../lib/orderText';
 import { OrderTextCard } from './OrderTextCard';
 import { SaveContactButton } from './SaveContactButton';
@@ -36,9 +38,13 @@ interface BookingEditorModalProps {
   profile: StudioProfile;
   /** Active team, to pick who is on this shoot. */
   teamMembers?: StudioMember[];
+  /** Where this client came from, when somebody wrote it down. */
+  source?: OrderSource;
+  /** Campaigns to choose from, for whoever may see the ads reports. */
+  campaigns: string[];
   lang: AppLanguage;
   onClose: () => void;
-  onSave: (draft: Partial<Booking>, existingBooking: Booking | null) => Promise<void>;
+  onSave: (draft: Partial<Booking>, existingBooking: Booking | null, source: { kind: SourceKind | ''; campaign: string }) => Promise<void>;
   onToast: (msg: string, tone?: 'info' | 'error') => void;
 }
 
@@ -63,6 +69,8 @@ export function BookingEditorModal({
   packages,
   profile,
   teamMembers = [],
+  source,
+  campaigns,
   lang,
   onClose,
   onSave,
@@ -141,6 +149,7 @@ export function BookingEditorModal({
   );
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialBooking?.paymentMethod ?? 'CASH');
   const [status, setStatus] = useState<BookingStatus>(initialBooking?.status ?? 'CONFIRMED');
+  const [cameFrom, setCameFrom] = useState<{ kind: SourceKind | ''; campaign: string }>({ kind: source?.kind ?? '', campaign: source?.campaign ?? '' });
   const [notes, setNotes] = useState(initialBooking?.notes ?? '');
   const [sortedNotes, setSortedNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -289,7 +298,7 @@ export function BookingEditorModal({
         : profile.defaultReminderMinutes ?? 1440,
     };
     try {
-      await onSave(draft, initialBooking);
+      await onSave(draft, initialBooking, cameFrom);
     } catch (err) {
       if (!(err instanceof StudioError) || err.code !== 'paid-changed' || !initialBooking) throw err;
       // Another phone changed the paid amount while this form was open. Nothing was saved; the person decides.
@@ -302,7 +311,7 @@ export function BookingEditorModal({
             : `كان ${money(initialBooking.depositAmount)}. انت كتبت ${money(depositAmount)}، وفي نفس الوقت بقى ${money(err.amount)} من موبايل تاني. لو الصح هو ده، اقفل الرسالة واكتب ${err.amount} في العربون.`,
         action: lang === 'en' ? `Make it ${money(depositAmount)}` : `خليه ${money(depositAmount)}`,
       });
-      if (keepMine) await onSave(draft, { ...initialBooking, depositAmount: err.amount });
+      if (keepMine) await onSave(draft, { ...initialBooking, depositAmount: err.amount }, cameFrom);
     } finally {
       setSaving(false);
     }
@@ -626,6 +635,19 @@ export function BookingEditorModal({
               />
             </div>
             </>)}
+          </div>
+
+          <div className="field-group" data-testid="client-source">
+            <span className="field-label">{lang === 'en' ? 'How did they find you? (optional)' : 'العميل جه منين؟ (اختياري)'}</span>
+            <ClientSourceField
+              {...cameFrom}
+              campaigns={campaigns}
+              lang={lang}
+              onChange={(kind, campaign) => {
+                setCameFrom({ kind, campaign });
+                setTouched(true);
+              }}
+            />
           </div>
 
           <div className="field-group">

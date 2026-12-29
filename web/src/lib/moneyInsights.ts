@@ -1,5 +1,6 @@
 // What the studio's own orders and expenses say about its money. Mirrors MoneyInsights on Android.
 import type { AppLanguage, Booking, CrewAssignment, ExpenseCategory, StudioExpense } from '../types/studio';
+import { isAdRecord } from './adRecords';
 import { financeReport } from './finance';
 import { cashToHandOver, daysUntil } from './photographerOrders';
 import { calculateFinancials, formatMoney, getExpenseCategoryLabel, normalizeArabicSearch, normalizeToLatin } from './studioLogic';
@@ -114,7 +115,8 @@ function billKey(expense: StudioExpense): string {
 export function missingRecurringExpenses(expenses: StudioExpense[], nowMillis: number): RecurringExpense[] {
   const thisMonth = monthIndex(nowMillis);
   const bills: RecurringExpense[] = [];
-  const valid = expenses.filter((e) => e.dateMillis > 0 && e.amount > 0);
+  // A campaign's cost comes from its report, nobody has to write it down every month.
+  const valid = expenses.filter((e) => e.dateMillis > 0 && e.amount > 0 && !isAdRecord(e));
   for (const list of groupBy(valid, billKey).values()) {
     const months = groupBy(list, (e) => monthIndex(e.dateMillis));
     const last = months.get(thisMonth - 1) ?? [];

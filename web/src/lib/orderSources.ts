@@ -42,9 +42,21 @@ export function readOrderSource(bookingId: string, data: Record<string, unknown>
   };
 }
 
+/** An answer this phone still has to send. An empty kind takes the answer away. */
+export type WaitingSource = Omit<OrderSource, 'kind'> & { kind: SourceKind | '' };
+
 /** What the server has, with what this phone still has to send laid over it. */
-export function mergeSources(server: OrderSource[], waiting: OrderSource[]): OrderSource[] {
+export function mergeSources(server: OrderSource[], waiting: WaitingSource[]): OrderSource[] {
   const all = new Map(server.map((s) => [s.bookingId, s]));
-  for (const s of waiting) all.set(s.bookingId, s);
+  for (const { kind, ...rest } of waiting) {
+    if (kind === '') all.delete(rest.bookingId);
+    else all.set(rest.bookingId, { ...rest, kind });
+  }
   return [...all.values()];
+}
+
+/** Waiting answers that are still news: another phone may have written a later one. */
+export function stillWaiting(server: OrderSource[], waiting: WaitingSource[]): WaitingSource[] {
+  const written = new Map(server.map((s) => [s.bookingId, s.updatedAtMillis]));
+  return waiting.filter((w) => (written.get(w.bookingId) ?? 0) <= w.updatedAtMillis);
 }
