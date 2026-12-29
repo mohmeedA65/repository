@@ -40,6 +40,9 @@ export function expensesOf(s: (typeof studios)[number]): StudioExpense[] {
     ...ads.map(adExpense),
   ] as StudioExpense[];
 }
+/** The same studio with this order alone. */
+export const alone = (s: (typeof studios)[number], id: string) =>
+  ({ ...s, orders: (s.orders as unknown[][]).filter((o) => o[0] === id), assignments: (s.assignments as Array<Record<string, unknown>>).filter((a) => a.order === id) }) as unknown as typeof s;
 export function facts(s: (typeof studios)[number]): Business {
   const copies = (s.assignments as Array<Record<string, unknown>>).map((a) => ({ bookingId: a.order, fee: a.fee, feePaid: a.paid })) as CrewAssignment[];
   const sources = (s.orders as unknown[][]).flatMap((o) => {

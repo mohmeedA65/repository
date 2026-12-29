@@ -40,6 +40,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -73,6 +74,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -447,11 +449,12 @@ fun EditorialReceiptCard(
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
                                         text = "${ReceiptGenerator.formatNumberLatin(fin.remaining)} $currency",
+                                        style = receiptValueStyle(),
                                         fontFamily = MoneyFontFamily,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 12.sp,
                                         color = s.text,
-                                        textAlign = TextAlign.End,
+                                        textAlign = TextAlign.Right,
                                         maxLines = 1,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1062,6 +1065,10 @@ private fun StackedMetaCell(
     }
 }
 
+/** "2,750 ج.م" reads from the right like on the picture the client gets; phone numbers and dates still read from the left. */
+@Composable
+private fun receiptValueStyle() = LocalTextStyle.current.copy(textDirection = TextDirection.Content)
+
 @Composable
 private fun ReceiptDottedRow(
     label: String,
@@ -1089,12 +1096,13 @@ private fun ReceiptDottedRow(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(
                         text = value.ifBlank { " " },
+                        style = receiptValueStyle(),
                         fontFamily = MoneyFontFamily,
                         fontWeight = FontWeight.Bold,
                         // A full date with its time only fits when set a little smaller.
                         fontSize = if (maxLines == 1 && value.length > 16) 9.sp else 11.sp,
                         color = s.text,
-                        textAlign = TextAlign.End,
+                        textAlign = TextAlign.Right,
                         maxLines = maxLines,
                         softWrap = maxLines > 1,
                         overflow = TextOverflow.Ellipsis,

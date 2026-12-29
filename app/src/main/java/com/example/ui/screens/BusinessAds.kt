@@ -397,14 +397,15 @@ private fun Funnel(data: Business, t: BusinessWords, range: DayRange, onTagOrder
         val reports = data.ads.filter { BusinessDays.firstDayOf(it.month) in range }
         val written = reports.count { it.interested != null }
         if (written > 0 && written < reports.size) {
-            Muted(t.say("المهتمين مكتوبين في $written بس من ${reports.size} تقارير حملات.", "Interested clients are written for only $written of ${reports.size} campaign reports."))
+            Muted(t.say("المهتمين مكتوبين في $written بس من ${t.reports(reports.size)}.", "Interested clients are written for only $written of ${t.reports(reports.size)}."))
         }
         if (!known && s.bookings > 0) {
+            val untold = s.bookings - s.withSource
             Column {
                 Muted(
                     t.say(
-                        "${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب العميل فيهم جه منين، فمش هحسب للإعلانات حجوزات من عندي.",
-                        "${s.bookings - s.withSource} of ${t.bookings(s.bookings)} do not say how the client found you, so I will not guess what ads brought."
+                        "${t.bookingsOf(untold, s.bookings)} مش مكتوب ${t.agree(untold, "فيه", "فيهم")} العميل جه منين، فمش هحسب للإعلانات حجوزات من عندي.",
+                        "${t.bookingsOf(untold, s.bookings)} ${t.agree(untold, "does", "do")} not say how the client found you, so I will not guess what ads brought."
                     )
                 )
                 LinkButton(t.say("اكتبهم دلوقتي", "Fill them in now"), onClick = onTagOrders)
@@ -498,7 +499,7 @@ private fun Campaign(c: CampaignResult, known: Boolean, records: List<AdRecord>,
             onDismissRequest = { deleting = false },
             title = { Text(t.say("تمسح تقارير «${c.name}»؟", "Delete the reports of \"${c.name}\"?")) },
             text = {
-                Text(t.say("صرفها (${t.money(c.spend)}) هيتشال من المصاريف. الحملة نفسها على فيسبوك مش هتتأثر.", "Its cost (${t.money(c.spend)}) leaves the expenses. The campaign itself on Facebook is not touched."))
+                Text(t.deletingReports(records))
             },
             confirmButton = {
                 Button(

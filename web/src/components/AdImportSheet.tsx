@@ -219,7 +219,7 @@ export function AdImportSheet({
             {t.say(`سجّل (${plan?.records.length ?? 0})`, `Save (${plan?.records.length ?? 0})`)}
           </button>
           {plan && plan.updated > 0 && (
-            <div className="muted-text">{t.say(`${plan.updated} منهم متسجل قبل كده وهيتحدّث، مش هيتكرر.`, `${plan.updated} of them are already there and will be updated, not repeated.`)}</div>
+            <div className="muted-text">{t.alreadySaved(plan.updated, plan.records.length)}</div>
           )}
         </>
       )}

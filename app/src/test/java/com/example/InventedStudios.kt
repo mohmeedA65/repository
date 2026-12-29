@@ -91,6 +91,11 @@ internal object InventedStudios {
             StudioExpense(id = "e$i", title = "x", category = e.getString("category"), amount = e.getDouble("amount"), dateMillis = millis(e.getString("date")))
         } + studio.getJSONArray("ads").objects().map { AdRecords.expense(record(it)) }
 
+    /** The same studio with this order alone. */
+    fun alone(studio: JSONObject, id: String): JSONObject = JSONObject(studio.toString())
+        .put("orders", JSONArray(studio.getJSONArray("orders").items().filter { (it as JSONArray).getString(0) == id }))
+        .put("assignments", JSONArray(studio.getJSONArray("assignments").objects().filter { it.getString("order") == id }))
+
     fun facts(studio: JSONObject): Business = BusinessInsights.facts(
         bookings = bookings(studio),
         expenses = expenses(studio),

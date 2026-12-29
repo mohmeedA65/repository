@@ -249,23 +249,14 @@ private fun NetProfit(data: Business, t: BusinessWords, r: ProfitReport, range: 
             BusinessScope.ALL -> null
         }
     }
-    val change = c?.let {
-        val difference = it.now.netProfit - it.then.netProfit
-        val before = if (scope == BusinessScope.MONTH) t.monthName((month - 1).mod(12)) else "${month / 12 - 1}"
-        val part = if (it.range != range) t.say(" لحد نفس اليوم", " up to the same day") else ""
-        when {
-            abs(difference) < 1 -> t.say("زي $before$part", "The same as $before$part")
-            difference > 0 -> t.say("أعلى من $before بـ ${t.money(difference)}$part", "${t.money(difference)} above $before$part")
-            else -> t.say("أقل من $before بـ ${t.money(-difference)}$part", "${t.money(-difference)} below $before$part")
-        }
-    }
+    val change = c?.let { t.change(it, range) }
     fun share(amount: Double) = if (r.booked > 0) amount / r.booked else null
     val kinds = remember(data, range) { BusinessInsights.expensesByCategory(data, range).filter { it.category != ExpenseCategory.ADS.name }.take(3) }
     MoneyCard(modifier = Modifier.testTag("business_profit")) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Muted(t.say("صافي الربح", "Net profit"))
             Text(
-                text = t.profit(r.netProfit),
+                text = t.sentence(t.profit(r.netProfit)),
                 fontFamily = MoneyFontFamily,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 28.sp,
@@ -311,7 +302,7 @@ private fun MoneyInHand(t: BusinessWords, r: ProfitReport, range: DayRange) {
         Fact(t.say("اتحصّل من المحجوز", "Collected of the booked"), t.money(r.collected))
         Fact(t.say("باقي عند العملاء", "Still with clients"), t.money(r.remaining), bad = r.remaining > 0)
         if (!range.isAll) Fact(t.say("دخل بتاريخ الدفع", "Came in, by payment date"), t.money(r.received))
-        Fact(t.say("الفلوس اللي معاك فعلاً", "Really in your hand"), t.profit(r.cashProfit), bad = r.cashProfit < 0)
+        Fact(t.say("الفلوس اللي معاك فعلاً", "Really in your hand"), t.inHand(r.cashProfit), bad = r.cashProfit < 0)
         Muted(
             t.say(
                 "«معاك فعلاً» = اللي اتحصّل، ناقص اللي اندفع للمصورين والطباعة والإعلانات والمصاريف.",
@@ -417,7 +408,7 @@ private fun Versus(data: Business, t: BusinessWords, scope: BusinessScope, month
     }
     AnalysisCard(
         title = t.say("مقارنة", "Compared"),
-        hint = if (c != null && c.range.to != whole.to) t.say("${t.period(c.range)}، ونفس الأيام من ${name(other)}", "${t.period(c.range)}, and the same days of ${name(other)}") else null,
+        hint = if (c != null && c.range != whole) t.say("${t.period(c.range)}، ونفس الأيام من ${name(other)}", "${t.period(c.range)}, and the same days of ${name(other)}") else null,
         source = c?.let { t.source(DayRange(it.before.from, it.range.to), DataSource.ORDERS, DataSource.EXPENSES) },
         tag = "business_versus"
     ) {
@@ -493,17 +484,7 @@ private fun Ranking(data: Business, t: BusinessWords, range: DayRange) {
 @Composable
 private fun Gaps(data: Business, t: BusinessWords, onTagOrders: () -> Unit) {
     val g = remember(data) { BusinessAdvice.dataGaps(data) }
-    val until = g.adsUntil
-    val missing = listOfNotNull(
-        if (g.withoutPrice > 0) t.say("${t.orders(g.withoutPrice)} من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.", "${t.orders(g.withoutPrice)} without a price: the real profit is higher than shown.") else null,
-        if (g.withoutCrew > 0) t.say("${t.orders(g.withoutCrew)} اتصوروا من غير أجر مصور مكتوب: الربح ممكن يكون أقل.", "${t.orders(g.withoutCrew)} already shot with no team cost: the profit may be lower.") else null,
-        if (g.withoutBookedDay > 0) t.say("${t.orders(g.withoutBookedDay)} مش معروف اتحجزوا يوم إيه: مش داخلين في أيام الحجز.", "${t.orders(g.withoutBookedDay)} do not say which day they were booked: left out of the booking days.") else null,
-        when {
-            until == null -> t.say("مفيش تقارير إعلانات مستوردة: أيام الإعلان وتكلفة العميل مش هتتحسب.", "No ads reports yet: ad days and the cost of a client can not be worked out.")
-            until < data.today - 14 -> t.say("آخر تقرير إعلانات لحد ${t.day(until)}. استورد الجديد.", "The ads reports stop on ${t.day(until)}. Import the new one.")
-            else -> null
-        }
-    )
+    val missing = t.gaps(g)
     if (missing.isEmpty() && g.withoutSource == 0) return
     AnalysisCard(
         title = t.say("عشان التحليل يبقى أدق", "To make this more exact"),
@@ -514,7 +495,7 @@ private fun Gaps(data: Business, t: BusinessWords, onTagOrders: () -> Unit) {
         if (g.withoutSource > 0) {
             DotLine {
                 Text(
-                    t.sentence(t.say("${t.bookings(g.withoutSource)} في آخر 90 يوم مش مكتوب العميل جه منين.", "${t.bookings(g.withoutSource)} in the last 90 days do not say how the client found you.")),
+                    t.sentence(t.untold(g.withoutSource)),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 LinkButton(t.say("اكتبهم دلوقتي", "Fill them in now"), Modifier.testTag("business_tag_orders"), onTagOrders)

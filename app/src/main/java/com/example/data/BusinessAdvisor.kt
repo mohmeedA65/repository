@@ -290,6 +290,11 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         )
     }
 
+    private fun untold(n: Int, all: Int): String = t.say(
+        "${t.bookingsOf(n, all)} مش مكتوب ${t.agree(n, "فيه", "فيهم")} العميل جه منين.",
+        "${t.bookingsOf(n, all)} ${t.agree(n, "does", "do")} not say how the client found you."
+    )
+
     /** What one booking leaves after its own costs. */
     private fun leaves(profit: Double): String =
         if (profit < 0) t.say("الحجز بيخسّرك ${t.money(-profit)} بعد المصور والطباعة.", "A booking loses ${t.money(-profit)} after the team and printing.")
@@ -321,7 +326,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
             BudgetVerdict.TAG -> Answer(
                 t.say("محتاج أعرف العملاء جم منين الأول", "I need to know where clients came from first"),
                 listOf(
-                    t.say("${b.sold - b.withSource} من ${t.bookings(b.sold)} مش مكتوب فيهم العميل جه منين.", "${b.sold - b.withSource} of ${t.bookings(b.sold)} do not say how the client found you."),
+                    untold(b.sold - b.withSource, b.sold),
                     t.say("لو كلهم من الإعلانات يبقى الحجز كلفك $cost، ولو جزء منهم بس يبقى أكتر.", "If ads brought them all, a booking cost $cost; if only some, it cost more."),
                     leaves
                 ),
@@ -407,10 +412,14 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         val spent = t.money(b.spend)
         val lines = when {
             b.cost == null -> mutableListOf(t.say("صرفت $spent.", "You spent $spent."))
-            b.onlyAds -> mutableListOf(t.say("صرفت $spent، و${t.bookings(b.bookings)} من الإعلانات دفعوا عربون.", "You spent $spent, and ${t.bookings(b.bookings)} from ads paid a deposit."))
+            b.onlyAds -> mutableListOf(t.say("صرفت $spent، و${t.bookings(b.bookings)} من الإعلانات ${t.agree(b.bookings, "دفع", "دفعوا")} عربون.", "You spent $spent, and ${t.bookings(b.bookings)} from ads paid a deposit."))
+            b.sold == 1 -> mutableListOf(t.say("ده لو الحجز الوحيد جه من إعلان، ومش مكتوب مصدره.", "That is if an ad brought your only booking, which does not say how the client found you."))
             else -> mutableListOf(
                 t.say("ده لو كل الحجوزات (${b.sold}) جاية من الإعلانات، فالرقم الحقيقي أعلى.", "That is if ads brought all ${b.sold} bookings, so the true cost is higher."),
-                t.say("${b.sold - b.withSource} منهم مش مكتوب مصدرهم.", "${b.sold - b.withSource} of them do not say how the client found you.")
+                t.say(
+                    "${b.sold - b.withSource} منهم مش مكتوب ${t.agree(b.sold - b.withSource, "مصدره", "مصدرهم")}.",
+                    "${b.sold - b.withSource} of them ${t.agree(b.sold - b.withSource, "does", "do")} not say how the client found you."
+                )
             )
         }
         val each = BusinessInsights.costPerMessage(s.messagesSpend, s.messages)
@@ -456,7 +465,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         val s = BusinessInsights.adsSummary(data, range)
         if (!s.sourcesKnown()) {
             val why = if (s.bookings == 0) t.say("مفيش حجوزات مدفوع عربونها في الفترة دي.", "No bookings with a deposit in this period.")
-            else t.say("${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب فيهم العميل جه منين.", "${s.bookings - s.withSource} of ${t.bookings(s.bookings)} do not say how the client found you.")
+            else untold(s.bookings - s.withSource, s.bookings)
             return Answer(
                 t.say("لسه مقدرش أربط الحملات بالحجوزات", "I can't link campaigns to bookings yet"),
                 listOf(why) + all.take(3).map { campaignLine(it, false) },
@@ -482,7 +491,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         if (s.interested != null) lines += t.say("المهتمين فعلاً منهم: ${t.number(s.interested)}.", "Really interested: ${t.number(s.interested)}.")
         if (s.sourcesKnown()) {
             val value = t.money(s.fromAdsValue)
-            lines += t.say("${t.bookings(s.fromAds)} من الإعلانات دفعوا عربون، بقيمة $value.", "${t.bookings(s.fromAds)} from ads paid a deposit, worth $value.")
+            lines += t.say("${t.bookings(s.fromAds)} من الإعلانات ${t.agree(s.fromAds, "دفع", "دفعوا")} عربون، بقيمة $value.", "${t.bookings(s.fromAds)} from ads paid a deposit, worth $value.")
             BusinessInsights.roas(s.spend, s.fromAdsValue)?.let { back ->
                 val spent = t.money(100.0)
                 val returned = t.money(back * 100)
@@ -491,9 +500,10 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         } else if (s.bookings == 0) {
             lines += t.say("مفيش حجوزات مدفوع عربونها في الفترة دي.", "No bookings with a deposit in this period.")
         } else {
+            val untold = s.bookings - s.withSource
             lines += t.say(
-                "${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب مصدرهم، فمقدرش أحسب العائد.",
-                "${s.bookings - s.withSource} of ${t.bookings(s.bookings)} have no source, so the return is not known."
+                "${t.bookingsOf(untold, s.bookings)} مش مكتوب ${t.agree(untold, "مصدره", "مصدرهم")}، فمقدرش أحسب العائد.",
+                "${t.bookingsOf(untold, s.bookings)} ${t.agree(untold, "has", "have")} no source, so the return is not known."
             )
         }
         return Answer(
@@ -522,7 +532,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         }
         fun name(m: SourceShare) = m.kind!!.label(t.language)
         val lines = known.map { t.say("${name(it)}: ${t.bookings(it.bookings)} بـ ${t.money(it.value)}.", "${name(it)}: ${t.bookings(it.bookings)} worth ${t.money(it.value)}.") }.toMutableList()
-        if (unknown > 0) lines += t.say("مش مكتوب مصدرهم: ${t.bookings(unknown)}.", "Source not written: ${t.bookings(unknown)}.")
+        if (unknown > 0) lines += t.say("مش مكتوب ${t.agree(unknown, "مصدره", "مصدرهم")}: ${t.bookings(unknown)}.", "Source not written: ${t.bookings(unknown)}.")
         return Answer(t.say("أكتر حجوزاتك جاية من: ${name(known[0])}", "Most of your bookings come from: ${name(known[0])}"), lines, source)
     }
 
@@ -583,7 +593,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         val r = BusinessInsights.profitReport(data, range)
         val source = t.source(range, DataSource.ORDERS)
         if (r.cancelled == 0) {
-            val going = if (r.orders == 0) emptyList() else listOf(t.say("عندك ${t.orders(r.orders)} شغالين.", "You have ${t.orders(r.orders)} going ahead."))
+            val going = if (r.orders == 0) emptyList() else listOf(t.say("عندك ${t.orders(r.orders)} ${t.agree(r.orders, "شغال", "شغالين")}.", "You have ${t.orders(r.orders)} going ahead."))
             return Answer(t.say("مفيش أوردرات اتلغت في الفترة دي", "No orders were cancelled in this period"), going, source)
         }
         val all = r.orders + r.cancelled
@@ -591,7 +601,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         val lines = mutableListOf(t.say("ده $share من ${t.orders(all)}.", "That is $share of ${t.orders(all)}."))
         if (r.cancelledPaid > 0) {
             val paid = t.money(r.cancelledPaid)
-            lines += t.say("كان مدفوع فيهم $paid، ومش محسوبين في الأرباح.", "$paid had been paid on them; it is not counted in the profit.")
+            lines += t.say("كان مدفوع ${t.agree(r.cancelled, "فيه", "فيهم")} $paid، ومش محسوبين في الأرباح.", "$paid had been paid on ${t.agree(r.cancelled, "it", "them")}; it is not counted in the profit.")
         }
         return Answer(t.say("اتلغى ${t.orders(r.cancelled)}", "${t.orders(r.cancelled)} cancelled"), lines, source)
     }
@@ -604,7 +614,7 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
         if (late.isEmpty()) return Answer(t.say("مفيش حد عليه فلوس بعد التصوير", "Nobody owes you after their shoot"), emptyList(), source)
         val total = t.money(late.sumOf { it.left })
         return Answer(
-            t.say("ليك $total على ${t.orders(late.size)} اتصوروا", "You are owed $total on ${t.orders(late.size)} already shot"),
+            t.say("ليك $total على ${t.orders(late.size)} ${t.agree(late.size, "اتصور", "اتصوروا")}", "You are owed $total on ${t.orders(late.size)} already shot"),
             late.take(5).map { t.say("${it.booking.clientName}: ${t.money(it.left)} (تصوير ${t.day(it.shoot!!)}).", "${it.booking.clientName}: ${t.money(it.left)} (shot on ${t.day(it.shoot)}).") },
             source
         )
@@ -674,8 +684,8 @@ class BusinessAdvisor(private val data: Business, private val t: BusinessWords) 
             if (costs.isNotEmpty()) lines += t.say("المصروف: $costs.", "Spent: $costs.")
         }
         lines += versus(range)
-        if (r.withoutPrice > 0) lines += t.say("${t.orders(r.withoutPrice)} من غير سعر، فالربح الحقيقي أعلى.", "${t.orders(r.withoutPrice)} have no price, so the real profit is higher.")
-        if (r.withoutCrew > 0) lines += t.say("${t.orders(r.withoutCrew)} من غير أجر مصور، فالربح ممكن يكون أقل.", "${t.orders(r.withoutCrew)} have no team cost, so the profit may be lower.")
+        if (r.withoutPrice > 0) lines += t.say("${t.orders(r.withoutPrice)} من غير سعر، فالربح الحقيقي أعلى.", "${t.orders(r.withoutPrice)} ${t.agree(r.withoutPrice, "has", "have")} no price, so the real profit is higher.")
+        if (r.withoutCrew > 0) lines += t.say("${t.orders(r.withoutCrew)} من غير أجر مصور، فالربح ممكن يكون أقل.", "${t.orders(r.withoutCrew)} ${t.agree(r.withoutCrew, "has", "have")} no team cost, so the profit may be lower.")
         val net = t.profit(r.netProfit)
         return Answer(
             if (r.netProfit < 0) t.say("طلعت $net", "It made $net") else t.say("صافي الربح $net", "Net profit is $net"),

@@ -93,6 +93,14 @@ internal object StoredRecords {
             .getOrNull()
     }
 
+    /**
+     * A document the app can not start without, such as the studio's settings. With a value of the wrong kind in it
+     * this fails, and the caller keeps what the phone already has: an error here would close the app every time it opens.
+     */
+    inline fun <reified T : Any> single(doc: DocumentSnapshot): Result<T?> =
+        runCatching { doc.toObject(T::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .onFailure { Log.w("StoredRecords", "A document in ${doc.reference.parent.id} cannot be read", it) }
+
     private inline fun <reified T : Any> read(doc: DocumentSnapshot, name: (T) -> String, rescue: (String, Map<String, Any?>) -> T): T? {
         if (!doc.exists()) return null
         val path = doc.reference.path

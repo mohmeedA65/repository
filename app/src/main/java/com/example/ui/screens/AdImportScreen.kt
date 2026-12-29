@@ -150,7 +150,7 @@ private fun CheckedReport(state: AdImportState, check: AdImportCheck, controller
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("import_save")
         ) { Text(t.say("سجّل (${plan.records.size})", "Save (${plan.records.size})"), fontWeight = FontWeight.Bold) }
         if (plan.updated > 0) {
-            Muted(t.say("${plan.updated} منهم متسجل قبل كده وهيتحدّث، مش هيتكرر.", "${plan.updated} of them are already there and will be updated, not repeated."))
+            Muted(t.alreadySaved(plan.updated, plan.records.size))
         }
     }
 }

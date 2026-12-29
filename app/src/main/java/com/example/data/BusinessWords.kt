@@ -49,6 +49,10 @@ class BusinessWords(val today: Int, val currency: String, val language: AppLangu
     fun profit(amount: Double): String =
         if (amount < 0) say("خسارة ${money(-amount)}", "a loss of ${money(-amount)}") else money(amount)
 
+    /** Money really in hand. Below zero, more was paid out than came in, which is not a loss yet. */
+    fun inHand(amount: Double): String =
+        if (amount < 0) say("ناقص ${money(-amount)}", "short by ${money(-amount)}") else money(amount)
+
     fun number(n: Double): String = tenth(n).let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
     fun percent(n: Double): String = "${Math.round(n)}%"
 
@@ -59,9 +63,56 @@ class BusinessWords(val today: Int, val currency: String, val language: AppLangu
         return if (n == 0) "ولا ${one.removeSuffix(" واحد")}" else MoneyInsights.arabicCount(n, one, two, few).replaceFirst(n.toString(), digits)
     }
 
+    /** The word that goes with one of something, or with more: "اتصور" and "اتصوروا". */
+    fun agree(n: Int, one: String, more: String): String = if (n == 1) one else more
+
     fun orders(n: Int): String = count(n, "أوردر واحد", "أوردرين", "أوردرات", "order")
     fun bookings(n: Int): String = count(n, "حجز واحد", "حجزين", "حجوزات", "booking")
+
+    /** "6 من 8 حجوزات", or "حجز واحد" when it is the only one. */
+    fun bookingsOf(n: Int, all: Int): String =
+        if (all == 1) bookings(1) else say("$n من ${bookings(all)}", "$n of ${bookings(all)}")
+
     fun messages(n: Double): String = count(Math.round(n).toInt(), "رسالة", "رسالتين", "رسايل", "message")
+    fun reports(n: Int): String = count(n, "تقرير حملة", "تقريرين حملات", "تقارير حملات", "campaign report")
+
+    /** Of the reports about to be saved, those that are there already. */
+    fun alreadySaved(n: Int, all: Int): String = when {
+        all == 1 -> say("متسجل قبل كده، وهيتحدّث مش هيتكرر.", "Already there: it will be updated, not repeated.")
+        n == 1 -> say("واحد منهم متسجل قبل كده وهيتحدّث، مش هيتكرر.", "1 of them is already there and will be updated, not repeated.")
+        else -> say("$n منهم متسجلين قبل كده وهيتحدّثوا، مش هيتكرروا.", "$n of them are already there and will be updated, not repeated.")
+    }
+
+    /** What deleting these reports changes: a cost the studio wrote by hand stays where it is. */
+    fun deletingReports(records: List<AdRecord>): String {
+        val counted = records.sumOf { if (it.recordedByHand) 0.0 else it.spend }
+        val expenses = when {
+            counted > 0 -> say("صرفها (${money(counted)}) هيتشال من المصاريف. ", "Its cost (${money(counted)}) leaves the expenses. ")
+            records.any { it.recordedByHand } -> say("مصاريفك مش هتتغير، عشان صرفها مكتوب بإيدك. ", "Your expenses stay as they are: you wrote its cost by hand. ")
+            else -> ""
+        }
+        return expenses + say("الحملة نفسها على فيسبوك مش هتتأثر.", "The campaign itself on Facebook is not touched.")
+    }
+
+    /** What the records do not say, and what that does to the numbers. */
+    fun gaps(g: DataGaps): List<String> {
+        val until = g.adsUntil
+        return listOfNotNull(
+            if (g.withoutPrice > 0) say("${orders(g.withoutPrice)} من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.", "${orders(g.withoutPrice)} without a price: the real profit is higher than shown.") else null,
+            if (g.withoutCrew > 0) say("${orders(g.withoutCrew)} ${agree(g.withoutCrew, "اتصور", "اتصوروا")} من غير أجر مصور مكتوب: الربح ممكن يكون أقل.", "${orders(g.withoutCrew)} already shot with no team cost: the profit may be lower.") else null,
+            if (g.withoutBookedDay > 0) say("${orders(g.withoutBookedDay)} من غير يوم حجز معروف، فمش ${agree(g.withoutBookedDay, "محسوب", "محسوبين")} في أيام الحجز.", "${orders(g.withoutBookedDay)} with no booking day, so left out of the booking days.") else null,
+            when {
+                until == null -> say("مفيش تقارير إعلانات مستوردة: أيام الإعلان وتكلفة العميل مش هتتحسب.", "No ads reports yet: ad days and the cost of a client can not be worked out.")
+                until < today - 14 -> say("آخر تقرير إعلانات لحد ${day(until)}. استورد الجديد.", "The ads reports stop on ${day(until)}. Import the new one.")
+                else -> null
+            }
+        )
+    }
+
+    /** Recent bookings that do not say where the client came from. */
+    fun untold(n: Int): String =
+        say("${bookings(n)} في آخر 90 يوم مش مكتوب العميل جه منين.", "${bookings(n)} in the last 90 days ${agree(n, "does", "do")} not say how the client found you.")
+
     fun days(n: Int): String = count(n, "يوم واحد", "يومين", "أيام", "day")
 
     fun list(items: List<String>): String =
@@ -100,6 +151,22 @@ class BusinessWords(val today: Int, val currency: String, val language: AppLangu
         val text = period(range)
         if (language.isEnglish) return if (" to " in text) "from $text" else "in $text"
         return if (text.startsWith("من ")) text else "في $text"
+    }
+
+    /** The net profit of [range] against the month or the year before. When only some of its days are compared, they are named. */
+    fun change(c: Comparison, range: DayRange): String {
+        val from = monthOfDay(c.before.from)
+        val before = if (monthOfDay(c.range.from) - from == 12) "${from / 12}" else monthName(from % 12)
+        val some = c.range.from != range.from
+        val than = if (some) say("نفس الأيام في $before", "the same days of $before") else before
+        val by = c.now.netProfit - c.then.netProfit
+        val text = when {
+            abs(by) < 1 -> say("زي $than", "the same as $than")
+            by > 0 -> say("أعلى من $than بـ ${money(by)}", "${money(by)} above $than")
+            else -> say("أقل من $than بـ ${money(-by)}", "${money(-by)} below $than")
+        }
+        if (some) return "${period(c.range)}: $text"
+        return sentence(text) + if (c.range.to == range.to) "" else say(" لحد نفس اليوم", " up to the same day")
     }
 
     /** The line under every analysis: which days it covers and what it was worked out from. */

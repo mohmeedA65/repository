@@ -204,24 +204,12 @@ function ProfitCard({ data, t, r, range, scope, month }: { data: Business; t: Bu
   const c = scope === 'MONTH' ? compareMonths(data, month, month - 1) : scope === 'YEAR' ? compareYears(data, Math.floor(month / 12)) : null;
   const share = (amount: number) => (r.booked > 0 ? amount / r.booked : null);
   const kinds = expensesByCategory(data, range).filter((e) => e.category !== 'ADS').slice(0, 3);
-  let change = '';
-  if (c) {
-    const difference = c.now.netProfit - c.then.netProfit;
-    const before = scope === 'MONTH' ? t.monthName((((month - 1) % 12) + 12) % 12) : String(Math.floor(month / 12) - 1);
-    const part = c.range.from !== range.from || c.range.to !== range.to ? t.say(' لحد نفس اليوم', ' up to the same day') : '';
-    change =
-      Math.abs(difference) < 1
-        ? t.say(`زي ${before}${part}`, `The same as ${before}${part}`)
-        : difference > 0
-          ? t.say(`أعلى من ${before} بـ ${t.money(difference)}${part}`, `${t.money(difference)} above ${before}${part}`)
-          : t.say(`أقل من ${before} بـ ${t.money(-difference)}${part}`, `${t.money(-difference)} below ${before}${part}`);
-  }
   return (
     <section className="card stack" style={{ gap: 14 }} data-testid="business-profit">
       <div>
         <div className="muted-text">{t.say('صافي الربح', 'Net profit')}</div>
-        <div className="money-headline mono" style={{ color: r.netProfit < 0 ? 'var(--crimson)' : undefined }}>{t.profit(r.netProfit)}</div>
-        {change && <strong style={{ fontSize: 14 }}>{change}</strong>}
+        <div className="money-headline mono" style={{ color: r.netProfit < 0 ? 'var(--crimson)' : undefined }}>{t.sentence(t.profit(r.netProfit))}</div>
+        {c && <strong style={{ fontSize: 14 }}>{t.change(c, range)}</strong>}
       </div>
       <Part strong name={t.say('المحجوز (سعر الأوردرات)', 'Booked (price of the orders)')} value={t.money(r.booked)} share={null} />
       <Part name={t.say('أجور المصورين والفريق', 'Photographers and team')} value={t.money(r.crew)} share={share(r.crew)} />
@@ -260,7 +248,7 @@ function MoneyInHand({ t, r, range }: { t: BusinessWords; r: ProfitReport; range
         {range.from !== ALL_DAYS.from && (
           <div className="fact"><span>{t.say('دخل بتاريخ الدفع', 'Came in, by payment date')}</span><span className="mono">{t.money(r.received)}</span></div>
         )}
-        <div className="fact"><span>{t.say('الفلوس اللي معاك فعلاً', 'Really in your hand')}</span><span className="mono" style={{ color: r.cashProfit < 0 ? 'var(--crimson)' : undefined }}>{t.profit(r.cashProfit)}</span></div>
+        <div className="fact"><span>{t.say('الفلوس اللي معاك فعلاً', 'Really in your hand')}</span><span className="mono" style={{ color: r.cashProfit < 0 ? 'var(--crimson)' : undefined }}>{t.inHand(r.cashProfit)}</span></div>
       </div>
       <div className="muted-text">
         {t.say('«معاك فعلاً» = اللي اتحصّل، ناقص اللي اندفع للمصورين والطباعة والإعلانات والمصاريف.', '"In your hand" is what was collected less what was paid to the team, printing, ads and expenses.')}
@@ -448,14 +436,7 @@ function Ranking({ data, t, range }: { data: Business; t: BusinessWords; range: 
 /** What is not written down, and so makes the analysis less exact. */
 function Gaps({ data, t, onTagOrders }: { data: Business; t: BusinessWords; onTagOrders: () => void }) {
   const g = dataGaps(data);
-  const missing = [
-    g.withoutPrice > 0 && t.say(`${t.orders(g.withoutPrice)} من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.`, `${t.orders(g.withoutPrice)} without a price: the real profit is higher than shown.`),
-    g.withoutCrew > 0 && t.say(`${t.orders(g.withoutCrew)} اتصوروا من غير أجر مصور مكتوب: الربح ممكن يكون أقل.`, `${t.orders(g.withoutCrew)} already shot with no team cost: the profit may be lower.`),
-    g.withoutBookedDay > 0 && t.say(`${t.orders(g.withoutBookedDay)} مش معروف اتحجزوا يوم إيه: مش داخلين في أيام الحجز.`, `${t.orders(g.withoutBookedDay)} do not say which day they were booked: left out of the booking days.`),
-    g.adsUntil === null
-      ? t.say('مفيش تقارير إعلانات مستوردة: أيام الإعلان وتكلفة العميل مش هتتحسب.', 'No ads reports yet: ad days and the cost of a client can not be worked out.')
-      : g.adsUntil < data.today - 14 && t.say(`آخر تقرير إعلانات لحد ${t.day(g.adsUntil)}. استورد الجديد.`, `The ads reports stop on ${t.day(g.adsUntil)}. Import the new one.`),
-  ].filter((line): line is string => typeof line === 'string');
+  const missing = t.gaps(g);
   if (missing.length === 0 && g.withoutSource === 0) return null;
   return (
     <AnalysisCard title={t.say('عشان التحليل يبقى أدق', 'To make this more exact')} source={t.source(lastYear(data), 'ORDERS', 'ADS')} testId="business-gaps">
@@ -469,7 +450,7 @@ function Gaps({ data, t, onTagOrders }: { data: Business; t: BusinessWords; onTa
         <div style={{ display: 'flex', gap: 10 }}>
           <span className="tip-dot" style={{ background: 'var(--muted)' }} />
           <div style={{ minWidth: 0 }}>
-            {t.sentence(t.say(`${t.bookings(g.withoutSource)} في آخر 90 يوم مش مكتوب العميل جه منين.`, `${t.bookings(g.withoutSource)} in the last 90 days do not say how the client found you.`))}
+            {t.sentence(t.untold(g.withoutSource))}
             <div>
               <button type="button" className="link-btn" onClick={onTagOrders}>{t.say('اكتبهم دلوقتي', 'Fill them in now')}</button>
             </div>

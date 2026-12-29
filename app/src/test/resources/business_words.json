@@ -83,6 +83,16 @@
     "رسايل أكتر بـ 140% لنفس الفلوس. الرسالة بـ 10.7 ج.م."
    ]
   ],
+  "gaps": [
+   "3 أوردرات من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.",
+   "7 أوردرات اتصوروا من غير أجر مصور مكتوب: الربح ممكن يكون أقل."
+  ],
+  "changes": [
+   "أقل من نوفمبر بـ 5,485 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 26,406 ج.م",
+   "أقل من 2025 بـ 212,001 ج.م لحد نفس اليوم",
+   "من 1 أكتوبر لـ 31 ديسمبر 2025: أقل من نفس الأيام في 2024 بـ 25,360 ج.م"
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -433,6 +443,16 @@
     "140% more messages for the same money. A message costs 10.7 EGP."
    ]
   ],
+  "gaps": [
+   "3 orders without a price: the real profit is higher than shown.",
+   "7 orders already shot with no team cost: the profit may be lower."
+  ],
+  "changes": [
+   "5,485 EGP below November up to the same day",
+   "26,406 EGP below October",
+   "212,001 EGP below 2025 up to the same day",
+   "1 October to 31 December 2025: 25,360 EGP below the same days of 2024"
+  ],
   "answers": [
    {
     "question": "Best days for ads next week?",
@@ -718,6 +738,16 @@
    ]
   ],
   "hours": null,
+  "gaps": [
+   "5 أوردرات من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.",
+   "10 أوردرات اتصوروا من غير أجر مصور مكتوب: الربح ممكن يكون أقل."
+  ],
+  "changes": [
+   "أقل من نوفمبر بـ 47,203 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 65,422 ج.م",
+   "من 1 أكتوبر لـ 29 ديسمبر 2026: أقل من نفس الأيام في 2025 بـ 22,489 ج.م",
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -1061,6 +1091,16 @@
    ]
   ],
   "hours": null,
+  "gaps": [
+   "5 orders without a price: the real profit is higher than shown.",
+   "10 orders already shot with no team cost: the profit may be lower."
+  ],
+  "changes": [
+   "47,203 EGP below November up to the same day",
+   "65,422 EGP below October",
+   "1 October to 29 December 2026: 22,489 EGP below the same days of 2025",
+   null
+  ],
   "answers": [
    {
     "question": "Best days for ads next week?",
@@ -1290,6 +1330,15 @@
    ]
   ],
   "hours": null,
+  "gaps": [
+   "أوردر واحد اتصور من غير أجر مصور مكتوب: الربح ممكن يكون أقل."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -1545,6 +1594,15 @@
    ]
   ],
   "hours": null,
+  "gaps": [
+   "1 order already shot with no team cost: the profit may be lower."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "Best days for ads next week?",
@@ -1653,7 +1711,7 @@
     "lines": [
      "36,950 EGP booked, less 7,150 EGP for the team, 4,000 EGP printing, 504 EGP ads and 3,000 EGP expenses.",
      "36,950 EGP of it is collected; nothing is left to pay.",
-     "1 order have no team cost, so the profit may be lower."
+     "1 order has no team cost, so the profit may be lower."
     ],
     "source": "Period: the year 2026. Source: orders and recorded expenses."
    },
@@ -1704,6 +1762,18 @@
   ],
   "days": null,
   "hours": null,
+  "gaps": [
+   "3 أوردرات من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.",
+   "5 أوردرات اتصوروا من غير أجر مصور مكتوب: الربح ممكن يكون أقل.",
+   "115 أوردر من غير يوم حجز معروف، فمش محسوبين في أيام الحجز.",
+   "مفيش تقارير إعلانات مستوردة: أيام الإعلان وتكلفة العميل مش هتتحسب."
+  ],
+  "changes": [
+   "أقل من نوفمبر بـ 3,840 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 40,110 ج.م",
+   "من 1 لـ 29 ديسمبر 2026: أعلى من نفس الأيام في 2025 بـ 13,590 ج.م",
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -1992,6 +2062,16 @@
    ]
   ],
   "hours": null,
+  "gaps": [
+   "3 أوردرات من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.",
+   "10 أوردرات اتصوروا من غير أجر مصور مكتوب: الربح ممكن يكون أقل."
+  ],
+  "changes": [
+   "أعلى من نوفمبر بـ 20,368 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 57,695 ج.م",
+   "من 1 أكتوبر لـ 29 ديسمبر 2026: أقل من نفس الأيام في 2025 بـ 31,665 ج.م",
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -2194,7 +2274,7 @@
      "إعلان: 5 حجوزات بـ 33,825 ج.م.",
      "الصفحة من غير إعلان: 3 حجوزات بـ 24,500 ج.م.",
      "عميل قديم: حجز واحد بـ 19,100 ج.م.",
-     "مش مكتوب مصدرهم: حجز واحد."
+     "مش مكتوب مصدره: حجز واحد."
     ],
     "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
    },
@@ -2299,6 +2379,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   "أقل من نوفمبر بـ 4,127 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 6,227 ج.م",
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -2580,6 +2667,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   "أعلى من نوفمبر بـ 552 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 10,338 ج.م",
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -2862,6 +2956,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   "أقل من نوفمبر بـ 6,661 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 4,784 ج.م",
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -3138,6 +3239,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   "أقل من نوفمبر بـ 6,224 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 2,664 ج.م",
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -3411,6 +3519,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -3669,6 +3784,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   "أعلى من نوفمبر بـ 5,295 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 17,810 ج.م",
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -3961,6 +4083,13 @@
    ]
   ],
   "hours": null,
+  "gaps": [],
+  "changes": [
+   "أعلى من نوفمبر بـ 5,104 ج.م لحد نفس اليوم",
+   "أقل من أكتوبر بـ 37,703 ج.م",
+   null,
+   null
+  ],
   "answers": [
    {
     "question": "أحسن أيام للإعلان الأسبوع الجاي؟",
@@ -4189,6 +4318,1278 @@
      "جرّب سؤال من اللي فوق."
     ],
     "source": ""
+   }
+  ]
+ },
+ {
+  "title": "ads that cost most of the profit",
+  "only": "o71",
+  "lang": "ar",
+  "alerts": [
+   {
+    "title": "ليك 800 ج.م عند العملاء",
+    "detail": "متبقية على أوردر واحد بعد التصوير، من 20 ديسمبر 2026.",
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "ليه الحجوزات قلّت؟",
+    "title": "البيانات غير كافية عشان أقارن الحجوزات",
+    "lines": [
+     "ماجالكش ولا حجز في آخر 30 يوم.",
+     "محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى."
+    ],
+    "source": "الفترة: من 1 سبتمبر لـ 29 ديسمبر 2026. المصدر: الأوردرات وتقارير الإعلانات."
+   },
+   {
+    "question": "العميل الجديد بيكلفني كام؟",
+    "title": "العميل الجديد من الإعلانات بيكلفك 10,349 ج.م",
+    "lines": [
+     "صرفت 10,349 ج.م، وحجز واحد من الإعلانات دفع عربون.",
+     "الرسالة بـ 10.6 ج.م (972 رسالة).",
+     "الحجز بيسيبلك 900 ج.م بعد المصور والطباعة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أنهي حملات رسايلها كتير وحجوزاتها قليلة؟",
+    "title": "مفيش حملة واضح إنها بتجيب رسايل من غير حجوزات",
+    "lines": [
+     "«سيشن»: صرفت 9,849 ج.م، 667 رسالة بـ 14.8 ج.م للواحدة، وحجز واحد.",
+     "«مسابقة سيشن مجاني»: صرفت 500 ج.م، 305 رسالة بـ 1.6 ج.م للواحدة، وما جابتش ولا حجز."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "مين عليه فلوس؟",
+    "title": "ليك 800 ج.م على أوردر واحد اتصور",
+    "lines": [
+     "عميل o71: 800 ج.م (تصوير 20 ديسمبر 2026)."
+    ],
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   },
+   {
+    "question": "أزوّد صافي الربح إزاي؟",
+    "title": "أكتر حاجات تزوّد ربحك دلوقتي",
+    "lines": [
+     "حصّل 800 ج.م متبقية على أوردر واحد بعد التصوير.",
+     "قلّل ميزانية الإعلانات: الحجز منها بيكلفك 10,349 ج.م وبيسيبلك 900 ج.م بس."
+    ],
+    "source": "الفترة: من 30 ديسمبر 2025 لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أزوّد ميزانية الإعلانات ولا أقللها؟",
+    "title": "قلّل ميزانية الإعلانات",
+    "lines": [
+     "الحجز من الإعلانات بيكلفك 10,349 ج.م (10,349 ج.م على حجز واحد).",
+     "الحجز بيسيبلك 900 ج.م بعد المصور والطباعة.",
+     "ابدأ بـ 720 ج.م في الأسبوع بدل 897 ج.م.",
+     "راجع تكلفة الحجز بعد أسبوعين قبل أي تغيير تاني."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "صافي الربح السنة دي",
+    "title": "طلعت خسارة 9,449 ج.م",
+    "lines": [
+     "حجوزات بـ 1,200 ج.م، ناقص أجور 300 ج.م وإعلانات 10,349 ج.م.",
+     "اتحصّل منها فعلاً 400 ج.م، والباقي عند العملاء 800 ج.م."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات والمصاريف المسجلة."
+   },
+   {
+    "question": "كام أوردر اتلغى السنة دي؟",
+    "title": "مفيش أوردرات اتلغت في الفترة دي",
+    "lines": [
+     "عندك أوردر واحد شغال."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات."
+   },
+   {
+    "question": "العملاء بييجوا منين؟",
+    "title": "أكتر حجوزاتك جاية من: إعلان",
+    "lines": [
+     "إعلان: حجز واحد بـ 1,200 ج.م."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
+   },
+   {
+    "question": "الإعلانات عاملة إيه؟",
+    "title": "صرفت 10,349 ج.م على الإعلانات",
+    "lines": [
+     "جابت 972 رسالة، الواحدة بـ 10.6 ج.م.",
+     "حجز واحد من الإعلانات دفع عربون، بقيمة 1,200 ج.م.",
+     "كل 100 ج.م صرفتهم رجعوا حجوزات بـ 11.6 ج.م (ROAS 0.1)."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: المصاريف المسجلة وتقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "جالي كام حجز في نوفمبر؟",
+    "title": "جالك حجز واحد",
+    "lines": [
+     "قيمتهم 1,200 ج.م، والعميل فيهم دافع عربون.",
+     "ومفيش تصوير في نفس الفترة."
+    ],
+    "source": "الفترة: نوفمبر 2026. المصدر: الأوردرات."
+   }
+  ]
+ },
+ {
+  "title": "ads that cost most of the profit",
+  "only": "o71",
+  "lang": "en",
+  "alerts": [
+   {
+    "title": "Clients owe you 800 EGP",
+    "detail": "Left on 1 order after the shoot, from 20 December 2026.",
+    "source": "Period: since the first order. Source: orders."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "Why did bookings drop?",
+    "title": "Not enough data to compare bookings",
+    "lines": [
+     "You got no bookings in the last 30 days.",
+     "I need 4 months with at least 3 bookings each, and the day each was booked."
+    ],
+    "source": "Period: 1 September to 29 December 2026. Source: orders and ads reports."
+   },
+   {
+    "question": "What does a new client cost me?",
+    "title": "A new client from ads costs you 10,349 EGP",
+    "lines": [
+     "You spent 10,349 EGP, and 1 booking from ads paid a deposit.",
+     "A message costs 10.6 EGP (972 messages).",
+     "A booking leaves 900 EGP after the team and printing."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "Who owes me money?",
+    "title": "You are owed 800 EGP on 1 order already shot",
+    "lines": [
+     "عميل o71: 800 EGP (shot on 20 December 2026)."
+    ],
+    "source": "Period: since the first order. Source: orders."
+   },
+   {
+    "question": "How do I raise net profit?",
+    "title": "What would add most to your profit now",
+    "lines": [
+     "Collect the 800 EGP left on 1 order already shot.",
+     "Cut the ads budget: a booking from ads costs 10,349 EGP and leaves only 900 EGP."
+    ],
+    "source": "Period: 30 December 2025 to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "How much profit did I make this year?",
+    "title": "It made a loss of 9,449 EGP",
+    "lines": [
+     "1,200 EGP booked, less 300 EGP for the team and 10,349 EGP ads.",
+     "400 EGP of it is collected; clients still owe 800 EGP."
+    ],
+    "source": "Period: the year 2026. Source: orders and recorded expenses."
+   },
+   {
+    "question": "how many cancelled this year",
+    "title": "No orders were cancelled in this period",
+    "lines": [
+     "You have 1 order going ahead."
+    ],
+    "source": "Period: the year 2026. Source: orders."
+   },
+   {
+    "question": "where do clients come from",
+    "title": "Most of your bookings come from: An ad",
+    "lines": [
+     "An ad: 1 booking worth 1,200 EGP."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: \"How did they find you?\"."
+   },
+   {
+    "question": "how are my ads doing",
+    "title": "You spent 10,349 EGP on ads",
+    "lines": [
+     "They brought 972 messages at 10.6 EGP each.",
+     "1 booking from ads paid a deposit, worth 1,200 EGP.",
+     "Every 100 EGP spent came back as 11.6 EGP of bookings (ROAS 0.1)."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: recorded expenses, ads reports and \"How did they find you?\"."
+   }
+  ]
+ },
+ {
+  "title": "ads that cost most of the profit",
+  "only": "o73",
+  "lang": "ar",
+  "alerts": [
+   {
+    "title": "رسايل «سيشن» غالية",
+    "detail": "الرسالة فيها بـ 15.4 ج.م، وفي باقي الحملات بـ 1.6 ج.م. صرفت 6,494 ج.م.",
+    "source": "الفترة: من 1 نوفمبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "ليه الحجوزات قلّت؟",
+    "title": "البيانات غير كافية عشان أقارن الحجوزات",
+    "lines": [
+     "ماجالكش ولا حجز في آخر 30 يوم.",
+     "محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى."
+    ],
+    "source": "الفترة: من 1 سبتمبر لـ 29 ديسمبر 2026. المصدر: الأوردرات وتقارير الإعلانات."
+   },
+   {
+    "question": "العميل الجديد بيكلفني كام؟",
+    "title": "مفيش ولا عميل مكتوب إنه جه من الإعلانات",
+    "lines": [
+     "صرفت 10,349 ج.م.",
+     "الرسالة بـ 10.6 ج.م (972 رسالة)."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أنهي حملات رسايلها كتير وحجوزاتها قليلة؟",
+    "title": "لسه مقدرش أربط الحملات بالحجوزات",
+    "lines": [
+     "مفيش حجوزات مدفوع عربونها في الفترة دي.",
+     "«سيشن»: صرفت 9,849 ج.م، 667 رسالة بـ 14.8 ج.م للواحدة.",
+     "«مسابقة سيشن مجاني»: صرفت 500 ج.م، 305 رسالة بـ 1.6 ج.م للواحدة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "مين عليه فلوس؟",
+    "title": "مفيش حد عليه فلوس بعد التصوير",
+    "lines": [],
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   },
+   {
+    "question": "أزوّد صافي الربح إزاي؟",
+    "title": "أكتر حاجات تزوّد ربحك دلوقتي",
+    "lines": [
+     "راجع حملة «سيشن»: الرسالة فيها بـ 15.4 ج.م، وفي باقي الحملات بـ 1.6 ج.م."
+    ],
+    "source": "الفترة: من 30 ديسمبر 2025 لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أزوّد ميزانية الإعلانات ولا أقللها؟",
+    "title": "البيانات غير كافية عشان أحكم على الميزانية",
+    "lines": [
+     "صرفت 10,349 ج.م وماجالكش ولا حجز، ومحتاج 10 على الأقل.",
+     "خلّي الميزانية زي ما هي دلوقتي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "صافي الربح السنة دي",
+    "title": "طلعت خسارة 10,349 ج.م",
+    "lines": [
+     "مفيش أوردرات ليها سعر في الفترة دي.",
+     "المصروف: إعلانات 10,349 ج.م."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات والمصاريف المسجلة."
+   },
+   {
+    "question": "كام أوردر اتلغى السنة دي؟",
+    "title": "اتلغى أوردر واحد",
+    "lines": [
+     "ده 100% من أوردر واحد.",
+     "كان مدفوع فيه 400 ج.م، ومش محسوبين في الأرباح."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات."
+   },
+   {
+    "question": "العملاء بييجوا منين؟",
+    "title": "محدش كتب العملاء جم منين لسه",
+    "lines": [
+     "اختار «العميل جه منين؟» في الأوردرات، وهقولك أكتر مصدر بيجيب حجوزات."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
+   },
+   {
+    "question": "الإعلانات عاملة إيه؟",
+    "title": "صرفت 10,349 ج.م على الإعلانات",
+    "lines": [
+     "جابت 972 رسالة، الواحدة بـ 10.6 ج.م.",
+     "مفيش حجوزات مدفوع عربونها في الفترة دي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: المصاريف المسجلة وتقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "جالي كام حجز في نوفمبر؟",
+    "title": "مفيش حجوزات جديدة في الفترة دي",
+    "lines": [
+     "ومفيش تصوير في نفس الفترة."
+    ],
+    "source": "الفترة: نوفمبر 2026. المصدر: الأوردرات."
+   }
+  ]
+ },
+ {
+  "title": "ads that cost most of the profit",
+  "only": "o73",
+  "lang": "en",
+  "alerts": [
+   {
+    "title": "Messages from \"سيشن\" are expensive",
+    "detail": "15.4 EGP each against 1.6 EGP elsewhere. It spent 6,494 EGP.",
+    "source": "Period: 1 November to 29 December 2026. Source: ads reports."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "Why did bookings drop?",
+    "title": "Not enough data to compare bookings",
+    "lines": [
+     "You got no bookings in the last 30 days.",
+     "I need 4 months with at least 3 bookings each, and the day each was booked."
+    ],
+    "source": "Period: 1 September to 29 December 2026. Source: orders and ads reports."
+   },
+   {
+    "question": "What does a new client cost me?",
+    "title": "No client is marked as coming from an ad",
+    "lines": [
+     "You spent 10,349 EGP.",
+     "A message costs 10.6 EGP (972 messages)."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "Who owes me money?",
+    "title": "Nobody owes you after their shoot",
+    "lines": [],
+    "source": "Period: since the first order. Source: orders."
+   },
+   {
+    "question": "How do I raise net profit?",
+    "title": "What would add most to your profit now",
+    "lines": [
+     "Review \"سيشن\": a message costs 15.4 EGP against 1.6 EGP elsewhere."
+    ],
+    "source": "Period: 30 December 2025 to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "How much profit did I make this year?",
+    "title": "It made a loss of 10,349 EGP",
+    "lines": [
+     "No priced orders in this period.",
+     "Spent: 10,349 EGP ads."
+    ],
+    "source": "Period: the year 2026. Source: orders and recorded expenses."
+   },
+   {
+    "question": "how many cancelled this year",
+    "title": "1 order cancelled",
+    "lines": [
+     "That is 100% of 1 order.",
+     "400 EGP had been paid on it; it is not counted in the profit."
+    ],
+    "source": "Period: the year 2026. Source: orders."
+   },
+   {
+    "question": "where do clients come from",
+    "title": "Nobody wrote down how clients found you yet",
+    "lines": [
+     "Choose \"How did they find you?\" on your orders, and I will tell you what brings the most bookings."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: \"How did they find you?\"."
+   },
+   {
+    "question": "how are my ads doing",
+    "title": "You spent 10,349 EGP on ads",
+    "lines": [
+     "They brought 972 messages at 10.6 EGP each.",
+     "No bookings with a deposit in this period."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: recorded expenses, ads reports and \"How did they find you?\"."
+   }
+  ]
+ },
+ {
+  "title": "orders that do not say where they came from",
+  "only": "o78",
+  "lang": "ar",
+  "alerts": [
+   {
+    "title": "ليك 800 ج.م عند العملاء",
+    "detail": "متبقية على أوردر واحد بعد التصوير، من 5 ديسمبر 2026.",
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "ليه الحجوزات قلّت؟",
+    "title": "البيانات غير كافية عشان أقارن الحجوزات",
+    "lines": [
+     "ماجالكش ولا حجز في آخر 30 يوم.",
+     "محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى."
+    ],
+    "source": "الفترة: من 1 سبتمبر لـ 29 ديسمبر 2026. المصدر: الأوردرات وتقارير الإعلانات."
+   },
+   {
+    "question": "العميل الجديد بيكلفني كام؟",
+    "title": "العميل الجديد بيكلفك 9,027 ج.م على الأقل",
+    "lines": [
+     "ده لو الحجز الوحيد جه من إعلان، ومش مكتوب مصدره.",
+     "الرسالة بـ 14.9 ج.م (605 رسالة).",
+     "الحجز بيسيبلك 900 ج.م بعد المصور والطباعة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أنهي حملات رسايلها كتير وحجوزاتها قليلة؟",
+    "title": "لسه مقدرش أربط الحملات بالحجوزات",
+    "lines": [
+     "حجز واحد مش مكتوب فيه العميل جه منين.",
+     "«سيشن»: صرفت 9,027 ج.م، 605 رسالة بـ 14.9 ج.م للواحدة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "مين عليه فلوس؟",
+    "title": "ليك 800 ج.م على أوردر واحد اتصور",
+    "lines": [
+     "عميل o78: 800 ج.م (تصوير 5 ديسمبر 2026)."
+    ],
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   },
+   {
+    "question": "أزوّد صافي الربح إزاي؟",
+    "title": "أكتر حاجات تزوّد ربحك دلوقتي",
+    "lines": [
+     "حصّل 800 ج.م متبقية على أوردر واحد بعد التصوير.",
+     "اكتب «العميل جه منين؟» في حجز واحد، عشان نعرف الإعلان بيجيب كام حجز."
+    ],
+    "source": "الفترة: من 30 ديسمبر 2025 لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أزوّد ميزانية الإعلانات ولا أقللها؟",
+    "title": "البيانات غير كافية عشان أحكم على الميزانية",
+    "lines": [
+     "صرفت 9,027 ج.م وجالك حجز واحد، ومحتاج 10 على الأقل.",
+     "خلّي الميزانية زي ما هي دلوقتي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "صافي الربح السنة دي",
+    "title": "طلعت خسارة 8,127 ج.م",
+    "lines": [
+     "حجوزات بـ 1,200 ج.م، ناقص أجور 300 ج.م وإعلانات 9,027 ج.م.",
+     "اتحصّل منها فعلاً 400 ج.م، والباقي عند العملاء 800 ج.م."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات والمصاريف المسجلة."
+   },
+   {
+    "question": "كام أوردر اتلغى السنة دي؟",
+    "title": "مفيش أوردرات اتلغت في الفترة دي",
+    "lines": [
+     "عندك أوردر واحد شغال."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات."
+   },
+   {
+    "question": "العملاء بييجوا منين؟",
+    "title": "محدش كتب العملاء جم منين لسه",
+    "lines": [
+     "اختار «العميل جه منين؟» في الأوردرات، وهقولك أكتر مصدر بيجيب حجوزات."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
+   },
+   {
+    "question": "الإعلانات عاملة إيه؟",
+    "title": "صرفت 9,027 ج.م على الإعلانات",
+    "lines": [
+     "جابت 605 رسالة، الواحدة بـ 14.9 ج.م.",
+     "حجز واحد مش مكتوب مصدره، فمقدرش أحسب العائد."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: المصاريف المسجلة وتقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "جالي كام حجز في نوفمبر؟",
+    "title": "جالك حجز واحد",
+    "lines": [
+     "قيمتهم 1,200 ج.م، والعميل فيهم دافع عربون.",
+     "ومفيش تصوير في نفس الفترة."
+    ],
+    "source": "الفترة: نوفمبر 2026. المصدر: الأوردرات."
+   }
+  ]
+ },
+ {
+  "title": "orders that do not say where they came from",
+  "only": "o78",
+  "lang": "en",
+  "alerts": [
+   {
+    "title": "Clients owe you 800 EGP",
+    "detail": "Left on 1 order after the shoot, from 5 December 2026.",
+    "source": "Period: since the first order. Source: orders."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "Why did bookings drop?",
+    "title": "Not enough data to compare bookings",
+    "lines": [
+     "You got no bookings in the last 30 days.",
+     "I need 4 months with at least 3 bookings each, and the day each was booked."
+    ],
+    "source": "Period: 1 September to 29 December 2026. Source: orders and ads reports."
+   },
+   {
+    "question": "What does a new client cost me?",
+    "title": "A new client costs you at least 9,027 EGP",
+    "lines": [
+     "That is if an ad brought your only booking, which does not say how the client found you.",
+     "A message costs 14.9 EGP (605 messages).",
+     "A booking leaves 900 EGP after the team and printing."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "Who owes me money?",
+    "title": "You are owed 800 EGP on 1 order already shot",
+    "lines": [
+     "عميل o78: 800 EGP (shot on 5 December 2026)."
+    ],
+    "source": "Period: since the first order. Source: orders."
+   },
+   {
+    "question": "How do I raise net profit?",
+    "title": "What would add most to your profit now",
+    "lines": [
+     "Collect the 800 EGP left on 1 order already shot.",
+     "Fill in \"How did they find you?\" on 1 booking, to know what ads really bring."
+    ],
+    "source": "Period: 30 December 2025 to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "How much profit did I make this year?",
+    "title": "It made a loss of 8,127 EGP",
+    "lines": [
+     "1,200 EGP booked, less 300 EGP for the team and 9,027 EGP ads.",
+     "400 EGP of it is collected; clients still owe 800 EGP."
+    ],
+    "source": "Period: the year 2026. Source: orders and recorded expenses."
+   },
+   {
+    "question": "how many cancelled this year",
+    "title": "No orders were cancelled in this period",
+    "lines": [
+     "You have 1 order going ahead."
+    ],
+    "source": "Period: the year 2026. Source: orders."
+   },
+   {
+    "question": "where do clients come from",
+    "title": "Nobody wrote down how clients found you yet",
+    "lines": [
+     "Choose \"How did they find you?\" on your orders, and I will tell you what brings the most bookings."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: \"How did they find you?\"."
+   },
+   {
+    "question": "how are my ads doing",
+    "title": "You spent 9,027 EGP on ads",
+    "lines": [
+     "They brought 605 messages at 14.9 EGP each.",
+     "1 booking has no source, so the return is not known."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: recorded expenses, ads reports and \"How did they find you?\"."
+   }
+  ]
+ },
+ {
+  "title": "a studio that has just started",
+  "only": "o6",
+  "lang": "ar",
+  "alerts": [],
+  "days": null,
+  "hours": null,
+  "gaps": [
+   "أوردر واحد اتصور من غير أجر مصور مكتوب: الربح ممكن يكون أقل."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "ليه الحجوزات قلّت؟",
+    "title": "البيانات غير كافية عشان أقارن الحجوزات",
+    "lines": [
+     "ماجالكش ولا حجز في آخر 30 يوم.",
+     "محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى."
+    ],
+    "source": "الفترة: من 1 سبتمبر لـ 29 ديسمبر 2026. المصدر: الأوردرات وتقارير الإعلانات."
+   },
+   {
+    "question": "العميل الجديد بيكلفني كام؟",
+    "title": "العميل الجديد بيكلفك 504 ج.م على الأقل",
+    "lines": [
+     "ده لو الحجز الوحيد جه من إعلان، ومش مكتوب مصدره.",
+     "الرسالة بـ 36 ج.م (14 رسالة).",
+     "الحجز بيسيبلك 5,900 ج.م بعد المصور والطباعة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أنهي حملات رسايلها كتير وحجوزاتها قليلة؟",
+    "title": "لسه مقدرش أربط الحملات بالحجوزات",
+    "lines": [
+     "حجز واحد مش مكتوب فيه العميل جه منين.",
+     "«أول حملة»: صرفت 504 ج.م، 14 رسالة بـ 36 ج.م للواحدة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "مين عليه فلوس؟",
+    "title": "مفيش حد عليه فلوس بعد التصوير",
+    "lines": [],
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   },
+   {
+    "question": "أزوّد صافي الربح إزاي؟",
+    "title": "أكتر حاجات تزوّد ربحك دلوقتي",
+    "lines": [
+     "اكتب «العميل جه منين؟» في حجز واحد، عشان نعرف الإعلان بيجيب كام حجز."
+    ],
+    "source": "الفترة: من 30 ديسمبر 2025 لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أزوّد ميزانية الإعلانات ولا أقللها؟",
+    "title": "البيانات غير كافية عشان أحكم على الميزانية",
+    "lines": [
+     "صرفت 504 ج.م وجالك حجز واحد، ومحتاج 10 على الأقل.",
+     "خلّي الميزانية زي ما هي دلوقتي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "صافي الربح السنة دي",
+    "title": "صافي الربح 2,396 ج.م",
+    "lines": [
+     "حجوزات بـ 6,400 ج.م، ناقص طباعة 500 ج.م وإعلانات 504 ج.م ومصاريف 3,000 ج.م.",
+     "اتحصّل منها فعلاً 6,400 ج.م، ومفيش باقي عند العملاء.",
+     "أوردر واحد من غير أجر مصور، فالربح ممكن يكون أقل."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات والمصاريف المسجلة."
+   },
+   {
+    "question": "كام أوردر اتلغى السنة دي؟",
+    "title": "مفيش أوردرات اتلغت في الفترة دي",
+    "lines": [
+     "عندك أوردر واحد شغال."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات."
+   },
+   {
+    "question": "العملاء بييجوا منين؟",
+    "title": "محدش كتب العملاء جم منين لسه",
+    "lines": [
+     "اختار «العميل جه منين؟» في الأوردرات، وهقولك أكتر مصدر بيجيب حجوزات."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
+   },
+   {
+    "question": "الإعلانات عاملة إيه؟",
+    "title": "صرفت 504 ج.م على الإعلانات",
+    "lines": [
+     "جابت 14 رسالة، الواحدة بـ 36 ج.م.",
+     "حجز واحد مش مكتوب مصدره، فمقدرش أحسب العائد."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: المصاريف المسجلة وتقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "جالي كام حجز في نوفمبر؟",
+    "title": "جالك حجز واحد",
+    "lines": [
+     "قيمتهم 6,400 ج.م، والعميل فيهم دافع عربون.",
+     "ومفيش تصوير في نفس الفترة."
+    ],
+    "source": "الفترة: نوفمبر 2026. المصدر: الأوردرات."
+   }
+  ]
+ },
+ {
+  "title": "a studio that has just started",
+  "only": "o6",
+  "lang": "en",
+  "alerts": [],
+  "days": null,
+  "hours": null,
+  "gaps": [
+   "1 order already shot with no team cost: the profit may be lower."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "Why did bookings drop?",
+    "title": "Not enough data to compare bookings",
+    "lines": [
+     "You got no bookings in the last 30 days.",
+     "I need 4 months with at least 3 bookings each, and the day each was booked."
+    ],
+    "source": "Period: 1 September to 29 December 2026. Source: orders and ads reports."
+   },
+   {
+    "question": "What does a new client cost me?",
+    "title": "A new client costs you at least 504 EGP",
+    "lines": [
+     "That is if an ad brought your only booking, which does not say how the client found you.",
+     "A message costs 36 EGP (14 messages).",
+     "A booking leaves 5,900 EGP after the team and printing."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "Who owes me money?",
+    "title": "Nobody owes you after their shoot",
+    "lines": [],
+    "source": "Period: since the first order. Source: orders."
+   },
+   {
+    "question": "How do I raise net profit?",
+    "title": "What would add most to your profit now",
+    "lines": [
+     "Fill in \"How did they find you?\" on 1 booking, to know what ads really bring."
+    ],
+    "source": "Period: 30 December 2025 to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "How much profit did I make this year?",
+    "title": "Net profit is 2,396 EGP",
+    "lines": [
+     "6,400 EGP booked, less 500 EGP printing, 504 EGP ads and 3,000 EGP expenses.",
+     "6,400 EGP of it is collected; nothing is left to pay.",
+     "1 order has no team cost, so the profit may be lower."
+    ],
+    "source": "Period: the year 2026. Source: orders and recorded expenses."
+   },
+   {
+    "question": "how many cancelled this year",
+    "title": "No orders were cancelled in this period",
+    "lines": [
+     "You have 1 order going ahead."
+    ],
+    "source": "Period: the year 2026. Source: orders."
+   },
+   {
+    "question": "where do clients come from",
+    "title": "Nobody wrote down how clients found you yet",
+    "lines": [
+     "Choose \"How did they find you?\" on your orders, and I will tell you what brings the most bookings."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: \"How did they find you?\"."
+   },
+   {
+    "question": "how are my ads doing",
+    "title": "You spent 504 EGP on ads",
+    "lines": [
+     "They brought 14 messages at 36 EGP each.",
+     "1 booking has no source, so the return is not known."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: recorded expenses, ads reports and \"How did they find you?\"."
+   }
+  ]
+ },
+ {
+  "title": "two busy years",
+  "only": "o287",
+  "lang": "ar",
+  "alerts": [
+   {
+    "title": "مصاريف الإعلانات أعلى من المعتاد",
+    "detail": "وصلت 8,028 ج.م، والمعتاد 4,175 ج.م في الشهر.",
+    "source": "الفترة: ديسمبر 2026. المصدر: المصاريف المسجلة."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [
+   "أوردر واحد من غير سعر: الربح الحقيقي أعلى من اللي ظاهر."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "ليه الحجوزات قلّت؟",
+    "title": "البيانات غير كافية عشان أقارن الحجوزات",
+    "lines": [
+     "ماجالكش ولا حجز في آخر 30 يوم.",
+     "محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى."
+    ],
+    "source": "الفترة: من 1 سبتمبر لـ 29 ديسمبر 2026. المصدر: الأوردرات وتقارير الإعلانات."
+   },
+   {
+    "question": "العميل الجديد بيكلفني كام؟",
+    "title": "مفيش ولا عميل مكتوب إنه جه من الإعلانات",
+    "lines": [
+     "صرفت 16,942 ج.م.",
+     "الرسالة بـ 18.1 ج.م (918 رسالة)."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أنهي حملات رسايلها كتير وحجوزاتها قليلة؟",
+    "title": "لسه مقدرش أربط الحملات بالحجوزات",
+    "lines": [
+     "مفيش حجوزات مدفوع عربونها في الفترة دي.",
+     "«أفراح الشتا»: صرفت 10,799 ج.م، 631 رسالة بـ 17.1 ج.م للواحدة.",
+     "«Reels»: صرفت 3,370 ج.م، 179 رسالة بـ 18.8 ج.م للواحدة.",
+     "«خطوبة وكتب كتاب»: صرفت 2,485 ج.م، 108 رسالة بـ 23 ج.م للواحدة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "مين عليه فلوس؟",
+    "title": "مفيش حد عليه فلوس بعد التصوير",
+    "lines": [],
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   },
+   {
+    "question": "أزوّد صافي الربح إزاي؟",
+    "title": "أكتر حاجات تزوّد ربحك دلوقتي",
+    "lines": [
+     "انقل جزء من ميزانية يوم الاثنين ليوم الجمعة: نفس الفلوس بتجيب رسايل أكتر.",
+     "اكتب السعر في أوردر واحد، عشان الربح يطلع مظبوط."
+    ],
+    "source": "الفترة: من 30 ديسمبر 2025 لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أزوّد ميزانية الإعلانات ولا أقللها؟",
+    "title": "البيانات غير كافية عشان أحكم على الميزانية",
+    "lines": [
+     "صرفت 16,942 ج.م وماجالكش ولا حجز، ومحتاج 10 على الأقل.",
+     "خلّي الميزانية زي ما هي دلوقتي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "صافي الربح السنة دي",
+    "title": "طلعت خسارة 111,121 ج.م",
+    "lines": [
+     "مفيش أوردرات ليها سعر في الفترة دي.",
+     "المصروف: أجور 2,800 ج.م وطباعة 1,500 ج.م وإعلانات 30,631 ج.م ومصاريف 76,190 ج.م.",
+     "أوردر واحد من غير سعر، فالربح الحقيقي أعلى."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات والمصاريف المسجلة."
+   },
+   {
+    "question": "كام أوردر اتلغى السنة دي؟",
+    "title": "مفيش أوردرات اتلغت في الفترة دي",
+    "lines": [
+     "عندك أوردر واحد شغال."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات."
+   },
+   {
+    "question": "العملاء بييجوا منين؟",
+    "title": "محدش كتب العملاء جم منين لسه",
+    "lines": [
+     "اختار «العميل جه منين؟» في الأوردرات، وهقولك أكتر مصدر بيجيب حجوزات."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
+   },
+   {
+    "question": "الإعلانات عاملة إيه؟",
+    "title": "صرفت 16,942 ج.م على الإعلانات",
+    "lines": [
+     "جابت 918 رسالة، الواحدة بـ 18.1 ج.م.",
+     "المهتمين فعلاً منهم: 43.",
+     "مفيش حجوزات مدفوع عربونها في الفترة دي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: المصاريف المسجلة وتقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "جالي كام حجز في نوفمبر؟",
+    "title": "مفيش حجوزات جديدة في الفترة دي",
+    "lines": [
+     "ومفيش تصوير في نفس الفترة."
+    ],
+    "source": "الفترة: نوفمبر 2026. المصدر: الأوردرات."
+   }
+  ]
+ },
+ {
+  "title": "two busy years",
+  "only": "o287",
+  "lang": "en",
+  "alerts": [
+   {
+    "title": "Ads spending is above usual",
+    "detail": "They reached 8,028 EGP; a usual month is 4,175 EGP.",
+    "source": "Period: December 2026. Source: recorded expenses."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [
+   "1 order without a price: the real profit is higher than shown."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "Why did bookings drop?",
+    "title": "Not enough data to compare bookings",
+    "lines": [
+     "You got no bookings in the last 30 days.",
+     "I need 4 months with at least 3 bookings each, and the day each was booked."
+    ],
+    "source": "Period: 1 September to 29 December 2026. Source: orders and ads reports."
+   },
+   {
+    "question": "What does a new client cost me?",
+    "title": "No client is marked as coming from an ad",
+    "lines": [
+     "You spent 16,942 EGP.",
+     "A message costs 18.1 EGP (918 messages)."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "Who owes me money?",
+    "title": "Nobody owes you after their shoot",
+    "lines": [],
+    "source": "Period: since the first order. Source: orders."
+   },
+   {
+    "question": "How do I raise net profit?",
+    "title": "What would add most to your profit now",
+    "lines": [
+     "Move part of the budget from Monday to Friday: the same money brings more messages.",
+     "Add the price to 1 order, so the profit is right."
+    ],
+    "source": "Period: 30 December 2025 to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "How much profit did I make this year?",
+    "title": "It made a loss of 111,121 EGP",
+    "lines": [
+     "No priced orders in this period.",
+     "Spent: 2,800 EGP for the team, 1,500 EGP printing, 30,631 EGP ads and 76,190 EGP expenses.",
+     "1 order has no price, so the real profit is higher."
+    ],
+    "source": "Period: the year 2026. Source: orders and recorded expenses."
+   },
+   {
+    "question": "how many cancelled this year",
+    "title": "No orders were cancelled in this period",
+    "lines": [
+     "You have 1 order going ahead."
+    ],
+    "source": "Period: the year 2026. Source: orders."
+   },
+   {
+    "question": "where do clients come from",
+    "title": "Nobody wrote down how clients found you yet",
+    "lines": [
+     "Choose \"How did they find you?\" on your orders, and I will tell you what brings the most bookings."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: \"How did they find you?\"."
+   },
+   {
+    "question": "how are my ads doing",
+    "title": "You spent 16,942 EGP on ads",
+    "lines": [
+     "They brought 918 messages at 18.1 EGP each.",
+     "Really interested: 43.",
+     "No bookings with a deposit in this period."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: recorded expenses, ads reports and \"How did they find you?\"."
+   }
+  ]
+ },
+ {
+  "title": "two busy years",
+  "only": "o281",
+  "lang": "ar",
+  "alerts": [
+   {
+    "title": "مصاريف الإعلانات أعلى من المعتاد",
+    "detail": "وصلت 8,028 ج.م، والمعتاد 4,175 ج.م في الشهر.",
+    "source": "الفترة: ديسمبر 2026. المصدر: المصاريف المسجلة."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [
+   "أوردر واحد اتصور من غير أجر مصور مكتوب: الربح ممكن يكون أقل."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "ليه الحجوزات قلّت؟",
+    "title": "البيانات غير كافية عشان أقارن الحجوزات",
+    "lines": [
+     "جالك حجز واحد في آخر 30 يوم.",
+     "محتاج 4 شهور فيهم 3 حجوزات في الشهر على الأقل، ومعروف اتحجزوا إمتى."
+    ],
+    "source": "الفترة: من 1 سبتمبر لـ 29 ديسمبر 2026. المصدر: الأوردرات وتقارير الإعلانات."
+   },
+   {
+    "question": "العميل الجديد بيكلفني كام؟",
+    "title": "العميل الجديد من الإعلانات بيكلفك 16,942 ج.م",
+    "lines": [
+     "صرفت 16,942 ج.م، وحجز واحد من الإعلانات دفع عربون.",
+     "الرسالة بـ 18.1 ج.م (918 رسالة).",
+     "الحجز بيسيبلك 11,300 ج.م بعد المصور والطباعة."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أنهي حملات رسايلها كتير وحجوزاتها قليلة؟",
+    "title": "مفيش حملة واضح إنها بتجيب رسايل من غير حجوزات",
+    "lines": [
+     "«أفراح الشتا»: صرفت 10,799 ج.م، 631 رسالة بـ 17.1 ج.م للواحدة، وحجز واحد.",
+     "«Reels»: صرفت 3,370 ج.م، 179 رسالة بـ 18.8 ج.م للواحدة، وما جابتش ولا حجز.",
+     "«خطوبة وكتب كتاب»: صرفت 2,485 ج.م، 108 رسالة بـ 23 ج.م للواحدة، وما جابتش ولا حجز.",
+     "«Page likes»: صرفت 288 ج.م، رسايلها مش في التقرير، وما جابتش ولا حجز."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: تقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "مين عليه فلوس؟",
+    "title": "مفيش حد عليه فلوس بعد التصوير",
+    "lines": [],
+    "source": "الفترة: من أول أوردر مسجل. المصدر: الأوردرات."
+   },
+   {
+    "question": "أزوّد صافي الربح إزاي؟",
+    "title": "أكتر حاجات تزوّد ربحك دلوقتي",
+    "lines": [
+     "انقل جزء من ميزانية يوم الاثنين ليوم الجمعة: نفس الفلوس بتجيب رسايل أكتر."
+    ],
+    "source": "الفترة: من 30 ديسمبر 2025 لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "أزوّد ميزانية الإعلانات ولا أقللها؟",
+    "title": "البيانات غير كافية عشان أحكم على الميزانية",
+    "lines": [
+     "صرفت 16,942 ج.م وجالك حجز واحد من الإعلانات، ومحتاج 10 على الأقل.",
+     "خلّي الميزانية زي ما هي دلوقتي."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: الأوردرات والمصاريف المسجلة وتقارير الإعلانات."
+   },
+   {
+    "question": "صافي الربح السنة دي",
+    "title": "طلعت خسارة 95,521 ج.م",
+    "lines": [
+     "حجوزات بـ 12,800 ج.م، ناقص طباعة 1,500 ج.م وإعلانات 30,631 ج.م ومصاريف 76,190 ج.م.",
+     "اتحصّل منها فعلاً 12,800 ج.م، ومفيش باقي عند العملاء.",
+     "أوردر واحد من غير أجر مصور، فالربح ممكن يكون أقل."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات والمصاريف المسجلة."
+   },
+   {
+    "question": "كام أوردر اتلغى السنة دي؟",
+    "title": "مفيش أوردرات اتلغت في الفترة دي",
+    "lines": [
+     "عندك أوردر واحد شغال."
+    ],
+    "source": "الفترة: سنة 2026. المصدر: الأوردرات."
+   },
+   {
+    "question": "العملاء بييجوا منين؟",
+    "title": "أكتر حجوزاتك جاية من: إعلان",
+    "lines": [
+     "إعلان: حجز واحد بـ 12,800 ج.م."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: «العميل جه منين؟»."
+   },
+   {
+    "question": "الإعلانات عاملة إيه؟",
+    "title": "صرفت 16,942 ج.م على الإعلانات",
+    "lines": [
+     "جابت 918 رسالة، الواحدة بـ 18.1 ج.م.",
+     "المهتمين فعلاً منهم: 43.",
+     "حجز واحد من الإعلانات دفع عربون، بقيمة 12,800 ج.م.",
+     "كل 100 ج.م صرفتهم رجعوا حجوزات بـ 75.6 ج.م (ROAS 0.8)."
+    ],
+    "source": "الفترة: من 1 أكتوبر لـ 29 ديسمبر 2026. المصدر: المصاريف المسجلة وتقارير الإعلانات و«العميل جه منين؟»."
+   },
+   {
+    "question": "جالي كام حجز في نوفمبر؟",
+    "title": "مفيش حجوزات جديدة في الفترة دي",
+    "lines": [
+     "ومفيش تصوير في نفس الفترة."
+    ],
+    "source": "الفترة: نوفمبر 2026. المصدر: الأوردرات."
+   }
+  ]
+ },
+ {
+  "title": "two busy years",
+  "only": "o281",
+  "lang": "en",
+  "alerts": [
+   {
+    "title": "Ads spending is above usual",
+    "detail": "They reached 8,028 EGP; a usual month is 4,175 EGP.",
+    "source": "Period: December 2026. Source: recorded expenses."
+   }
+  ],
+  "days": null,
+  "hours": null,
+  "gaps": [
+   "1 order already shot with no team cost: the profit may be lower."
+  ],
+  "changes": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "answers": [
+   {
+    "question": "Why did bookings drop?",
+    "title": "Not enough data to compare bookings",
+    "lines": [
+     "You got 1 booking in the last 30 days.",
+     "I need 4 months with at least 3 bookings each, and the day each was booked."
+    ],
+    "source": "Period: 1 September to 29 December 2026. Source: orders and ads reports."
+   },
+   {
+    "question": "What does a new client cost me?",
+    "title": "A new client from ads costs you 16,942 EGP",
+    "lines": [
+     "You spent 16,942 EGP, and 1 booking from ads paid a deposit.",
+     "A message costs 18.1 EGP (918 messages).",
+     "A booking leaves 11,300 EGP after the team and printing."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "Who owes me money?",
+    "title": "Nobody owes you after their shoot",
+    "lines": [],
+    "source": "Period: since the first order. Source: orders."
+   },
+   {
+    "question": "How do I raise net profit?",
+    "title": "What would add most to your profit now",
+    "lines": [
+     "Move part of the budget from Monday to Friday: the same money brings more messages."
+    ],
+    "source": "Period: 30 December 2025 to 29 December 2026. Source: orders, recorded expenses and ads reports."
+   },
+   {
+    "question": "How much profit did I make this year?",
+    "title": "It made a loss of 95,521 EGP",
+    "lines": [
+     "12,800 EGP booked, less 1,500 EGP printing, 30,631 EGP ads and 76,190 EGP expenses.",
+     "12,800 EGP of it is collected; nothing is left to pay.",
+     "1 order has no team cost, so the profit may be lower."
+    ],
+    "source": "Period: the year 2026. Source: orders and recorded expenses."
+   },
+   {
+    "question": "how many cancelled this year",
+    "title": "No orders were cancelled in this period",
+    "lines": [
+     "You have 1 order going ahead."
+    ],
+    "source": "Period: the year 2026. Source: orders."
+   },
+   {
+    "question": "where do clients come from",
+    "title": "Most of your bookings come from: An ad",
+    "lines": [
+     "An ad: 1 booking worth 12,800 EGP."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: \"How did they find you?\"."
+   },
+   {
+    "question": "how are my ads doing",
+    "title": "You spent 16,942 EGP on ads",
+    "lines": [
+     "They brought 918 messages at 18.1 EGP each.",
+     "Really interested: 43.",
+     "1 booking from ads paid a deposit, worth 12,800 EGP.",
+     "Every 100 EGP spent came back as 75.6 EGP of bookings (ROAS 0.8)."
+    ],
+    "source": "Period: 1 October to 29 December 2026. Source: recorded expenses, ads reports and \"How did they find you?\"."
    }
   ]
  }

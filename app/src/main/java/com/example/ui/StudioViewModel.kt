@@ -37,6 +37,7 @@ import com.example.data.FollowUpPriority
 import com.example.data.FollowUpStage
 import com.example.data.FollowUpTask
 import com.example.data.LocationSession
+import com.example.data.MoneyInsights
 import com.example.data.PaymentHistoryCodec
 import com.example.data.PaymentMethod
 import com.example.data.PaymentRecord
@@ -2442,8 +2443,8 @@ class StudioViewModel(
         result.onSuccess {
             emitMessage(
                 AppLocalization.tr(
-                    if (records.size == 1) "اتسجل تقرير حملة واحدة ✓" else "اتسجل ${records.size} تقارير حملات ✓",
-                    "${records.size} campaign report(s) saved ✓"
+                    "اتسجل ${MoneyInsights.arabicCount(records.size, "تقرير حملة", "تقريرين حملات", "تقارير حملات")} ✓",
+                    if (records.size == 1) "1 campaign report saved ✓" else "${records.size} campaign reports saved ✓"
                 )
             )
         }.onFailure { err ->

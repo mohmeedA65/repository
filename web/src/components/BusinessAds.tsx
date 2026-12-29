@@ -116,7 +116,7 @@ export function AdsTab({
           onSave={async (records) => {
             await onSaveAds(records);
             setImporting(false);
-            onToast(t.say(`اتسجل ${records.length === 1 ? 'تقرير حملة واحدة' : `${records.length} تقارير حملات`} ✓`, `${records.length} campaign report(s) saved ✓`));
+            onToast(t.say(`اتسجل ${t.reports(records.length)} ✓`, `${t.reports(records.length)} saved ✓`));
           }}
         />
       )}
@@ -297,6 +297,7 @@ function Funnel({ data, t, range, onTagOrders }: { data: Business; t: BusinessWo
   const top = Math.max(1, ...steps.map((x) => x.count ?? 0));
   const reports = data.ads.filter((r) => inRange(firstDayOf(r.month), range));
   const written = reports.filter((r) => r.interested !== null).length;
+  const untold = s.bookings - s.withSource;
   return (
     <AnalysisCard title={t.say('من الرسالة للحجز', 'From a message to a booking')} source={t.source(range, 'EXPENSES', 'ADS', 'CAME_FROM')} testId="ads-funnel">
       {s.spend <= 0 && s.reported <= 0 ? (
@@ -333,15 +334,15 @@ function Funnel({ data, t, range, onTagOrders }: { data: Business; t: BusinessWo
           </div>
           {written > 0 && written < reports.length && (
             <div className="muted-text">
-              {t.say(`المهتمين مكتوبين في ${written} بس من ${reports.length} تقارير حملات.`, `Interested clients are written for only ${written} of ${reports.length} campaign reports.`)}
+              {t.say(`المهتمين مكتوبين في ${written} بس من ${t.reports(reports.length)}.`, `Interested clients are written for only ${written} of ${t.reports(reports.length)}.`)}
             </div>
           )}
           {!known && s.bookings > 0 && (
             <div>
               <div className="muted-text">
                 {t.say(
-                  `${s.bookings - s.withSource} من ${t.bookings(s.bookings)} مش مكتوب العميل فيهم جه منين، فمش هحسب للإعلانات حجوزات من عندي.`,
-                  `${s.bookings - s.withSource} of ${t.bookings(s.bookings)} do not say how the client found you, so I will not guess what ads brought.`
+                  `${t.bookingsOf(untold, s.bookings)} مش مكتوب ${t.agree(untold, 'فيه', 'فيهم')} العميل جه منين، فمش هحسب للإعلانات حجوزات من عندي.`,
+                  `${t.bookingsOf(untold, s.bookings)} ${t.agree(untold, 'does', 'do')} not say how the client found you, so I will not guess what ads brought.`
                 )}
               </div>
               <button type="button" className="link-btn" onClick={onTagOrders}>{t.say('اكتبهم دلوقتي', 'Fill them in now')}</button>
@@ -438,7 +439,7 @@ function Campaign({ c, known, records, t, onSaveAds, onDeleteAds }: { c: Campaig
               onClick={async () => {
                 const yes = await confirm({
                   title: t.say(`تمسح تقارير «${c.name}»؟`, `Delete the reports of "${c.name}"?`),
-                  message: t.say(`صرفها (${t.money(c.spend)}) هيتشال من المصاريف. الحملة نفسها على فيسبوك مش هتتأثر.`, `Its cost (${t.money(c.spend)}) leaves the expenses. The campaign itself on Facebook is not touched.`),
+                  message: t.deletingReports(records),
                   action: t.say('امسح التقارير', 'Delete the reports'),
                 });
                 if (yes) await onDeleteAds(records.map((r) => r.id));

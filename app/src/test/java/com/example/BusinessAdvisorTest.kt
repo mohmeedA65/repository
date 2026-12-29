@@ -1,6 +1,9 @@
 package com.example
 
 import com.example.InventedStudios.objects
+import com.example.data.AdRecord
+import com.example.data.Business
+import com.example.data.BusinessAdvice
 import com.example.data.BusinessAdvisor
 import com.example.data.BusinessDays
 import com.example.data.BusinessInsights
@@ -24,22 +27,58 @@ class BusinessAdvisorTest {
     fun alertsDaysAndAnswersAreTheSameAsOnTheIPhone() {
         val studios = InventedStudios.all.associateBy { it.getString("title") }
         val told = JSONArray(InventedStudios.text("business_words.json")).objects()
-        assertEquals(15, told.size)
+        assertEquals(27, told.size)
+        assertEquals(12, told.count { it.has("only") })
         for (w in told) {
-            val data = InventedStudios.facts(studios.getValue(w.getString("title")))
+            val studio = studios.getValue(w.getString("title"))
+            val data = InventedStudios.facts(if (w.has("only")) InventedStudios.alone(studio, w.getString("only")) else studio)
             val language = if (w.getString("lang") == "en") AppLanguage.ENGLISH else AppLanguage.ARABIC
             val t = BusinessWords(data.today, "ج.م", language)
             val advisor = BusinessAdvisor(data, t)
             fun same(what: String, actual: Any?, wanted: Any?) =
-                assertNull("${w.getString("title")} (${language.code}), $what", InventedStudios.difference(InventedStudios.plain(actual), wanted))
+                assertNull("${w.getString("title")} ${w.optString("only")} (${language.code}), $what", InventedStudios.difference(InventedStudios.plain(actual), wanted))
             same("alerts", BusinessInsights.alerts(data).map(t::alert), w.get("alerts"))
-            same("days", BusinessInsights.weekdayReport(data)?.slots?.map { listOf(t.weekday(it.slot), t.verdict(it.verdict), t.dayReason(it)) }, w.opt("days"))
-            same("hours", BusinessInsights.hourReport(data)?.slots?.map { listOf(t.dayPart(it.slot), t.verdict(it.verdict), t.dayReason(it, hours = true)) }, w.opt("hours"))
+            same("gaps", t.gaps(BusinessAdvice.dataGaps(data)), w.get("gaps"))
+            same("the line under the net profit", changes(data, t), w.get("changes"))
             for (a in w.getJSONArray("answers").objects()) {
                 val question = a.getString("question")
                 same(question, InventedStudios.fields(advisor.answer(question)) + ("question" to question), a)
             }
+            if (w.has("only")) continue
+            same("days", BusinessInsights.weekdayReport(data)?.slots?.map { listOf(t.weekday(it.slot), t.verdict(it.verdict), t.dayReason(it)) }, w.opt("days"))
+            same("hours", BusinessInsights.hourReport(data)?.slots?.map { listOf(t.dayPart(it.slot), t.verdict(it.verdict), t.dayReason(it, hours = true)) }, w.opt("hours"))
         }
+    }
+
+    /** The line under the net profit, for this month and the last one, this year and the last one. */
+    private fun changes(data: Business, t: BusinessWords): List<String?> {
+        val month = BusinessDays.monthOfDay(data.today)
+        val year = month / 12
+        return listOf(month, month - 1).map { m -> BusinessInsights.compareMonths(data, m, m - 1)?.let { t.change(it, BusinessDays.monthRange(m)) } } +
+            listOf(year, year - 1).map { y -> BusinessInsights.compareYears(data, y)?.let { t.change(it, BusinessDays.monthRange(y * 12, 12)) } }
+    }
+
+    @Test
+    fun theMoneyInHandIsNotCalledALoss() {
+        val (ar, en) = listOf(AppLanguage.ARABIC, AppLanguage.ENGLISH).map { BusinessWords(20816, "ج.م", it) }
+        assertEquals(listOf("ناقص 1,866 ج.م", "1,866 ج.م", "short by 1,866 EGP", "1,866 EGP"), listOf(ar.inHand(-1866.0), ar.inHand(1866.0), en.inHand(-1866.0), en.inHand(1866.0)))
+    }
+
+    @Test
+    fun reportsAreCountedInProperWordsAndDeletingThemSaysWhatReallyChanges() {
+        val ar = BusinessWords(20816, "ج.م", AppLanguage.ARABIC)
+        val en = BusinessWords(20816, "ج.م", AppLanguage.ENGLISH)
+        assertEquals(listOf("تقرير حملة", "تقريرين حملات", "5 تقارير حملات", "12 تقرير حملة"), listOf(1, 2, 5, 12).map(ar::reports))
+        assertEquals(listOf("1 campaign report", "2 campaign reports"), listOf(1, 2).map(en::reports))
+        assertEquals(
+            listOf("متسجل قبل كده، وهيتحدّث مش هيتكرر.", "واحد منهم متسجل قبل كده وهيتحدّث، مش هيتكرر.", "3 منهم متسجلين قبل كده وهيتحدّثوا، مش هيتكرروا."),
+            listOf(ar.alreadySaved(1, 1), ar.alreadySaved(1, 4), ar.alreadySaved(3, 4))
+        )
+        fun report(spend: Double, byHand: Boolean) = AdRecord("ad_1", "x", 24323, spend, null, null, null, null, 0, emptyList(), emptyList(), 0, byHand)
+        val campaign = "الحملة نفسها على فيسبوك مش هتتأثر."
+        assertEquals("صرفها (1,861 ج.م) هيتشال من المصاريف. $campaign", ar.deletingReports(listOf(report(1861.0, false), report(300.0, true))))
+        assertEquals("مصاريفك مش هتتغير، عشان صرفها مكتوب بإيدك. $campaign", ar.deletingReports(listOf(report(1861.0, true))))
+        assertEquals(campaign, ar.deletingReports(listOf(report(0.0, false))))
     }
 
     // The owner's own nine examples, as he wrote them, and the buttons that ask the same.

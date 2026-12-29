@@ -295,10 +295,7 @@ class StudioRepository(
                     return@addSnapshotListener
                 }
                 val loaded = if (snapshot != null && snapshot.exists()) {
-                    snapshot.toObject(
-                        StudioProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ) ?: StudioProfile(userId = uid)
+                    StoredRecords.single<StudioProfile>(snapshot).getOrElse { return@addSnapshotListener } ?: StudioProfile(userId = uid)
                 } else {
                     StudioProfile(userId = uid)
                 }
@@ -2590,10 +2587,7 @@ class StudioRepository(
                     return@addSnapshotListener
                 }
                 val access = if (snapshot != null && snapshot.exists()) {
-                    snapshot.toObject(
-                        SharedWorkspaceAccess::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    StoredRecords.single<SharedWorkspaceAccess>(snapshot).getOrElse { return@addSnapshotListener }
                 } else {
                     null
                 }
@@ -3195,10 +3189,7 @@ class StudioRepository(
                     return@addSnapshotListener
                 }
                 val state = if (snapshot != null && snapshot.exists()) {
-                    snapshot.toObject(
-                        WorkspaceSyncState::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    StoredRecords.single<WorkspaceSyncState>(snapshot).getOrElse { return@addSnapshotListener }
                 } else {
                     null
                 }

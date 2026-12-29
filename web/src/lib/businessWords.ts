@@ -1,10 +1,11 @@
 // The analysis in words. Every sentence is made from the numbers of business.ts and businessAdvice.ts.
 // BusinessWords on Android says exactly the same; both are checked against business_words.json.
 import type { AppLanguage, ExpenseCategory } from '../types/studio';
+import type { AdRecord } from './adRecords';
 import {
-  ALL_DAYS, dayMillis, lastDays, monthOfDay, monthRange, type BusinessAlert, type Confidence, type DayRange, type SlotResult, type Verdict,
+  ALL_DAYS, dayMillis, lastDays, monthOfDay, monthRange, type BusinessAlert, type Comparison, type Confidence, type DayRange, type SlotResult, type Verdict,
 } from './business';
-import type { ProfitStep, TrendReason } from './businessAdvice';
+import type { DataGaps, ProfitStep, TrendReason } from './businessAdvice';
 import { arabicCount } from './moneyInsights';
 import { formatMoney, getExpenseCategoryLabel } from './studioLogic';
 
@@ -56,6 +57,10 @@ export class BusinessWords {
   profit(amount: number): string {
     return amount < 0 ? this.say(`خسارة ${this.money(-amount)}`, `a loss of ${this.money(-amount)}`) : this.money(amount);
   }
+  /** Money really in hand. Below zero, more was paid out than came in, which is not a loss yet. */
+  inHand(amount: number): string {
+    return amount < 0 ? this.say(`ناقص ${this.money(-amount)}`, `short by ${this.money(-amount)}`) : this.money(amount);
+  }
   number(n: number): string {
     return String(Math.round(n * 10) / 10);
   }
@@ -68,14 +73,59 @@ export class BusinessWords {
     if (this.lang === 'en') return n === 0 ? `no ${en}s` : `${digits} ${en}${n === 1 ? '' : 's'}`;
     return n === 0 ? `ولا ${one.replace(/ واحد$/, '')}` : arabicCount(n, one, two, few).replace(String(n), digits);
   }
+  /** The word that goes with one of something, or with more: "اتصور" and "اتصوروا". */
+  agree(n: number, one: string, more: string): string {
+    return n === 1 ? one : more;
+  }
   orders(n: number): string {
     return this.count(n, ['أوردر واحد', 'أوردرين', 'أوردرات'], 'order');
   }
   bookings(n: number): string {
     return this.count(n, ['حجز واحد', 'حجزين', 'حجوزات'], 'booking');
   }
+  /** "6 من 8 حجوزات", or "حجز واحد" when it is the only one. */
+  bookingsOf(n: number, all: number): string {
+    return all === 1 ? this.bookings(1) : this.say(`${n} من ${this.bookings(all)}`, `${n} of ${this.bookings(all)}`);
+  }
   messages(n: number): string {
     return this.count(n, ['رسالة', 'رسالتين', 'رسايل'], 'message');
+  }
+  reports(n: number): string {
+    return this.count(n, ['تقرير حملة', 'تقريرين حملات', 'تقارير حملات'], 'campaign report');
+  }
+  /** Of the reports about to be saved, those that are there already. */
+  alreadySaved(n: number, all: number): string {
+    if (all === 1) return this.say('متسجل قبل كده، وهيتحدّث مش هيتكرر.', 'Already there: it will be updated, not repeated.');
+    return n === 1
+      ? this.say('واحد منهم متسجل قبل كده وهيتحدّث، مش هيتكرر.', '1 of them is already there and will be updated, not repeated.')
+      : this.say(`${n} منهم متسجلين قبل كده وهيتحدّثوا، مش هيتكرروا.`, `${n} of them are already there and will be updated, not repeated.`);
+  }
+  /** What deleting these reports changes: a cost the studio wrote by hand stays where it is. */
+  deletingReports(records: AdRecord[]): string {
+    const counted = records.reduce((sum, r) => sum + (r.recordedByHand ? 0 : r.spend), 0);
+    const campaign = this.say('الحملة نفسها على فيسبوك مش هتتأثر.', 'The campaign itself on Facebook is not touched.');
+    if (counted > 0) return `${this.say(`صرفها (${this.money(counted)}) هيتشال من المصاريف.`, `Its cost (${this.money(counted)}) leaves the expenses.`)} ${campaign}`;
+    return records.some((r) => r.recordedByHand)
+      ? `${this.say('مصاريفك مش هتتغير، عشان صرفها مكتوب بإيدك.', 'Your expenses stay as they are: you wrote its cost by hand.')} ${campaign}`
+      : campaign;
+  }
+  /** What the records do not say, and what that does to the numbers. */
+  gaps(g: DataGaps): string[] {
+    const lines: string[] = [];
+    if (g.withoutPrice > 0) lines.push(this.say(`${this.orders(g.withoutPrice)} من غير سعر: الربح الحقيقي أعلى من اللي ظاهر.`, `${this.orders(g.withoutPrice)} without a price: the real profit is higher than shown.`));
+    if (g.withoutCrew > 0) {
+      lines.push(this.say(`${this.orders(g.withoutCrew)} ${this.agree(g.withoutCrew, 'اتصور', 'اتصوروا')} من غير أجر مصور مكتوب: الربح ممكن يكون أقل.`, `${this.orders(g.withoutCrew)} already shot with no team cost: the profit may be lower.`));
+    }
+    if (g.withoutBookedDay > 0) {
+      lines.push(this.say(`${this.orders(g.withoutBookedDay)} من غير يوم حجز معروف، فمش ${this.agree(g.withoutBookedDay, 'محسوب', 'محسوبين')} في أيام الحجز.`, `${this.orders(g.withoutBookedDay)} with no booking day, so left out of the booking days.`));
+    }
+    if (g.adsUntil === null) lines.push(this.say('مفيش تقارير إعلانات مستوردة: أيام الإعلان وتكلفة العميل مش هتتحسب.', 'No ads reports yet: ad days and the cost of a client can not be worked out.'));
+    else if (g.adsUntil < this.today - 14) lines.push(this.say(`آخر تقرير إعلانات لحد ${this.day(g.adsUntil)}. استورد الجديد.`, `The ads reports stop on ${this.day(g.adsUntil)}. Import the new one.`));
+    return lines;
+  }
+  /** Recent bookings that do not say where the client came from. */
+  untold(n: number): string {
+    return this.say(`${this.bookings(n)} في آخر 90 يوم مش مكتوب العميل جه منين.`, `${this.bookings(n)} in the last 90 days ${this.agree(n, 'does', 'do')} not say how the client found you.`);
   }
   days(n: number): string {
     return this.count(n, ['يوم واحد', 'يومين', 'أيام'], 'day');
@@ -131,6 +181,22 @@ export class BusinessWords {
     const text = this.period(range);
     if (this.lang === 'en') return / to /.test(text) ? `from ${text}` : `in ${text}`;
     return text.startsWith('من ') ? text : `في ${text}`;
+  }
+  /** The net profit of [range] against the month or the year before. When only some of its days are compared, they are named. */
+  change(c: Comparison, range: DayRange): string {
+    const from = monthOfDay(c.before.from);
+    const before = monthOfDay(c.range.from) - from === 12 ? String(Math.floor(from / 12)) : this.monthName(from % 12);
+    const some = c.range.from !== range.from;
+    const than = some ? this.say(`نفس الأيام في ${before}`, `the same days of ${before}`) : before;
+    const by = c.now.netProfit - c.then.netProfit;
+    const text =
+      Math.abs(by) < 1
+        ? this.say(`زي ${than}`, `the same as ${than}`)
+        : by > 0
+          ? this.say(`أعلى من ${than} بـ ${this.money(by)}`, `${this.money(by)} above ${than}`)
+          : this.say(`أقل من ${than} بـ ${this.money(-by)}`, `${this.money(-by)} below ${than}`);
+    if (some) return `${this.period(c.range)}: ${text}`;
+    return this.sentence(text) + (c.range.to === range.to ? '' : this.say(' لحد نفس اليوم', ' up to the same day'));
   }
   /** The line under every analysis: which days it covers and what it was worked out from. */
   source(range: DayRange, ...from: DataSource[]): string {
