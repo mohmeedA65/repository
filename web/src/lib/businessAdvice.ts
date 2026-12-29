@@ -1,9 +1,10 @@
 // What to do about the numbers: the ads budget, why bookings fell, and where the profit can grow.
 // Only numbers and choices; BusinessText puts them in words. Same rules as BusinessAdvice on Android.
-import { hasDay } from './adRecords';
+import { daysInMonth, hasDay, type AdRecord } from './adRecords';
 import {
-  adDays, adsSummary, businessAlerts, dayOf, ENOUGH_ORDERS, firstDayOf, groupProfits, inRange, isBooking, lastDays, mean, monthOfDay, monthRange,
-  profitReport, seasonReport, soldIn, sourcesKnown, sum, usualLeadDays, weekdayReport, type Business, type DayRange,
+  adDays, adsSummary, businessAlerts, campaignResults, dayOf, ENOUGH_ORDERS, firstDayOf, groupProfits, inRange, isBooking, lastDays, mean, monthOfDay, monthRange,
+  profitReport, seasonReport, soldIn, sourcesKnown, sum, usualLeadDays, weekdayReport, type Business, type CampaignResult,
+  type DayRange,
 } from './business';
 
 // --- The ads budget ---
@@ -69,6 +70,18 @@ export function testBudget(data: Business): TestBudget | null {
   return { from: to - 27, to, days: recent.length, weekly, suggested: Math.round(wanted / step) * step };
 }
 
+/** Campaigns with plenty of messages and far fewer bookings out of them than the others get. None while the orders do not say where they came from. */
+export function chattyCampaigns(data: Business, range: DayRange): CampaignResult[] {
+  if (!sourcesKnown(adsSummary(data, range))) return [];
+  const all = campaignResults(data, range).filter((c) => c.messages);
+  const rate = all.length > 0 ? sum(all, (c) => c.bookings) / sum(all, (c) => c.messages!) : 0;
+  if (rate === 0) return all.filter((c) => c.messages! >= 100);
+  return all.filter((c) => {
+    const expected = c.messages! * rate;
+    return c.messages! >= 30 && c.bookings <= expected * 0.5 && (expected - c.bookings) / Math.sqrt(expected) >= 1.28;
+  });
+}
+
 // --- Why bookings fell ---
 
 export interface TrendReason {
@@ -94,22 +107,33 @@ export interface BookingsTrend {
   reasons: TrendReason[];
 }
 
-/** What the ads did for each day the reports cover, or null when they cover too little of it. */
+/**
+ * What the ads did for each day the reports cover, or null when they cover too little of it.
+ * A campaign reported without its days counts with its average day.
+ */
 function adsRate(data: Business, range: DayRange): { spend: number; messageSpend: number; messages: number; days: number } | null {
-  const records = data.ads.filter((r) => firstDayOf(r.month) <= range.to && firstDayOf(r.month + 1) > range.from);
-  if (records.some((r) => r.spend > 0 && r.days.length === 0)) return null;
-  const covered = Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i).filter((day) =>
-    records.some((r) => r.month === monthOfDay(day) && hasDay(r.covered, day - firstDayOf(r.month) + 1))
-  ).length;
-  if (covered * 2 < range.to - range.from + 1) return null;
-  const inside = (list: typeof records) => adDays(list).filter((d) => inRange(d.day, range));
-  const messaging = inside(records.filter((r) => r.messages !== null)).filter((d) => d.messages !== null);
-  return {
-    spend: sum(inside(records), (d) => d.spend) / covered,
-    messageSpend: sum(messaging, (d) => d.spend) / covered,
-    messages: sum(messaging, (d) => d.messages!) / covered,
-    days: covered,
+  const days = Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i);
+  const covers = (r: AdRecord, day: number) => r.month === monthOfDay(day) && hasDay(r.covered, day - firstDayOf(r.month) + 1);
+  const covered = days.filter((day) => data.ads.some((r) => covers(r, day))).length;
+  if (covered * 2 < days.length) return null;
+  const rate = { spend: 0, messageSpend: 0, messages: 0, days: covered };
+  const add = (spend: number, messages: number | null) => {
+    rate.spend += spend / covered;
+    if (messages === null) return;
+    rate.messageSpend += spend / covered;
+    rate.messages += messages / covered;
   };
+  for (const r of data.ads) {
+    const first = firstDayOf(r.month);
+    if (r.days.length > 0) {
+      for (const d of r.days) if (inRange(first + d.at - 1, range)) add(d.spend, r.messages === null ? null : d.messages);
+    } else {
+      const whole = Array.from({ length: daysInMonth(r.month) }, (_, i) => i + 1).filter((d) => hasDay(r.covered, d)).length;
+      const share = days.filter((day) => covers(r, day)).length / Math.max(1, whole);
+      if (share > 0) add(r.spend * share, r.messages === null ? null : r.messages * share);
+    }
+  }
+  return rate;
 }
 
 /** New bookings of the last 30 days against the 90 before them, and what else changed at the same time. */
@@ -158,7 +182,9 @@ export function bookingsTrend(data: Business): BookingsTrend {
 
 export type ProfitStep =
   | { type: 'COLLECT'; count: number; total: number }
-  | { type: 'STOP_CAMPAIGN'; name: string; spend: number }
+  /** What a booking from the ads costs (null when they brought none) against what it leaves. */
+  | { type: 'ADS_BUDGET'; verdict: 'RAISE' | 'LOWER'; spend: number; cost: number | null; leaves: number }
+  | { type: 'STOP_CAMPAIGN'; reason: 'NO_MESSAGES' | 'EXPENSIVE' | 'NO_BOOKINGS'; name: string; spend: number; now: number; usual: number }
   | { type: 'CUT_EXPENSES'; category: string; over: number }
   | { type: 'PUSH_PACKAGE'; name: string; profit: number; usual: number }
   /** Out of 100 of price, what the package leaves after the team and printing. */
@@ -175,8 +201,15 @@ export function profitSteps(data: Business): ProfitStep[] {
   const steps: ProfitStep[] = [];
   const alerts = businessAlerts(data);
   for (const a of alerts) if (a.type === 'UNCOLLECTED') steps.push({ type: 'COLLECT', count: a.count, total: a.total });
+  const advice = budgetAdvice(data);
+  const budget = (verdict: 'RAISE' | 'LOWER') => {
+    if (advice.verdict === verdict) steps.push({ type: 'ADS_BUDGET', verdict, spend: advice.spend, cost: advice.bookings > 0 ? advice.cost : null, leaves: advice.orderProfit });
+  };
+  budget('LOWER');
   const waste = alerts.flatMap((a) => (a.type === 'CAMPAIGN_WASTE' ? [a] : []));
-  for (const a of waste.sort((x, y) => y.spend - x.spend).slice(0, 2)) steps.push({ type: 'STOP_CAMPAIGN', name: a.name, spend: a.spend });
+  for (const a of waste.sort((x, y) => y.spend - x.spend).slice(0, 2)) {
+    steps.push({ type: 'STOP_CAMPAIGN', reason: a.reason, name: a.name, spend: a.spend, now: a.now, usual: a.usual });
+  }
   for (const a of alerts) {
     if (a.type === 'EXPENSES_UP' && a.category && a.category !== 'ADS') steps.push({ type: 'CUT_EXPENSES', category: a.category, over: a.now - a.usual });
   }
@@ -194,11 +227,11 @@ export function profitSteps(data: Business): ProfitStep[] {
     }
   }
 
+  budget('RAISE');
   const week = weekdayReport(data);
   const days = (verdict: string) => (week ? week.slots.filter((d) => d.verdict === verdict).map((d) => d.slot) : []);
   if (days('WEAK').length > 0) steps.push({ type: 'MOVE_DAYS', good: days('GOOD'), weak: days('WEAK') });
   const gaps = dataGaps(data);
-  const advice = budgetAdvice(data);
   if (advice.spend > 0 && !advice.onlyAds && gaps.withoutSource > 0) steps.push({ type: 'TAG_ORDERS', count: gaps.withoutSource });
   if (gaps.withoutPrice > 0) steps.push({ type: 'ADD_PRICES', count: gaps.withoutPrice });
   return steps;

@@ -1,65 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import studios from '../../../../app/src/test/resources/business_cases.json';
-import type { Booking, CrewAssignment, StudioExpense } from '../../types/studio';
-import { adExpense, daysMask, type AdRecord } from '../adRecords';
 import {
-  adsSummary, ALL_DAYS, bookingDays, businessAlerts, businessFacts, campaignResults, compareMonths, compareYears, dayMillis, dayOf, forecastNextMonth,
-  groupProfits, hourReport, monthOfDay, monthResults, occasionOf, profitReport, seasonReport, usualLeadDays, weekdayReport, type Business, type DayRange,
+  adsSummary, bookingDays, businessAlerts, campaignResults, compareMonths, compareYears, expensesByCategory, forecastNextMonth,
+  groupProfits, hourReport, monthOfDay, monthResults, occasionOf, profitReport, seasonReport, sourceMix, usualLeadDays, weekdayReport, type DayRange,
 } from '../business';
-import { bookingsTrend, budgetAdvice, dataGaps, profitSteps, testBudget } from '../businessAdvice';
+import { bookingsTrend, budgetAdvice, chattyCampaigns, dataGaps, profitSteps, testBudget } from '../businessAdvice';
 import { financeReport } from '../finance';
-import { serializePaymentHistory } from '../studioLogic';
+import { booking, expensesOf, facts, iso, month, range, studios, ym, type Json } from './studios';
 
-// Invented studios. The expected numbers come from a separate calculation, not from this code.
-type Json = Record<string, never>;
-const parts = (text: string) => text.split(/[-T:]/).map(Number);
-const millis = (text: string, hour = 15) => {
-  if (!text) return 0;
-  const [y, m, d, h = hour, min = 0, s = 0] = parts(text);
-  return new Date(y, m - 1, d, h, min, s).getTime();
-};
-const day = (text: string) => dayOf(millis(text));
-const month = (text: string) => Number(text.slice(0, 4)) * 12 + Number(text.slice(5, 7)) - 1;
-const iso = (d: number) => {
-  const date = new Date(dayMillis(d));
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
-const ym = (m: number) => `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}`;
-const mask = (text: string) => text.split(',').filter(Boolean).reduce((all, p) => (all | daysMask(Number(p.split('-')[0]), Number(p.split('-')[1] ?? p))) >>> 0, 0);
-const range = (r: string[] | null): DayRange => (r ? { from: day(r[0]), to: day(r[1]) } : ALL_DAYS);
+// The expected numbers of the invented studios come from a separate calculation, not from this code.
 
-function booking([id, shoot, created, status, price, paid, crew, printing, packageName, occasionType, payments, , crewPaid]: unknown[]): Booking {
-  return {
-    id, status, packageName, occasionType, totalAmount: price, depositAmount: paid, photographerFee: crew, printCost: printing, photographerPaid: crewPaid,
-    sessionDateMillis: millis(shoot as string), createdAtMillis: millis(created as string), extrasSummary: '', extrasTotal: 0, crewFees: {},
-    paymentHistory: serializePaymentHistory((payments as Array<[string, number, string]>).map(([at, amount, note]) => ({ dateMillis: millis(at), amount, note, method: 'CASH' }))),
-  } as unknown as Booking;
-}
-function expensesOf(s: (typeof studios)[number]): StudioExpense[] {
-  const ads = (s.ads as unknown as Array<Json>).map((r) => {
-    const slots = (list: unknown) => (list as Array<[number, number, number | null]>).map(([at, spend, messages]) => ({ at, spend, messages }));
-    return { ...(r as unknown as AdRecord), month: month(r.month), covered: mask(r.covered), hoursCovered: mask(r.hoursCovered), days: slots(r.days), hours: slots(r.hours) };
-  });
-  return [
-    ...(s.expenses as Array<Record<string, unknown>>).map((e, i) => ({ id: `e${i}`, title: 'x', note: '', category: e.category, amount: e.amount, dateMillis: millis(e.date as string) })),
-    ...ads.map(adExpense),
-  ] as StudioExpense[];
-}
-function facts(s: (typeof studios)[number]): Business {
-  const copies = (s.assignments as Array<Record<string, unknown>>).map((a) => ({ bookingId: a.order, fee: a.fee, feePaid: a.paid })) as CrewAssignment[];
-  const sources = (s.orders as unknown[][]).flatMap((o) => {
-    const source = o[11] as [string, string] | null;
-    return source ? [{ bookingId: o[0] as string, kind: source[0] as 'AD', campaign: source[1], updatedAtMillis: 0 }] : [];
-  });
-  return businessFacts((s.orders as unknown[][]).map(booking), expensesOf(s), copies, sources, millis(s.today));
-}
-
-/** The same shape as the expected answers, with numbers rounded so 0.1 + 0.2 is 0.3. */
-function plain(value: unknown): unknown {
-  if (typeof value === 'number') return Number(value.toFixed(6)) + 0;
-  if (Array.isArray(value)) return value.map(plain);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
-  return value;
+/** The expected answer, with every number that is only a rounding step away replaced by the one we got. */
+function near(actual: unknown, expected: unknown): unknown {
+  if (typeof actual === 'number' && typeof expected === 'number') return Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)) ? actual : expected;
+  if (Array.isArray(actual) && Array.isArray(expected)) return expected.map((e, i) => near(actual[i], e));
+  if (actual && expected && typeof actual === 'object' && typeof expected === 'object') {
+    return Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, near((actual as Record<string, unknown>)[k], v)]));
+  }
+  return expected;
 }
 /** The separate calculation names a package or a campaign by its search form. */
 const folded = (name: string) => name.toLowerCase().replace(/[أإ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
@@ -70,13 +27,14 @@ for (const s of studios) {
   describe(s.title, () => {
     const data = facts(s);
     const e = s.expected as unknown as Record<string, Array<Json> & Json>;
-    const same = (actual: unknown, expected: unknown) => expect(plain(actual)).toEqual(plain(expected));
+    const same = (actual: unknown, expected: unknown) => expect(actual).toEqual(near(actual, expected));
     const comparison = (c: ReturnType<typeof compareYears>) => c && { range: span(c.range), before: span(c.before), now: c.now, then: c.then };
     const dated = (r: { from: number; to: number } | null) => r && { ...r, from: iso(r.from), to: iso(r.to) };
 
     it('profit', () => {
       for (const p of e.profit) same(profitReport(data, range(p.range)), without(p, 'range'));
       same(monthResults(data, monthOfDay(data.today), 12).map((m) => ({ ...m, month: ym(m.month) })), e.months);
+      for (const c of e.spent) same(expensesByCategory(data, range(c.range)), c.result);
       for (const c of e.compareMonths) same(comparison(compareMonths(data, month(c.month), month(c.other))), c.result);
       for (const c of e.compareYears) same(comparison(compareYears(data, c.year)), c.result);
     });
@@ -96,6 +54,8 @@ for (const s of studios) {
         same(campaignResults(data, range(c.range)).map((r) => ({ ...without(r, 'name'), from: r.from && iso(r.from), to: r.to && iso(r.to) })), c.result);
       }
       for (const c of e.summaries) same(adsSummary(data, range(c.range)), without(c, 'range'));
+      for (const c of e.mix) same(sourceMix(data, range(c.range)), c.result);
+      for (const c of e.chatty) same(chattyCampaigns(data, range(c.range)).map((r) => r.key), c.result);
       same(dated(weekdayReport(data)), e.weekdays);
       same(dated(hourReport(data)), e.hours);
       same(dated(bookingDays(data)), e.bookingDays);

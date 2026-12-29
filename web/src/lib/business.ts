@@ -5,7 +5,7 @@
 // An order's price counts once, on the day of the shoot. What was collected is counted apart from it.
 import type { Booking, CrewAssignment, StudioExpense } from '../types/studio';
 import { adRecords, campaignKey, daysInMonth, hasDay, readAdRecord, type AdRecord } from './adRecords';
-import type { OrderSource } from './orderSources';
+import type { OrderSource, SourceKind } from './orderSources';
 import { calculateFinancials, normalizeArabicSearch, parsePaymentHistory } from './studioLogic';
 
 const DAY = 86_400_000;
@@ -253,6 +253,14 @@ export function profitReport(data: Business, range: DayRange): ProfitReport {
     withoutPrice: live.length - priced.length,
     withoutCrew: priced.filter((o) => o.crew <= 0 && o.shoot !== null && o.shoot < data.today).length,
   };
+}
+
+/** What was spent in the period by category, the biggest first. Team and printing costs are on the orders. */
+export function expensesByCategory(data: Business, range: DayRange): Array<{ category: string; amount: number }> {
+  return [...groupBy(data.costs, (c) => c.category).entries()]
+    .map(([category, list]) => ({ category, amount: sum(list, (c) => costIn(c, range)) }))
+    .filter((c) => c.amount > 0)
+    .sort((a, b) => b.amount - a.amount || (a.category < b.category ? -1 : 1));
 }
 
 export interface Comparison {
@@ -507,6 +515,14 @@ export function adsSummary(data: Business, range: DayRange): AdsSummary {
     fromAdsProfit: sum(fromAds, (o) => o.profit),
   };
 }
+/** Where the clients who booked came from, the most first. An empty kind: nobody wrote it down. */
+export function sourceMix(data: Business, range: DayRange): Array<{ kind: SourceKind | ''; bookings: number; value: number }> {
+  const sold = data.orders.filter((o) => isBooking(o) && inRange(o.booked, range));
+  return [...groupBy(sold, (o): SourceKind | '' => o.source?.kind ?? '').entries()]
+    .map(([kind, list]) => ({ kind, bookings: list.length, value: sum(list, (o) => o.price) }))
+    .sort((a, b) => b.bookings - a.bookings || (a.kind < b.kind ? -1 : 1));
+}
+
 /** Below this share of orders with a known source, what an ad brought is not known either. */
 export const ENOUGH_SOURCES = 0.6;
 export const sourcesKnown = (s: AdsSummary): boolean => s.bookings > 0 && s.withSource / s.bookings >= ENOUGH_SOURCES;
@@ -856,7 +872,8 @@ export function forecastNextMonth(data: Business): Forecast | null {
     method: usePace ? 'PACE' : 'AVERAGE',
     basedOn: Math.min(PACE_MONTHS, from.length),
     tests, error,
-    confidence: error === null || error > 0.35 ? 'LOW' : error <= 0.2 && tests.length >= 5 ? 'HIGH' : 'MEDIUM',
+    // Past months that came out close are not enough: a wide guess for this one is not a sure one.
+    confidence: error === null || error > 0.35 ? 'LOW' : error <= 0.2 && tests.length >= 5 && high - low <= orders * 0.6 ? 'HIGH' : 'MEDIUM',
     averageOrders, averagePrice, directShare, monthlyExpenses,
     decline: high < averageOrders ? 'HIGH' : orders < averageOrders * 0.85 ? 'MEDIUM' : 'LOW',
   };
@@ -892,11 +909,14 @@ export function businessAlerts(data: Business): BusinessAlert[] {
     return months.length >= 2 ? mean(months) : 0;
   };
   const allUsual = usualSpend(null);
-  if (allUsual > 0 && spentIn(current, null) >= allUsual * 1.3) alerts.push({ type: 'EXPENSES_UP', category: null, now: spentIn(current, null), usual: allUsual });
+  const allNow = spentIn(current, null);
   const jump = [...new Set(data.costs.map((c) => c.category))]
     .map((category) => ({ category, now: spentIn(current, category), usual: usualSpend(category) }))
     .filter((c) => c.usual > 0 && c.now >= c.usual * 1.5 && c.now - c.usual >= allUsual * 0.1)
     .sort((a, b) => b.now - b.usual - (a.now - a.usual))[0];
+  // One category that explains most of the rise says it better than the total.
+  const explained = jump ? jump.now - jump.usual : 0;
+  if (allUsual > 0 && allNow >= allUsual * 1.3 && explained < (allNow - allUsual) * 0.7) alerts.push({ type: 'EXPENSES_UP', category: null, now: allNow, usual: allUsual });
   if (jump) alerts.push({ type: 'EXPENSES_UP', ...jump });
 
   // New bookings of the last 30 days against the three times 30 days before them.
@@ -976,20 +996,22 @@ export function businessAlerts(data: Business): BusinessAlert[] {
   const campaigns = campaignResults(data, range).filter((c) => c.spend > 0);
   const withMessages = campaigns.filter((c) => c.messages !== null);
   const summary = adsSummary(data, range);
+  const named = sourcesKnown(summary) && summary.withoutCampaign <= summary.fromAds * 0.2;
+  const perBooking = summary.fromAds >= 3 ? summary.reported / summary.fromAds : 0;
   const waste = campaigns.flatMap((c) => {
     const others = withMessages.filter((o) => o.key !== c.key);
     const otherMessages = sum(others, (o) => o.messages!);
     const usual = otherMessages >= 30 ? sum(others, (o) => o.spend) / otherMessages : 0;
     const alert = (reason: 'NO_MESSAGES' | 'EXPENSIVE' | 'NO_BOOKINGS', now: number, than: number) =>
       [{ type: 'CAMPAIGN_WASTE' as const, reason, name: c.name, spend: c.spend, messages: c.messages ?? 0, now, usual: than }];
-    if (c.messages !== null && usual > 0) {
+    // Dear messages are no waste when they turn into bookings at a normal price.
+    const paysOff = named && c.bookings > 0 && (perBooking === 0 || c.spend / c.bookings <= perBooking * 1.5);
+    if (c.messages !== null && usual > 0 && !paysOff) {
       const expected = c.spend / usual;
       if (c.messages === 0 && expected >= 5) return alert('NO_MESSAGES', c.spend, usual);
       if (c.messages > 0 && c.spend / c.messages >= usual * 1.5 && (expected - c.messages) / Math.sqrt(expected) >= 2.33) return alert('EXPENSIVE', c.spend / c.messages, usual);
     }
-    const perBooking = summary.fromAds >= 3 ? summary.reported / summary.fromAds : 0;
-    const named = summary.withoutCampaign <= summary.fromAds * 0.2;
-    if (sourcesKnown(summary) && named && c.bookings === 0 && perBooking > 0 && c.spend >= perBooking * 3) return alert('NO_BOOKINGS', c.spend, perBooking);
+    if (named && c.bookings === 0 && perBooking > 0 && c.spend >= perBooking * 3) return alert('NO_BOOKINGS', c.spend, perBooking);
     return [];
   });
   alerts.push(...waste);

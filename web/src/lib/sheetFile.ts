@@ -123,7 +123,7 @@ async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
     if (total > MAX_UNPACKED) throw new SheetFileError('الملف كبير أوي. صدّر فترة أقصر.', 'The file is too big. Export a shorter period.');
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const data = bytes.slice(start, start + packed);
-    if (method === 0) files.set(name, data);
+    if (method === 0 && packed === size) files.set(name, data);
     else if (method === 8) files.set(name, await inflate(data, size));
     else throw damaged();
   }
@@ -138,9 +138,19 @@ async function inflate(data: Uint8Array<ArrayBuffer>, size: number): Promise<Uin
     // iPhones before iOS 16.4 can't unpack Excel files by themselves.
     throw new SheetFileError('الآيفون ده مايقدرش يفتح Excel. صدّر التقرير من نوع CSV.', 'This iPhone cannot open Excel files. Export the report as CSV.');
   }
-  const out = new Uint8Array(await new Response(stream).arrayBuffer());
-  // The size written in the file is checked against what really came out.
-  if (out.length !== size) throw damaged();
+  // Unpacked piece by piece: a file that says it is small and never stops growing is dropped at once.
+  const out = new Uint8Array(size);
+  const reader = stream.getReader();
+  let filled = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    if (filled + part.value.length > size) {
+      void reader.cancel().catch(() => undefined);
+      throw damaged();
+    }
+    out.set(part.value, filled);
+    filled += part.value.length;
+  }
+  if (filled !== size) throw damaged();
   return out;
 }
 
