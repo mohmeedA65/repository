@@ -306,6 +306,12 @@ object AdRecords {
         return cents(expenses.filter { isAdRecord(it) && monthOf(it.dateMillis) == month }.sumOf { it.amount })
     }
 
+    /** Ads written by hand into a month whose reports already count a cost. [before] is the expense being changed, if any. */
+    fun mayCountTwice(before: StudioExpense?, saved: StudioExpense, expenses: List<StudioExpense>): Boolean {
+        val moved = before == null || before.category != saved.category || monthOf(before.dateMillis) != monthOf(saved.dateMillis)
+        return moved && saved.categoryEnum() == ExpenseCategory.ADS && reportedCost(saved.dateMillis, expenses) > 0
+    }
+
     /** [sameAds]: the ads typed by hand in these months are this report's campaigns, so only those are counted as cost. */
     fun planImport(fresh: List<AdRecord>, expenses: List<StudioExpense>, sameAds: Boolean): AdImport {
         val old = readAll(expenses).associateBy { it.id }

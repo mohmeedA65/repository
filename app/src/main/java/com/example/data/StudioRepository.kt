@@ -13,6 +13,7 @@ import com.example.sync.SheetOrderUpdate
 import com.example.ui.i18n.AppLocalization
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.CollectionReference
@@ -23,6 +24,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
@@ -73,6 +75,7 @@ class StudioRepository(
         private const val OFFLINE_WRITE_TIMEOUT_MS = 2_500L
         private const val PAYMENT_TIMEOUT_MS = 8_000L
         private const val IMPORT_BATCH = 400
+        private const val ORDER_SOURCES = "order_sources"
         private const val MONEY_BATCH = 50
 
         /** Whether the database's rules know the payment ledger; null until the first try. */
@@ -1551,6 +1554,83 @@ class StudioRepository(
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
+    }
+
+    /** Keeps campaign reports with the expenses, one for each campaign and month. [known] are the ids already there. */
+    suspend fun saveAdRecords(records: List<AdRecord>, known: Set<String>): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses"
+        return try {
+            val uid = requireUserId()
+            val colRef = db.collection("users").document(uid).collection("expenses")
+            docPath = colRef.path
+            for (chunk in records.chunked(400)) {
+                val batch = db.batch()
+                for (record in chunk) {
+                    val expense = AdRecords.expense(record)
+                    val fields = mapOf(
+                        "title" to expense.title,
+                        "category" to expense.category,
+                        "amount" to expense.amount,
+                        "dateMillis" to expense.dateMillis,
+                        "note" to expense.note,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    val ref = colRef.document(expense.id)
+                    if (expense.id in known) batch.update(ref, fields)
+                    else batch.set(ref, fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp()))
+                }
+                batch.commit().awaitWriteOrLocalQueue(docPath, OperationType.WRITE)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /** Where the clients came from. A database whose rules do not know this list refuses it: said once, not asked again. */
+    fun observeOrderSources(): Flow<StoredSources> = callbackFlow {
+        val registration = db.collection("users").document(requireUserId()).collection(ORDER_SOURCES)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) {
+                    if (error.isFirestorePermissionDenied()) {
+                        trySend(StoredSources(refused = true))
+                        close()
+                    } else {
+                        close(error)
+                    }
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                val list = snapshot.documents.mapNotNull { doc ->
+                    val fields = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+                    val updated = (fields["updatedAt"] as? Timestamp)?.toDate()?.time ?: 0L
+                    OrderSources.read(doc.id, fields["kind"] as? String, fields["campaign"] as? String, updated)
+                }
+                trySend(StoredSources(list, fromServer = !snapshot.metadata.isFromCache))
+            }
+        awaitClose { registration.remove() }
+    }
+
+    /** Waits for the server's own answer. The rules accept exactly these four fields. */
+    suspend fun saveOrderSource(source: WaitingSource): SendResult = try {
+        val uid = requireUserId()
+        val ref = db.collection("users").document(uid).collection(ORDER_SOURCES).document(source.bookingId)
+        if (source.kind == null) {
+            ref.delete().await()
+        } else {
+            ref.set(
+                mapOf("userId" to uid, "kind" to source.kind.name, "campaign" to source.campaign, "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+        }
+        SendResult.SAVED
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Where a client came from was not saved", e)
+        if (e.isFirestorePermissionDenied()) SendResult.REFUSED else SendResult.FAILED
     }
 
     suspend fun updateBookingStatus(

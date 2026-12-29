@@ -10,6 +10,14 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.AdRecord
+import com.example.data.AdRecords
+import com.example.data.BusinessInsights
+import com.example.data.BusinessNow
+import com.example.data.ClientSources
+import com.example.data.OrderSourceKeeper
+import com.example.data.SourceKind
+import com.example.data.WaitingSourcesOnPhone
 import com.example.data.BookingEditMerge
 import com.example.data.BookingEditOutcome
 import com.example.data.asSeenByMember
@@ -70,6 +78,7 @@ import com.example.location.ShootPresenceService
 import com.example.receipt.ReceiptGenerator
 import com.example.location.TeamPresenceResolver
 import com.example.notifications.SessionReminderScheduler
+import com.example.importing.AdImportController
 import com.example.importing.BookingImportController
 import com.example.sync.GoogleSheetsSyncClient
 import com.example.sync.GoogleSheetsSyncCoordinator
@@ -306,6 +315,9 @@ class StudioViewModel(
             onSaved = { if (studioProfile.value.googleSheetsUrl.isNotBlank()) refreshFromGoogleSheets(manualTrigger = false) }
         )
     }
+
+    /** One campaigns report, from picking the file to saving it. */
+    val adImport by lazy { AdImportController(viewModelScope, ::saveImportedAds) }
 
     private val syncMutex: Mutex
         get() = GoogleSheetsSyncCoordinator.syncMutex
@@ -709,6 +721,26 @@ class StudioViewModel(
         .map { (it as? UiState.Success)?.data.orEmpty() }
         .distinctUntilChanged()
 
+    private val orderSourceKeeper: OrderSourceKeeper? = if (permissions.canCreateAndEditBookings && appContext != null) {
+        OrderSourceKeeper(
+            scope = viewModelScope,
+            server = repository.observeOrderSources()
+                .listenAgain { _, _ -> }
+                .catch { error -> if (error is CancellationException) throw error },
+            store = WaitingSourcesOnPhone(appContext, currentUserId),
+            send = repository::saveOrderSource
+        )
+    } else {
+        null
+    }
+
+    /** Where the client of each order came from, for the people who write orders. */
+    val clientSources: StateFlow<ClientSources> = orderSourceKeeper?.sources ?: MutableStateFlow(ClientSources())
+
+    fun setClientSource(bookingId: String, kind: SourceKind?, campaign: String) {
+        orderSourceKeeper?.set(bookingId, kind, campaign)
+    }
+
     private val allTasksFlow: Flow<List<FollowUpTask>> = followUpsState
         .map { (it as? UiState.Success)?.data.orEmpty() }
         .distinctUntilChanged()
@@ -720,6 +752,35 @@ class StudioViewModel(
     private val dayAnchorMillisFlow: Flow<Long> = clockMillis
         .map { BookingAutoLifecycleLogic.startOfTodayMillis(it) }
         .distinctUntilChanged()
+
+    /** Everything the AI Business Intelligence section is worked out from, only for those who may see profit. */
+    val businessState: StateFlow<UiState<BusinessNow>> = (
+        if (!permissions.canSeeProfitAndExpenses) flowOf(UiState.Empty)
+        else combine(bookingsState, expensesState, crewAssignmentsByBooking, clientSources, dayAnchorMillisFlow) { bookings, expenses, crew, sources, day ->
+            // Half of the numbers would be a wrong answer, so it waits for both.
+            when {
+                bookings is UiState.Error -> bookings
+                expenses is UiState.Error -> expenses
+                bookings is UiState.Loading || expenses is UiState.Loading -> UiState.Loading
+                else -> {
+                    val data = BusinessInsights.facts(
+                        bookings = (bookings as? UiState.Success)?.data.orEmpty(),
+                        expenses = (expenses as? UiState.Success)?.data.orEmpty(),
+                        assignments = crew.values.flatten(),
+                        sources = sources.list,
+                        nowMillis = maxOf(day, _clockMillis.value)
+                    )
+                    UiState.Success(BusinessNow(data, BusinessInsights.alerts(data)))
+                }
+            }
+        }
+    )
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = if (permissions.canSeeProfitAndExpenses) UiState.Loading else UiState.Empty
+        )
 
     private val sheetsConfiguredFlow: Flow<Boolean> = studioProfile
         .map { it.googleSheetsUrl.isNotBlank() }
@@ -2347,7 +2408,8 @@ class StudioViewModel(
     fun saveExpense(expense: StudioExpense, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             val result = withSavingState { repository.saveExpense(expense) }
-            result.onSuccess {
+            result.onSuccess { id ->
+                countReportedCosts(currentExpenses().filterNot { it.id == id } + expense.copy(id = id))
                 emitMessage(
                     if (expense.id.isBlank()) {
                         AppLocalization.tr("تم تسجيل المصروف بنجاح ✓", "Expense added ✓")
@@ -2362,17 +2424,73 @@ class StudioViewModel(
         }
     }
 
+    private fun currentExpenses(): List<StudioExpense> = (expensesState.value as? UiState.Success)?.data.orEmpty()
+
+    /** Once the ads written by hand are gone, the cost in that month's campaign reports counts from then on. */
+    private suspend fun countReportedCosts(expenses: List<StudioExpense>): List<AdRecord> {
+        val counted = AdRecords.costsToRestore(expenses)
+        if (counted.isNotEmpty()) {
+            repository.saveAdRecords(counted, expenses.mapTo(HashSet()) { it.id }).onFailure { err ->
+                emitMessage(err.inPlainWords("تعذر تحديث تكلفة الإعلانات", "Failed to update the ads cost"))
+            }
+        }
+        return counted
+    }
+
+    private suspend fun saveImportedAds(records: List<AdRecord>): Boolean {
+        val result = repository.saveAdRecords(records, currentExpenses().mapTo(HashSet()) { it.id })
+        result.onSuccess {
+            emitMessage(
+                AppLocalization.tr(
+                    if (records.size == 1) "اتسجل تقرير حملة واحدة ✓" else "اتسجل ${records.size} تقارير حملات ✓",
+                    "${records.size} campaign report(s) saved ✓"
+                )
+            )
+        }.onFailure { err ->
+            emitMessage(err.inPlainWords("تعذر حفظ تقارير الحملات", "Failed to save the campaign reports"))
+        }
+        return result.isSuccess
+    }
+
+    /** How many clients were really interested, written by hand on reports that are already there. */
+    fun saveAdRecords(records: List<AdRecord>, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveAdRecords(records, currentExpenses().mapTo(HashSet()) { it.id })
+                .onSuccess { onSaved() }
+                .onFailure { err -> emitMessage(err.inPlainWords("تعذر حفظ العدد", "Failed to save the number")) }
+        }
+    }
+
+    fun deleteAdRecords(records: List<AdRecord>) {
+        viewModelScope.launch {
+            val failure = records.map { repository.deleteExpense(it.id) }.firstNotNullOfOrNull { it.exceptionOrNull() }
+            if (failure != null) {
+                emitMessage(failure.inPlainWords("تعذر مسح التقارير", "Failed to delete the reports"))
+                return@launch
+            }
+            emitMessageWithAction(AppLocalization.tr("اتمسحت التقارير", "Reports deleted"), AppLocalization.tr("تراجع", "Undo")) {
+                viewModelScope.launch { repository.saveAdRecords(records, currentExpenses().mapTo(HashSet()) { it.id }) }
+            }
+        }
+    }
+
     fun deleteExpense(expense: StudioExpense) {
         viewModelScope.launch {
             val result = repository.deleteExpense(expense.id)
             result.onSuccess {
+                val record = AdRecords.read(expense)
+                val counted = countReportedCosts(currentExpenses().filterNot { it.id == expense.id })
                 _snackbarEvents.tryEmit(
                     SnackbarEvent(
                         message = AppLocalization.tr("تم حذف المصروف \"${expense.title}\"", "Deleted expense \"${expense.title}\""),
                         actionLabel = AppLocalization.tr("تراجع", "Undo"),
                         onAction = {
                             viewModelScope.launch {
-                                repository.saveExpense(expense.copy(id = ""))
+                                val known = currentExpenses().mapTo(HashSet()) { it.id }
+                                // A campaign report keeps its own id, so importing it again never makes a second one.
+                                if (record != null) repository.saveAdRecords(listOf(record), known)
+                                else repository.saveExpense(expense.copy(id = ""))
+                                if (counted.isNotEmpty()) repository.saveAdRecords(counted.map { it.copy(recordedByHand = true) }, known)
                             }
                         }
                     )
@@ -2488,6 +2606,7 @@ class StudioViewModel(
                 .map { it.id }
             val result = repository.deleteBooking(booking.id, linkedTasks)
             result.onSuccess {
+                if (clientSources.value.of(booking.id) != null) setClientSource(booking.id, null, "")
                 markManuallyReopened(booking.id, false)
                 autoCompleteProcessedIds.remove(booking.id)
                 appContext?.let { ctx ->

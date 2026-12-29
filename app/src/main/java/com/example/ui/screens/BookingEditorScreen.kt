@@ -86,6 +86,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.OrderSource
+import com.example.data.SourceKind
+import com.example.ui.components.ClientSourceField
 import com.example.contacts.SaveToContactsButton
 import com.example.data.OrderTextResult
 import com.example.ui.components.OrderTextCard
@@ -125,6 +128,9 @@ import com.example.ui.theme.LocalStudioTheme
 import java.util.Calendar
 import java.util.TimeZone
 
+/** Where the client came from, as chosen in the form. No kind takes an earlier answer away. */
+class ClientSourceChoice(val kind: SourceKind?, val campaign: String)
+
 /** The most the database takes for an occasion. */
 private const val MAX_OCCASION = 80
 
@@ -137,7 +143,7 @@ fun BookingEditorScreen(
     packages: List<StudioPackage>,
     profile: StudioProfile,
     isSaving: Boolean,
-    onSave: (Booking, Boolean) -> Unit,
+    onSave: (Booking, Boolean) -> Unit = { _, _ -> },
     onCancel: (() -> Unit)? = null,
     prefillClientName: String = "",
     prefillClientPhone: String = "",
@@ -145,6 +151,10 @@ fun BookingEditorScreen(
     prefillDateMillis: Long? = null,
     teamMembers: List<StudioMember> = emptyList(),
     onFeedback: (String) -> Unit = {},
+    clientSource: OrderSource? = null,
+    campaigns: List<String> = emptyList(),
+    /** Saves the order with where its client came from; null when that answer was not changed. */
+    onSaveWithSource: ((Booking, Boolean, ClientSourceChoice?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val studioTheme = LocalStudioTheme.current
@@ -330,7 +340,15 @@ fun BookingEditorScreen(
             GoogleSheetsSyncClient.formatNumericString(existingBooking.photographerFee)
         } else ""
     }
-    val hasUnsavedChanges =
+    // The saved answer can arrive after the form opened, so it shows until the person chooses.
+    var sourceTouched by rememberSaveable(editorKey) { mutableStateOf(false) }
+    var typedSourceKind by rememberSaveable(editorKey) { mutableStateOf<SourceKind?>(null) }
+    var typedCampaign by rememberSaveable(editorKey) { mutableStateOf("") }
+    val sourceKind = if (sourceTouched) typedSourceKind else clientSource?.kind
+    val sourceCampaign = if (sourceTouched) typedCampaign else clientSource?.campaign.orEmpty()
+    val sourceChanged = sourceKind != clientSource?.kind || sourceCampaign != clientSource?.campaign.orEmpty()
+
+    val hasUnsavedChanges = sourceChanged ||
         clientName != (existingBooking?.clientName ?: prefillClientName) ||
             clientPhone != initialClientPhone ||
             clientPhone2 != initialClientPhone2 ||
@@ -1381,6 +1399,33 @@ fun BookingEditorScreen(
         }
         }
 
+        if (onSaveWithSource != null) item(key = "editor_section_source", contentType = "form_section") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tr("العميل جه منين؟ (اختياري)", "How did they find you? (optional)"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    ClientSourceField(
+                        kind = sourceKind,
+                        campaign = sourceCampaign,
+                        campaigns = campaigns,
+                        onChange = { kind, campaign ->
+                            sourceTouched = true
+                            typedSourceKind = kind
+                            typedCampaign = campaign
+                        }
+                    )
+                }
+            }
+        }
+
         // Collapsible Optional Details Card
         item(key = "editor_section_advanced", contentType = "form_section") {
         Surface(
@@ -1758,7 +1803,11 @@ fun BookingEditorScreen(
                                 else -> {
                                     validationError = null
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSave(bookingToSave, autoCreateFollowUp)
+                                    if (onSaveWithSource != null) {
+                                        onSaveWithSource(bookingToSave, autoCreateFollowUp, if (sourceChanged) ClientSourceChoice(sourceKind, sourceCampaign) else null)
+                                    } else {
+                                        onSave(bookingToSave, autoCreateFollowUp)
+                                    }
                                 }
                             }
                         },

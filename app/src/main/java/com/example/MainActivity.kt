@@ -119,6 +119,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.AdRecords
+import com.example.ui.screens.BusinessAccess
 import com.example.auth.StudioOwnership
 import com.example.auth.StudioOwnershipProbe
 import com.example.auth.signOutGoogle
@@ -1748,6 +1750,8 @@ private fun SettingsTabHost(
     val packagesState by viewModel.packagesState.collectAsStateWithLifecycle()
     val studioProfile by viewModel.studioProfile.collectAsStateWithLifecycle()
     val kpis by viewModel.kpisState.collectAsStateWithLifecycle()
+    val businessState by viewModel.businessState.collectAsStateWithLifecycle()
+    val clientSources by viewModel.clientSources.collectAsStateWithLifecycle()
     val aggregatedClients by viewModel.aggregatedClientsState.collectAsStateWithLifecycle()
     val clockMillis by viewModel.clockMillis.collectAsStateWithLifecycle()
     val isSyncingSheets by viewModel.isSyncingSheets.collectAsStateWithLifecycle()
@@ -1823,6 +1827,18 @@ private fun SettingsTabHost(
         },
         onSyncPendingNow = { viewModel.refreshFromGoogleSheets(true) },
         bookingImport = viewModel.bookingImport,
+        business = if (LocalStudioPermissions.current.canSeeProfitAndExpenses) {
+            BusinessAccess(
+                state = businessState,
+                sources = clientSources,
+                adImport = viewModel.adImport,
+                onSource = viewModel::setClientSource,
+                onSaveAds = viewModel::saveAdRecords,
+                onDeleteAds = viewModel::deleteAdRecords
+            )
+        } else {
+            null
+        },
         onApplyAccessCode = { code, onDone ->
             viewModel.applyStudioAccessCode(code) {
                 onDone()
@@ -1940,6 +1956,11 @@ private fun OverlaySubScreenHost(
     val allTasks = (followUpsState as? UiState.Success)?.data.orEmpty()
     val allPackages = (packagesState as? UiState.Success)?.data.orEmpty()
 
+    val clientSources by viewModel.clientSources.collectAsStateWithLifecycle()
+    // Empty for whoever may not see expenses, so a manager is never shown the campaigns.
+    val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
+    val campaigns = remember(expensesState) { AdRecords.campaignNames((expensesState as? UiState.Success)?.data.orEmpty()) }
+
     val canEditBookings = LocalStudioPermissions.current.canCreateAndEditBookings
     when (mode) {
         StudioOverlayMode.EDIT -> if (canEditBookings) {
@@ -1954,8 +1975,11 @@ private fun OverlaySubScreenHost(
                     isSaving = isSaving,
                     teamMembers = teamMembers,
                     onFeedback = { msg -> viewModel.emitMessage(msg) },
-                    onSave = { updated, _ ->
+                    clientSource = clientSources.of(bookingToEdit.id),
+                    campaigns = campaigns,
+                    onSaveWithSource = { updated, _, source ->
                         viewModel.updateBooking(updated) {
+                            source?.let { viewModel.setClientSource(updated.id, it.kind, it.campaign) }
                             onFinishEdit(updated.id)
                         }
                     },
@@ -1979,8 +2003,10 @@ private fun OverlaySubScreenHost(
                 prefillDateMillis = prefillDateMillis,
                 teamMembers = teamMembers,
                 onFeedback = { msg -> viewModel.emitMessage(msg) },
-                onSave = { newBooking, autoFollowUp ->
+                campaigns = campaigns,
+                onSaveWithSource = { newBooking, autoFollowUp, source ->
                     viewModel.createBooking(newBooking, autoFollowUp) { createdId ->
+                        source?.let { viewModel.setClientSource(createdId, it.kind, it.campaign) }
                         onFinishCreate(createdId)
                     }
                 },

@@ -93,7 +93,7 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalStudioTheme
 import kotlinx.coroutines.launch
 
-private val EXCEL_TYPES = arrayOf(
+internal val EXCEL_TYPES = arrayOf(
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel",
     "text/csv", "text/comma-separated-values", "application/csv", "text/tab-separated-values", "text/plain",

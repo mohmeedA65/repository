@@ -25,7 +25,7 @@ data class AlertText(val title: String, val detail: String, val source: String)
  * The analysis in words. Every sentence is made from the numbers of [BusinessInsights] and [BusinessAdvice].
  * businessWords.ts on the iPhone says exactly the same; both are checked against business_words.json.
  */
-class BusinessWords(val today: Int, private val currency: String, val language: AppLanguage) {
+class BusinessWords(val today: Int, val currency: String, val language: AppLanguage) {
     private val format = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
 
     fun say(ar: String, en: String): String = if (language.isEnglish) en else ar

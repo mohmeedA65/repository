@@ -147,11 +147,11 @@ internal fun <T : Enum<T>> MoneySegments(
 
 /** Plain gold is too pale to read on the light background. */
 @Composable
-private fun linkColor(): Color =
+internal fun linkColor(): Color =
     LocalStudioTheme.current.let { if (it.isDark) it.accent else MaterialTheme.colorScheme.secondary }
 
 @Composable
-private fun CardTitle(text: String, note: String? = null) {
+internal fun CardTitle(text: String, note: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(text = text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         if (note != null) {
@@ -303,7 +303,7 @@ internal fun MoneyTipsCard(tips: List<MoneyTip>, onAction: (MoneyTipAction) -> U
 }
 
 @Composable
-private fun ShowAllButton(showAll: Boolean, count: Int, onClick: () -> Unit) {
+internal fun ShowAllButton(showAll: Boolean, count: Int, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
         Text(if (showAll) tr("اعرض أقل", "Show less") else tr("اعرض الكل ($count)", "Show all ($count)"))
     }

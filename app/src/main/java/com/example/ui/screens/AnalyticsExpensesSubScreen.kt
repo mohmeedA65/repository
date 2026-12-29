@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AdRecords
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingCalendarLogic
@@ -240,6 +241,15 @@ internal fun AnalyticsExpensesSubScreen(
         editingExpenseId = null
         billToRecord = bill
         showAddExpenseDialog = true
+    }
+
+    // Ads written by hand in a month whose reports already count a cost: asked about before they count twice.
+    var adsToConfirm by remember { mutableStateOf<StudioExpense?>(null) }
+    fun saveAndClose(saved: StudioExpense) {
+        onSaveExpense(saved)
+        showAddExpenseDialog = false
+        editingExpenseId = null
+        billToRecord = null
     }
 
     fun exportCsv() {
@@ -569,7 +579,7 @@ internal fun AnalyticsExpensesSubScreen(
                                     }
                                     Text(
                                         text = dateFmt.format(Date(exp.dateMillis)) +
-                                            if (exp.note.isNotBlank()) " · ${exp.note}" else "",
+                                            AdRecords.noteText(exp, appLanguage).let { if (it.isNotBlank()) " · $it" else "" },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -586,7 +596,8 @@ internal fun AnalyticsExpensesSubScreen(
                                         maxLines = 1,
                                         softWrap = false
                                     )
-                                    IconButton(
+                                    // A campaign report changes by importing it again, never by hand.
+                                    if (!AdRecords.isAdRecord(exp)) IconButton(
                                         onClick = {
                                             editingExpenseId = exp.id
                                             showAddExpenseDialog = true
@@ -650,11 +661,38 @@ internal fun AnalyticsExpensesSubScreen(
                 billToRecord = null
             },
             onSave = { saved ->
-                onSaveExpense(saved)
-                showAddExpenseDialog = false
-                editingExpenseId = null
-                billToRecord = null
+                if (AdRecords.mayCountTwice(editingExpense, saved, expenses)) {
+                    adsToConfirm = saved
+                } else {
+                    saveAndClose(saved)
+                }
             }
+        )
+    }
+
+    adsToConfirm?.let { ads ->
+        val reported = ReceiptGenerator.formatMoney(AdRecords.reportedCost(ads.dateMillis, expenses), currency)
+        AlertDialog(
+            onDismissRequest = { adsToConfirm = null },
+            title = { Text(tr("دي إعلانات تانية؟", "Are these other ads?")) },
+            text = {
+                Text(
+                    tr(
+                        "تقارير الحملات محسوب فيها $reported إعلانات في نفس الشهر. سجّل المصروف ده بس لو اتصرف على حاجة غيرها.",
+                        "The ads reports already count $reported in the same month. Save this only if it was spent on something else."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        adsToConfirm = null
+                        saveAndClose(ads)
+                    },
+                    modifier = Modifier.testTag("confirm_other_ads")
+                ) { Text(tr("أيوه، سجّله كمان", "Yes, save it too")) }
+            },
+            dismissButton = { TextButton(onClick = { adsToConfirm = null }) { Text(tr("رجوع", "Go back")) } }
         )
     }
 

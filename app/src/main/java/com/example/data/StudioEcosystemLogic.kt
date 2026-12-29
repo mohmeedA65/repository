@@ -1265,7 +1265,7 @@ object StudioCsvExporter {
                     csvCell(e.categoryEnum().arabicLabel),
                     csvCell(dateStr),
                     csvNumber(e.amount),
-                    csvCell(e.note)
+                    csvCell(AdRecords.noteText(e, AppLanguage.ARABIC))
                 ).joinToString(",")
             )
         }

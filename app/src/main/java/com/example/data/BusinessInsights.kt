@@ -1005,3 +1005,7 @@ object BusinessInsights {
         }
     }
 }
+
+/** The facts and what needs a look in them, worked out together away from the screen. */
+@Immutable
+data class BusinessNow(val data: Business, val alerts: List<BusinessAlert>)

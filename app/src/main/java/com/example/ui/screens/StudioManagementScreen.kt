@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.material.icons.outlined.Insights
+import com.example.data.MoneyInsights
 import com.example.BuildConfig
 import com.example.data.LocalStudioPermissions
 import com.example.data.Booking
@@ -100,6 +102,7 @@ enum class SettingsSection {
     HUB,
     CLIENTS,
     ANALYTICS,
+    BUSINESS,
     APPEARANCE,
     PACKAGES,
     BRANDING,
@@ -162,6 +165,7 @@ fun StudioManagementScreen(
     onSaveAndTestGoogleSheets: (String, String) -> Unit,
     onSyncPendingNow: () -> Unit,
     bookingImport: BookingImportController? = null,
+    business: BusinessAccess? = null,
     onApplyAccessCode: (String, () -> Unit) -> Unit = { _, _ -> },
     onGrantMemberAccess: (String, String, StudioRole, () -> Unit) -> Unit = { _, _, _, _ -> },
     onRevokeMemberAccess: (String) -> Unit = {},
@@ -236,7 +240,7 @@ fun StudioManagementScreen(
     val permissions = LocalStudioPermissions.current
     val allowedSection = when (activeSection) {
         SettingsSection.CLIENTS -> permissions.canSeeClientsDirectory
-        SettingsSection.ANALYTICS -> permissions.canSeeProfitAndExpenses
+        SettingsSection.ANALYTICS, SettingsSection.BUSINESS -> permissions.canSeeProfitAndExpenses
         SettingsSection.PACKAGES, SettingsSection.BRANDING, SettingsSection.SHEETS, SettingsSection.EXCEL -> permissions.canEditStudioSettings
         else -> true
     }
@@ -270,6 +274,7 @@ fun StudioManagementScreen(
                     localMemberName = deviceMemberName,
                     localDeviceName = localDeviceName,
                     clockMillis = clockMillis,
+                    businessAlerts = business?.let { (it.state as? UiState.Success)?.data?.alerts?.size ?: 0 },
                     listState = hubListState,
                     onSelectSection = { activeSection = it },
                     onSignOut = onSignOut,
@@ -405,6 +410,19 @@ fun StudioManagementScreen(
                 )
             }
 
+            SettingsSection.BUSINESS -> business?.let { access ->
+                BusinessScreen(
+                    access = access,
+                    expenses = expenses,
+                    currency = currency,
+                    isTabActiveProvider = resolvedTabActiveProvider,
+                    onOpenBooking = { onBookingClick(it.id) },
+                    onFeedback = onFeedback,
+                    onBack = { activeSection = SettingsSection.HUB },
+                    modifier = modifier
+                )
+            }
+
             SettingsSection.EXCEL -> bookingImport?.let { controller ->
                 ExcelImportSubScreen(
                     controller = controller,
@@ -502,6 +520,8 @@ private fun SettingsHubList(
     localMemberName: String,
     localDeviceName: String,
     clockMillis: Long,
+    /** Things the analysis found, null when this person has no analysis. */
+    businessAlerts: Int?,
     listState: LazyListState,
     onSelectSection: (SettingsSection) -> Unit,
     onSignOut: () -> Unit,
@@ -561,6 +581,22 @@ private fun SettingsHubList(
                     tr("صافي الربح $it", "Net profit $it")
                 },
                 tag = "settings_hub_analytics"
+            )
+        )
+        if (permissions.canSeeProfitAndExpenses && businessAlerts != null) add(
+            HubRow(
+                section = SettingsSection.BUSINESS,
+                icon = Icons.Outlined.Insights,
+                title = "AI Business Intelligence",
+                subtitle = if (businessAlerts == 0) {
+                    tr("الأرباح وأحسن أيام الإعلان والتوقعات", "Profit, best ad days, forecast, advice")
+                } else {
+                    tr(
+                        "محتاج تشوف ${MoneyInsights.arabicCount(businessAlerts, "حاجة واحدة", "حاجتين", "حاجات")}",
+                        if (businessAlerts == 1) "One thing needs a look" else "$businessAlerts things need a look"
+                    )
+                },
+                tag = "settings_hub_business"
             )
         )
         if (permissions.canEditStudioSettings) {
