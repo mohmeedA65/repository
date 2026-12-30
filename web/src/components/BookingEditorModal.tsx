@@ -1,7 +1,6 @@
-import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, Camera, ChevronDown, Lock, Megaphone, Plus, SlidersHorizontal, Trash2, User, Users, Wallet } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
-  findBookingConflicts,
   findPhotographerConflicts,
   generateReceiptNumber,
   normalizeToLatin,
@@ -27,7 +26,8 @@ import type { OrderSource, SourceKind } from '../lib/orderSources';
 import { StudioError } from '../lib/writes';
 import { ClientSourceField } from './ClientSourceField';
 import type { OrderTextResult } from '../lib/orderText';
-import { OrderTextCard } from './OrderTextCard';
+import { FormAmount, FormRow, FormSection } from './FormParts';
+import { OrderTextCard, PAYMENT_METHODS } from './OrderTextCard';
 import { SaveContactButton } from './SaveContactButton';
 import { Sheet, useConfirm } from './ui';
 
@@ -152,8 +152,14 @@ export function BookingEditorModal({
   const [cameFrom, setCameFrom] = useState<{ kind: SourceKind | ''; campaign: string }>({ kind: source?.kind ?? '', campaign: source?.campaign ?? '' });
   const [notes, setNotes] = useState(initialBooking?.notes ?? '');
   const [sortedNotes, setSortedNotes] = useState('');
+  /** The price written in the sorted text: the agreed one, which choosing a package does not change. */
+  const [sortedAmount, setSortedAmount] = useState('');
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
+  // The less used fields open by themselves when the order already has something in them.
+  const [moreOpen, setMoreOpen] = useState(
+    Boolean(initialBooking && (initialExtras.length > 0 || initialBooking.notes || initialBooking.printCost > 0 || initialBooking.photographerFee > 0))
+  );
   const confirm = useConfirm();
   const close = async () => {
     if (saving) return;
@@ -180,17 +186,10 @@ export function BookingEditorModal({
   const extrasTotal = sumExtras(extras);
   const totalAmount = baseAmt + extrasTotal;
   const depositAmount = parseNumberOrZero(normalizeToLatin(depositText));
+  const settled = totalAmount > 0 && depositAmount >= totalAmount;
+  const currency = profile.currency || 'ج.م';
+  const en = lang === 'en';
 
-  const slotConflicts = useMemo(
-    () =>
-      findBookingConflicts(
-        sessionDateMillis,
-        existingBookings,
-        initialBooking?.id ?? '',
-        hasExplicitTime
-      ),
-    [sessionDateMillis, existingBookings, initialBooking?.id, hasExplicitTime]
-  );
   const photoConflicts = useMemo(
     () =>
       findPhotographerConflicts(
@@ -203,7 +202,7 @@ export function BookingEditorModal({
     [sessionDateMillis, photographerName, existingBookings, initialBooking?.id, hasExplicitTime]
   );
 
-  const applyPackageTemplate = (pkgId: string) => {
+  const applyPackageTemplate = (pkgId: string, keepAmount = sortedAmount !== '' && baseAmountText === sortedAmount) => {
     const found = packages.find((p) => p.id === pkgId);
     if (!found) return;
     setPackageName(found.name);
@@ -212,7 +211,7 @@ export function BookingEditorModal({
       setOccasionType(found.category);
       setPresetOccasion(found.category);
     }
-    setBaseAmountText(String(found.price));
+    if (!keepAmount) setBaseAmountText(String(found.price));
     if (found.defaultPrintCost > 0) {
       setPrintCostText(String(found.defaultPrintCost));
     }
@@ -234,12 +233,14 @@ export function BookingEditorModal({
       setHasExplicitTime(true);
     }
     const saved = read.packageIsSaved ? packages.find((p) => p.name === read.packageName) : undefined;
-    if (saved) applyPackageTemplate(saved.id);
+    if (saved) applyPackageTemplate(saved.id, false);
     else if (read.packageName) setPackageName(read.packageName);
     if (read.occasion) setOccasionType(read.occasion);
     if (read.location) setLocation(read.location);
     if (read.total !== null) setBaseAmountText(String(read.total));
+    setSortedAmount(read.total !== null ? String(read.total) : '');
     if (read.deposit !== null) setDepositText(String(read.deposit));
+    if (read.payment) setPaymentMethod(read.payment);
     // Sorting the same text again replaces its notes instead of adding them twice.
     const mine = read.notes.join('\n');
     const others = (sortedNotes ? notes.replace(sortedNotes, '') : notes).trim();
@@ -329,345 +330,339 @@ export function BookingEditorModal({
           onSubmit={handleSubmit}
           onChange={() => setTouched(true)}
         >
-          {(slotConflicts.length > 0 || photoConflicts.length > 0) && (
-            <div className="card" style={{ borderColor: 'var(--amber)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13 }}>
-                <AlertTriangle size={16} />
-                <span>
-                  {photoConflicts.length > 0
-                    ? lang === 'en'
-                      ? `Photographer ${photographerName} has another session (${photoConflicts[0].clientName})`
-                      : `تنبيه: المصور ${photographerName} لديه حجز متعارض (${photoConflicts[0].clientName})`
-                    : lang === 'en'
-                      ? `Time slot overlaps with ${slotConflicts[0].clientName}`
-                      : `تنبيه تعارض وقت مع حجز: ${slotConflicts[0].clientName}`}
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* New orders only: an order that already has payments is edited field by field. */}
-          {!isEditing && <OrderTextCard packages={packages} lang={lang} onSorted={fillFrom} />}
-
-          {packages.length > 0 && (
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Quick Package Fill' : 'اختر باقة جاهزة'}</label>
-              <select className="field-select" defaultValue="" onChange={(e) => applyPackageTemplate(e.target.value)}>
-                <option value="">{lang === 'en' ? '— Choose saved package —' : '— اختر من باقات الاستوديو —'}</option>
-                {packages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.price} {profile.currency})
-                  </option>
-                ))}
-              </select>
-            </div>
+          {!isEditing && (
+            <OrderTextCard
+              memory={() => ({
+                packages: packages.map((p) => ({ name: p.name, price: p.price })),
+                places: [...new Set(existingBookings.map((b) => b.location))],
+                clientNames: existingBookings.map((b) => b.clientName),
+                prices: existingBookings.map((b) => b.totalAmount),
+              })}
+              currency={currency}
+              lang={lang}
+              onSorted={fillFrom}
+            />
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Receipt #' : 'رقم الإيصال'}</label>
-              <input className="field-input mono" value={receiptNumber} onChange={(e) => setReceiptNumber(e.target.value)} />
-            </div>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Status' : 'الحالة'}</label>
-              <select className="field-select" value={status} onChange={(e) => setStatus(e.target.value as BookingStatus)}>
-                <option value="CONFIRMED">{lang === 'en' ? 'Confirmed' : 'مؤكد'}</option>
-                <option value="PENDING">{lang === 'en' ? 'Pending Deposit' : 'بانتظار العربون'}</option>
-                <option value="IN_PROGRESS">{lang === 'en' ? 'In Progress' : 'جاري التنفيذ'}</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="field-group">
-            <label className="field-label">{lang === 'en' ? 'Client Name *' : 'اسم العميل *'}</label>
-            <input className="field-input" required value={clientName} onChange={(e) => setClientName(e.target.value)} />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Phone(s)' : 'رقم الهاتف (أو رقمين)'}</label>
-              <input
-                className="field-input"
-                type="tel"
-                value={clientPhone}
-                onChange={(e) => setClientPhone(e.target.value)}
-                placeholder="01xxxxxxxxx"
+          <FormSection title={en ? 'Client' : 'العميل'} icon={User}>
+            <FormRow label={en ? 'Client name *' : 'اسم العميل *'}>
+              <input required value={clientName} onChange={(e) => setClientName(e.target.value)} />
+            </FormRow>
+            <FormRow label={en ? 'Mobile / WhatsApp (one or two)' : 'رقم الموبايل / واتساب (أو رقمين)'}>
+              <input type="tel" value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} placeholder="01xxxxxxxxx" />
+            </FormRow>
+            <div className="form-pad">
+              <SaveContactButton
+                clientName={clientName}
+                sessionDateMillis={sessionDateMillis}
+                phone1={splitBookingPhones(clientPhone, '')[0]}
+                phone2={splitBookingPhones(clientPhone, '')[1]}
+                occasion={occasionType}
+                packageName={packageName}
+                location={location}
+                lang={lang}
+                onToast={onToast}
               />
             </div>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Occasion' : 'المناسبة'}</label>
+          </FormSection>
+
+          <FormSection title={en ? 'Date & place' : 'الموعد والمكان'} icon={CalendarDays}>
+            <div className="form-split">
+              <FormRow label={en ? 'Date' : 'التاريخ'}>
+                <input type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} />
+              </FormRow>
+              <FormRow label={en ? 'Time' : 'الساعة'}>
+                <input type="time" disabled={!hasExplicitTime} value={hasExplicitTime ? timeStr : ''} onChange={(e) => setTimeStr(e.target.value)} />
+              </FormRow>
+            </div>
+            <label className="form-row" style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 14 }}>
               <input
-                className="field-input"
+                type="checkbox"
+                checked={!hasExplicitTime}
+                onChange={(e) => setHasExplicitTime(!e.target.checked)}
+                style={{ width: 19, height: 19, margin: 0, accentColor: 'var(--accent)' }}
+              />
+              {en ? 'The time is not set yet' : 'الساعة لسه مش محددة'}
+            </label>
+            <FormRow label={en ? 'Location / venue' : 'مكان التصوير / القاعة'}>
+              <input value={location} onChange={(e) => setLocation(e.target.value)} />
+            </FormRow>
+          </FormSection>
+
+          <FormSection title={en ? 'Package & occasion' : 'الباقة والمناسبة'} icon={Camera}>
+            {packages.length > 0 && (
+              <FormRow label={en ? 'Saved packages' : 'اختار من باقاتك'}>
+                <select value={packages.find((p) => p.name === packageName)?.id ?? ''} onChange={(e) => applyPackageTemplate(e.target.value)}>
+                  <option value="">{en ? 'Choose a package' : 'اختار باقة'}</option>
+                  {packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({formatMoney(p.price, currency, lang)})
+                    </option>
+                  ))}
+                </select>
+              </FormRow>
+            )}
+            <FormRow label={en ? 'Package or offer details *' : 'الباقة أو تفاصيل العرض *'}>
+              <input required value={packageName} onChange={(e) => setPackageName(e.target.value)} />
+            </FormRow>
+            <FormRow label={en ? 'Occasion' : 'المناسبة'}>
+              <input
                 data-testid="occasion-input"
                 maxLength={80}
                 value={occasionType}
                 onChange={(e) => setOccasionType(e.target.value)}
-                placeholder={lang === 'en' ? 'Write any occasion' : 'اكتب المناسبة زي ما تحب'}
+                placeholder={en ? 'Write any occasion' : 'اكتب المناسبة زي ما تحب'}
               />
-            </div>
-          </div>
+            </FormRow>
+          </FormSection>
 
-          <div className="row-wrap">
-            <SaveContactButton
-              clientName={clientName}
-              sessionDateMillis={sessionDateMillis}
-              phone1={splitBookingPhones(clientPhone, '')[0]}
-              phone2={splitBookingPhones(clientPhone, '')[1]}
-              occasion={occasionType}
-              packageName={packageName}
-              location={location}
-              lang={lang}
-              onToast={onToast}
-            />
-          </div>
-
-          <div className="field-group">
-            <label className="field-label">{lang === 'en' ? 'Package / Session Type *' : 'الباقة / نوع السيشن *'}</label>
-            <input className="field-input" required value={packageName} onChange={(e) => setPackageName(e.target.value)} />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Session Date' : 'تاريخ الجلسة'}</label>
-              <input type="date" className="field-input" value={dateStr} onChange={(e) => setDateStr(e.target.value)} />
-            </div>
-            <div className="field-group">
-              <label className="field-label">
-                <input
-                  type="checkbox"
-                  checked={hasExplicitTime}
-                  onChange={(e) => setHasExplicitTime(e.target.checked)}
-                  style={{ marginInlineEnd: 6 }}
+          <FormSection title={en ? 'Payment' : 'الحساب'} icon={Wallet}>
+            <div className="form-pad">
+              <div className="two-cols">
+                <FormAmount
+                  label={en ? `Price (${currency})` : `السعر (${currency})`}
+                  value={baseAmountText}
+                  onChange={(e) => setBaseAmountText(e.target.value)}
                 />
-                {lang === 'en' ? 'Specific Time' : 'وقت محدد'}
-              </label>
-              <input
-                type="time"
-                className="field-input"
-                disabled={!hasExplicitTime}
-                value={timeStr}
-                onChange={(e) => setTimeStr(e.target.value)}
-              />
+                <FormAmount
+                  label={en ? `Deposit (${currency})` : `العربون (${currency})`}
+                  value={depositText}
+                  onChange={(e) => setDepositText(e.target.value)}
+                />
+              </div>
+              {totalAmount > 0 && depositAmount > totalAmount && (
+                <div style={{ color: 'var(--amber)', fontWeight: 700, fontSize: 13 }}>
+                  {en ? 'The deposit is more than the price. Check the amounts.' : 'العربون أكبر من السعر، راجع المبالغ.'}
+                </div>
+              )}
+              <span className="field-label">{en ? 'Payment method' : 'طريقة الدفع'}</span>
+              <div className="row-wrap">
+                {(Object.keys(PAYMENT_METHODS) as PaymentMethod[]).map((method) => (
+                  <button
+                    key={method}
+                    type="button"
+                    className={`chip ${paymentMethod === method ? 'active' : ''}`}
+                    aria-pressed={paymentMethod === method}
+                    onClick={() => {
+                      setTouched(true);
+                      setPaymentMethod(method);
+                    }}
+                  >
+                    {PAYMENT_METHODS[method][en ? 1 : 0]}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Venue / Location' : 'المكان / القاعة'}</label>
-              <input className="field-input" value={location} onChange={(e) => setLocation(e.target.value)} />
-            </div>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Photographer' : 'المصور المكلف'}</label>
-              <input className="field-input" value={photographerName} onChange={(e) => setPhotographerName(e.target.value)} />
-            </div>
-          </div>
+          </FormSection>
 
           {teamChoices.length > 0 && (
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Shoot team' : 'فريق التصوير'}</label>
-              <div className="row-wrap">
-                {teamChoices.map(({ email, name }) => {
-                  const selected = assignedEmails.includes(email);
-                  return (
-                    <button
-                      key={email}
-                      type="button"
-                      className={`chip ${selected ? 'active' : ''}`}
-                      aria-pressed={selected}
-                      onClick={() => {
-                        setTouched(true);
-                        setAssignedEmails((cur) =>
-                          selected ? cur.filter((e) => e !== email) : [...cur, email].slice(0, 10)
-                        );
-                        if (!selected && !photographerName.trim()) setPhotographerName(name);
-                      }}
-                    >
-                      {name}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="muted-text" style={{ fontSize: 12 }}>
-                {lang === 'en'
-                  ? "Everyone you pick gets this order: the client's details, the price, what is left, and their own fee."
-                  : 'كل واحد تختاره بيوصله الأوردر: بيانات العميل وحسابه والباقي، وأجره هو بس.'}
+            <FormSection
+              title={en ? 'Shoot team' : 'فريق التصوير'}
+              subtitle={en ? 'A member only sees orders sent to them' : 'العضو بيشوف الأوردرات اللي اتبعتت له بس'}
+              icon={Users}
+            >
+              <div className="form-pad">
+                <div className="row-wrap">
+                  {teamChoices.map(({ email, name }) => {
+                    const selected = assignedEmails.includes(email);
+                    return (
+                      <button
+                        key={email}
+                        type="button"
+                        className={`chip ${selected ? 'active' : ''}`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setTouched(true);
+                          setAssignedEmails((cur) =>
+                            selected ? cur.filter((e) => e !== email) : [...cur, email].slice(0, 10)
+                          );
+                          if (!selected && !photographerName.trim()) setPhotographerName(name);
+                        }}
+                      >
+                        {name}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               {assignedEmails.map((email) => {
                 const name = teamChoices.find((c) => c.email === email)?.name ?? email.split('@')[0];
                 return (
-                  <div className="field-group" key={`fee-${email}`}>
-                    <label className="field-label">{lang === 'en' ? `${name}'s fee` : `أجر ${name}`}</label>
+                  <FormRow key={`fee-${email}`} label={en ? `${name}'s fee (${currency})` : `أجر ${name} (${currency})`}>
                     <input
-                      className="field-input mono"
+                      className="mono"
                       inputMode="decimal"
+                      placeholder="0"
                       value={crewFeeTexts[email] ?? ''}
                       onChange={(e) => setCrewFeeTexts((cur) => ({ ...cur, [email]: e.target.value }))}
                       data-testid={`crew-fee-${email}`}
                     />
-                  </div>
+                  </FormRow>
                 );
               })}
               {assignedEmails.length > 0 && (
-                <div className="field-group">
-                  <label className="field-label">{lang === 'en' ? 'What the team needs to do' : 'التفاصيل المطلوبة من الفريق'}</label>
+                <FormRow label={en ? 'What the team needs to do' : 'التفاصيل المطلوبة من الفريق'}>
                   <textarea
-                    className="field-input"
                     rows={2}
                     value={crewNote}
                     onChange={(e) => setCrewNote(e.target.value.slice(0, 1000))}
-                    placeholder={lang === 'en' ? 'Shown to the member on their order' : 'بتظهر للعضو في الأوردر بتاعه'}
+                    placeholder={en ? 'Shown to the member on their order' : 'بتظهر للعضو في الأوردر بتاعه'}
                   />
-                </div>
+                </FormRow>
               )}
-            </div>
+            </FormSection>
           )}
 
-          {/* Pricing & Extras */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Package Price' : 'سعر الباقة الأساسي'}</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                className="field-input mono"
-                value={baseAmountText}
-                onChange={(e) => setBaseAmountText(e.target.value)}
-                placeholder="0"
+          <FormSection title={en ? 'How did they find you? (optional)' : 'العميل جه منين؟ (اختياري)'} icon={Megaphone}>
+            <div className="form-pad" data-testid="client-source">
+              <ClientSourceField
+                {...cameFrom}
+                campaigns={campaigns}
+                lang={lang}
+                onChange={(kind, campaign) => {
+                  setCameFrom({ kind, campaign });
+                  setTouched(true);
+                }}
               />
             </div>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Deposit Paid' : 'العربون المدفوع'}</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                className="field-input mono"
-                value={depositText}
-                onChange={(e) => setDepositText(e.target.value)}
-                placeholder="0"
-              />
-            </div>
-          </div>
+          </FormSection>
 
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="row-between">
-              <span className="field-label">{lang === 'en' ? 'Extras' : 'الإضافات'}</span>
-              <button
-                type="button"
-                className="btn btn-sm btn-soft"
-                onClick={() => setExtraRows((prev) => [...prev, { label: '', priceText: '' }])}
-              >
-                <Plus size={14} />
-                <span>{lang === 'en' ? 'Add Extra' : 'إضافة بند'}</span>
-              </button>
-            </div>
-            {extraRows.map((ex, idx) => (
-              <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.6fr) minmax(0, 1fr) auto', gap: 6, alignItems: 'center' }}>
-                <input
-                  className="field-input"
-                  value={ex.label}
-                  onChange={(e) =>
-                    setExtraRows((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))
-                  }
-                  placeholder={lang === 'en' ? 'Item name' : 'اسم الإضافة'}
-                />
-                <input
-                  className="field-input mono"
-                  inputMode="decimal"
-                  value={ex.priceText}
-                  onChange={(e) =>
-                    setExtraRows((prev) => prev.map((it, i) => (i === idx ? { ...it, priceText: e.target.value } : it)))
-                  }
-                  placeholder="0"
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => setExtraRows((prev) => prev.filter((_, i) => i !== idx))}
-                >
-                  <Trash2 size={14} />
-                </button>
+          <section className="form-section">
+            <button type="button" className="form-more" aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)} data-testid="more-details">
+              <span className="form-head">
+                <span className="form-badge"><SlidersHorizontal size={17} aria-hidden /></span>
+                <span>
+                  <strong style={{ fontSize: 16, display: 'block' }}>{en ? 'More details (optional)' : 'تفاصيل إضافية (اختياري)'}</strong>
+                  <span className="muted-text" style={{ fontSize: 12.5 }}>
+                    {en ? 'Notes, add-ons, photographer, status' : 'ملاحظات، إضافات، المصور، الحالة'}
+                  </span>
+                </span>
+              </span>
+              <ChevronDown size={20} style={{ flex: 'none', transform: moreOpen ? 'rotate(180deg)' : undefined }} />
+            </button>
+            {moreOpen && (
+              <>
+                <FormRow label={en ? 'Notes' : 'ملاحظات'}>
+                  <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </FormRow>
+                <div className="form-split">
+                  <FormRow label={en ? 'Status' : 'الحالة'}>
+                    <select value={status} onChange={(e) => setStatus(e.target.value as BookingStatus)}>
+                      <option value="CONFIRMED">{en ? 'Confirmed' : 'مؤكد'}</option>
+                      <option value="PENDING">{en ? 'Pending deposit' : 'بانتظار العربون'}</option>
+                      <option value="IN_PROGRESS">{en ? 'In progress' : 'جاري التنفيذ'}</option>
+                    </select>
+                  </FormRow>
+                  <FormRow label={en ? 'Receipt #' : 'رقم الإيصال'}>
+                    <input className="mono" value={receiptNumber} onChange={(e) => setReceiptNumber(e.target.value)} />
+                  </FormRow>
+                </div>
+                <div className="form-row">
+                  <div className="row-between" style={{ marginBottom: extraRows.length > 0 ? 8 : 0 }}>
+                    <span className="form-row-label">{en ? 'Add-ons (album, reels...)' : 'إضافات على الباقة (ألبوم، ريلز...)'}</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-soft"
+                      onClick={() => {
+                        setTouched(true);
+                        setExtraRows((prev) => [...prev, { label: '', priceText: '' }]);
+                      }}
+                    >
+                      <Plus size={14} />
+                      <span>{en ? 'Add' : 'إضافة بند'}</span>
+                    </button>
+                  </div>
+                  <div className="stack" style={{ gap: 6 }}>
+                    {extraRows.map((ex, idx) => (
+                      <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.6fr) minmax(0, 1fr) auto', gap: 6, alignItems: 'center' }}>
+                        <input
+                          className="field-input"
+                          value={ex.label}
+                          onChange={(e) =>
+                            setExtraRows((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))
+                          }
+                          placeholder={lang === 'en' ? 'Item name' : 'اسم الإضافة'}
+                        />
+                        <input
+                          className="field-input mono"
+                          inputMode="decimal"
+                          value={ex.priceText}
+                          onChange={(e) =>
+                            setExtraRows((prev) => prev.map((it, i) => (i === idx ? { ...it, priceText: e.target.value } : it)))
+                          }
+                          placeholder="0"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          onClick={() => setExtraRows((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="form-private">
+                  <div className="row-wrap muted-text" style={{ gap: 6, padding: '2px 16px', fontSize: 12.5 }}>
+                    <Lock size={14} aria-hidden />
+                    <span>{en ? "For the studio only, not on the client's receipt" : 'للإدارة بس، مش بيظهر في إيصال العميل'}</span>
+                  </div>
+                  <FormRow
+                    label={en ? 'Photographer in charge' : 'اسم المصور المسؤول'}
+                    // One quiet line, only when the same photographer is on two shoots at once.
+                    hint={photoConflicts.length > 0 ? (en ? 'This photographer has another shoot at this time' : 'المصور ده عنده تصوير تاني في نفس الوقت') : undefined}
+                  >
+                    <input value={photographerName} onChange={(e) => setPhotographerName(e.target.value)} />
+                  </FormRow>
+                  {perms.canSeeProfitAndExpenses && (
+                    <div className="form-split">
+                      <FormRow label={en ? 'Printing' : 'الطباعة'}>
+                        <input className="mono" inputMode="decimal" placeholder="0" value={printCostText} onChange={(e) => setPrintCostText(e.target.value)} />
+                      </FormRow>
+                      <FormRow label={en ? "Photographer's fee" : 'أجر المصور (لو مفيش فريق)'}>
+                        <input
+                          className="mono"
+                          inputMode="decimal"
+                          placeholder="0"
+                          value={photographerFeeText}
+                          onChange={(e) => setPhotographerFeeText(e.target.value)}
+                        />
+                      </FormRow>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* Always in view: what the order comes to, and the save button. */}
+          <div className="form-bar">
+            <div className="bar-amounts">
+              <div>
+                <span>{extrasTotal > 0 ? (en ? 'Total with add-ons' : 'الإجمالي بالإضافات') : en ? 'Price' : 'السعر'}</span>
+                <strong className="mono">{formatMoney(totalAmount, currency, lang)}</strong>
               </div>
-            ))}
-            <div className="row-between" style={{ paddingTop: 4 }}>
-              <span className="muted-text">{lang === 'en' ? 'Final Total:' : 'الإجمالي النهائي:'}</span>
-              <strong className="mono" style={{ color: 'var(--accent-ink)', fontSize: 15 }}>
-                {formatMoney(totalAmount, profile.currency || 'ج.م', lang)}
-              </strong>
+              <div>
+                <span>{en ? 'Deposit' : 'العربون'}</span>
+                <strong className="mono">{formatMoney(depositAmount, currency, lang)}</strong>
+              </div>
+              <div data-testid="remaining-amount">
+                <span>{en ? 'Remaining' : 'المتبقي'}</span>
+                <strong className="mono" style={{ color: settled ? 'var(--emerald)' : 'var(--amber)' }}>
+                  {settled ? (en ? 'Settled ✓' : 'خالص ✓') : formatMoney(Math.max(0, totalAmount - depositAmount), currency, lang)}
+                </strong>
+              </div>
             </div>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving
+                ? en ? 'Saving...' : 'جاري الحفظ...'
+                : isEditing
+                  ? en ? 'Save changes' : 'حفظ التعديلات'
+                  : en ? 'Save booking & issue receipt' : 'حفظ الحجز وإصدار الإيصال'}
+            </button>
           </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Method' : 'طريقة الدفع'}</label>
-              <select
-                className="field-select"
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-              >
-                <option value="CASH">{lang === 'en' ? 'Cash' : 'نقدي'}</option>
-                <option value="INSTAPAY">InstaPay</option>
-                <option value="VODAFONE_CASH">{lang === 'en' ? 'Vodafone' : 'فودافون'}</option>
-                <option value="BANK_TRANSFER">{lang === 'en' ? 'Bank' : 'تحويل'}</option>
-                <option value="CARD">{lang === 'en' ? 'Card' : 'كارت'}</option>
-              </select>
-            </div>
-            {perms.canSeeProfitAndExpenses && (<>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Print Cost' : 'الطباعة'}</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                className="field-input mono"
-                value={printCostText}
-                onChange={(e) => setPrintCostText(e.target.value)}
-                placeholder="0"
-              />
-            </div>
-            <div className="field-group">
-              <label className="field-label">{lang === 'en' ? 'Photographer fee (when no team is picked)' : 'أجر المصور (لو مفيش فريق)'}</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                className="field-input mono"
-                value={photographerFeeText}
-                onChange={(e) => setPhotographerFeeText(e.target.value)}
-                placeholder="0"
-              />
-            </div>
-            </>)}
-          </div>
-
-          <div className="field-group" data-testid="client-source">
-            <span className="field-label">{lang === 'en' ? 'How did they find you? (optional)' : 'العميل جه منين؟ (اختياري)'}</span>
-            <ClientSourceField
-              {...cameFrom}
-              campaigns={campaigns}
-              lang={lang}
-              onChange={(kind, campaign) => {
-                setCameFrom({ kind, campaign });
-                setTouched(true);
-              }}
-            />
-          </div>
-
-          <div className="field-group">
-            <label className="field-label">{lang === 'en' ? 'Notes' : 'ملاحظات'}</label>
-            <textarea className="field-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </div>
-
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving
-              ? lang === 'en'
-                ? 'Saving...'
-                : 'جاري الحفظ...'
-              : isEditing
-                ? lang === 'en'
-                  ? 'Save Changes'
-                  : 'حفظ التعديلات'
-                : lang === 'en'
-                  ? 'Create Booking & Issue Receipt'
-                  : 'حفظ الحجز وإصدار الإيصال'}
-          </button>
         </form>
     </Sheet>
   );

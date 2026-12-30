@@ -539,6 +539,241 @@ button.card {
   background: var(--surface);
 }
 
+/* A form made of sections: one card per subject, its fields as rows with thin lines between them */
+.form-section {
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.form-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px 9px;
+}
+
+.form-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.form-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.form-badge {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.form-row {
+  display: block;
+  position: relative;
+  min-width: 0;
+  padding: 9px 16px 8px;
+}
+
+.form-row:not(.form-head + .form-row):not(.form-split > .form-row)::before,
+.form-split:not(.form-head + .form-split)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  inset-inline: 16px;
+  height: 1px;
+  background: var(--border);
+}
+
+.form-row:focus-within {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.form-row-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.form-row-hint {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.form-row > input:not([type='checkbox']),
+.form-row > select,
+.form-row > textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+  font-weight: 500;
+  text-align: start;
+}
+
+/* A phone number is written left to right, but its row starts on the right in Arabic. */
+[dir='rtl'] .form-row > input[type='tel'] {
+  text-align: right;
+}
+
+.sheet-body:has(.form-bar) {
+  scroll-padding: 40px 0 130px;
+}
+
+.form-row > textarea {
+  min-height: 58px;
+  resize: vertical;
+}
+
+.form-row > select option {
+  color: #18181b;
+}
+
+[data-theme='dark'] .form-row > input {
+  color-scheme: dark;
+}
+
+.form-row > :disabled {
+  color: var(--muted);
+}
+
+.form-split {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.form-split > .form-row + .form-row {
+  border-inline-start: 1px solid var(--border);
+}
+
+.form-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 16px 15px;
+}
+
+.form-amount {
+  min-width: 0;
+  padding: 9px 13px 7px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1.5px solid transparent;
+}
+
+.form-amount:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.form-amount label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.form-amount input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 21px;
+  font-weight: 800;
+  text-align: start;
+}
+
+.form-more {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  padding: 0 16px 0 0;
+  cursor: pointer;
+}
+
+[dir='rtl'] .form-more {
+  padding: 0 0 0 16px;
+}
+
+.form-private {
+  margin: 8px 12px 14px;
+  padding: 6px 0;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+
+/* The amounts and the save button stay in view while the form scrolls under them. */
+.form-bar {
+  position: sticky;
+  bottom: calc((var(--safe-bottom) + 24px) * -1);
+  margin: 0 -16px calc((var(--safe-bottom) + 24px) * -1);
+  padding: 10px 16px calc(var(--safe-bottom) + 12px);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  z-index: 2;
+}
+
+.form-bar .btn {
+  width: 100%;
+}
+
+.bar-amounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  text-align: center;
+}
+
+.bar-amounts span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sorted-amounts {
+  padding: 9px 4px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.sorted-amounts span,
+.sorted-amounts strong {
+  color: var(--on-accent-soft);
+}
+
+.bar-amounts strong {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
 .search-field {
   position: relative;
 }

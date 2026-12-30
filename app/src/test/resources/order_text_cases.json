@@ -5,8 +5,7 @@
       "title": "the owner's example",
       "text": "سارة أحمد علي\n01000000001\n01000000002 كريم\n11/1/2027التاريخ\nمكان التصوير قصر الامير طاز\nهحجز half day\nمكان القاعه فندق اكوا هاوس خليفه المأمون الحي التامن مدينه نصر",
       "name": "سارة أحمد علي", "phones": ["01000000001", "01000000002"], "date": "2027-01-11", "package": "half day",
-      "location": "قصر الامير طاز",
-      "notes": ["القاعة: فندق اكوا هاوس خليفه المأمون الحي التامن مدينه نصر", "كريم: 01000000002"]
+      "location": "قصر الامير طاز", "notes": ["القاعة: فندق اكوا هاوس خليفه المأمون الحي التامن مدينه نصر", "كريم: 01000000002"]
     },
     {
       "title": "the same details in another order",
@@ -23,34 +22,35 @@
     {
       "title": "Arabic digits, labels with colons, a value on the next line",
       "text": "الاسم: منى حسن\nالموبايل: ٠١٠٠٠٠٠٠٠٠٣\nالتاريخ: الجمعة ٢٠٢٧/٢/٥\nالساعة: ٦:٣٠ مساءً\nمكان التصوير:\nحديقة الأزهر\nالمناسبة: خطوبة",
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-05", "time": "18:30", "location": "حديقة الأزهر", "occasion": "خطوبة"
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-05", "time": "18:30", "occasion": "خطوبة",
+      "location": "حديقة الأزهر"
     },
     {
       "title": "one saved package matches a half day said in Arabic",
       "text": "منى حسن\n01000000003\n15 فبراير 2027\nعايزة احجز نص يوم",
-      "packages": ["Half Day", "Full Day"],
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "package": "Half Day", "saved": true
+      "packages": ["Half Day", "Full Day"], "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "package": "Half Day",
+      "saved": true
     },
     {
       "title": "several saved packages match, so none is chosen",
       "text": "منى حسن\n01000000003\n15/2/2027\nهحجز half day",
-      "packages": ["Half Day Gold", "Half Day Silver"],
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "package": "half day", "warnings": ["SEVERAL_PACKAGES"]
+      "packages": ["Half Day Gold", "Half Day Silver"], "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15",
+      "package": "half day", "warnings": ["SEVERAL_PACKAGES"]
     },
     {
       "title": "money",
       "text": "منى حسن\n01000000003\n15/2/2027\nالسعر 5,000 جنيه\nدفعت عربون 1500",
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1500
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1500, "remaining": 3500
     },
     {
       "title": "money on one line, thousands in words, deposit label after the number",
       "text": "منى حسن 01000000003 - 15/2/2027\nالاتفاق 6 الاف و 1000 عربون",
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 6000, "deposit": 1000
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 6000, "deposit": 1000, "remaining": 5000
     },
     {
-      "title": "a plain number is never taken for money",
+      "title": "one amount without a name is taken for the price, and pointed out",
       "text": "منى حسن\n01000000003\n15/2/2027\n5000",
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "notes": ["5000"]
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "warnings": ["MONEY_GUESSED"]
     },
     {
       "title": "no year is the next one coming",
@@ -106,7 +106,7 @@
     {
       "title": "a greeting is not a name",
       "text": "السلام عليكم\nمساء الخير\nمنى حسن\n01000000003\n15/2/2027",
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "notes": ["السلام عليكم", "مساء الخير"]
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15"
     },
     {
       "title": "only a hall, with its address on the next line",
@@ -121,7 +121,8 @@
     {
       "title": "two dates: the first is used and the other is kept",
       "text": "منى حسن\n01000000003\nالفرح 15/2/2027\nكتب الكتاب 12/2/2027",
-      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "occasion": "زفاف", "notes": ["كتب الكتاب 12/2/2027"], "warnings": ["SECOND_DATE"]
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "occasion": "زفاف", "notes": ["كتب الكتاب 12/2/2027"],
+      "warnings": ["SECOND_DATE"]
     },
     {
       "title": "a date that does not exist",
@@ -131,7 +132,8 @@
     {
       "title": "Farah is a name here, not a wedding",
       "text": "فرح محمد\n01000000003\n15/2/2027\nسيشن خطوبة\nملاحظات: محتاجين درون",
-      "name": "فرح محمد", "phones": ["01000000003"], "date": "2027-02-15", "package": "سيشن خطوبة", "occasion": "خطوبة", "notes": ["محتاجين درون"]
+      "name": "فرح محمد", "phones": ["01000000003"], "date": "2027-02-15", "package": "سيشن خطوبة", "occasion": "خطوبة",
+      "notes": ["محتاجين درون"]
     },
     {
       "title": "an occasion he names himself stays in his words",
@@ -141,7 +143,251 @@
     {
       "title": "English",
       "text": "Mona Hassan\n01000000003\nFeb 15 2027 5pm\nLocation: Garden City\nPackage: Full Day",
-      "name": "Mona Hassan", "phones": ["01000000003"], "date": "2027-02-15", "time": "17:00", "location": "Garden City", "package": "Full Day"
+      "name": "Mona Hassan", "phones": ["01000000003"], "date": "2027-02-15", "time": "17:00", "package": "Full Day",
+      "location": "Garden City"
+    },
+    {
+      "title": "a deposit written after its amount, before the price",
+      "text": "1000 عربون 5000",
+      "total": 5000, "deposit": 1000, "remaining": 4000, "warnings": ["NO_NAME", "NO_PHONE", "NO_DATE"]
+    },
+    {
+      "title": "everything jumbled on one line",
+      "text": "1000 ديبوزيت 5000 سارة أحمد قصر البارون 01000000003 الساعة 5 مساء 15/2/2027",
+      "name": "سارة أحمد", "phones": ["01000000003"], "date": "2027-02-15", "time": "17:00", "location": "قصر البارون", "total": 5000,
+      "deposit": 1000, "remaining": 4000
+    },
+    {
+      "title": "another jumble of the same order",
+      "text": "قصر البارون 15/2/2027 السعر 5000 01000000003 1000 ديبوزيت سارة أحمد",
+      "name": "سارة أحمد", "phones": ["01000000003"], "date": "2027-02-15", "location": "قصر البارون", "total": 5000, "deposit": 1000,
+      "remaining": 4000
+    },
+    {
+      "title": "remaining and deposit give the price",
+      "text": "الباقي 4000 والديبوزيت 1000 محمود علي 01000000003 يوم 15/2/2027",
+      "name": "محمود علي", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1000, "remaining": 4000
+    },
+    {
+      "title": "remaining and price give the deposit",
+      "text": "المتبقي 6000 من 8000 هدى سامي 01000000003 15/2/2027",
+      "name": "هدى سامي", "phones": ["01000000003"], "date": "2027-02-15", "total": 8000, "deposit": 2000, "remaining": 6000
+    },
+    {
+      "title": "two amounts without names",
+      "text": "01000000003 سارة أحمد 5000 1000 15/2/2027 قصر البارون زفاف",
+      "name": "سارة أحمد", "phones": ["01000000003"], "date": "2027-02-15", "occasion": "زفاف", "location": "قصر البارون", "total": 5000,
+      "deposit": 1000, "remaining": 4000, "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "two amounts, the second more than half: it is what is left",
+      "text": "5000 4000 منى حسن 01000000003 15/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1000, "remaining": 4000,
+      "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "three amounts that add up",
+      "text": "8000 6000 2000 منى حسن 01000000003 15/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 8000, "deposit": 2000, "remaining": 6000,
+      "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "names of amounts together, amounts together",
+      "text": "السعر والعربون 5000 و 1000 منى حسن 01000000003 15/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1000, "remaining": 4000
+    },
+    {
+      "title": "amounts that do not add up are pointed out",
+      "text": "الديبوزيت 2000 المتبقي 3000 السعر 6000 منى حسن 01000000003 15/2/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-15", "total": 6000, "deposit": 2000, "remaining": 3000,
+      "warnings": ["MONEY_MISMATCH"]
+    },
+    {
+      "title": "amounts in words",
+      "text": "خمس الاف ونص عربون الف مريم خالد 01000000003 15/2/2027",
+      "name": "مريم خالد", "phones": ["01000000003"], "date": "2027-02-15", "total": 5500, "deposit": 1000, "remaining": 4500
+    },
+    {
+      "title": "more amounts in words",
+      "text": "الف وخمسميه ديبوزيت والباقي تلات الاف ونص منى سعيد 01000000003 15/2/2027",
+      "name": "منى سعيد", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1500, "remaining": 3500
+    },
+    {
+      "title": "half of the price, by InstaPay",
+      "text": "منى حسن 7000 دفعت نص المبلغ انستاباي 01000000003 20/3/2027",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-03-20", "total": 7000, "deposit": 3500, "remaining": 3500,
+      "payment": "INSTAPAY"
+    },
+    {
+      "title": "a part in percent",
+      "text": "دفعت 20% والسعر 6000 بسملة وائل 01000000003 15/2/2027",
+      "name": "بسملة وائل", "phones": ["01000000003"], "date": "2027-02-15", "total": 6000, "deposit": 1200, "remaining": 4800
+    },
+    {
+      "title": "paid in full, after congratulations",
+      "text": "الف مبروك يا سارة أحمد 01000000003 السعر 4500 مدفوع بالكامل 15/2/2027",
+      "name": "سارة أحمد", "phones": ["01000000003"], "date": "2027-02-15", "total": 4500, "deposit": 4500, "remaining": 0
+    },
+    {
+      "title": "cash and remaining",
+      "text": "دفع 1500 كاش وفاضل 3500 شهد أيمن 01000000003 15/2/2027",
+      "name": "شهد أيمن", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1500, "remaining": 3500,
+      "payment": "CASH"
+    },
+    {
+      "title": "spelling mistakes in the names of amounts",
+      "text": "العربووون 700 الاجمالى 3,500 ج نور الشريف 01000000003 15/2/2027",
+      "name": "نور الشريف", "phones": ["01000000003"], "date": "2027-02-15", "total": 3500, "deposit": 700, "remaining": 2800
+    },
+    {
+      "title": "thousands with k",
+      "text": "المكان بورتو نايل الاسم آية محمد تليفون 01000000003 سعر 6k ديبوزيت 2k 15/2/2027",
+      "name": "آية محمد", "phones": ["01000000003"], "date": "2027-02-15", "location": "بورتو نايل", "total": 6000, "deposit": 2000,
+      "remaining": 4000
+    },
+    {
+      "title": "reels already counted do not hide the price",
+      "text": "سيشن + 2 ريلز 4500 عربون 1500 فاضل 3000 قصر عابدين أحمد سمير 01000000003 01000000004 15/4/2027 4 م",
+      "name": "أحمد سمير", "phones": ["01000000003", "01000000004"], "date": "2027-04-15", "time": "16:00", "package": "سيشن + 2 ريلز",
+      "location": "قصر عابدين", "total": 4500, "deposit": 1500, "remaining": 3000
+    },
+    {
+      "title": "numbers of an address are not money",
+      "text": "عمارة 150 شارع 250 المعادي 5000 إسراء علي 01000000003 15/2/2027",
+      "name": "إسراء علي", "phones": ["01000000003"], "date": "2027-02-15", "location": "عمارة 150 شارع 250 المعادي", "total": 5000,
+      "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "an old price beside the new one stays in the notes",
+      "text": "السعر 5000 بدل 6000 العربون 1000 حنين علاء 01000000003 15/2/2027",
+      "name": "حنين علاء", "phones": ["01000000003"], "date": "2027-02-15", "total": 5000, "deposit": 1000, "remaining": 4000,
+      "notes": ["بدل 6000"], "warnings": ["MONEY_UNCLEAR"]
+    },
+    {
+      "title": "a small amount beside a saved package is its deposit",
+      "text": "1000 ياسمين طارق 01000000003 10/1/2027 سيشن خارجي قصر البارون",
+      "packages": ["سيشن خارجي"], "packagePrices": [3000], "name": "ياسمين طارق", "phones": ["01000000003"], "date": "2027-01-10",
+      "package": "سيشن خارجي", "saved": true, "location": "قصر البارون", "total": 3000, "deposit": 1000, "remaining": 2000,
+      "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "a small amount among large earlier prices is a deposit",
+      "text": "500 ياسمين طارق 01000000003 10/1/2027",
+      "orderPrices": [2000, 2500, 3000, 3500, 4000, 5000, 6000, 7000, 8000, 9000], "name": "ياسمين طارق", "phones": ["01000000003"],
+      "date": "2027-01-10", "deposit": 500, "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "a place known from earlier orders",
+      "text": "روز جاردن المنيل ياسمين طارق 01000000003 10/1/2027 4000",
+      "places": ["روز جاردن المنيل"], "name": "ياسمين طارق", "phones": ["01000000003"], "date": "2027-01-10",
+      "location": "روز جاردن المنيل", "total": 4000, "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "a client who tells a story",
+      "text": "السلام عليكم انا رنا مصطفى عايزة احجز سيشن يوم 20 يناير في حديقة الازهر رقمي 01000000003 والسعر 3000 ودفعت 1000 والباقي يوم التصوير",
+      "name": "رنا مصطفى", "phones": ["01000000003"], "date": "2027-01-20", "package": "سيشن", "location": "حديقة الازهر", "total": 3000,
+      "deposit": 1000, "remaining": 2000, "notes": ["والباقي يوم التصوير"], "warnings": ["YEAR_GUESSED"]
+    },
+    {
+      "title": "next Friday",
+      "text": "كتب كتاب قصر محمد علي 3000 هبة محمود الجمعة الجاية 01000000003 دفعت 500",
+      "name": "هبة محمود", "phones": ["01000000003"], "date": "2027-01-01", "occasion": "كتب كتاب", "location": "قصر محمد علي",
+      "total": 3000, "deposit": 500, "remaining": 2500, "warnings": ["DAY_GUESSED"]
+    },
+    {
+      "title": "tomorrow at five in words",
+      "text": "مريم خالد 01000000003 بكره الساعة خمسة العصر",
+      "name": "مريم خالد", "phones": ["01000000003"], "date": "2026-12-30", "time": "17:00", "warnings": ["DAY_GUESSED"]
+    },
+    {
+      "title": "the part of the day is written before the hour",
+      "text": "منى حسن 01000000003 2/2/2027 كتب كتاب المغرب الساعة 6",
+      "name": "منى حسن", "phones": ["01000000003"], "date": "2027-02-02", "time": "18:00", "occasion": "كتب كتاب"
+    },
+    {
+      "title": "bride and groom",
+      "text": "العروسة نورا والعريس كريم 01000000003 زفاف 12/6/2027 قاعة الياسمين 10000 عربون 3000 فودافون كاش",
+      "name": "نورا وكريم", "phones": ["01000000003"], "date": "2027-06-12", "occasion": "زفاف", "location": "قاعة الياسمين",
+      "total": 10000, "deposit": 3000, "remaining": 7000, "payment": "VODAFONE_CASH"
+    },
+    {
+      "title": "a hall, a client and an event with nothing between them",
+      "text": "باقي 3000 01000000003 قاعة الياسمين هدير صلاح محمد 5000 خطوبة 15/2/2027",
+      "name": "هدير صلاح محمد", "phones": ["01000000003"], "date": "2027-02-15", "occasion": "خطوبة", "location": "قاعة الياسمين",
+      "total": 5000, "deposit": 2000, "remaining": 3000
+    },
+    {
+      "title": "English in any order",
+      "text": "5,000 LE - 1,000 paid - Farida Hassan - 01000000003 - Maadi - 5 March 2027 - engagement",
+      "name": "Farida Hassan", "phones": ["01000000003"], "date": "2027-03-05", "occasion": "خطوبة", "location": "Maadi", "total": 5000,
+      "deposit": 1000, "remaining": 4000
+    },
+    {
+      "title": "Arabic digits in any order",
+      "text": "٥٠٠٠ جنيه ١٠٠٠ مقدم ٠١٠٠٠٠٠٠٠٠٣ دينا فؤاد ١٥-٢-٢٠٢٧ شارع المعز",
+      "name": "دينا فؤاد", "phones": ["01000000003"], "date": "2027-02-15", "location": "شارع المعز", "total": 5000, "deposit": 1000,
+      "remaining": 4000
+    },
+    {
+      "title": "a line for each thing, no names at all",
+      "text": "01000000003\nفستان ابيض طويل\nمي عادل\nالشيخ زايد\n8000\n2000\n12/5/2027",
+      "name": "مي عادل", "phones": ["01000000003"], "date": "2027-05-12", "location": "الشيخ زايد", "total": 8000, "deposit": 2000,
+      "remaining": 6000, "notes": ["فستان ابيض طويل"], "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "a name that ends in Abdullah",
+      "text": "6000 السعر\nرامي عبد الله\n01000000003\n500 ديبوزيت\n3/4/2027",
+      "name": "رامي عبد الله", "phones": ["01000000003"], "date": "2027-04-03", "total": 6000, "deposit": 500, "remaining": 5500
+    },
+    {
+      "title": "insta after an amount is how it was paid",
+      "text": "عربون 3000 انستا 01000000003 يارا محمود 14/2/2027 سعر 9000",
+      "name": "يارا محمود", "phones": ["01000000003"], "date": "2027-02-14", "total": 9000, "deposit": 3000, "remaining": 6000,
+      "payment": "INSTAPAY"
+    },
+    {
+      "title": "insta on its own is a note",
+      "text": "يارا محمود\n01000000003\n14/2/2027\nمن الانستا",
+      "name": "يارا محمود", "phones": ["01000000003"], "date": "2027-02-14", "notes": ["من الانستا"]
+    },
+    {
+      "title": "thousands in one word, and an amount with a comma that is one too many",
+      "text": "حساب خمستلاف\nيارا محمود\n01000000003\n14/2/2027\nعربون الف ونص\n9,000 سدد",
+      "name": "يارا محمود", "phones": ["01000000003"], "date": "2027-02-14", "total": 5000, "deposit": 1500, "remaining": 3500,
+      "notes": ["9,000 سدد"], "warnings": ["MONEY_UNCLEAR"]
+    },
+    {
+      "title": "whose number it is, at the end of a line",
+      "text": "هدير علي - 01000000003 العريس\nالمبلغ: 5000\nسيشن + 2 ريلز\n14/2/2027",
+      "name": "هدير علي", "phones": ["01000000003"], "date": "2027-02-14", "package": "سيشن + 2 ريلز", "total": 5000
+    },
+    {
+      "title": "what comes after whose number it is",
+      "text": "ت/ 01000000003 العريس / باقة جولد 4500\nكريم صلاح 14/2/2027",
+      "name": "كريم صلاح", "phones": ["01000000003"], "date": "2027-02-14", "package": "باقة جولد", "total": 4500,
+      "notes": ["العريس: 01000000003"], "warnings": ["MONEY_GUESSED"]
+    },
+    {
+      "title": "a package next to a name, and a hall with a package's name",
+      "text": "أحمد صلاح باقة جولد 01000000003 قاعة جولد 14/2/2027 فيديو درون",
+      "name": "أحمد صلاح", "phones": ["01000000003"], "date": "2027-02-14", "package": "باقة جولد", "location": "قاعة جولد",
+      "notes": ["فيديو درون"]
+    },
+    {
+      "title": "a labelled name ends at the comma",
+      "text": "العريس: كريم صلاح، باقة جولد، 14/2/2027\n01000000003",
+      "name": "كريم صلاح", "phones": ["01000000003"], "date": "2027-02-14", "package": "باقة جولد"
+    },
+    {
+      "title": "an album's size, and a number in bold",
+      "text": "ألبوم 30*80 سعر 7000\nعربون 1000 *01000000003*\nيارا محمود\n14/2/2027",
+      "name": "يارا محمود", "phones": ["01000000003"], "date": "2027-02-14", "package": "ألبوم 30×80", "total": 7000, "deposit": 1000,
+      "remaining": 6000
+    },
+    {
+      "title": "only what is left is known",
+      "text": "يارا محمود 01000000003 14/2/2027 الباقي 2500",
+      "name": "يارا محمود", "phones": ["01000000003"], "date": "2027-02-14", "remaining": 2500, "notes": ["المتبقي: 2500"]
     }
   ]
 }

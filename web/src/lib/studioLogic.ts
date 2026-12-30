@@ -540,27 +540,6 @@ export function generateReceiptNumber(existingNumbers: string[] = []): string {
   return `FS-${yearShort}${tail}`;
 }
 
-export function findBookingConflicts(
-  targetSessionMillis: number,
-  existingBookings: Booking[],
-  excludeBookingId = '',
-  targetHasExplicitTime = true,
-  windowMillis = DEFAULT_CONFLICT_WINDOW_MILLIS
-): Booking[] {
-  if (targetSessionMillis <= 0 || !targetHasExplicitTime) return [];
-  const safeWindow = Math.max(30 * 60 * 1000, windowMillis);
-  return existingBookings
-    .filter(
-      (b) =>
-        b.id !== excludeBookingId &&
-        b.hasExplicitTime &&
-        b.status !== 'CANCELLED' &&
-        b.sessionDateMillis > 0 &&
-        Math.abs(b.sessionDateMillis - targetSessionMillis) < safeWindow
-    )
-    .sort((a, b) => a.sessionDateMillis - b.sessionDateMillis);
-}
-
 export function findPhotographerConflicts(
   targetSessionMillis: number,
   photographerName: string,

@@ -5,7 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,19 +31,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Celebration
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -50,6 +65,8 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -59,11 +76,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
@@ -78,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -86,14 +105,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.OrderSource
-import com.example.data.SourceKind
-import com.example.ui.components.ClientSourceField
 import com.example.contacts.SaveToContactsButton
-import com.example.data.OrderTextResult
-import com.example.ui.components.OrderTextCard
-import com.example.data.LocalStudioPermissions
-import com.example.data.StudioMember
 import com.example.data.Booking
 import com.example.data.BookingAutoLifecycleLogic
 import com.example.data.BookingConflictDetector
@@ -101,21 +113,35 @@ import com.example.data.BookingStatus
 import com.example.data.ClientCrmAggregator
 import com.example.data.DeliveryStage
 import com.example.data.ExpenseAndTeamAnalytics
+import com.example.data.LocalStudioPermissions
+import com.example.data.OrderSource
+import com.example.data.OrderTextMemory
+import com.example.data.OrderTextResult
 import com.example.data.PaymentMethod
 import com.example.data.ReceiptExtra
 import com.example.data.ReceiptExtrasCodec
 import com.example.data.ReceiptPricingCalculator
 import com.example.data.ReceiptTheme
 import com.example.data.ReminderOption
+import com.example.data.SourceKind
 import com.example.data.StudioDigits
+import com.example.data.StudioMember
 import com.example.data.StudioPackage
 import com.example.data.StudioPhoneUtils
 import com.example.data.StudioProfile
 import com.example.location.EgyptVenueResolver
 import com.example.receipt.ReceiptGenerator
 import com.example.sync.GoogleSheetsSyncClient
+import com.example.ui.components.ChoiceChip
+import com.example.ui.components.ClientSourceField
 import com.example.ui.components.EditorialReceiptCard
-import com.example.ui.components.StudioSectionHeader
+import com.example.ui.components.FormAmount
+import com.example.ui.components.FormField
+import com.example.ui.components.FormLine
+import com.example.ui.components.FormPick
+import com.example.ui.components.FormSection
+import com.example.ui.components.plainFieldColors
+import com.example.ui.components.OrderTextCard
 import com.example.ui.components.semanticAmberColor
 import com.example.ui.components.semanticCrimsonColor
 import com.example.ui.components.semanticEmeraldColor
@@ -123,8 +149,8 @@ import com.example.ui.i18n.AppLocalization
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.localizedCurrency
 import com.example.ui.i18n.tr
-import com.example.ui.theme.MoneyFontFamily
 import com.example.ui.theme.LocalStudioTheme
+import com.example.ui.theme.MoneyFontFamily
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -134,7 +160,7 @@ class ClientSourceChoice(val kind: SourceKind?, val campaign: String)
 /** The most the database takes for an occasion. */
 private const val MAX_OCCASION = 80
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BookingEditorScreen(
     existingBooking: Booking?,
@@ -232,6 +258,10 @@ fun BookingEditorScreen(
     var lastPresetOccasion by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastPresetNotes by rememberSaveable(editorKey) { mutableStateOf("") }
     var lastSortedNotes by rememberSaveable(editorKey) { mutableStateOf("") }
+    /** The price written in the sorted text: the agreed one, which choosing a package does not change. */
+    var sortedAmountText by rememberSaveable(editorKey) { mutableStateOf("") }
+    // Kept here, not in the card: the list forgets a card that is scrolled out of view.
+    var sortedText by remember(editorKey) { mutableStateOf<OrderTextResult?>(null) }
 
     var extrasRaw by rememberSaveable(editorKey) {
         mutableStateOf(existingBooking?.extrasSummary ?: "")
@@ -426,13 +456,14 @@ fun BookingEditorScreen(
     val displayCurrency = localizedCurrency(currency)
 
     fun applyPackage(pkg: StudioPackage, sessionMillis: Long) {
+        validationError = null
         packageName = pkg.name
         // Only a value the last package put there is replaced; what the person wrote stays.
         if (pkg.category.isNotBlank() && (occasionType.isBlank() || occasionType == lastPresetOccasion)) {
             occasionType = pkg.category.take(MAX_OCCASION)
             lastPresetOccasion = occasionType
         }
-        if (pkg.price > 0.0) {
+        if (pkg.price > 0.0 && (sortedAmountText.isEmpty() || baseAmountText != sortedAmountText)) {
             baseAmountText = GoogleSheetsSyncClient.formatNumericString(pkg.price)
         }
         val newPresetPrint = if (pkg.defaultPrintCost > 0.0) {
@@ -485,6 +516,7 @@ fun BookingEditorScreen(
     /** Puts what the client's message says into the fields. What it does not say stays as it was. */
     fun fillFrom(read: OrderTextResult) {
         validationError = null
+        sortedAmountText = ""
         if (read.clientName.isNotEmpty()) clientName = read.clientName
         if (read.phones.isNotEmpty()) {
             clientPhone = read.phones[0]
@@ -521,8 +553,12 @@ fun BookingEditorScreen(
         if (saved != null) applyPackage(saved, sessionMillis) else if (read.packageName.isNotEmpty()) packageName = read.packageName
         if (read.occasion.isNotEmpty()) occasionType = read.occasion
         if (read.location.isNotEmpty()) setLocation(read.location)
-        read.total?.let { baseAmountText = GoogleSheetsSyncClient.formatNumericString(it) }
+        read.total?.let {
+            baseAmountText = GoogleSheetsSyncClient.formatNumericString(it)
+            sortedAmountText = baseAmountText
+        }
         read.deposit?.let { depositText = GoogleSheetsSyncClient.formatNumericString(it) }
+        read.payment?.let { paymentMethod = it }
         lastSortedNotes = read.notes.joinToString("\n")
         if (lastSortedNotes.isNotEmpty()) {
             notes = listOf(notes.trim(), lastSortedNotes).filter { it.isNotEmpty() }.joinToString("\n").take(1000)
@@ -634,25 +670,6 @@ fun BookingEditorScreen(
             .toLong()
             .coerceIn(30L * 60L * 1000L, 12L * 60L * 60L * 1000L)
     }
-    val slotDurationHours = remember(matchedPackageDurationHours) {
-        kotlin.math.ceil(matchedPackageDurationHours).toInt().coerceIn(1, 12)
-    }
-
-    val conflictingBookings = remember(
-        existingBookings,
-        combinedSessionMillis,
-        existingBooking?.id,
-        hasExplicitTime,
-        conflictWindowMillis
-    ) {
-        BookingConflictDetector.findConflicts(
-            targetSessionMillis = combinedSessionMillis,
-            existingBookings = existingBookings,
-            excludeBookingId = existingBooking?.id.orEmpty(),
-            targetHasExplicitTime = hasExplicitTime,
-            conflictWindowMillis = conflictWindowMillis
-        )
-    }
     val photographerConflicts = remember(
         existingBookings,
         combinedSessionMillis,
@@ -670,28 +687,6 @@ fun BookingEditorScreen(
             conflictWindowMillis = conflictWindowMillis
         )
     }
-    val suggestedFreeSlots = remember(
-        conflictingBookings,
-        photographerConflicts,
-        existingBookings,
-        combinedSessionMillis,
-        existingBooking?.id,
-        photographerName,
-        slotDurationHours
-    ) {
-        if (conflictingBookings.isEmpty() && photographerConflicts.isEmpty()) {
-            emptyList()
-        } else {
-            BookingConflictDetector.suggestAvailableSlotsOnDay(
-                dayMillis = combinedSessionMillis,
-                existingBookings = existingBookings,
-                excludeBookingId = existingBooking?.id.orEmpty(),
-                slotDurationHours = slotDurationHours,
-                photographerName = photographerName
-            )
-        }
-    }
-
     Column(modifier = modifier.fillMaxSize()) {
         // Sticky Editor Header
         Surface(
@@ -757,966 +752,685 @@ fun BookingEditorScreen(
             }
         }
 
-        // Lazy Scrollable Form Body (composes only visible sections on frame 1 so opening New/Edit Booking is instant)
+        // Only the visible sections are composed first, so the form opens at once.
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-
-        // New orders only: an order that already has payments is edited field by field.
-        if (!isEdit) {
-            item(key = "editor_section_text", contentType = "form_section") {
-                OrderTextCard(packages = packages, stateKey = editorKey, onSorted = { fillFrom(it) })
-            }
-        }
-
-        // SECTION 1: بيانات العميل
-        item(key = "editor_section_client", contentType = "form_section") {
-        SectionFormCard(title = tr("1. بيانات العميل", "1. Client Details")) {
-            OutlinedTextField(
-                value = clientName,
-                onValueChange = { clientName = it.take(100); validationError = null },
-                label = { Text(tr("اسم العميل *", "Client Name *")) },
-                leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("client_name_input")
-            )
-            OutlinedTextField(
-                value = clientPhone,
-                onValueChange = { rawInput ->
-                    val normalized = StudioDigits.normalizeToLatin(rawInput)
-                    if ((normalized.contains('/') || normalized.contains('،')) && clientPhone2.isBlank()) {
-                        val (p1, p2) = StudioPhoneUtils.splitBookingPhones(normalized)
-                        if (p1.isNotBlank() && p2.isNotBlank()) {
-                            clientPhone = p1.take(30)
-                            clientPhone2 = p2.take(30)
-                            return@OutlinedTextField
+            // New orders only: an order that already has payments is edited field by field.
+            if (!isEdit) {
+                item(key = "editor_section_text", contentType = "form_section") {
+                    OrderTextCard(
+                        memory = { OrderTextMemory.of(existingBookings, packages) },
+                        currency = currency,
+                        stateKey = editorKey,
+                        result = sortedText,
+                        onSorted = {
+                            sortedText = it
+                            if (!it.isEmpty) fillFrom(it)
                         }
-                    }
-                    clientPhone = normalized.take(30)
-                },
-                label = { Text(tr("رقم الهاتف 1 / واتساب", "Phone 1 / WhatsApp")) },
-                leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("client_phone_input")
-            )
-            OutlinedTextField(
-                value = clientPhone2,
-                onValueChange = { clientPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
-                label = { Text(tr("رقم هاتف بديل (هاتف 2)", "Alternate Phone (Phone 2)")) },
-                leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("client_phone2_input")
-            )
-            SaveToContactsButton(
-                clientName = clientName,
-                sessionDateMillis = combinedSessionMillis,
-                phone1 = clientPhone,
-                phone2 = clientPhone2,
-                occasion = occasionType,
-                packageName = packageName,
-                location = location,
-                onResult = onFeedback
-            )
-            if (!isEdit && existingBookings.isNotEmpty()) {
-                val clientSuggestions = remember(clientName, clientPhone, existingBookings) {
-                    val query = clientName.ifBlank { clientPhone }.trim()
-                    if (query.isBlank()) {
-                        emptyList()
-                    } else {
-                        ClientCrmAggregator.suggestClients(query, existingBookings, limit = 5)
-                            .filterNot { it.name == clientName.trim() && it.phone == clientPhone.trim() }
-                    }
+                    )
                 }
-                if (clientSuggestions.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = tr("عملاء مسجلون سابقاً (اضغط للتعبئة السريعة):", "Previous clients (tap to autofill):"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LocalStudioTheme.current.accentText
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(clientSuggestions, key = { it.key }) { suggestion ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        clientName = suggestion.name
-                                        if (suggestion.phone.isNotBlank()) clientPhone = suggestion.phone
-                                        if (suggestion.phone2.isNotBlank() && clientPhone2.isBlank()) {
-                                            clientPhone2 = suggestion.phone2
+            }
+
+            item(key = "editor_section_client", contentType = "form_section") {
+                FormSection(title = tr("العميل", "Client"), icon = Icons.Outlined.Person) {
+                    FormField(
+                        value = clientName,
+                        onValueChange = { clientName = it.take(100); validationError = null },
+                        label = tr("اسم العميل *", "Client name *"),
+                        icon = Icons.Outlined.Badge,
+                        modifier = Modifier.testTag("client_name_input")
+                    )
+                    FormLine()
+                    FormField(
+                        value = clientPhone,
+                        onValueChange = { rawInput ->
+                            val normalized = StudioDigits.normalizeToLatin(rawInput)
+                            val split = if ((normalized.contains('/') || normalized.contains('،')) && clientPhone2.isBlank()) {
+                                StudioPhoneUtils.splitBookingPhones(normalized).takeIf { it.first.isNotBlank() && it.second.isNotBlank() }
+                            } else {
+                                null
+                            }
+                            clientPhone = (split?.first ?: normalized).take(30)
+                            if (split != null) clientPhone2 = split.second.take(30)
+                        },
+                        label = tr("رقم الموبايل / واتساب", "Mobile / WhatsApp"),
+                        icon = Icons.Outlined.Phone,
+                        keyboardType = KeyboardType.Phone,
+                        modifier = Modifier.testTag("client_phone_input")
+                    )
+                    FormLine()
+                    FormField(
+                        value = clientPhone2,
+                        onValueChange = { clientPhone2 = StudioDigits.normalizeToLatin(it).take(30) },
+                        label = tr("رقم تاني (اختياري)", "Second number (optional)"),
+                        icon = Icons.Outlined.PhoneAndroid,
+                        keyboardType = KeyboardType.Phone,
+                        modifier = Modifier.testTag("client_phone2_input")
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!isEdit && existingBookings.isNotEmpty()) {
+                            val clientSuggestions = remember(clientName, clientPhone, existingBookings) {
+                                val query = clientName.ifBlank { clientPhone }.trim()
+                                if (query.isBlank()) {
+                                    emptyList()
+                                } else {
+                                    ClientCrmAggregator.suggestClients(query, existingBookings, limit = 5)
+                                        .filterNot { it.name == clientName.trim() && it.phone == clientPhone.trim() }
+                                }
+                            }
+                            if (clientSuggestions.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = tr("عملاء مسجلون سابقاً (اضغط للتعبئة السريعة):", "Previous clients (tap to autofill):"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LocalStudioTheme.current.accentText
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(clientSuggestions, key = { it.key }) { suggestion ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    clientName = suggestion.name
+                                                    if (suggestion.phone.isNotBlank()) clientPhone = suggestion.phone
+                                                    if (suggestion.phone2.isNotBlank() && clientPhone2.isBlank()) {
+                                                        clientPhone2 = suggestion.phone2
+                                                    }
+                                                    validationError = null
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = buildString {
+                                                            append(suggestion.name)
+                                                            if (suggestion.phone.isNotBlank()) append(" • ${suggestion.phone}")
+                                                        },
+                                                        maxLines = 1
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("client_suggestion_${suggestion.key}")
+                                            )
                                         }
-                                        validationError = null
+                                    }
+                                }
+                            }
+                            val matchedExistingClient = remember(clientName, clientPhone, existingBookings) {
+                                ClientCrmAggregator.findMatchingClient(clientName, clientPhone, existingBookings)
+                            }
+                            if (matchedExistingClient != null && matchedExistingClient.bookingCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = studioTheme.accent.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "عميل عائد (${matchedExistingClient.bookingCount} حجوزات سابقة • إجمالي مدفوع ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})",
+                                            "Returning client (${matchedExistingClient.bookingCount} previous bookings • Total paid ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})"
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LocalStudioTheme.current.accentText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                        SaveToContactsButton(
+                            clientName = clientName,
+                            sessionDateMillis = combinedSessionMillis,
+                            phone1 = clientPhone,
+                            phone2 = clientPhone2,
+                            occasion = occasionType,
+                            packageName = packageName,
+                            location = location,
+                            onResult = onFeedback
+                        )
+                    }
+                }
+            }
+
+            item(key = "editor_section_schedule", contentType = "form_section") {
+                FormSection(title = tr("الموعد والمكان", "Date & place"), icon = Icons.Outlined.CalendarMonth) {
+                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+                        FormPick(
+                            label = tr("التاريخ", "Date"),
+                            value = ReceiptGenerator.formatSessionShortDate(combinedSessionMillis),
+                            icon = Icons.Outlined.Event,
+                            onClick = { showDatePicker = true },
+                            modifier = Modifier.weight(1.15f).testTag("pick_date_button")
+                        )
+                        VerticalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f), modifier = Modifier.padding(vertical = 10.dp))
+                        FormPick(
+                            label = tr("الساعة", "Time"),
+                            value = if (hasExplicitTime && dateChosen) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else tr("تحديد وقت", "Set time"),
+                            icon = Icons.Outlined.AccessTime,
+                            onClick = { showTimePicker = true },
+                            modifier = Modifier.weight(1f).testTag("pick_time_button")
+                        )
+                    }
+                    FormLine()
+                    FormField(
+                        value = location,
+                        onValueChange = { setLocation(it) },
+                        label = tr("مكان التصوير / القاعة", "Location / venue"),
+                        icon = Icons.Outlined.LocationOn,
+                        modifier = Modifier.testTag("session_location_input")
+                    )
+                    if (existingBookings.isNotEmpty()) {
+                        val locationSuggestions = remember(existingBookings, location) {
+                            ExpenseAndTeamAnalytics.suggestLocations(existingBookings, location, limit = 5)
+                                .filterNot { it.equals(location.trim(), ignoreCase = true) }
+                        }
+                        if (locationSuggestions.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+                                items(locationSuggestions) { locSuggestion ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { location = locSuggestion },
+                                        label = { Text(locSuggestion, maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    FormLine()
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        var reminderOpen by remember { mutableStateOf(false) }
+                        FormPick(
+                            label = tr("التذكير قبل السيشن", "Reminder before the session"),
+                            value = (ReminderOption.entries.firstOrNull { it.minutes == reminderMinutes } ?: ReminderOption.entries.first()).displayLabel(appLanguage),
+                            icon = Icons.Outlined.NotificationsActive,
+                            onClick = { reminderOpen = true },
+                            modifier = Modifier.fillMaxWidth().testTag("reminder_menu"),
+                            trailing = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        )
+                        DropdownMenu(expanded = reminderOpen, onDismissRequest = { reminderOpen = false }) {
+                            ReminderOption.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.displayLabel(appLanguage)) },
+                                    onClick = { reminderMinutes = option.minutes; reminderOpen = false },
+                                    trailingIcon = if (option.minutes != reminderMinutes) null else {
+                                        { Icon(Icons.Outlined.Check, contentDescription = null, tint = studioTheme.accentText) }
                                     },
-                                    label = {
+                                    modifier = Modifier.testTag("reminder_option_${option.minutes}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "editor_section_package", contentType = "form_section") {
+                FormSection(title = tr("الباقة والمناسبة", "Package & occasion"), icon = Icons.Outlined.PhotoCamera) {
+                    if (packages.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        ) {
+                            items(packages, key = { it.id }) { pkg ->
+                                val isPicked = packageName == pkg.name
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            applyPackage(pkg, combinedSessionMillis)
+                                        }
+                                        .testTag("preset_package_${pkg.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(
-                                            text = buildString {
-                                                append(suggestion.name)
-                                                if (suggestion.phone.isNotBlank()) append(" • ${suggestion.phone}")
-                                            },
-                                            maxLines = 1
+                                            text = pkg.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
-                                    },
-                                    modifier = Modifier.testTag("client_suggestion_${suggestion.key}")
-                                )
-                            }
-                        }
-                    }
-                }
-                val matchedExistingClient = remember(clientName, clientPhone, existingBookings) {
-                    ClientCrmAggregator.findMatchingClient(clientName, clientPhone, existingBookings)
-                }
-                if (matchedExistingClient != null && matchedExistingClient.bookingCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = studioTheme.accent.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, studioTheme.accent.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = tr(
-                                "عميل عائد (${matchedExistingClient.bookingCount} حجوزات سابقة • إجمالي مدفوع ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})",
-                                "Returning client (${matchedExistingClient.bookingCount} previous bookings • Total paid ${ReceiptGenerator.formatMoney(matchedExistingClient.totalPaid, currency)})"
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LocalStudioTheme.current.accentText,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-        }
-        }
-
-        // SECTION 2: تفاصيل الباقة والموعد
-        item(key = "editor_section_schedule", contentType = "form_section") {
-        SectionFormCard(title = tr("2. تفاصيل الباقة والموعد", "2. Package & Schedule")) {
-            if (packages.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
-                ) {
-                    items(packages, key = { it.id }) { pkg ->
-                        val isPicked = packageName == pkg.name
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isPicked) studioTheme.accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    applyPackage(pkg, combinedSessionMillis)
-                                }
-                                .testTag("preset_package_${pkg.id}")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = pkg.name,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = ReceiptGenerator.formatMoney(pkg.price, currency),
-                                    fontFamily = MoneyFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    color = LocalStudioTheme.current.accentText
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = occasionType,
-                onValueChange = { occasionType = it.take(MAX_OCCASION) },
-                label = { Text(tr("المناسبة", "Occasion")) },
-                placeholder = { Text(tr("اكتب المناسبة زي ما تحب", "Write any occasion")) },
-                leadingIcon = { Icon(Icons.Outlined.Celebration, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("occasion_input")
-            )
-
-            OutlinedTextField(
-                value = packageName,
-                onValueChange = { packageName = it.take(120); validationError = null },
-                label = { Text(tr("اسم الباقة / تفاصيل العرض *", "Package Name / Offer Details *")) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("package_name_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showDatePicker = true },
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("pick_date_button")
-                ) {
-                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = ReceiptGenerator.formatSessionShortDate(combinedSessionMillis),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = { showTimePicker = true },
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("pick_time_button")
-                ) {
-                    Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (hasExplicitTime && dateChosen) ReceiptGenerator.formatSessionTime(combinedSessionMillis) else tr("تحديد وقت", "Set Time"),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = conflictingBookings.isNotEmpty()) {
-                val firstConflict = conflictingBookings.firstOrNull()
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = amber.copy(alpha = 0.13f),
-                    border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("booking_conflict_banner")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
-                                contentDescription = null,
-                                tint = amber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (conflictingBookings.size == 1 && firstConflict != null) {
-                                    tr(
-                                        "تعارض محتمل مع حجز ${firstConflict.clientName} (${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)})",
-                                        "Time overlap with ${firstConflict.clientName} (${ReceiptGenerator.formatSessionTime(firstConflict.sessionDateMillis)})"
-                                    )
-                                } else {
-                                    tr(
-                                        "تعارض محتمل مع ${conflictingBookings.size} حجوزات في نفس الفترة",
-                                        "Time overlap with ${conflictingBookings.size} bookings in this window"
-                                    )
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = amber
-                            )
-                        }
-                        if (suggestedFreeSlots.isNotEmpty() && photographerConflicts.isEmpty()) {
-                            Text(
-                                text = tr("أوقات متاحة مقترحة في نفس اليوم:", "Suggested open slots on this day:"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(suggestedFreeSlots) { slotMillis ->
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val slotCal = Calendar.getInstance().apply { timeInMillis = slotMillis }
-                                            selectedHour = slotCal.get(Calendar.HOUR_OF_DAY)
-                                            selectedMinute = slotCal.get(Calendar.MINUTE)
-                                            hasExplicitTime = true
-                                        },
-                                        label = { Text(ReceiptGenerator.formatSessionTime(slotMillis)) }
-                                    )
+                                        Text(
+                                            text = ReceiptGenerator.formatMoney(pkg.price, currency),
+                                            fontFamily = MoneyFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = LocalStudioTheme.current.accentText
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                    FormField(
+                        value = packageName,
+                        onValueChange = { packageName = it.take(120); validationError = null },
+                        label = tr("الباقة أو تفاصيل العرض *", "Package or offer details *"),
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        modifier = Modifier.testTag("package_name_input")
+                    )
+                    FormLine()
+                    FormField(
+                        value = occasionType,
+                        onValueChange = { occasionType = it.take(MAX_OCCASION) },
+                        label = tr("المناسبة", "Occasion"),
+                        placeholder = tr("اكتب المناسبة زي ما تحب", "Write any occasion"),
+                        icon = Icons.Outlined.Celebration,
+                        modifier = Modifier.testTag("occasion_input")
+                    )
                 }
             }
 
-            AnimatedVisibility(visible = photographerConflicts.isNotEmpty()) {
-                val firstPhotoConflict = photographerConflicts.firstOrNull()
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = crimson.copy(alpha = 0.13f),
-                    border = BorderStroke(1.dp, crimson.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("photographer_conflict_banner")
-                ) {
+            item(key = "editor_section_payment", contentType = "form_section") {
+                FormSection(title = tr("الحساب", "Payment"), icon = Icons.Outlined.Payments) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
-                                contentDescription = null,
-                                tint = crimson,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (photographerConflicts.size == 1 && firstPhotoConflict != null) {
-                                    tr(
-                                        "تنبيه: المصور «${photographerName.trim()}» محجوز بالفعل مع ${firstPhotoConflict.clientName} (${if (firstPhotoConflict.hasExplicitTime) ReceiptGenerator.formatSessionTime(firstPhotoConflict.sessionDateMillis) else "نفس اليوم"})",
-                                        "Double-booking: Photographer \"${photographerName.trim()}\" is already booked with ${firstPhotoConflict.clientName} (${if (firstPhotoConflict.hasExplicitTime) ReceiptGenerator.formatSessionTime(firstPhotoConflict.sessionDateMillis) else "same day"})"
-                                    )
-                                } else {
-                                    tr(
-                                        "تنبيه: المصور «${photographerName.trim()}» لديه ${photographerConflicts.size} حجوزات متعارضة في نفس الفترة",
-                                        "Double-booking: Photographer \"${photographerName.trim()}\" has ${photographerConflicts.size} conflicting shoots in this window"
-                                    )
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = crimson
-                            )
-                        }
-                        if (suggestedFreeSlots.isNotEmpty()) {
-                            Text(
-                                text = tr("أوقات متاحة لهذا المصور في نفس اليوم:", "Open slots for this photographer today:"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(suggestedFreeSlots) { slotMillis ->
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val slotCal = Calendar.getInstance().apply { timeInMillis = slotMillis }
-                                            selectedHour = slotCal.get(Calendar.HOUR_OF_DAY)
-                                            selectedMinute = slotCal.get(Calendar.MINUTE)
-                                            hasExplicitTime = true
-                                        },
-                                        label = { Text(ReceiptGenerator.formatSessionTime(slotMillis)) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = location,
-                onValueChange = { setLocation(it) },
-                label = { Text(tr("مكان التصوير / القاعة", "Location / Venue")) },
-                leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("session_location_input")
-            )
-            if (existingBookings.isNotEmpty()) {
-                val locationSuggestions = remember(existingBookings, location) {
-                    ExpenseAndTeamAnalytics.suggestLocations(existingBookings, location, limit = 5)
-                        .filterNot { it.equals(location.trim(), ignoreCase = true) }
-                }
-                if (locationSuggestions.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(locationSuggestions) { locSuggestion ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { location = locSuggestion },
-                                label = { Text(locSuggestion, maxLines = 1) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(16.dp))
-                Text(
-                    text = tr("التذكير قبل السيشن:", "Reminder before session:"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(ReminderOption.entries) { option ->
-                    FilterChip(
-                        selected = reminderMinutes == option.minutes,
-                        onClick = { reminderMinutes = option.minutes },
-                        label = { Text(option.displayLabel(appLanguage)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = studioTheme.accent,
-                            selectedLabelColor = studioTheme.onAccent
-                        ),
-                        modifier = Modifier.testTag("reminder_option_${option.minutes}")
-                    )
-                }
-            }
-        }
-        }
-
-        // SECTION 3: الدفع والعربون
-        val activeTeam = teamMembers.filter { it.active && it.memberEmail.isNotBlank() }
-        if (activeTeam.isNotEmpty() || assignedList.isNotEmpty()) {
-            item(key = "editor_section_team", contentType = "form_section") {
-                SectionFormCard(title = tr("فريق التصوير", "Shoot Team")) {
-                    Text(
-                        text = tr(
-                            "اختار مين من الفريق رايح الأوردر ده وحدد أجر كل واحد. العضو بيشوف الأوردرات اللي اتبعتت له بس: بيانات العميل والباقي عليه وأجره هو.",
-                            "Pick who is on this order and set each person's fee. A member only sees orders sent to them: the client's details, what is left to collect, and their own fee."
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val knownEmails = activeTeam.map { it.memberEmail.lowercase() }.toSet()
-                    val chipEntries = activeTeam.map { it.memberEmail.lowercase() to it.label.ifBlank { it.memberEmail.substringBefore('@') } } +
-                        assignedList.filter { it !in knownEmails }.map { it to it.substringBefore('@') }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(chipEntries, key = { it.first }) { (email, name) ->
-                            val selected = email in assignedList
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    val next = if (selected) assignedList - email else (assignedList + email).take(10)
-                                    assignedRaw = next.joinToString(",")
-                                    if (!selected && photographerName.isBlank()) photographerName = name
-                                },
-                                label = { Text(name, maxLines = 1) },
-                                modifier = Modifier.testTag("assign_member_$email")
-                            )
-                        }
-                    }
-                    val nameByEmail = chipEntries.toMap()
-                    assignedList.forEach { email ->
-                        OutlinedTextField(
-                            value = crewFeeTexts[email].orEmpty(),
-                            onValueChange = { input -> setCrewFeeText(email, StudioDigits.sanitizeDecimalInput(input, maxLength = 9)) },
-                            label = {
-                                Text(
-                                    tr(
-                                        "أجر ${nameByEmail[email] ?: email.substringBefore('@')} ($displayCurrency)",
-                                        "${nameByEmail[email] ?: email.substringBefore('@')}'s fee ($displayCurrency)"
-                                    )
-                                )
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("crew_fee_$email")
-                        )
-                    }
-                    if (assignedList.isNotEmpty()) {
-                        OutlinedTextField(
-                            value = crewNote,
-                            onValueChange = { crewNote = it.take(1000) },
-                            label = { Text(tr("التفاصيل المطلوبة من الفريق", "What the team needs to do")) },
-                            supportingText = {
-                                Text(tr("بتظهر للعضو في الأوردر بتاعه", "Shown to the member on their order"))
-                            },
-                            minLines = 2,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("crew_note_input")
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "editor_section_payment", contentType = "form_section") {
-        SectionFormCard(title = tr("3. الدفع والعربون", "3. Payment & Deposit")) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = baseAmountText,
-                    onValueChange = { input ->
-                        baseAmountText = StudioDigits.sanitizeDecimalInput(input, maxLength = 10)
-                    },
-                    label = { Text(tr("السعر ($displayCurrency)", "Price ($displayCurrency)")) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f).testTag("total_amount_input")
-                )
-                OutlinedTextField(
-                    value = depositText,
-                    onValueChange = { input ->
-                        depositText = StudioDigits.sanitizeDecimalInput(input, maxLength = 10)
-                    },
-                    label = { Text(tr("العربون ($displayCurrency)", "Deposit ($displayCurrency)")) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f).testTag("deposit_amount_input")
-                )
-            }
-
-            if (isOverpaid) {
-                Surface(
-                    color = amber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, amber.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("overpaid_warning_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = tr(
-                                "تنبيه: مبلغ العربون (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) أكبر من إجمالي الحجز (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)}).",
-                                "Warning: Deposit (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) exceeds booking total (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)})."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = amber
-                        )
-                    }
-                }
-            }
-
-            if (financials.finalTotal > 0.0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal * 0.5) },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.weight(1f).height(42.dp).testTag("quick_deposit_50_button")
-                    ) { Text(tr("عربون 50%", "50% Deposit"), maxLines = 1, softWrap = false) }
-                    OutlinedButton(
-                        onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal) },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.weight(1f).height(42.dp).testTag("quick_deposit_100_button")
-                    ) { Text(tr("مدفوع 100%", "100% Paid"), maxLines = 1, softWrap = false) }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (financials.extrasTotal > 0.0) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(tr("الإجمالي النهائي (شامل الإضافات):", "Final Total (incl. extras):"), style = MaterialTheme.typography.labelSmall)
-                            Text(
-                                text = ReceiptGenerator.formatMoney(financials.finalTotal, currency),
-                                fontFamily = MoneyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = tr("المبلغ المتبقي:", "Remaining Balance:"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = ReceiptGenerator.formatMoney(financials.remaining, currency),
-                            fontFamily = MoneyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = if (financials.remaining <= 0.0) emerald else amber
-                        )
-                    }
-                }
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(PaymentMethod.entries) { method ->
-                    FilterChip(
-                        selected = paymentMethod == method,
-                        onClick = { paymentMethod = method },
-                        label = { Text(method.displayLabel(appLanguage)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = studioTheme.accent,
-                            selectedLabelColor = studioTheme.onAccent
-                        ),
-                        modifier = Modifier.testTag("payment_method_${method.name.lowercase()}")
-                    )
-                }
-            }
-        }
-        }
-
-        if (onSaveWithSource != null) item(key = "editor_section_source", contentType = "form_section") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            ) {
-                Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = tr("العميل جه منين؟ (اختياري)", "How did they find you? (optional)"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    ClientSourceField(
-                        kind = sourceKind,
-                        campaign = sourceCampaign,
-                        campaigns = campaigns,
-                        onChange = { kind, campaign ->
-                            sourceTouched = true
-                            typedSourceKind = kind
-                            typedCampaign = campaign
-                        }
-                    )
-                }
-            }
-        }
-
-        // Collapsible Optional Details Card
-        item(key = "editor_section_advanced", contentType = "form_section") {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAdvancedOptions = !showAdvancedOptions }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("toggle_advanced_booking_options"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("خيارات إضافية (اختياري)", "Additional Options (Optional)"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = tr(
-                                "تاريخ التسليم، إضافات، ملاحظات الإيصال، تكاليف الإدارة",
-                                "Delivery date, extras, receipt notes, internal costs"
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = if (showAdvancedOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = tr("عرض الخيارات الإضافية", "Toggle additional options"),
-                        tint = studioTheme.accent
-                    )
-                }
-
-                AnimatedVisibility(visible = showAdvancedOptions) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Delivery Date Picker Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = { showDeliveryDatePicker = true },
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("pick_delivery_date_button")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FormAmount(
+                                value = baseAmountText,
+                                onValueChange = { baseAmountText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                                label = tr("السعر ($displayCurrency)", "Price ($displayCurrency)"),
+                                modifier = Modifier.weight(1f).testTag("total_amount_input")
+                            )
+                            FormAmount(
+                                value = depositText,
+                                onValueChange = { depositText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                                label = tr("العربون ($displayCurrency)", "Deposit ($displayCurrency)"),
+                                modifier = Modifier.weight(1f).testTag("deposit_amount_input")
+                            )
+                        }
+                        if (isOverpaid) {
+                            Surface(
+                                color = amber.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("overpaid_warning_banner")
                             ) {
-                                Icon(Icons.Outlined.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (deliveryDate.isBlank()) tr("اختيار تاريخ التسليم", "Select Delivery Date") else tr("التسليم: $deliveryDate", "Delivery: $deliveryDate"),
-                                    maxLines = 1
-                                )
-                            }
-                            if (deliveryDate.isNotBlank()) {
-                                IconButton(
-                                    onClick = {
-                                        deliveryDate = ""
-                                        selectedPackageDeliveryDays = 0
-                                    },
-                                    modifier = Modifier.testTag("clear_delivery_date_button")
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = tr("مسح تاريخ التسليم", "Clear delivery date"))
+                                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = tr(
+                                            "تنبيه: مبلغ العربون (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) أكبر من إجمالي الحجز (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)}).",
+                                            "Warning: Deposit (${ReceiptGenerator.formatMoney(parsedDeposit, currency)}) exceeds booking total (${ReceiptGenerator.formatMoney(financials.finalTotal, currency)})."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = amber
+                                    )
                                 }
                             }
                         }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
-
-                        // Extras Builder
+                        if (financials.finalTotal > 0.0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ChoiceChip(
+                                    label = tr("عربون 50%", "50% deposit"),
+                                    selected = false,
+                                    onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal * 0.5) },
+                                    modifier = Modifier.testTag("quick_deposit_50_button")
+                                )
+                                ChoiceChip(
+                                    label = tr("مدفوع بالكامل", "Paid in full"),
+                                    selected = false,
+                                    onClick = { depositText = GoogleSheetsSyncClient.formatNumericString(financials.finalTotal) },
+                                    modifier = Modifier.testTag("quick_deposit_100_button")
+                                )
+                            }
+                        }
                         Text(
-                            text = tr("إضافات على الباقة (ألبوم، فيديو ريلز...)", "Package Add-ons (Album, Reels video...)"),
+                            tr("طريقة الدفع", "Payment method"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        extras.forEachIndexed { idx, ex ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${ex.label} — ${ReceiptGenerator.formatMoney(ex.price, currency)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            val updated = extras.toMutableList().apply { removeAt(idx) }
-                                            extrasRaw = ReceiptExtrasCodec.serialize(updated)
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(Icons.Filled.Close, contentDescription = tr("حذف الإضافة", "Remove add-on"), modifier = Modifier.size(16.dp))
-                                    }
-                                }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PaymentMethod.entries.forEach { method ->
+                                ChoiceChip(
+                                    label = method.displayLabel(appLanguage),
+                                    selected = paymentMethod == method,
+                                    onClick = { paymentMethod = method },
+                                    modifier = Modifier.testTag("payment_method_${method.name.lowercase()}")
+                                )
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = newExtraLabel,
-                                onValueChange = { newExtraLabel = it.take(60) },
-                                label = { Text(tr("الإضافة", "Add-on")) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1.4f)
-                            )
-                            OutlinedTextField(
-                                value = newExtraPriceText,
-                                onValueChange = { newExtraPriceText = StudioDigits.sanitizeDecimalInput(it, maxLength = 8) },
-                                label = { Text(tr("السعر", "Price")) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(0.9f)
-                            )
-                            IconButton(
-                                onClick = {
-                                    val lbl = newExtraLabel.trim()
-                                    val prc = StudioDigits.parseNumberOrZero(newExtraPriceText)
-                                    if (lbl.isNotBlank()) {
-                                        extrasRaw = ReceiptExtrasCodec.serialize(extras + ReceiptExtra(lbl, prc))
-                                        newExtraLabel = ""
-                                        newExtraPriceText = ""
-                                    }
-                                },
-                                modifier = Modifier.testTag("add_extra_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = tr("إضافة بند", "Add item"), tint = studioTheme.accent)
+                    }
+                }
+            }
+
+            val activeTeam = teamMembers.filter { it.active && it.memberEmail.isNotBlank() }
+            if (activeTeam.isNotEmpty() || assignedList.isNotEmpty()) {
+                item(key = "editor_section_team", contentType = "form_section") {
+                    FormSection(
+                        title = tr("فريق التصوير", "Shoot team"),
+                        subtitle = tr("العضو بيشوف الأوردرات اللي اتبعتت له بس", "A member only sees orders sent to them"),
+                        icon = Icons.Outlined.Groups
+                    ) {
+                        val knownEmails = activeTeam.map { it.memberEmail.lowercase() }.toSet()
+                        val chipEntries = activeTeam.map { it.memberEmail.lowercase() to it.label.ifBlank { it.memberEmail.substringBefore('@') } } +
+                            assignedList.filter { it !in knownEmails }.map { it to it.substringBefore('@') }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                            items(chipEntries, key = { it.first }) { (email, name) ->
+                                val selected = email in assignedList
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        val next = if (selected) assignedList - email else (assignedList + email).take(10)
+                                        assignedRaw = next.joinToString(",")
+                                        if (!selected && photographerName.isBlank()) photographerName = name
+                                    },
+                                    label = { Text(name, maxLines = 1) },
+                                    modifier = Modifier.testTag("assign_member_$email")
+                                )
                             }
                         }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
-
-                        // Internal Management Costs
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Outlined.Lock, contentDescription = null, tint = studioTheme.accent, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = if (showInternalCosts) {
-                                    tr("تكاليف الإدارة والأرباح (لا تظهر في إيصال العميل)", "Internal Costs & Profit (Hidden from client receipt)")
-                                } else {
-                                    tr("المصور المسؤول (لا يظهر في إيصال العميل)", "Assigned photographer (hidden from client receipt)")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedTextField(
-                            value = photographerName,
-                            onValueChange = { photographerName = it.take(100) },
-                            label = { Text(tr("اسم المصور المسؤول", "Assigned Photographer")) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("photographer_name_input")
-                        )
-                        if (photographerConflicts.isNotEmpty()) {
-                            Text(
-                                text = tr(
-                                    "تعارض جدول: هذا المصور لديه حجز آخر متداخل في نفس الموعد",
-                                    "Schedule conflict: this photographer already has an overlapping shoot"
+                        val nameByEmail = chipEntries.toMap()
+                        assignedList.forEach { email ->
+                            FormField(
+                                value = crewFeeTexts[email].orEmpty(),
+                                onValueChange = { input -> setCrewFeeText(email, StudioDigits.sanitizeDecimalInput(input, maxLength = 9)) },
+                                label = tr(
+                                    "أجر ${nameByEmail[email] ?: email.substringBefore('@')} ($displayCurrency)",
+                                    "${nameByEmail[email] ?: email.substringBefore('@')}'s fee ($displayCurrency)"
                                 ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = crimson,
-                                fontWeight = FontWeight.SemiBold
+                                icon = Icons.Outlined.Payments,
+                                keyboardType = KeyboardType.Decimal,
+                                modifier = Modifier.testTag("crew_fee_$email")
+                            )
+                            FormLine()
+                        }
+                        if (assignedList.isNotEmpty()) {
+                            FormField(
+                                value = crewNote,
+                                onValueChange = { crewNote = it.take(1000) },
+                                label = tr("التفاصيل المطلوبة من الفريق", "What the team needs to do"),
+                                supporting = tr("بتظهر للعضو في الأوردر بتاعه", "Shown to the member on their order"),
+                                icon = Icons.Outlined.EditNote,
+                                maxLines = 5,
+                                modifier = Modifier.testTag("crew_note_input")
                             )
                         }
-                        if (existingBookings.isNotEmpty()) {
-                            val photoSuggestions = remember(existingBookings, photographerName) {
-                                ExpenseAndTeamAnalytics.suggestPhotographers(existingBookings, photographerName, limit = 5)
-                                    .filterNot { it.equals(photographerName.trim(), ignoreCase = true) }
-                            }
-                            if (photoSuggestions.isNotEmpty()) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(photoSuggestions) { photo ->
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { photographerName = photo },
-                                            label = { Text(photo, maxLines = 1) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (showInternalCosts) Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = printCostText,
-                                onValueChange = { printCostText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                                label = { Text(tr("الطباعة ($displayCurrency)", "Printing ($displayCurrency)")) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = photographerFeeText,
-                                onValueChange = { photographerFeeText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
-                                label = { Text(tr("أجر المصور ($displayCurrency)", "Photographer Fee ($displayCurrency)")) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (showInternalCosts) Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = emerald.copy(alpha = 0.10f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(tr("صافي الربح (${financials.profitMarginPercent}%):", "Net Profit (${financials.profitMarginPercent}%):"), style = MaterialTheme.typography.labelMedium)
-                                Text(
-                                    text = ReceiptGenerator.formatMoney(financials.netProfit, currency),
-                                    fontFamily = MoneyFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = if (financials.netProfit >= 0.0) emerald else crimson
-                                )
-                            }
-                        }
+                    }
+                }
+            }
 
-                        if (!isEdit) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Checkbox(
-                                    checked = autoCreateFollowUp,
-                                    onCheckedChange = { autoCreateFollowUp = it },
-                                    colors = CheckboxDefaults.colors(checkedColor = studioTheme.accent),
-                                    modifier = Modifier.testTag("auto_followup_checkbox")
-                                )
-                                Text(
-                                    text = tr("إضافة مهمة متابعة تلقائية في تبويب المتابعة", "Auto-add a follow-up task in the Follow-Up tab"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+            if (onSaveWithSource != null) item(key = "editor_section_source", contentType = "form_section") {
+                FormSection(title = tr("العميل جه منين؟ (اختياري)", "How did they find you? (optional)"), icon = Icons.Outlined.Campaign) {
+                    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                        ClientSourceField(
+                            kind = sourceKind,
+                            campaign = sourceCampaign,
+                            campaigns = campaigns,
+                            onChange = { kind, campaign ->
+                                sourceTouched = true
+                                typedSourceKind = kind
+                                typedCampaign = campaign
                             }
-                        }
-
-                        OutlinedTextField(
-                            value = notes,
-                            onValueChange = { notes = it.take(1000) },
-                            label = { Text(tr("ملاحظات تظهر في الإيصال", "Notes shown on receipt")) },
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("booking_notes_input")
                         )
                     }
                 }
             }
-        }
-        }
 
-            item(key = "editor_bottom_spacer", contentType = "spacer") {
-                Spacer(modifier = Modifier.height(16.dp))
+            item(key = "editor_section_advanced", contentType = "form_section") {
+                FormSection(
+                    title = tr("تفاصيل إضافية (اختياري)", "More details (optional)"),
+                    subtitle = if (showInternalCosts) {
+                        tr("ملاحظات، تسليم، إضافات، المصور، التكاليف", "Notes, delivery, add-ons, photographer, costs")
+                    } else {
+                        tr("ملاحظات، تسليم، إضافات، المصور", "Notes, delivery, add-ons, photographer")
+                    },
+                    icon = Icons.Outlined.Tune,
+                    headerModifier = Modifier
+                        .clickable { showAdvancedOptions = !showAdvancedOptions }
+                        .testTag("toggle_advanced_booking_options"),
+                    trailing = {
+                        Icon(
+                            imageVector = if (showAdvancedOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = tr("عرض التفاصيل الإضافية", "Show more details"),
+                            tint = studioTheme.accentText
+                        )
+                    }
+                ) {
+                    AnimatedVisibility(visible = showAdvancedOptions) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            FormField(
+                                value = notes,
+                                onValueChange = { notes = it.take(1000) },
+                                label = tr("ملاحظات تظهر في الإيصال", "Notes shown on the receipt"),
+                                icon = Icons.Outlined.EditNote,
+                                maxLines = 6,
+                                modifier = Modifier.testTag("booking_notes_input")
+                            )
+                            FormLine()
+                            FormPick(
+                                label = tr("تاريخ التسليم", "Delivery date"),
+                                value = deliveryDate.ifBlank { tr("مش محدد", "Not set") },
+                                icon = Icons.Outlined.EventAvailable,
+                                onClick = { showDeliveryDatePicker = true },
+                                modifier = Modifier.fillMaxWidth().testTag("pick_delivery_date_button"),
+                                trailing = {
+                                    if (deliveryDate.isNotBlank()) {
+                                        IconButton(
+                                            onClick = {
+                                                deliveryDate = ""
+                                                selectedPackageDeliveryDays = 0
+                                            },
+                                            modifier = Modifier.testTag("clear_delivery_date_button")
+                                        ) {
+                                            Icon(Icons.Filled.Close, contentDescription = tr("مسح تاريخ التسليم", "Clear delivery date"))
+                                        }
+                                    }
+                                }
+                            )
+                            FormLine()
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = tr("إضافات على الباقة (ألبوم، ريلز...)", "Add-ons (album, reels...)"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                extras.forEachIndexed { idx, ex ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${ex.label} — ${ReceiptGenerator.formatMoney(ex.price, currency)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    val updated = extras.toMutableList().apply { removeAt(idx) }
+                                                    extrasRaw = ReceiptExtrasCodec.serialize(updated)
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Close, contentDescription = tr("حذف الإضافة", "Remove add-on"), modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextField(
+                                        value = newExtraLabel,
+                                        onValueChange = { newExtraLabel = it.take(60) },
+                                        label = { Text(tr("الإضافة", "Add-on")) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = plainFieldColors(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                        modifier = Modifier.weight(1.4f)
+                                    )
+                                    TextField(
+                                        value = newExtraPriceText,
+                                        onValueChange = { newExtraPriceText = StudioDigits.sanitizeDecimalInput(it, maxLength = 8) },
+                                        label = { Text(tr("السعر", "Price")) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = plainFieldColors(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                        modifier = Modifier.weight(0.9f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val lbl = newExtraLabel.trim()
+                                            val prc = StudioDigits.parseNumberOrZero(newExtraPriceText)
+                                            if (lbl.isNotBlank()) {
+                                                extrasRaw = ReceiptExtrasCodec.serialize(extras + ReceiptExtra(lbl, prc))
+                                                newExtraLabel = ""
+                                                newExtraPriceText = ""
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("add_extra_button")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = tr("إضافة بند", "Add item"), tint = studioTheme.accent)
+                                    }
+                                }
+                            }
+                            if (!isEdit) {
+                                FormLine(startsAtText = false)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { autoCreateFollowUp = !autoCreateFollowUp }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = autoCreateFollowUp,
+                                        onCheckedChange = { autoCreateFollowUp = it },
+                                        colors = CheckboxDefaults.colors(checkedColor = studioTheme.accent),
+                                        modifier = Modifier.testTag("auto_followup_checkbox")
+                                    )
+                                    Text(
+                                        text = tr("ضيف مهمة متابعة في تبويب المتابعة", "Add a follow-up task in the Follow-Up tab"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            // What only the studio sees
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 14.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = studioTheme.accentText, modifier = Modifier.size(15.dp))
+                                        Text(
+                                            text = tr("للإدارة بس، مش بيظهر في إيصال العميل", "For the studio only, not on the client's receipt"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FormField(
+                                        value = photographerName,
+                                        onValueChange = { photographerName = it.take(100) },
+                                        label = tr("اسم المصور المسؤول", "Photographer in charge"),
+                                        // One quiet line, only when the same photographer is on two shoots at once.
+                                        supporting = if (photographerConflicts.isEmpty()) null else tr("المصور ده عنده تصوير تاني في نفس الوقت", "This photographer has another shoot at this time"),
+                                        icon = Icons.Outlined.PhotoCamera,
+                                        modifier = Modifier.testTag("photographer_name_input")
+                                    )
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        if (existingBookings.isNotEmpty()) {
+                                            val photoSuggestions = remember(existingBookings, photographerName) {
+                                                ExpenseAndTeamAnalytics.suggestPhotographers(existingBookings, photographerName, limit = 5)
+                                                    .filterNot { it.equals(photographerName.trim(), ignoreCase = true) }
+                                            }
+                                            if (photoSuggestions.isNotEmpty()) {
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    items(photoSuggestions) { photo ->
+                                                        FilterChip(
+                                                            selected = false,
+                                                            onClick = { photographerName = photo },
+                                                            label = { Text(photo, maxLines = 1) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (showInternalCosts) {
+                                        FormLine()
+                                        Row(modifier = Modifier.fillMaxWidth()) {
+                                            FormField(
+                                                value = printCostText,
+                                                onValueChange = { printCostText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                                                label = tr("الطباعة", "Printing"),
+                                                icon = Icons.Outlined.Print,
+                                                keyboardType = KeyboardType.Decimal,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            FormField(
+                                                value = photographerFeeText,
+                                                onValueChange = { photographerFeeText = StudioDigits.sanitizeDecimalInput(it, maxLength = 10) },
+                                                label = tr("أجر المصور", "Photographer's fee"),
+                                                icon = Icons.Outlined.Payments,
+                                                keyboardType = KeyboardType.Decimal,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        FormLine(startsAtText = false)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                tr("صافي الربح (${financials.profitMarginPercent}%)", "Net profit (${financials.profitMarginPercent}%)"),
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                            Text(
+                                                text = ReceiptGenerator.formatMoney(financials.netProfit, currency),
+                                                fontFamily = MoneyFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = if (financials.netProfit >= 0.0) emerald else crimson
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Sticky Bottom Save Bar with Live Financial Summary
+        // Always in view: what the order comes to, and the save button.
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 8.dp,
@@ -1724,7 +1438,7 @@ fun BookingEditorScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1745,51 +1459,22 @@ fun BookingEditorScreen(
                             )
                         }
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tr("الإجمالي:", "Total:"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = ReceiptGenerator.formatMoney(financials.finalTotal, currency),
-                                fontFamily = MoneyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tr("المتبقي:", "Remaining:"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val isSettled = financials.finalTotal > 0.0 && financials.remaining <= 0.0
-                            Text(
-                                text = if (isSettled) {
-                                    tr("خالص ✓", "Settled ✓")
-                                } else {
-                                    ReceiptGenerator.formatMoney(financials.remaining, currency)
-                                },
-                                fontFamily = MoneyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = if (isSettled) emerald else amber
-                            )
-                        }
+                    val isSettled = financials.finalTotal > 0.0 && financials.remaining <= 0.0
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        BarAmount(
+                            if (financials.extrasTotal > 0.0) tr("الإجمالي بالإضافات", "Total with add-ons") else tr("السعر", "Price"),
+                            ReceiptGenerator.formatMoney(financials.finalTotal, currency),
+                            MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)
+                        )
+                        BarAmount(
+                            tr("العربون", "Deposit"), ReceiptGenerator.formatMoney(parsedDeposit, currency),
+                            MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)
+                        )
+                        BarAmount(
+                            tr("المتبقي", "Remaining"),
+                            if (isSettled) tr("خالص ✓", "Settled ✓") else ReceiptGenerator.formatMoney(financials.remaining, currency),
+                            if (isSettled) emerald else amber, Modifier.weight(1f).testTag("remaining_amount")
+                        )
                     }
 
                     // Primary Save & Generate Receipt CTA
@@ -2064,28 +1749,11 @@ fun BookingEditorScreen(
     }
 }
 
+/** One figure of the bar at the bottom, under its name. */
 @Composable
-private fun SectionFormCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        StudioSectionHeader(title = title)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(15.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                content()
-            }
-        }
+private fun BarAmount(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(value, fontFamily = MoneyFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = color, maxLines = 1)
     }
 }
